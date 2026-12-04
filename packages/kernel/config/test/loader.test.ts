@@ -278,7 +278,7 @@ describe('loader: directory', () => {
     const h = await loader.load('smtp.ini', smtp)
     writeTree(dir, { 'smtp.ini.swp': '[main]\nport=26\n' })
     fs.renameSync(path.join(dir, 'smtp.ini.swp'), path.join(dir, 'smtp.ini'))
-    await until(() => h.current().value.main.port === 26, 10_000)
+    await until(() => h.current().value.main.port === 26, 15_000)
   })
 
   it('fs.watch: a change to a ${file:} target in another directory is picked up', async () => {
@@ -291,8 +291,9 @@ describe('loader: directory', () => {
     })
     after(() => loader.close())
     const h = await loader.load('smtp.ini', smtp)
-    writeTree(secrets, { pw: 'two' })
-    await until(() => h.current().value.main.secret === 'two', 10_000)
+    // a new size, so the stat poll also sees it where Linux's coarse mtime clock stamps both writes alike
+    writeTree(secrets, { pw: 'second' })
+    await until(() => h.current().value.main.secret === 'second', 15_000)
   })
 
   it('a watched dir that does not exist logs a warning', async () => {

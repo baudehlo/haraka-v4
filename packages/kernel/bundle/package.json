@@ -26,5 +26,8 @@
   "files": [
     "src",
     "dist"
-  ]
+  ],
+  "devDependencies": {
+    "@haraka/testing": "*"
+  }
 }

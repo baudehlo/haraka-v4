@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { after, before, describe, it } from 'node:test'
+import { waitFor } from '@haraka/testing'
 import { type Container, docker, runDetached } from '../../../../conformance/lib/docker.ts'
 import type { Probe, Report, Spec } from './workers-probe.ts'
 
@@ -130,13 +131,8 @@ const probe = async (name: string, spec: Spec): Promise<Report> => {
   return JSON.parse(stdout) as Report
 }
 
-const until = async <T>(what: string, fn: () => Promise<T | undefined>, ms = 60_000): Promise<T> => {
-  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 250))) {
-    const v = await fn()
-    if (v !== undefined) return v
-  }
-  throw new Error(`timed out waiting for ${what}`)
-}
+const until = <T>(what: string, fn: () => Promise<T | undefined>): Promise<T> =>
+  waitFor(fn, what, { timeoutMs: 60_000, intervalMs: 250 })
 
 describe('nodes=2 on Linux (SO_REUSEPORT): every listener in every worker', () => {
   let work: string

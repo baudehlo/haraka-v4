@@ -174,12 +174,3 @@ export async function enqueue(store: ReturnType<typeof memoryQueue>, mail: Mail)
     }),
   })
 }
-
-/** Polls until `check` holds; fails after `ms`. */
-export async function until(check: () => boolean | Promise<boolean>, ms = 5000, what = 'condition'): Promise<void> {
-  const end = Date.now() + ms
-  while (!(await check())) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`)
-    await new Promise((r) => setTimeout(r, 10))
-  }
-}

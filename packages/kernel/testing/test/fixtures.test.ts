@@ -206,7 +206,7 @@ describe('haraka-test-fixtures surface', () => {
       'slow.example': { a: ['192.0.2.2'], delayMs: 5 },
       'gone.example': { drop: true },
     })
-    const r = dns.resolver({ timeout: 200 })
+    const r = dns.resolver()
     assert.deepEqual(await r.resolve4('good.example'), ['192.0.2.1'])
     assert.deepEqual(await r.resolve6('good.example'), ['2001:db8::1'])
     assert.deepEqual(await r.resolveMx('good.example'), [

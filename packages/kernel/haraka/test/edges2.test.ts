@@ -3,10 +3,13 @@ import type net from 'node:net'
 import tls from 'node:tls'
 import { after, before, describe, it } from 'node:test'
 import { type SaslService, saslServiceRef } from '@haraka/auth'
+import { bounded } from '@haraka/testing'
 import { definePlugin } from 'haraka'
 import { Client, type Started, start, tlsCert, tlsKey } from './support.ts'
 
 const seen: Record<string, unknown> = {}
+const aborted = Promise.withResolvers<void>()
+const slowReturned = Promise.withResolvers<void>()
 const p = definePlugin({
   name: 'p2',
   hooks: {
@@ -20,7 +23,10 @@ const p = definePlugin({
       return undefined
     },
     async rcpt(_ctx, rcpt) {
-      if (rcpt.address.address === 'slow@example.com') await new Promise((r) => setTimeout(r, 100))
+      if (rcpt.address.address === 'slow@example.com') {
+        await new Promise((r) => setTimeout(r, 100))
+        slowReturned.resolve()
+      }
       return undefined
     },
     queue: () => ({ id: 'NOTEXT' }),
@@ -34,9 +40,7 @@ const pending: SaslService = {
       r === null || r.length === 0
         ? { type: 'challenge', data: Buffer.from('more') }
         : { type: 'failure', reason: 'bad-credentials' },
-    abort: () => {
-      seen.aborted = true
-    },
+    abort: () => aborted.resolve(),
   }),
   verifyPassword: async () => ({ ok: false, reason: 'bad-credentials' }),
 }
@@ -93,9 +97,7 @@ describe('more session edges', () => {
     assert.match(await c.send('EHLO c.test'), /AUTH PLAIN/)
     assert.equal(await c.send('AUTH PLAIN ='), '334 bW9yZQ==')
     c.close()
-    await c.closed
-    for (let i = 0; i < 50 && !seen.aborted; i++) await new Promise((r) => setTimeout(r, 10))
-    assert.equal(seen.aborted, true)
+    await bounded(aborted.promise, 'the SASL exchange to be aborted')
   })
 
   it('XCLIENT from IPv6, without NAME; postmaster; Authentication-Results cleaned; receipt without text', async () => {
@@ -123,7 +125,9 @@ describe('more session edges', () => {
     await c.send('MAIL FROM:<a@b.test>')
     c.write('RCPT TO:<slow@example.com>\r\n')
     c.close()
-    await new Promise((r) => setTimeout(r, 200))
+    await bounded(slowReturned.promise, 'the rcpt hook to return')
+    // the session takes the hook's answer in microtasks: a later macrotask runs after it
+    await new Promise((r) => setImmediate(r))
     assert.ok(!s.log.records.some((r) => r.level === 'error' && /TypeError/.test(r.msg)))
   })
 })

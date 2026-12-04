@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { describe, it } from 'node:test'
+import { closedPort } from '@haraka/testing'
 import { main } from '../../bench/outbound/run.ts'
 import { cpuSeconds, parseCpuTime, parseProcStat, v3QueueFile } from '../../bench/outbound/v3.ts'
 import { runV4 } from '../../bench/outbound/v4.ts'
@@ -47,7 +48,7 @@ describe('outbound benchmark', () => {
 
   it('throws when v4 cannot deliver everything', async () => {
     await assert.rejects(
-      runV4({ port: 1, messages: 1, size: 10, concurrency: 1, queue: 'memory' }),
+      runV4({ port: await closedPort(), messages: 1, size: 10, concurrency: 1, queue: 'memory' }),
       /v4 delivered 0 of 1/,
     )
   })

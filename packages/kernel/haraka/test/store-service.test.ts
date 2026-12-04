@@ -7,6 +7,7 @@ import { createConfigLoader } from '@haraka/config'
 import { type AccountId, createLogger, type MailboxId } from '@haraka/core'
 import { type ChangeBeacon, type StoreService, storeServiceRef } from '@haraka/store'
 import { createFts5SearchIndex, searchShardOf } from '@haraka/search-fts5'
+import { bounded, waitFor } from '@haraka/testing'
 import { startSharedStore, unixSocketPathMax } from '../src/store-service.ts'
 import { start } from './support.ts'
 
@@ -30,7 +31,7 @@ describe('store service in store processes', () => {
       assert.ok(pipes() > before)
       await s.stop()
       // a destroyed socket and an exited child's IPC pipe release their handles on a later loop turn
-      for (let i = 0; i < 100 && pipes() > before; i++) await new Promise((r) => setTimeout(r, 20))
+      await waitFor(() => pipes() <= before, 'the store pipes to close')
       assert.equal(pipes(), before)
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
@@ -128,8 +129,7 @@ describe('a supervisor shares one store between its workers (smtp.ini nodes > 0)
         ).modseq
         await s.close()
       }
-      for (let i = 0; i < 500 && (await reader.watermark(alice)) < highest; i++)
-        await new Promise((r) => setTimeout(r, 20))
+      await waitFor(async () => (await reader.watermark(alice)) >= highest, 'the search index to catch up')
       assert.equal(await reader.watermark(alice), highest)
       // the supervisor's search process; a worker forks its own only to answer a search
       assert.equal(children(), before + 1)
@@ -180,7 +180,7 @@ describe('a supervisor shares one store between its workers (smtp.ini nodes > 0)
         [{ blob: await blob.commit(), flags: [], internalDate: Date.now() }],
         { protocol: 'imap', session: null },
       )
-      assert.equal((await seen).mailbox, inbox?.id)
+      assert.equal((await bounded(seen, 'the change beacon in the other worker')).mailbox, inbox?.id)
       await writing.close()
       await watching.close()
     } finally {
@@ -314,12 +314,10 @@ describe('a supervisor shares one store between its workers (smtp.ini nodes > 0)
       const m1 = await appendOne(w0, acct1, 'hyperion beta token')
 
       // Wait for supervisor's 2 FTS5 shards to catch up both accounts
-      for (
-        let i = 0;
-        i < 500 && ((await reader.watermark(acct0)) < m0.modseq || (await reader.watermark(acct1)) < m1.modseq);
-        i++
+      await waitFor(
+        async () => (await reader.watermark(acct0)) >= m0.modseq && (await reader.watermark(acct1)) >= m1.modseq,
+        'both search shards to catch up',
       )
-        await new Promise((r) => setTimeout(r, 20))
       assert.equal(await reader.watermark(acct0), m0.modseq)
       assert.equal(await reader.watermark(acct1), m1.modseq)
       // Two distinct FTS5 shards forked in the supervisor (one per shard)

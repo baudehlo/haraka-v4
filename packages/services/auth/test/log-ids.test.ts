@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
 import { createServer, type LogRecord, type Server } from 'haraka'
+import { waitFor } from '@haraka/testing'
 
 // 00 §3.2.14: the authenticator's lines belong to the session that logged in (SMTP, POP3, ManageSieve).
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-auth-log-ids-'))
@@ -58,7 +59,7 @@ async function converse(listener: string, steps: [line: string | null, until: Re
   try {
     for (const [line, until] of steps) {
       if (line !== null) socket.write(`${line}\r\n`)
-      while (!until.test(buf)) await new Promise((resolve) => setTimeout(resolve, 10))
+      await waitFor(() => until.test(buf), `${until} from ${listener}`)
       buf = ''
     }
   } finally {

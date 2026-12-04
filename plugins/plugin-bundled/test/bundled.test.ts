@@ -3,20 +3,22 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
+import type { AnyPluginDefinition } from '@haraka/core'
 import { createServer, type Server } from 'haraka'
 import { Client, recordSink } from '../../../packages/kernel/haraka/test/support.ts'
-import { lagMeter, statusCommand, valueFile } from '../src/index.ts'
+import { lagMeter, statusCommand, toobusyPlugin, valueFile } from '../src/index.ts'
 
 /** Each case boots the real server from a config dir whose config/plugins names the plugin as v3 did. */
 let root: string
 const cfg = () => path.join(root, 'config')
 
-async function serve(plugins: string[], files: Record<string, string> = {}) {
+async function serve(plugins: string[], files: Record<string, string> = {}, byValue: AnyPluginDefinition[] = []) {
   fs.writeFileSync(path.join(cfg(), 'plugins'), `${plugins.join('\n')}\n`)
   for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(cfg(), f), text)
   const log = recordSink()
   const server: Server = await createServer({
     config: { dir: cfg(), watch: false },
+    plugins: byValue,
     log: { sinks: [log], level: 'info' },
   })
   const listeners = await server.listen()
@@ -37,18 +39,15 @@ after(() => fs.rmSync(root, { recursive: true, force: true }))
 
 describe('toobusy', () => {
   it('refuses connections with 421 while the event loop lags past toobusy.maxlag', async () => {
-    const s = await serve(['toobusy'], { 'toobusy.maxlag': '20\n' })
+    // the measured lag is the test's: a loaded host's own lag cannot refuse the calm connection
+    let lag = 0
+    const toobusy = toobusyPlugin(() => ({ lag: () => lag, stop: () => undefined }))
+    const s = await serve(['toobusy'], { 'toobusy.maxlag': '20\n' }, [toobusy])
     try {
       const calm = await Client.connect(s.port)
       assert.match(await calm.read(), /^220 /)
       calm.close()
-      const until = performance.now() + 1500
-      while (performance.now() < until) {
-        // keep the loop late for a few meter intervals
-        const stop = performance.now() + 300
-        while (performance.now() < stop);
-        await new Promise((r) => setImmediate(r))
-      }
+      lag = 21
       for (let i = 0; i < 2; i++) {
         const busy = await Client.connect(s.port)
         assert.equal(await busy.read(), '421 Too busy; please try again later')
@@ -75,6 +74,9 @@ describe('toobusy', () => {
     })
 
   it('measures timers that fire on schedule as no lag, and late ones dampened by 1/3', async () => {
+    const real = lagMeter()
+    assert.equal(real.lag(), 0)
+    real.stop()
     assert.equal(await lagAfter(0, 4), 0)
     assert.equal(await lagAfter(30, 1), 10)
     assert.ok(Math.abs((await lagAfter(30, 3)) - 30 * (1 - (2 / 3) ** 3)) < 1e-9)

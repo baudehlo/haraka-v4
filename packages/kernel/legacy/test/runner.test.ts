@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
+import { bounded, waitFor } from '@haraka/testing'
 import constants from 'haraka-constants'
 
 import { HookRunner, type LegacyPluginInstance as LegacyPlugin, type LegacyResult } from '../src/runner.ts'
@@ -169,8 +170,7 @@ describe('error policy', () => {
       {},
     )
     assert.deepEqual(core(runner.run('mail', conn as never)), { hook: 'mail', retval: OK, msg: undefined })
-    await sleep(1)
-    assert.ok(conn.logs.includes('logcrit Plugin p0 failed: Error: after next'))
+    await waitFor(() => conn.logs.includes('logcrit Plugin p0 failed: Error: after next'), 'the logcrit line')
     assert.ok(!conn.logs.some((l) => l.includes('multiple times')))
   })
 
@@ -194,8 +194,7 @@ describe('error policy', () => {
       retval: DENYSOFT,
       msg: 'plugin timeout',
     })
-    await sleep(50)
-    assert.ok(conn.logs.includes('logcrit Plugin slow failed: Error: too late'))
+    await waitFor(() => conn.logs.includes('logcrit Plugin slow failed: Error: too late'), 'the logcrit line')
   })
 
   it('a resolved promise without next() still waits for next()', async () => {
@@ -273,8 +272,8 @@ describe('log hook', () => {
     )
     const conn = new Connection()
     const res = runner.run('log', conn as never, { level: 'INFO' })
-    await sleep(20)
     assert.ok(res instanceof Promise)
+    await bounded(res, 'the log chain')
     assert.deepEqual(conn.logs, [])
   })
 })

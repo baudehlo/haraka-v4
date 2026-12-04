@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createServer, type Server } from 'haraka'
+import { waitFor } from '@haraka/testing'
 import { queueStoreRef } from '@haraka/queue'
 import { bundledPluginsDir, Plugin, registry } from '../src/index.ts'
 import { Client } from '../../haraka/test/support.ts'
@@ -164,7 +165,7 @@ describe('bundled v3 plugins, unchanged, through createServer', () => {
       assert.equal(last(refused), '550 5.7.1 You are not allowed to block mail, nobody@test.com')
       const ok = await session(s.port, { ehlo: 'relay.test', from: 'admin@test.com', to: ['block@test.com'], body })
       assert.match(last(ok), /^250 /)
-      for (let i = 0; i < 50 && !fs.existsSync(blocklist); i++) await new Promise((r) => setTimeout(r, 20))
+      await waitFor(() => fs.existsSync(blocklist), 'the blocklist file')
       assert.equal(fs.readFileSync(blocklist, 'utf8'), 'spam@bad.test\n')
     } finally {
       fs.rmSync(blocklist, { force: true })
@@ -207,18 +208,23 @@ describe('bundled v3 plugins, unchanged, through createServer', () => {
   })
 
   it('queue/discard drops mail when notes.discard is set; queue/test writes the message to the temp dir', async () => {
+    // queue/test reads os.tmpdir() as it loads, which concurrent runs share: give it a directory of this run's own
+    const tmpdir = process.env.TMPDIR
+    process.env.TMPDIR = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-parity-queue-test-'))
     const s = await serve(['parity_session', 'rcpt_to.in_host_list', 'queue/discard', 'queue/test'])
     try {
       assert.match(last(await session(s.port, { ehlo: 'discard.test' })), /^250 /)
-      const before = new Set(fs.readdirSync(os.tmpdir()).filter((f) => /^mail_.*\.eml$/.test(f)))
+      assert.deepEqual(fs.readdirSync(os.tmpdir()), [])
       assert.match(last(await session(s.port, {})), /^250 /)
-      const written = fs.readdirSync(os.tmpdir()).filter((f) => /^mail_.*\.eml$/.test(f) && !before.has(f))
+      const written = fs.readdirSync(os.tmpdir())
       assert.equal(written.length, 1)
-      const file = path.join(os.tmpdir(), written[0] as string)
-      assert.match(fs.readFileSync(file, 'utf8'), /hello/)
-      fs.rmSync(file)
+      assert.match(written[0] as string, /^mail_.*\.eml$/)
+      assert.match(fs.readFileSync(path.join(os.tmpdir(), written[0] as string), 'utf8'), /hello/)
     } finally {
       await s.stop()
+      fs.rmSync(os.tmpdir(), { recursive: true, force: true })
+      if (tmpdir === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = tmpdir
     }
   })
 
@@ -227,7 +233,7 @@ describe('bundled v3 plugins, unchanged, through createServer', () => {
     const title = process.title
     try {
       await session(s.port, {})
-      for (let i = 0; i < 60 && !/^Haraka/.test(process.title); i++) await new Promise((r) => setTimeout(r, 50))
+      await waitFor(() => /^Haraka/.test(process.title), 'the process title')
       assert.match(process.title, /^Haraka cn=\d+ cc=\d+ .* msgs=\d+/)
     } finally {
       await s.stop()

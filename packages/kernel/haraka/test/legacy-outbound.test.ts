@@ -6,6 +6,7 @@ import { Readable } from 'node:stream'
 import { after, before, describe, it } from 'node:test'
 import { dnsServiceRef, type QueueId } from '@haraka/core'
 import { registry } from '@haraka/legacy'
+import { waitFor } from '@haraka/testing'
 import { definePlugin } from 'haraka'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
 import { type MemoryQueue, memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
@@ -113,14 +114,9 @@ describe('v3 outbound hooks through the real server and outbound runner', () => 
     c.close()
   }
 
-  const until = async (ok: () => boolean, what: string) => {
-    for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 20))
-    assert.ok(ok(), what)
-  }
-
   it('get_mx routes, delivered sees v3 params, bounce OK suppresses the DSN, deferred OK drops the mail', async () => {
     await send(['ok@far.test', 'bad@far.test', 'later@far.test'], 'three')
-    await until(() => queue.done.length >= 1, 'the item completes')
+    await waitFor(() => queue.done.length >= 1, 'the item to complete')
     const [msg] = sink.messages
     assert.ok(msg, 'the sink got the message')
     assert.match(msg.body.toString(), /^X-Pre-Send: yes\r\n/m)
@@ -144,14 +140,17 @@ describe('v3 outbound hooks through the real server and outbound runner', () => 
     c.write(Buffer.concat([subject, Buffer.from('\r\nbody\r\n.\r\n')]))
     assert.match(await c.read(), /^250 /)
     c.close()
-    await until(() => sink.messages.some((m) => m.to.includes('latin1@far3.test')), 'relayed')
+    await waitFor(() => sink.messages.some((m) => m.to.includes('latin1@far3.test')), 'the relayed message')
     const msg = sink.messages.find((m) => m.to.includes('latin1@far3.test'))
     assert.ok(msg?.body.includes(subject), 'the Subject bytes arrive unchanged')
   })
 
   it('send_email DELAY holds the attempt, then delivers', async () => {
     await send(['slow@far2.test'], 'slow')
-    await until(() => (notes.delivered as string[]).includes('slow@far2.test'), 'delivered after the delay')
+    await waitFor(
+      () => (notes.delivered as string[] | undefined)?.includes('slow@far2.test'),
+      'delivery after the delay',
+    )
     assert.equal(notes.delayed, 'far2.test')
   })
 })

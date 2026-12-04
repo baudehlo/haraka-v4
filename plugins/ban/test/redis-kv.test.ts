@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import net from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { waitFor } from '@haraka/testing'
 import { unusedPort } from '../../../conformance/auth/ports.ts'
 import { docker, runDetached } from '../../../conformance/lib/docker.ts'
 import { createRedisKv, type RedisKv, type RedisKvOptions, redisEndpoint } from '../src/redis-kv.ts'
@@ -65,13 +66,8 @@ async function assertTtl(key: string, seconds: number, since: number): Promise<v
   assert.ok(ok, `TTL ${key} is ${ttl}: set to ${seconds} s, ${passed} s ago`)
 }
 
-const until = async (check: () => Promise<boolean>, what: string) => {
-  for (let i = 0; i < 500; i++) {
-    if (await check().catch(() => false)) return
-    await sleep(20)
-  }
-  throw new Error(`timed out waiting for ${what}`)
-}
+/** `check` throws while the connection is down: that counts as not yet. */
+const until = (check: () => Promise<boolean>, what: string) => waitFor(() => check().catch(() => false), what)
 
 describe('redis kv against Valkey', () => {
   test('get, set with EX, delete', async () => {
@@ -255,12 +251,16 @@ describe('redis kv against other servers', () => {
   })
 
   test('close while the handshake is pending', async () => {
-    const server = await fakeServer(() => undefined)
+    let handshake = false
+    const server = await fakeServer(() => {
+      handshake = true
+      return undefined
+    })
     const { kv } = connect({ port: server.port })
     const pending = kv.get('a')
     const ac = new AbortController()
     const abandoned = assert.rejects(kv.get('b', ac.signal), /gone/)
-    await sleep(50)
+    await waitFor(() => handshake, 'the handshake to reach the server')
     ac.abort(new Error('gone'))
     await kv.close()
     await assert.rejects(pending, { code: 'KV_UNAVAILABLE' })

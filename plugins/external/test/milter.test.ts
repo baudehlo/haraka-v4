@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
+import { waitFor } from '@haraka/testing'
 import { Client, memoryQueue, noPtr, start } from '../../../packages/kernel/haraka/test/support.ts'
 import { assertLogIds, LogCapture, writerSource } from '../../../tools/log-ids/index.ts'
 import { milterPlugin } from '../src/index.ts'
@@ -52,7 +53,8 @@ async function send(port: number, rcpts = ['b@example.com'], msg = MSG) {
   return replies
 }
 
-const settle = () => new Promise((r) => setTimeout(r, 50))
+/** The milter's first connection got its QUIT: every command before it has arrived. */
+const quitSeen = (m: { trace(): string[] }) => waitFor(() => m.trace().at(-1) === 'Q', 'the milter QUIT')
 
 describe('milter client against a scripted milter', () => {
   it('sends every stage with macros and queues the message', async () => {
@@ -60,7 +62,7 @@ describe('milter client against a scripted milter', () => {
     const s = await server({ 'milter.test': { socket: m.socket } })
     const r = await send(s.port)
     assert.match(r.dot as string, /^250/)
-    await settle()
+    await quitSeen(m)
     const trace = m.trace().join('')
     assert.equal(trace, 'ODCHDMDRDTLLLLNBDEQ')
     const seen = m.connections[0] ?? []
@@ -181,13 +183,13 @@ describe('milter client against a scripted milter', () => {
     const m = await milter({ script: (cmd) => (cmd.code === Command.connect ? [reply(Response.accept)] : undefined) })
     const s = await server({ 'milter.test': { socket: m.socket } })
     await send(s.port)
-    await settle()
+    await quitSeen(m)
     assert.equal(m.trace().join(''), 'ODCQ')
     const m2 = await milter({ script: (cmd) => (cmd.code === Command.mail ? [reply(Response.accept)] : undefined) })
     const s2 = await server({ 'milter.test': { socket: m2.socket } })
     const r = await send(s2.port)
     assert.match(r.dot as string, /^250/)
-    await settle()
+    await quitSeen(m2)
     assert.equal(m2.trace().join(''), 'ODCHDMQ')
   })
 
@@ -212,7 +214,7 @@ describe('milter client against a scripted milter', () => {
     const s = await server({ 'milter.test': { socket: m.socket } })
     const r = await send(s.port)
     assert.match(r.dot as string, /^250/)
-    await settle()
+    await quitSeen(m)
     const seen = m.connections[0] ?? []
     assert.equal(m.trace().join(''), 'ODCDMDTLLLLNBDEQ')
     assert.deepEqual(seen[1]?.strings.slice(0, 3), ['C{client_addr}', '127.0.0.1', '{client_port}'])
@@ -287,7 +289,7 @@ describe('milter client against a scripted milter', () => {
     assert.match(await c.send(`${MSG}.`), /^250/)
     await c.send('QUIT')
     await c.closed
-    await settle()
+    await quitSeen(m)
     assert.match(m.trace().join(''), /^ODCHDMADMDRDTL+NBDEQ$/)
   })
 })
@@ -358,7 +360,7 @@ describe('milter sessions', () => {
     await ask(c, 'DATA')
     assert.match(await ask(c, `${MSG}.`), /^250/)
     await ask(c, 'QUIT')
-    await settle()
+    await quitSeen(m)
     assert.equal(m.trace().join(''), 'ODCHDMDRLLLLNBDEQ')
     const src = writerSource()
     const capture = new LogCapture([src])
@@ -398,7 +400,7 @@ describe('milter sessions', () => {
     assert.match(await ask(c, 'MAIL FROM:<a@x.test>'), /^550/)
     assert.match(await ask(c, 'MAIL FROM:<a@x.test>'), /^250/)
     c.close()
-    await settle()
+    await quitSeen(a)
     assert.equal(a.trace().join(''), 'ODCHDMADMQ')
   })
 })

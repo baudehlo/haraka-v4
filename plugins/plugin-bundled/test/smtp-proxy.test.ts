@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createServer, type Server } from 'haraka'
+import { bounded, waitFor } from '@haraka/testing'
 import { type Sink, startSink } from '../../../conformance/outbound/sink.ts'
 import { Client, recordSink } from '../../../packages/kernel/haraka/test/support.ts'
 
@@ -92,8 +93,7 @@ describe('queue/smtp_proxy', () => {
       assert.match(await c.send('MAIL FROM:<a@remote.test>'), /^250 /)
       assert.match(await c.send('QUIT'), /^221 /)
       c.close()
-      await new Promise((r) => setTimeout(r, 50))
-      assert.ok(down.commands.some((l) => / QUIT/.test(l)))
+      await waitFor(() => down.commands.some((l) => / QUIT/.test(l)), 'QUIT downstream')
     } finally {
       await s.stop()
     }
@@ -132,9 +132,9 @@ describe('queue/smtp_proxy', () => {
       const c = await Client.connect(s.port)
       await c.read()
       await c.send('EHLO client.test')
-      const started = Date.now()
-      assert.match(await c.send('MAIL FROM:<a@remote.test>'), /^451 4\.4\.2 connection lost/)
-      assert.ok(Date.now() - started < 2000, 'hook should return immediately on backend drop')
+      // within the bound, so before the downstream command timeout (30 s)
+      const reply = await bounded(c.send('MAIL FROM:<a@remote.test>'), 'the MAIL reply after the backend dropped')
+      assert.match(reply, /^451 4\.4\.2 connection lost/)
       c.close()
     } finally {
       await s.stop()

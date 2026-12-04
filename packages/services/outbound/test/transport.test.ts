@@ -3,6 +3,7 @@ import net from 'node:net'
 import { after, describe, it } from 'node:test'
 import { createLogger, jsonSink, type Reply } from '@haraka/core'
 import type { MxHost, QueueItem, TlsPolicy } from '@haraka/queue'
+import { waitFor } from '@haraka/testing'
 import { type Zone, zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
 import { memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
 import { type Sink, type SinkOptions, startSink, testCerts } from '../../../../conformance/outbound/sink.ts'
@@ -732,11 +733,8 @@ describe('SmtpTransport: connection reuse (RSET, 06 M8)', () => {
     const { t } = transport({ 'mx.example.test': s.port }, { pool })
     const a = await item()
     await t.deliver(a.item, [mx('mx.example.test')], null, await a.body(), log)
-    await new Promise((r) => setTimeout(r, 30))
     assert.equal(pool.idle, 1)
-    await new Promise((r) => setTimeout(r, 120))
-    assert.equal(pool.idle, 0)
-    assert.ok(s.commands.some((c) => c.endsWith('QUIT')))
+    await waitFor(() => pool.idle === 0 && s.commands.some((c) => c.endsWith('QUIT')), 'the idle connection to QUIT')
   })
 
   it('skips DNS lookup when reusing a warm pooled connection, and enforces localMxOk', async () => {

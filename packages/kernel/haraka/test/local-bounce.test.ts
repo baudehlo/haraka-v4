@@ -4,6 +4,7 @@ import { directoryServiceRef } from '@haraka/auth'
 import type { AccountId, Uid } from '@haraka/core'
 import type { QueueItem } from '@haraka/queue'
 import { type AccountStore, storeServiceRef, uidRange } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import { memoryDirectory } from '../../../services/deliver/test/support/directory.ts'
 import { memoryQueue } from '../../../services/deliver/test/support/memory-queue.ts'
 import { definePlugin } from '../src/define.ts'
@@ -62,24 +63,26 @@ describe('local delivery failures bounce to the sender', () => {
     c.close()
   }
 
-  /** The INBOX messages of `account`, as raw text, once there are `want` of them (or after ~3 s). */
-  async function inbox(account: string, want: number): Promise<string[]> {
-    for (let i = 0; i < 150; i++) {
-      const acc = await s.server.services
-        .get(storeServiceRef)
-        .open(account as AccountId)
-        .catch(() => null)
-      if (acc !== null) {
+  /** The INBOX messages of `account`, as raw text, once there are `want` of them. */
+  function inbox(account: string, want: number): Promise<string[]> {
+    return waitFor(
+      async () => {
+        const acc = await s.server.services
+          .get(storeServiceRef)
+          .open(account as AccountId)
+          .catch(() => null)
+        if (acc === null) return undefined
         try {
           const box = (await acc.mailboxes()).find((m) => m.name === 'INBOX')
           if (box && (await acc.status(box.id)).messages >= want) return await texts(acc, box.id)
+          return undefined
         } finally {
           await acc.close()
         }
-      }
-      await new Promise((r) => setTimeout(r, 20))
-    }
-    return []
+      },
+      `${want} message(s) in the INBOX of ${account}`,
+      { intervalMs: 20 },
+    )
   }
 
   it('a full mailbox (552 5.2.2) produces an RFC 3464 DSN in the local sender INBOX', async () => {
@@ -140,9 +143,10 @@ describe('DSN options of local delivery outcomes (RFC 3461), reports held in the
     c.write('Subject: options\r\n\r\nthe body\r\n.\r\n')
     assert.match(await c.read(), /^250 /)
     c.close()
-    const done = () => queue.log.slice(seen).some((r) => r.op === 'complete' && r.rcpts[0]?.address.address === rcpt)
-    for (let i = 0; i < 150 && !done(); i++) await new Promise((r) => setTimeout(r, 20))
-    assert.ok(done(), `the message to ${rcpt} was not recorded`)
+    await waitFor(
+      () => queue.log.slice(seen).some((r) => r.op === 'complete' && r.rcpts[0]?.address.address === rcpt),
+      `the delivery step to record the message to ${rcpt}`,
+    )
     const items = (await queue.list({ class: 'dsn' }, { limit: 100 })).items.filter((i) => !before.has(i.id))
     return Promise.all(
       items.map(async (item) => ({ item, body: await new Response(await queue.body(item.id)).text() })),

@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
 import { createServer, type LogRecord, type Server } from 'haraka'
+import { waitFor } from '@haraka/testing'
 
 // FINDINGS.md "Secrets in logs": every login path at the most verbose level (`protocol`), right and wrong secrets;
 // no log line may hold a password, an app password, a token or their base64 forms.
@@ -62,7 +63,7 @@ async function converse(listener: string, steps: [line: string | null, until: Re
   try {
     for (const [line, until] of steps) {
       if (line !== null) socket.write(`${line}\r\n`)
-      while (!until.test(buf)) await new Promise((resolve) => setTimeout(resolve, 5))
+      await waitFor(() => until.test(buf), `${until} from ${listener}`)
       buf = ''
     }
   } finally {

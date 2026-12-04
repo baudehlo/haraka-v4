@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createServer, type Server } from 'haraka'
+import { waitFor } from '@haraka/testing'
 import { type Sink, startSink } from '../../../conformance/outbound/sink.ts'
 import { Client, recordSink } from '../../../packages/kernel/haraka/test/support.ts'
 import { lmtpSchema } from '../src/index.ts'
@@ -63,8 +64,7 @@ describe('queue/lmtp', () => {
     const [l] = await server.listen()
     try {
       assert.match(await send(l?.info.port ?? 0, ['user@test.com', 'x@other.test']), /^250 /)
-      for (let i = 0; i < 100 && (main.messages.length === 0 || other.messages.length === 0); i++)
-        await new Promise((r) => setTimeout(r, 50))
+      await waitFor(() => main.messages.length > 0 && other.messages.length > 0, 'both LMTP deliveries')
       assert.deepEqual(main.messages[0]?.to, ['user@test.com'])
       assert.deepEqual(other.messages[0]?.to, ['x@other.test'])
       assert.match(main.messages[0]?.body.toString() ?? '', /to the store/)
@@ -113,7 +113,7 @@ describe('queue/lmtp', () => {
     const [l] = await server.listen()
     try {
       assert.match(await send(l?.info.port ?? 0, ['me@first.domain']), /^250 /)
-      for (let i = 0; i < 100 && second.messages.length === 0; i++) await new Promise((r) => setTimeout(r, 50))
+      await waitFor(() => second.messages.length > 0, 'the LMTP delivery to second.domain')
       assert.deepEqual(second.messages[0]?.to, ['me@second.domain'])
       // Unconfigured domain with queue.wants=outbound is left for outbound, not routed to LMTP [main]
       fs.writeFileSync(

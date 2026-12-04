@@ -32,7 +32,8 @@ import {
   tlsReportsServiceRef,
   toSettings,
 } from '../src/index.ts'
-import { enqueue, until } from './support/harness.ts'
+import { waitFor } from '@haraka/testing'
+import { enqueue } from './support/harness.ts'
 
 const sinks: Sink[] = []
 const dirs: string[] = []
@@ -111,7 +112,7 @@ describe('outboundService', () => {
     assert.equal(svc.provides?.[0]?.ref, tlsReportsServiceRef)
     await svc.start?.()
     await enqueue(store, { to: ['x@example.test'] })
-    await until(() => store.size === 0, 5000, 'delivery')
+    await waitFor(() => store.size === 0, 'delivery')
     assert.equal(s.messages[0]?.authUser, 'u')
     assert.equal(s.messages[0]?.tls, true)
     assert.ok(s.commands.some((c) => c.endsWith('EHLO out.test')))
@@ -136,10 +137,10 @@ describe('outboundService', () => {
     const svc = await outboundService()(ctx)
     await svc.start?.()
     await enqueue(store, { to: ['first@example.test'] })
-    await until(() => s.commands.some((c) => c.includes('MAIL FROM')), 5000, 'an attempt in flight')
+    await waitFor(() => s.commands.some((c) => c.includes('MAIL FROM')), 'an attempt in flight')
     fs.writeFileSync(path.join(dir, 'outbound.ini'), ini(false))
     await config.reload('outbound.ini')
-    await until(() => store.size === 0, 5000, 'the attempt in flight delivered')
+    await waitFor(() => store.size === 0, 'the attempt in flight delivered')
     assert.ok(lines.some((l) => l.includes('outbound delivery disabled')))
 
     await enqueue(store, { to: ['second@example.test'] })
@@ -149,7 +150,7 @@ describe('outboundService', () => {
 
     fs.writeFileSync(path.join(dir, 'outbound.ini'), ini(true))
     await config.reload('outbound.ini')
-    await until(() => store.size === 0, 5000, 'delivery resumed')
+    await waitFor(() => store.size === 0, 'delivery resumed')
     assert.equal(s.messages.length, 2)
     await svc.drain?.(100)
     // a reload after drain starts nothing
@@ -167,7 +168,7 @@ describe('outboundService', () => {
     const svc = await outboundService()(ctx)
     await svc.start?.()
     await enqueue(store, { to: ['x@example.test'] })
-    await until(() => store.size === 0, 5000, 'delivery')
+    await waitFor(() => store.size === 0, 'delivery')
     assert.equal(s.messages[0]?.tls, true)
     assert.ok(!s.commands.some((c) => c.endsWith('STARTTLS')))
     await svc.drain?.(100)
@@ -186,7 +187,7 @@ describe('outboundService', () => {
     const svc = await outboundService()(ctx)
     await svc.start?.()
     await enqueue(store, { to: ['bad@example.test'] })
-    await until(() => s.messages.length === 1 && store.size === 0, 5000, 'the DSN')
+    await waitFor(() => s.messages.length === 1 && store.size === 0, 'the DSN')
     assert.match(s.messages[0]?.body.toString() ?? '', /^DKIM-Signature: ?v=1; a=ed25519-sha256;[\s\S]*d=out\.test;/)
     await svc.drain?.(100)
     await config.close()
@@ -209,7 +210,7 @@ describe('outboundService', () => {
     })
     await svc.start?.()
     now = midnight + 1
-    await until(() => store.size === 1, 3000, 'the report mail')
+    await waitFor(() => store.size === 1, 'the report mail')
     assert.ok(lines.some((l) => l.includes('TLS-RPT for a.test to mailto:rpt@a.test: queued as')))
     await svc.drain?.(10)
     await config.close()

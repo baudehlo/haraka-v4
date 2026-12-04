@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
+import { waitFor } from '@haraka/testing'
 import { readSamples, rssAt, usageBetween, type Sample } from '../../bench/lib/perfstats.ts'
 import { startServer, waitForBanner } from '../../bench/lib/server.ts'
 import { v3Target, v4Target, type Target } from '../../bench/lib/targets.ts'
@@ -85,10 +86,9 @@ describe('server process', () => {
       command: process.execPath,
       args: ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); console.log("up")'],
     })
-    while (!s.output().includes('up')) await new Promise((r) => setTimeout(r, 20))
-    const t0 = Date.now()
+    await waitFor(() => s.output().includes('up'), 'the child to start')
     await s.stop()
-    assert.ok(Date.now() - t0 >= 4900)
+    assert.equal(s.child.signalCode, 'SIGKILL')
   })
 })
 

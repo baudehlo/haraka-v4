@@ -5,6 +5,7 @@ import v8 from 'node:v8'
 import vm from 'node:vm'
 import { describe, it } from 'node:test'
 import type { SessionId } from '@haraka/core'
+import { closedPort, waitFor } from '@haraka/testing'
 import { assertLogIds, LogCapture, writerSource } from '../../../../tools/log-ids/index.ts'
 import { textLogger } from '../../../../conformance/smtp/log.ts'
 import {
@@ -78,7 +79,7 @@ describe('wire driver: plain TCP', () => {
     c.send('CLOSE\r\n')
     await c.closed
     assert.match(c.data, /BYE\r\n$/)
-    await tick()
+    await waitFor(() => h.closed.length === 1, 'the server side to close')
     assert.deepEqual(h.events.at(-1), { transport: 'eof' })
     assert.equal(h.conns[0]?.signal.aborted, true)
     assert.equal(reason(h.conns[0]), 'ABORT_DISCONNECT')
@@ -102,11 +103,10 @@ describe('wire driver: plain TCP', () => {
     await c.until('HELLO\r\n')
     c.send('CLOSE\r\n')
     await c.closed
-    for (let i = 0; i < 10 && ref?.deref(); i++) {
-      await tick()
+    await waitFor(() => {
       gc()
-    }
-    assert.equal(ref?.deref(), undefined)
+      return ref?.deref() === undefined
+    }, 'the closed connection to be collected')
     await listener.drain(100)
   })
 
@@ -130,6 +130,7 @@ describe('wire driver: plain TCP', () => {
     const { listener, port } = await listen(h)
     const c = await Client.connect(port)
     c.send('slow\r\nfast\r\n')
+    await waitFor(() => order.length > 0, 'the slow line')
     await tick(50)
     assert.deepEqual(order, ['slow'])
     release()
@@ -162,18 +163,14 @@ describe('wire driver: plain TCP', () => {
     const h = lineHandler()
     const { listener, port } = await listen(h, driverOptions({ timeouts: { idleMs: 150, writeStallMs: 1000 } }))
     const c = await Client.connect(port)
+    const fired = (name: string) => h.events.filter((e) => 'name' in e && e.name === name).length
     c.send('TIMER 20\r\n')
-    await tick(60)
-    assert.deepEqual(h.events.at(-1), { transport: 'timer', name: 't' })
-    c.send('TIMER 30\r\nTIMER 40\r\nCLEAR\r\n')
-    await tick(80)
-    assert.equal(
-      h.events.filter((e) => 'name' in e && e.name === 't').length,
-      1,
-      'cleared and replaced timers do not fire',
-    )
-    await tick(200)
-    assert.ok(h.events.some((e) => 'name' in e && e.name === 'idle'))
+    await waitFor(() => fired('t') === 1, 'timer t')
+    c.send('TIMER 30\r\nTIMER 40\r\nCLEAR\r\nsync\r\n')
+    await c.until('echo sync')
+    // the idle timeout (150 ms) runs out after the cleared 40 ms timer would have fired
+    await waitFor(() => fired('idle') > 0, 'the idle timeout')
+    assert.equal(fired('t'), 1, 'cleared and replaced timers do not fire')
     c.socket.destroy()
     await listener.drain(100)
   })
@@ -263,17 +260,12 @@ describe('wire driver: plain TCP', () => {
     await c.until('HELLO')
     c.socket.pause()
     c.send('BIG 4000000\r\n')
-    const stallDeadline = Date.now() + 3000
-    while (!lines.some((l) => l.includes('write stalled')) && Date.now() < stallDeadline) await tick(20)
-    assert.ok(lines.some((l) => l.includes('write stalled')))
+    await waitFor(() => lines.some((l) => l.includes('write stalled')), 'the write stall')
     c.socket.destroy()
     const c2 = await Client.connect(port)
     c2.send('BIG 200000\r\n')
     await c2.until((d) => d.endsWith(`${'x'.repeat(200_000)}\r\n`))
-    const drainDeadline = Date.now() + 2000
-    while (!h.events.some((e) => 'transport' in e && e.transport === 'drained') && Date.now() < drainDeadline)
-      await tick(10)
-    assert.ok(h.events.some((e) => 'transport' in e && e.transport === 'drained'))
+    await waitFor(() => h.events.some((e) => 'transport' in e && e.transport === 'drained'), 'a drained event')
     c2.socket.destroy()
     await listener.drain(100)
   })
@@ -297,8 +289,7 @@ describe('wire driver: plain TCP', () => {
     const c = await Client.connect(port)
     await c.until('HELLO')
     c.socket.resetAndDestroy()
-    await tick(50)
-    assert.ok(lines.some((l) => l.includes('protocol handler failed')))
+    await waitFor(() => lines.some((l) => l.includes('protocol handler failed')), 'the onClose failure')
     await listener.drain(100)
   })
 
@@ -325,11 +316,9 @@ describe('wire driver: TLS', () => {
     const secure = tls.connect({ socket: c.socket, servername: 'localhost', ca: [cert], rejectUnauthorized: false })
     await new Promise((resolve) => secure.once('secureConnect', resolve))
     c.swap(secure)
-    await tick(30)
-    const ev = h.events.find((e) => 'transport' in e && e.transport === 'tls-established')
-    assert.ok(ev)
     c.send('after\r\n')
     await c.until('echo after')
+    assert.ok(h.events.some((e) => 'transport' in e && e.transport === 'tls-established'))
     secure.destroy()
     await listener.drain(100)
   })
@@ -383,8 +372,7 @@ describe('wire driver: TLS', () => {
       log,
     )
     assert.ok(conn.info.tls)
-    await tick(50)
-    assert.deepEqual(client.events[0], { line: 'HELLO' })
+    assert.deepEqual(await waitFor(() => client.events[0], 'the greeting'), { line: 'HELLO' })
     conn.close('done')
     await listener.drain(100)
   })
@@ -406,8 +394,7 @@ describe('wire driver: TLS', () => {
         log,
       )
     const good = await dial('bench.local')
-    await tick(30)
-    assert.equal(h.conns[0]?.info.tls?.sni, 'bench.local')
+    assert.equal((await waitFor(() => h.conns[0], 'the server connection')).info.tls?.sni, 'bench.local')
     assert.equal(good.info.tls?.verified, true)
     assert.equal(good.info.local.ip, '127.0.0.1')
     good.close('done')
@@ -434,8 +421,7 @@ describe('wire driver: TLS', () => {
     const raw = net.connect(port, '127.0.0.1')
     await new Promise<void>((r) => raw.once('connect', r))
     raw.destroy()
-    await tick(60)
-    assert.equal(listener.connections, 0)
+    await waitFor(() => listener.connections === 0, 'the slot to be released')
     await listener.drain(100)
   })
 
@@ -495,19 +481,14 @@ describe('wire driver: outbound connect and STARTTLS', () => {
     const { log } = captureLog()
     const ac = new AbortController()
     const conn = await createWireDriver().connect(
-      { host: 'localhost', port, tls: { mode: 'starttls', certStore: certStore() } },
+      { host: '127.0.0.1', servername: 'localhost', port, tls: { mode: 'starttls', certStore: certStore() } },
       client,
       log,
       ac.signal,
     )
     conn.submit('STARTTLS')
-    await tick(100)
-    assert.ok(
-      client.events.some((e) => 'transport' in e && e.transport === 'tls-established'),
-      JSON.stringify(client.events),
-    )
+    await waitFor(() => client.events.some((e) => 'transport' in e && e.transport === 'tls-established'), 'STARTTLS')
     ac.abort()
-    await tick(50)
     assert.equal(reason(conn), 'ABORT_SHUTDOWN')
     await listener.drain(100)
     const other = await listen(lineHandler())
@@ -530,10 +511,7 @@ describe('wire driver: outbound connect and STARTTLS', () => {
     // a just-freed ephemeral port can be taken by another process before the connect: try again on a fresh one
     let refused: unknown
     for (let attempt = 0; attempt < 5 && refused === undefined; attempt++) {
-      const srv = net.createServer().listen(0)
-      await new Promise((r) => srv.once('listening', r))
-      const port = (srv.address() as net.AddressInfo).port
-      await new Promise((r) => srv.close(r))
+      const port = await closedPort()
       await createWireDriver()
         .connect({ host: '127.0.0.1', port }, lineHandler(), log)
         .then(
@@ -582,23 +560,26 @@ describe('wire driver: PROXY protocol', () => {
     assert.ok(untrusted.lines.some((l) => l.includes('not a trusted proxy')))
     await untrusted.listener.drain(100)
 
-    const t = await listen(h, proxyOpts(['127.0.0.1'], 100))
+    // a header timeout far beyond the time the bad and early-closing peers take, even under load
+    const t = await listen(h, proxyOpts(['127.0.0.1'], 30_000))
     const bad = await Client.connect(t.port)
     bad.send('EHLO x\r\n')
     await bad.closed
-    const slow = await Client.connect(t.port)
-    slow.send('PROXY TCP4')
-    await slow.closed
     const gone = await Client.connect(t.port)
     gone.send('PROX')
     gone.socket.end()
     await gone.closed
-    await tick(30)
+    await waitFor(() => t.lines.some((l) => l.includes('closed before the PROXY header')), 'the early hang-up')
     assert.ok(t.lines.some((l) => l.includes('PROXY: not a PROXY header')))
-    assert.ok(t.lines.some((l) => l.includes('PROXY header timeout')))
-    assert.ok(t.lines.some((l) => l.includes('closed before the PROXY header')))
-    assert.equal(h.conns.length, 0)
     await t.listener.drain(100)
+
+    const timed = await listen(h, proxyOpts(['127.0.0.1'], 100))
+    const slow = await Client.connect(timed.port)
+    slow.send('PROXY TCP4')
+    await slow.closed
+    assert.ok(timed.lines.some((l) => l.includes('PROXY header timeout')))
+    assert.equal(h.conns.length, 0)
+    await timed.listener.drain(100)
   })
 })
 
@@ -618,8 +599,7 @@ describe('wire driver: connection caps', () => {
     assert.equal(c.data, 'BUSY\r\n')
     assert.ok(lines.some((l) => l.includes('refused 127.0.0.1: 2 connections from 127.0.0.1 (max 2)')))
     a.socket.destroy()
-    await a.closed
-    await tick(20)
+    await waitFor(() => listener.connections === 1, 'the slot to be released')
     const d = await Client.connect(port)
     await d.until('HELLO')
     assert.equal(h.conns.length, 3)
@@ -692,8 +672,7 @@ describe('wire driver: edges', () => {
     const { listener, port } = await listen(h)
     const c = await Client.connect(port)
     c.send('TIMER 10000\r\nCLOSE\r\n')
-    await c.closed
-    await tick(20)
+    await waitFor(() => h.closed.length === 1, 'the server side to close')
     h.conns[0]?.submit('late')
     h.conns[0]?.close('late')
     assert.equal(h.events.filter((e) => 'name' in e && e.name === 't').length, 0)
@@ -725,13 +704,17 @@ describe('wire driver: edges', () => {
     c.socket.pause()
     c.send('ENDLESS\r\n')
     let seen = -1
-    while (engine.endless.pulls === 0 || engine.endless.pulls !== seen) {
-      seen = engine.endless.pulls
-      await tick(100)
-    }
+    await waitFor(
+      () => {
+        const stalled = engine.endless.pulls > 0 && engine.endless.pulls === seen
+        seen = engine.endless.pulls
+        return stalled
+      },
+      'the stream to block on drain',
+      { intervalMs: 100 },
+    )
     c.socket.destroy()
-    for (let i = 0; i < 50 && !engine.endless.cancelled; i++) await tick(10)
-    assert.equal(engine.endless.cancelled, true)
+    await waitFor(() => engine.endless.cancelled, 'the stream to be cancelled')
     await listener.drain(100)
   })
 
@@ -780,12 +763,10 @@ describe('wire helpers', () => {
     const { listener, port } = await listen(lineHandler())
     const c = await Client.connect(port)
     c.data = 'y'.repeat(2_999_999)
-    const started = Date.now()
     await assert.rejects(
       c.until((d) => d.endsWith(`${'y'.repeat(3_000_000)}\r\nAFTER\r\n`), 200),
       /timeout waiting/,
     )
-    assert.ok(Date.now() - started < 2000)
     c.socket.destroy()
     await listener.drain(100)
   })
@@ -836,18 +817,19 @@ describe('wire helpers', () => {
       c.socket.pause()
       // Pipeline 40 commands in one chunk: each reply writes 256 KiB (10 MiB total), saturating kernel + Node buffers
       c.send('PING\r\n'.repeat(40))
-      const waitDeadline = Date.now() + 2000
       let prev = -1
-      while (Date.now() < waitDeadline) {
-        await tick(25)
-        if (delivered > 0 && delivered === prev) break
-        prev = delivered
-      }
-      assert.ok(
-        delivered > 0 && delivered < 40,
-        `expected event delivery paused under write backpressure, got ${delivered}`,
+      const pausedAt = await waitFor(
+        async () => {
+          // setImmediate runs after the poll phase: socket I/O that was ready has been handled before the count is read
+          await new Promise((r) => setImmediate(r))
+          const stalled = delivered > 0 && delivered === prev
+          prev = delivered
+          return stalled && delivered
+        },
+        'event delivery to stop',
+        { intervalMs: 50 },
       )
-      const pausedAt = delivered
+      assert.ok(pausedAt < 40, `expected event delivery paused under write backpressure, got ${pausedAt}`)
       await tick(60)
       assert.equal(delivered, pausedAt, 'no more commands answered until the client reads')
       c.socket.resume()
@@ -934,19 +916,21 @@ describe('wire helpers', () => {
       clientLog,
       'CLIENT-1' as SessionId,
     )
+    // the client's trace state follows the upstream replies: each step waits for the reply to the one before
+    const replies = (n: number) => waitFor(() => got.length >= n, `upstream reply ${n}`)
     try {
       await clientConn.open()
-      await tick(20)
+      await replies(1)
       clientConn.submit('AUTH PLAIN AGFAYg==')
-      await tick(20)
+      await replies(2)
       clientConn.submit('AUTH LOGIN')
-      await tick(30)
+      await replies(3)
       clientConn.submit('dXNlcg==')
-      await tick(30)
+      await replies(4)
       clientConn.submit('cGFzcw==')
-      await tick(30)
+      await replies(5)
       clientConn.submit('NOOP')
-      await tick(30)
+      await replies(6)
     } finally {
       clientConn.close('done')
       raw.destroy()

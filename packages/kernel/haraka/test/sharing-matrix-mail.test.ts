@@ -5,6 +5,7 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import type { AccountId, Grantee, MailboxId, PrincipalId } from '@haraka/core'
 import { expandMatrix, type MatrixCase } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import type { Who } from '../../../protocols/imap/test/support/sharing.ts'
 import { type MailServer, startMailServer } from './sharing-mail.ts'
 
@@ -51,12 +52,11 @@ async function fileinto(x: Case): Promise<string> {
   assert.match(reply, /^250 /)
   const holds = async (who: Who, box: string) =>
     (await x.s.messages(who, box, 0)).some((m) => m.includes(`Subject: ${subject}\r\n`))
-  for (let i = 0; i < 250; i++) {
-    if (await holds(x.owner, x.local)) return 'allowed'
-    if (await holds(x.who, 'INBOX')) return 'kept in INBOX'
-    await new Promise((r) => setTimeout(r, 20))
-  }
-  return 'not delivered'
+  return waitFor(
+    async () => ((await holds(x.owner, x.local)) && 'allowed') || ((await holds(x.who, 'INBOX')) && 'kept in INBOX'),
+    `${subject} filed or kept`,
+    { intervalMs: 20 },
+  )
 }
 
 const OPS: Readonly<Record<string, (x: Case) => Promise<string>>> = {

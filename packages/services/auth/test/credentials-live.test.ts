@@ -7,6 +7,7 @@ import { after, before, describe, mock, test } from 'node:test'
 import { openSqliteDb, SessionStore, SqlKeyValueStore } from '@haraka/auth'
 import type { PrincipalId } from '@haraka/core'
 import { createServer, type Server } from 'haraka'
+import { bounded, waitFor } from '@haraka/testing'
 
 // sec-auth2 C1: open IMAP sessions (IDLE too), JMAP EventSource streams and JMAP WebSockets end when the credentials
 // they were opened with change: at once in this process, at the next re-check for a change made elsewhere.
@@ -80,13 +81,7 @@ async function imap() {
   socket.on('data', (d) => {
     buf += d
   })
-  const until = async (re: RegExp) => {
-    const deadline = Date.now() + 5000
-    while (!re.test(buf)) {
-      if (Date.now() > deadline) throw new Error(`timed out waiting for ${re}: ${buf}`)
-      await new Promise((resolve) => setTimeout(resolve, 5))
-    }
-  }
+  const until = (re: RegExp) => waitFor(() => re.test(buf), `${re} from imap`)
   await until(/^\* OK/m)
   return {
     send: (line: string) => socket.write(`${line}\r\n`),
@@ -156,16 +151,23 @@ describe('open sessions end with their credentials', () => {
       protocols: ['jmap'],
       headers: { authorization: `Basic ${Buffer.from(`${LOGIN}:${PASSWORD}`).toString('base64')}` },
     } as never)
-    await new Promise((resolve, reject) => {
-      ws.onopen = resolve
-      ws.onerror = reject
-    })
+    await bounded(
+      new Promise((resolve, reject) => {
+        ws.onopen = resolve
+        ws.onerror = reject
+      }),
+      'the WebSocket to open',
+    )
     const closed = new Promise<number>((resolve) => {
       ws.onclose = (e) => resolve(e.code)
     })
     assert.equal((await post('/auth/password', { current: PASSWORD, new: 'alice-password-3' }, changer)).status, 200)
-    assert.equal((await ended.read()).done, true, 'the other session stream ends')
-    assert.equal(await closed, 1008, 'the WebSocket opened with the old password: policy violation')
+    assert.equal((await bounded(ended.read(), 'the other stream to end')).done, true, 'the other session stream ends')
+    assert.equal(
+      await bounded(closed, 'the WebSocket to close'),
+      1008,
+      'the WebSocket opened with the old password: policy violation',
+    )
     const still = await Promise.race([
       kept.read().then(() => 'data'),
       new Promise((resolve) => setTimeout(() => resolve('open'), 100)),

@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createServer, type Server } from 'haraka'
+import { waitFor } from '@haraka/testing'
 import { type Sink, startSink, testCerts } from '../../../conformance/outbound/sink.ts'
 import { Client, recordSink } from '../../../packages/kernel/haraka/test/support.ts'
 import { forwardSchema, routeFor } from '../src/index.ts'
@@ -286,7 +287,7 @@ describe('queue/smtp_forward routes for outbound (get_mx)', () => {
       const s = await serve(ini, ['relay_all', 'queue/smtp_forward'])
       try {
         assert.match(last(await send(s.port, { to: ['x@routed.test'] })), /^250 /)
-        for (let i = 0; i < 100 && routed.messages.length === 0; i++) await new Promise((r) => setTimeout(r, 50))
+        await waitFor(() => routed.messages.length > 0, 'delivery over the routed.test route')
         assert.deepEqual([routed.messages[0]?.to, routed.messages[0]?.authUser], [['x@routed.test'], 'fwd'])
       } finally {
         await s.stop()
@@ -297,7 +298,7 @@ describe('queue/smtp_forward routes for outbound (get_mx)', () => {
       )
       try {
         assert.match(last(await send(f.port, { to: ['y@elsewhere.test'] })), /^250 /)
-        for (let i = 0; i < 100 && routed.messages.length < 2; i++) await new Promise((r) => setTimeout(r, 50))
+        await waitFor(() => routed.messages.length >= 2, 'delivery routed by the sender domain')
         assert.deepEqual(routed.messages[1]?.to, ['y@elsewhere.test'])
       } finally {
         await f.stop()

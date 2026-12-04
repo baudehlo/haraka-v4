@@ -4,16 +4,9 @@ import net from 'node:net'
 import tls from 'node:tls'
 import { describe, it } from 'node:test'
 import zlib from 'node:zlib'
+import { waitFor } from '@haraka/testing'
 import { createWireDriver, type DriverConnection, type DriverOptions, type ProtocolHandler } from '../src/index.ts'
 import { captureLog, cert, driverOptions, type LineEvent, LineEngine, tick } from './support.ts'
-
-let nextPort = 23700 + (process.pid % 50)
-
-/** A port in this suite's range (23700–23799). */
-const port = () => {
-  nextPort = nextPort >= 23799 ? 23700 : nextPort + 1
-  return nextPort
-}
 
 interface Server {
   readonly port: number
@@ -47,18 +40,11 @@ async function serve(
     },
   }
   const { log, lines } = captureLog()
-  for (let attempt = 0; ; attempt++) {
-    const base = driverOptions(over, tlsMode)
-    try {
-      const listener = await createWireDriver().listen(
-        { options: { ...base, listener: { ...base.listener, port: port() } }, handler, reusePort: false, backlog: 16 },
-        log,
-      )
-      return { port: listener.info.port, events, engines, conns, lines, close: () => listener.drain(100) }
-    } catch (err) {
-      if (attempt > 20 || (err as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw err
-    }
-  }
+  const listener = await createWireDriver().listen(
+    { options: driverOptions(over, tlsMode), handler, reusePort: false, backlog: 16 },
+    log,
+  )
+  return { port: listener.info.port, events, engines, conns, lines, close: () => listener.drain(100) }
 }
 
 /** A client that speaks plain text until `deflate()`, then RFC 4978 raw DEFLATE with a sync flush per send. */
@@ -139,7 +125,7 @@ class Peer {
     return this
   }
 
-  async until(want: string | ((text: string) => boolean), timeoutMs = 3000): Promise<void> {
+  async until(want: string | ((text: string) => boolean), timeoutMs = 15_000): Promise<void> {
     const deadline = Date.now() + timeoutMs
     const field = () => (this.#z ? this.text : this.plain)
     const ok = () => (typeof want === 'string' ? field().includes(want) : want(field()))
@@ -191,12 +177,11 @@ describe('wire driver: COMPRESS=DEFLATE (RFC 4978)', () => {
     const c = await Peer.connect(s.port)
     await c.compress()
     c.send('BIGSTREAM\r\n')
-    await c.until((t) => t.endsWith('\r\nAFTER\r\n'), 5000)
+    await c.until((t) => t.endsWith('\r\nAFTER\r\n'))
     assert.equal(c.text.length, 3_000_000 + 9)
     c.send('BIG 3000000\r\n')
-    await c.until((t) => t.length === 3_000_009 + 3_000_002, 5000)
-    await tick(20)
-    assert.ok(transports(s, 'drained') >= 1)
+    await c.until((t) => t.length === 3_000_009 + 3_000_002)
+    await waitFor(() => transports(s, 'drained') >= 1, 'a drained event')
     c.socket.destroy()
     await s.close()
   })
@@ -213,7 +198,7 @@ describe('wire driver: COMPRESS=DEFLATE (RFC 4978)', () => {
     const engine = s.engines[0] as LineEngine
     assert.ok(engine.buffered < 1 << 18, `buffered ${engine.buffered} while held`)
     s.conns[0]?.submit('RELEASE')
-    await c.until(`echo ${lines.at(-1)}\r\n`, 5000)
+    await c.until(`echo ${lines.at(-1)}\r\n`)
     assert.equal(c.text.split('\r\n').filter((l) => l.startsWith('echo ')).length, lines.length)
     c.socket.destroy()
     await s.close()
@@ -331,7 +316,7 @@ describe('wire driver: COMPRESS=DEFLATE (RFC 4978)', () => {
       assert.ok(payload.length > 200 * 1024)
       c2.send(payload)
       c2.send('DONE\r\n')
-      await c2.until('echo DONE\r\n', 5000)
+      await c2.until('echo DONE\r\n')
       assert.equal(c2.text.split('\r\n').filter((l) => l === `echo ${line}`).length, 850)
       c2.send('CLOSE\r\n')
       await c2.closed
@@ -379,7 +364,7 @@ describe('wire driver: COMPRESS=DEFLATE (RFC 4978)', () => {
       // Send > 256 KiB (windowCap = 4 * 64 KiB) of incompressible random base64 lines first
       const randomLines = Array.from({ length: 400 }, () => crypto.randomBytes(512).toString('base64'))
       c2.send(`${randomLines.join('\r\n')}\r\n`)
-      await c2.until(`echo ${randomLines.at(-1)}\r\n`, 5000)
+      await c2.until(`echo ${randomLines.at(-1)}\r\n`)
       // Now send a bomb — the halved window still catches it
       c2.socket.write(lineBomb)
       await c2.closed

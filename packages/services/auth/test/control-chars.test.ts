@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
 import { createServer, type LogRecord, type Server } from 'haraka'
+import { waitFor, waitForEvent } from '@haraka/testing'
 
 // RFC 4013 §2.3: a login or password with a control character is malformed for every protocol, and it counts towards
 // the IP's auth failures (ban.ini ip_threshold), so a CR/LF probe cannot be repeated forever.
@@ -63,7 +64,7 @@ async function converse(listener: string, steps: [chunk: string | null, until: R
   try {
     for (const [chunk, until] of steps) {
       if (chunk !== null) socket.write(chunk)
-      while (!until.test(buf)) await new Promise((resolve) => setTimeout(resolve, 10))
+      await waitFor(() => until.test(buf), `${until} from ${listener}`)
       buf = ''
     }
     return all
@@ -114,16 +115,13 @@ test('each malformed attempt counts towards the IP ban', async () => {
   ])
   assert.equal(malformed(), PROBES)
   const port = server.listeners.find((l) => l.name === 'submission')?.port as number
-  const banned = async () => {
+  const greeting = async () => {
     const s = net.connect(port, '127.0.0.1')
-    const line = await new Promise<string>((resolve) => s.once('data', (d) => resolve(String(d))))
-    s.destroy()
-    return line
+    try {
+      return String((await waitForEvent(s, 'data'))[0])
+    } finally {
+      s.destroy()
+    }
   }
-  let greeting = await banned()
-  for (let i = 0; i < 50 && !greeting.startsWith('421'); i++) {
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    greeting = await banned()
-  }
-  assert.match(greeting, /^421 /)
+  await waitFor(async () => (await greeting()).startsWith('421 '), 'a 421 greeting', { intervalMs: 10 })
 })

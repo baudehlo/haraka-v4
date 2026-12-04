@@ -6,6 +6,7 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createLogger } from '@haraka/core'
 import { createServer, type Server } from 'haraka'
+import { bounded } from '@haraka/testing'
 import { Client, recordSink } from '../../../packages/kernel/haraka/test/support.ts'
 import { vpopmaildDirectory, vpopmaildLogin, vpopmaildSchema } from '../src/index.ts'
 
@@ -214,10 +215,9 @@ describe('auth/auth_vpopmaild', () => {
     })
     await new Promise<void>((r) => flood.listen(0, '127.0.0.1', r))
     peers.push(flood)
-    const started = Date.now()
-    const ok = await vpopmaildLogin({ host: '127.0.0.1', port: portOf(flood) }, 'u', 'p', log, 3000)
-    assert.equal(ok, false)
-    assert.ok(Date.now() - started < 1500, 'should abort on oversized line instead of waiting for timeout')
+    // the login timeout is far past the bound: only the oversized line can end it in time
+    const login = vpopmaildLogin({ host: '127.0.0.1', port: portOf(flood) }, 'u', 'p', log, 10 * 60_000)
+    assert.equal(await bounded(login, 'the login to fail on the oversized line'), false)
   })
 
   it('reads auth_vpopmaild.ini as v3 did', () => {

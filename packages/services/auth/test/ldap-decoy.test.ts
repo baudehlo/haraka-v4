@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { Authenticator, createLdapDirectory } from '@haraka/auth'
+import { waitFor } from '@haraka/testing'
 import { ctx, testLog } from './support.ts'
 import { type FakeLdap, type LdapOp, startFakeLdap } from './fake-ldap.ts'
 
@@ -31,6 +32,12 @@ const summary = (ops: readonly LdapOp[]) => ({
   order: ops.map((o) => o.op).join(','),
 })
 
+/** Every connection that bound as a user (not the service account) has sent its unbind. */
+const passwordChecksUnbound = (ops: readonly LdapOp[]) =>
+  ops
+    .filter((o) => o.op === 'bind' && o.dn !== ADMIN)
+    .every((b) => ops.some((o) => o.conn === b.conn && o.op === 'unbind'))
+
 /** The server's work for each attempt, on a fresh directory (cold caches), then again on the same one (warm). */
 async function work(login: string, password: string, options: { disabledFilter?: null } = {}) {
   const directory = createLdapDirectory({
@@ -50,9 +57,10 @@ async function work(login: string, password: string, options: { disabledFilter?:
       const from = ldap.ops.length
       const r = await auth.password(ctx(), 'PLAIN', login, password, null)
       assert.equal(r.ok, false)
+      const ops = () => ldap.ops.slice(from).filter((o) => !earlier.has(o.conn))
       // the directory's unbind of a password-check connection is sent without waiting for the server
-      await new Promise((resolve) => setTimeout(resolve, 20))
-      out.push(summary(ldap.ops.slice(from).filter((o) => !earlier.has(o.conn))))
+      await waitFor(() => passwordChecksUnbound(ops()), 'the unbind of each password-check connection')
+      out.push(summary(ops()))
     }
   } finally {
     await directory.close()

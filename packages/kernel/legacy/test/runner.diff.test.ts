@@ -16,6 +16,16 @@ v3logger.loglevel = v3logger.levels.DEBUG
 
 const { OK, DENY, DENYSOFT, NEXT_HOOK, CONT } = constants as unknown as Record<string, number>
 
+/**
+ * Waits until both runners are done with a scenario. The sleep outlasts every timer a scenario arms (the 60 ms late
+ * callback, the 20 ms plugin timeout): Node fires timers in expiry order, so they have all run when it ends. A loaded
+ * loop can fire them all in one turn, though, before the setImmediate hops they start; the drain lets those finish.
+ */
+async function settle() {
+  await sleep(80)
+  for (let hop = 0; hop < 10; hop++) await new Promise((resolve) => setImmediate(resolve))
+}
+
 class DSN {
   reply = '550 5.1.1 no such user'
 }
@@ -208,7 +218,7 @@ async function runV3(sc: Scenario) {
   }
   run(sc.start)
   sc.then?.(run)
-  await sleep(80)
+  await settle()
   return conn.events
 }
 
@@ -229,7 +239,7 @@ async function runV4(sc: Scenario) {
   }
   run(sc.start)
   sc.then?.(run)
-  await sleep(80)
+  await settle()
   return conn.events
 }
 
