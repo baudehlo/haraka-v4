@@ -30,7 +30,7 @@ import constants from 'haraka-constants'
 import HarakaNotes from 'haraka-notes'
 import HarakaResults from 'haraka-results'
 import { type CompatHost, compatTransaction, Connection } from '../legacy/compat.ts'
-import { MessageBody } from './body.ts'
+import { type BodyBudget, MessageBody, type SpoolSettings } from './body.ts'
 import { type HeaderChange, Headers } from './headers.ts'
 
 const states = constants.connection.state as Record<string, number>
@@ -287,8 +287,8 @@ export class SmtpTransaction implements Transaction<MimeBody> {
   }
 
   /** Starts DATA: header edits made before it are replayed on the received header block when it is parsed. */
-  startBody(): MessageBody {
-    this.body = new MessageBody((c) => this.#headerChange(c))
+  startBody(spool?: SpoolSettings, budget?: BodyBudget): MessageBody {
+    this.body = new MessageBody((c) => this.#headerChange(c), spool, budget)
     return this.body
   }
 
@@ -298,7 +298,7 @@ export class SmtpTransaction implements Transaction<MimeBody> {
    */
   async finishBody(): Promise<void> {
     const body = this.body as MessageBody
-    body.end()
+    await body.end()
     const early = this.#preData.fields()
     for (let i = early.length - 1; i >= 0; i--) {
       const f = early[i] as { name: string; raw: string }
@@ -306,13 +306,17 @@ export class SmtpTransaction implements Transaction<MimeBody> {
     }
     if (!this.legacy.parse_body) return
     this.legacy.ensure_body()
-    const text = Buffer.from(await body.bytes({ skipHeaders: true, edited: false, lineEndings: 'lf' }))
-    let start = 0
-    for (let nl = text.indexOf(0x0a); nl >= 0; nl = text.indexOf(0x0a, start)) {
-      this.legacy.body.parse_more(text.subarray(start, nl + 1))
-      start = nl + 1
+    let rest = Buffer.alloc(0)
+    for await (const chunk of body.stream({ skipHeaders: true, edited: false, lineEndings: 'lf' })) {
+      const text = rest.length === 0 ? Buffer.from(chunk) : Buffer.concat([rest, chunk])
+      let start = 0
+      for (let nl = text.indexOf(0x0a); nl >= 0; nl = text.indexOf(0x0a, start)) {
+        this.legacy.body.parse_more(text.subarray(start, nl + 1))
+        start = nl + 1
+      }
+      rest = text.subarray(start)
     }
-    if (start < text.length) this.legacy.body.parse_more(text.subarray(start))
+    if (rest.length > 0) this.legacy.body.parse_more(rest)
     this.legacy.body.parse_end()
   }
 

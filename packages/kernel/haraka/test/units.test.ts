@@ -212,12 +212,13 @@ describe('message body', () => {
     long.push(Buffer.from('\r\nbody'))
     long.end()
     assert.equal(long.headers.get('x-long').length, (1 << 20) / 64)
-    // a blank line past the 1 MiB head limit is body: the whole message is header text
+    // no blank line in the first MiB: its lines are the header block, the rest is body (v3 end_data)
     const past = new MessageBody()
     for (let i = 0; i < (1 << 20) / 64 + 1; i++) past.push(line)
     past.push(Buffer.from('\r\nbody'))
     past.end()
-    assert.equal(await text(past.stream({ skipHeaders: true, edited: false })), '')
+    assert.equal(past.headers.get('x-long').length, (1 << 20) / 64)
+    assert.equal(await text(past.stream({ skipHeaders: true, edited: false })), `${line}\r\nbody`)
   })
 })
 

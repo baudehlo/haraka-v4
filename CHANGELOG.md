@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(smtp): spool large bodies, encrypted
+- feat(smtp): pause reading while the spool is behind
+- fix(smtp): bound header parse without blank line
 - test(smtp): cover merged replies deterministically
 - fix(smtp): 451 when nothing delivers local mail
 - fix(smtp): let relay ACL skip AUTH on submission

@@ -1,6 +1,7 @@
 import type { BodyStreamOptions, Cancellable } from '@haraka/core'
 import { type MimeBody, type MimeTree, messageIndexer } from '@haraka/message-index'
 import { type HeaderChange, Headers } from './headers.ts'
+import { Spool } from './spool.ts'
 
 const CR = 0x0d
 const LF = 0x0a
@@ -17,8 +18,9 @@ const NL_CRLF = Buffer.from('\r\n')
 const NL_UNIX = Buffer.from('\n')
 
 /**
- * Bytes of message bodies held in memory by all SMTP sessions of one process. A transaction that cannot take more is
- * answered 452 at end of data: without it, concurrent DATA of maximum-size messages exhausts the process memory.
+ * Bytes of message bodies held in memory by all SMTP sessions of one process. A body that cannot take more moves to
+ * its spool file; with spooling off (`spool_after = -1`) its transaction is answered 452 at end of data. Without it,
+ * concurrent DATA of maximum-size messages exhausts the process memory.
  */
 export class BodyBudget {
   readonly max: number
@@ -44,9 +46,19 @@ export class BodyBudget {
   }
 }
 
+/** Where bodies go once they are too big for memory (v3 connection.ini `spool_after`, `spool_dir`). */
+export interface SpoolSettings {
+  /** Bytes kept in memory before the body moves to a spool file; negative: never. */
+  readonly after: number
+  readonly dir: string
+}
+
+const NEVER: SpoolSettings = { after: -1, dir: '' }
+
 /**
  * The message during and after DATA (00 §3.2.3): the chunks the engine handed over, kept as received (dot-unstuffed,
- * CRLF), headers parsed once when the blank line arrives. Every `stream()` is an independent reader.
+ * CRLF), headers parsed once when the blank line arrives. Past `spool.after` bytes, or when the process budget is
+ * full, the bytes move to an encrypted spool file (`Spool`). Every `stream()` is an independent reader.
  */
 export class MessageBody implements MimeBody {
   readonly #chunks: Buffer[] = []
@@ -62,9 +74,22 @@ export class MessageBody implements MimeBody {
   #headers: Headers | null = null
   #tree: Promise<MimeTree> | null = null
   readonly #onChange: ((change: HeaderChange) => void) | undefined
+  readonly #settings: SpoolSettings
+  readonly #budget: BodyBudget | null
+  /** Bytes counted in `#budget`. */
+  #held = 0
+  #spool: Spool | null = null
+  /** Spooled: the chunks of the first MiB until the header block is parsed, then the raw header block. */
+  #head: Buffer[] = []
 
-  constructor(onChange?: (change: HeaderChange) => void) {
+  constructor(
+    onChange?: (change: HeaderChange) => void,
+    spool: SpoolSettings = NEVER,
+    budget: BodyBudget | null = null,
+  ) {
     this.#onChange = onChange
+    this.#settings = spool
+    this.#budget = budget
   }
 
   get size(): number {
@@ -75,9 +100,18 @@ export class MessageBody implements MimeBody {
     return this.#complete
   }
 
-  /** Spooling to disk above a threshold is not built yet: bodies stay in memory. */
   get spooled(): boolean {
-    return false
+    return this.#spool !== null
+  }
+
+  /** Bytes the spool still holds in memory; the session stops reading while this is large. */
+  get backlog(): number {
+    return this.#spool?.backlog ?? 0
+  }
+
+  /** The spool's write error: the message is incomplete and the transaction must fail. */
+  get failed(): Error | null {
+    return this.#spool?.error ?? null
   }
 
   get headers(): Headers {
@@ -90,18 +124,59 @@ export class MessageBody implements MimeBody {
     return this.#parsed
   }
 
-  push(chunk: Uint8Array): void {
-    if (chunk.length === 0) return
+  /** False when the process budget is full and spooling is off: the transaction ends with 452. */
+  push(chunk: Uint8Array): boolean {
+    if (chunk.length === 0) return true
     const buf = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
     const before = this.#size
-    this.#chunks.push(buf)
+    if (this.#spool === null) {
+      const spill = this.#settings.after >= 0
+      if (spill && before + buf.length > this.#settings.after) this.#spill()
+      else if (this.#budget !== null && !this.#budget.take(buf.length)) {
+        if (!spill) return false
+        this.#spill()
+      } else {
+        this.#held += buf.length
+        this.#chunks.push(buf)
+      }
+    }
+    if (this.#spool !== null) {
+      this.#spool.write(buf)
+      if (!this.#parsed && before < MAX_HEADER_BYTES) this.#head.push(buf)
+    }
     this.#size += buf.length
     if (!this.#parsed && before < MAX_HEADER_BYTES) this.#findSeparator(before, buf)
+    return true
   }
 
-  end(): void {
+  /** Resolves when at most `below` bytes wait for the spool file. */
+  drained(below: number): Promise<void> {
+    return this.#spool?.drained(below) ?? Promise.resolve()
+  }
+
+  /** Marks the body complete; resolves once a spool has every byte on disk (else see `failed`). */
+  end(): Promise<void> {
     this.#complete = true
-    if (!this.#parsed) this.#parseHeaders(this.#size, this.#size)
+    if (!this.#parsed) this.#parseAtEnd()
+    return this.#spool?.end().catch(() => undefined) ?? Promise.resolve()
+  }
+
+  /** Releases the memory budget and closes the spool file (end of the transaction). */
+  async dispose(): Promise<void> {
+    this.#budget?.release(this.#held)
+    this.#held = 0
+    await this.#spool?.close()
+  }
+
+  #spill(): void {
+    this.#spool = new Spool(this.#settings.dir)
+    for (const c of this.#chunks) this.#spool.write(c)
+    this.#head = this.#parsed
+      ? [Buffer.concat([...this.#range(0, this.#bodyStart)])]
+      : [...this.#range(0, Math.min(this.#size, MAX_HEADER_BYTES))]
+    this.#chunks.length = 0
+    this.#budget?.release(this.#held)
+    this.#held = 0
   }
 
   /**
@@ -130,10 +205,33 @@ export class MessageBody implements MimeBody {
     }
   }
 
+  /**
+   * No blank line: a short message is all header block; past the 1 MiB head limit the header block is the complete
+   * lines of that first MiB and the rest is body (v3 transaction.end_data also split a separator-less message).
+   */
+  #parseAtEnd(): void {
+    if (this.#size <= MAX_HEADER_BYTES) {
+      this.#parseHeaders(this.#size, this.#size)
+      return
+    }
+    const head = this.#headBytes(MAX_HEADER_BYTES)
+    const end = head.lastIndexOf(LF) + 1
+    this.#parseHeaders(end, end)
+  }
+
   #parseHeaders(end: number, bodyStart: number): void {
     this.#bodyStart = bodyStart
     this.#parsed = true
-    this.#headers = Headers.parse(this.#slice(0, end), this.#onChange)
+    const head = this.#headBytes(bodyStart)
+    this.#headers = Headers.parse(head.subarray(0, end), this.#onChange)
+    if (this.#spool !== null) this.#head = [Buffer.from(head)]
+  }
+
+  /** The first `n` bytes as received; `n` is within the header limit. */
+  #headBytes(n: number): Buffer {
+    if (this.#spool === null) return this.#slice(0, n)
+    const head = this.#head.length === 1 ? (this.#head[0] as Buffer) : Buffer.concat(this.#head)
+    return head.subarray(0, n)
   }
 
   #slice(start: number, end: number): Buffer {
@@ -155,17 +253,26 @@ export class MessageBody implements MimeBody {
     }
   }
 
+  /** Where a reader with `opts` starts in the raw bytes, and the rendered header block it reads first. */
+  #plan(opts: BodyStreamOptions): { readonly head: Buffer | null; readonly start: number } {
+    if (opts.edited === false) return { head: null, start: opts.skipHeaders ? this.#bodyStart : 0 }
+    return { head: opts.skipHeaders ? null : Buffer.from(this.headers.render()), start: this.#bodyStart }
+  }
+
   *#parts(opts: BodyStreamOptions): Generator<Buffer> {
-    const bodyStart = this.#bodyStart
-    if (opts.edited === false) {
-      yield* this.#range(opts.skipHeaders ? bodyStart : 0, this.#size)
-      return
-    }
-    if (!opts.skipHeaders) yield Buffer.from(this.headers.render())
-    yield* this.#range(bodyStart, this.#size)
+    const { head, start } = this.#plan(opts)
+    if (head !== null) yield head
+    yield* this.#range(start, this.#size)
+  }
+
+  async *#spooledParts(spool: Spool, opts: BodyStreamOptions): AsyncGenerator<Buffer> {
+    const { head, start } = this.#plan(opts)
+    if (head !== null) yield head
+    yield* spool.read(start, this.#size)
   }
 
   stream(opts: BodyStreamOptions = {}): ReadableStream<Uint8Array> {
+    if (this.#spool !== null) return pullFrom(transformAsync(this.#spooledParts(this.#spool, opts), opts))
     const parts = transform(this.#parts(opts), opts)
     return new ReadableStream<Uint8Array>({
       pull(controller) {
@@ -178,6 +285,16 @@ export class MessageBody implements MimeBody {
 
   async bytes(opts: BodyStreamOptions = {}, signal?: Cancellable): Promise<Uint8Array> {
     signal?.throwIfAborted()
+    const bufs: Buffer[] = []
+    let total = 0
+    if (this.#spool !== null) {
+      for await (const b of transformAsync(this.#spooledParts(this.#spool, opts), opts)) {
+        signal?.throwIfAborted()
+        bufs.push(b)
+        total += b.length
+      }
+      return Buffer.concat(bufs, total)
+    }
     // Fast path: raw single-chunk body with no transforms and no header re-rendering.
     if (
       opts.edited === false &&
@@ -189,8 +306,6 @@ export class MessageBody implements MimeBody {
       const c = this.#chunks[0] as Buffer
       return opts.skipHeaders ? c.subarray(this.#bodyStart) : c
     }
-    const bufs: Buffer[] = []
-    let total = 0
     for (const b of transform(this.#parts(opts), opts)) {
       bufs.push(b)
       total += b.length
@@ -200,18 +315,24 @@ export class MessageBody implements MimeBody {
     return Buffer.concat(bufs, total)
   }
 
+  /** The replacement is in memory already (milter SMFIR_REPLBODY): the body leaves its spool. */
   replaceBody(bytes: Uint8Array): void {
-    const head = this.#slice(0, this.#bodyStart)
+    const head = this.#headBytes(this.#bodyStart)
     const body = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    const all = Buffer.concat([head, body], head.length + body.length)
+    void this.#spool?.close()
+    this.#spool = null
+    this.#head = []
     this.#chunks.length = 0
-    this.#chunks.push(Buffer.concat([head, body], head.length + body.length))
-    this.#size = (this.#chunks[0] as Buffer).length
+    this.#chunks.push(all)
+    this.#size = all.length
     this.#tree = null
   }
 
   mime(signal?: Cancellable): Promise<MimeTree> {
     this.#tree ??= messageIndexer.tree(
       (range) => {
+        if (this.#spool !== null) return pullFrom(this.#spool.read(range.start, range.end))
         const it = this.#range(range.start, range.end)
         return new ReadableStream<Uint8Array>({
           pull(controller) {
@@ -228,25 +349,45 @@ export class MessageBody implements MimeBody {
   }
 }
 
+function pullFrom(parts: AsyncIterator<Buffer>): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const next = await parts.next()
+      if (next.done) controller.close()
+      else controller.enqueue(next.value)
+    },
+    async cancel() {
+      await parts.return?.()
+    },
+  })
+}
+
 /** Line-ending conversion, dot-stuffing and the end dot, across chunk boundaries. */
-function* transform(parts: Iterable<Buffer>, opts: BodyStreamOptions): Generator<Buffer> {
-  const lf = opts.lineEndings === 'lf'
-  const stuff = opts.dotStuffed === true
-  if (!lf && !stuff) {
-    let last = LF
-    for (const p of parts) {
-      if (p.length === 0) continue
-      last = p[p.length - 1] as number
-      yield p
-    }
-    if (opts.endingDot) yield last === LF ? ENDING_DOT_LF : ENDING_DOT_CRLF
-    return
+class Transform {
+  readonly #lf: boolean
+  readonly #stuff: boolean
+  readonly #endingDot: boolean
+  #last = LF
+  #lineStart = true
+  #pendingCr = false
+
+  constructor(opts: BodyStreamOptions) {
+    this.#lf = opts.lineEndings === 'lf'
+    this.#stuff = opts.dotStuffed === true
+    this.#endingDot = opts.endingDot === true
   }
-  let lineStart = true
-  let pendingCr = false
-  for (const p of parts) {
+
+  /** The bytes of `p` as output; empty when it ends in a held CR. */
+  push(p: Buffer): Buffer {
     const len = p.length
-    if (len === 0) continue
+    if (!this.#lf && !this.#stuff) {
+      this.#last = p[len - 1] as number
+      return p
+    }
+    const lf = this.#lf
+    const stuff = this.#stuff
+    let lineStart = this.#lineStart
+    let pendingCr = this.#pendingCr
     // Worst case: every byte is a bare LF (expanded to CRLF) or leading dot (doubled) + 1 carried CR.
     const out = Buffer.allocUnsafe(len * 2 + 1)
     let w = 0
@@ -284,14 +425,45 @@ function* transform(parts: Iterable<Buffer>, opts: BodyStreamOptions): Generator
       lineStart = false
       out[w++] = b
     }
-    if (w > 0) yield out.subarray(0, w)
+    this.#lineStart = lineStart
+    this.#pendingCr = pendingCr
+    return out.subarray(0, w)
   }
-  if (pendingCr) {
-    lineStart = stuff
-    yield stuff ? (lf ? NL_UNIX : NL_CRLF) : SINGLE_CR
+
+  /** What follows the last part: a held CR, the end dot. */
+  *end(): Generator<Buffer> {
+    if (!this.#lf && !this.#stuff) {
+      if (this.#endingDot) yield this.#last === LF ? ENDING_DOT_LF : ENDING_DOT_CRLF
+      return
+    }
+    const lf = this.#lf
+    if (this.#pendingCr) {
+      this.#lineStart = this.#stuff
+      yield this.#stuff ? (lf ? NL_UNIX : NL_CRLF) : SINGLE_CR
+    }
+    if (this.#endingDot) {
+      if (lf) yield this.#lineStart ? ENDING_DOT_UNIX : ENDING_DOT_UNIX_NL
+      else yield this.#lineStart ? ENDING_DOT_LF : ENDING_DOT_CRLF
+    }
   }
-  if (opts.endingDot) {
-    if (lf) yield lineStart ? ENDING_DOT_UNIX : ENDING_DOT_UNIX_NL
-    else yield lineStart ? ENDING_DOT_LF : ENDING_DOT_CRLF
+}
+
+function* transform(parts: Iterable<Buffer>, opts: BodyStreamOptions): Generator<Buffer> {
+  const t = new Transform(opts)
+  for (const p of parts) {
+    if (p.length === 0) continue
+    const out = t.push(p)
+    if (out.length > 0) yield out
   }
+  yield* t.end()
+}
+
+async function* transformAsync(parts: AsyncIterable<Buffer>, opts: BodyStreamOptions): AsyncGenerator<Buffer> {
+  const t = new Transform(opts)
+  for await (const p of parts) {
+    if (p.length === 0) continue
+    const out = t.push(p)
+    if (out.length > 0) yield out
+  }
+  yield* t.end()
 }

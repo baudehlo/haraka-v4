@@ -7,8 +7,9 @@ engine. Sockets come from `@haraka/wire`.
 ## What it does
 
 - Server engine (`createServerEngine`): parses one command at a time and holds pipelined commands in its buffer;
-  emits `command`, `data`, `auth-response`, `protocol-error` and `closed` events; takes replies, the banner and LMTP
-  per-recipient replies.
+  emits `command`, `data`, `auth-response`, `protocol-error` and `closed` events; takes replies, the banner, LMTP
+  per-recipient replies, and `pause-reading`/`resume-reading` (the session's spool is behind: the driver stops
+  reading the socket).
 - Extensions: PIPELINING (RFC 2920 group check, early-talker detection), SIZE, 8BITMIME, BINARYMIME, SMTPUTF8,
   ENHANCEDSTATUSCODES, STARTTLS, AUTH (334 continuations, 12288-octet lines, initial response redacted),
   DSN, CHUNKING/BDAT, REQUIRETLS, LIMITS, DELIVERBY, MT-PRIORITY. Parameters of extensions not offered get 555.

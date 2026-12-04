@@ -42,7 +42,7 @@ import { bindLegacy } from '../legacy/plugins.ts'
 import { jsonNotes, tryDirectLocal } from '../queue-default.ts'
 import { recordSenderAuth, refusalDecision } from './backscatter.ts'
 import { mapReply } from './replies.ts'
-import type { BodyBudget, MessageBody } from './body.ts'
+import type { BodyBudget, MessageBody, SpoolSettings } from './body.ts'
 import { credentialProbe } from './credentials.ts'
 import { checkHeaders, checkMailFrom, type Submitter, submitter } from './sender-check.ts'
 import { type RecipientMeta, remoteState, SmtpSession, type SmtpTransaction } from './state.ts'
@@ -110,7 +110,12 @@ export interface SmtpRuntime {
   readonly srs: { readonly secret: string; readonly domain: string } | null
   /** smtp.ini `max_message_memory`, shared by every SMTP listener of the process. */
   readonly bodies: BodyBudget
+  /** connection.ini `spool_after`, `spool_dir`. */
+  readonly spool: SpoolSettings
 }
+
+/** Spool bytes waiting for the disk past which the session stops reading its socket; it reads again below half. */
+export const SPOOL_WINDOW = 1 << 20
 
 const channels = {
   sessionStart: diagnostics_channel.channel('haraka:session:start'),
@@ -161,10 +166,10 @@ export class SessionDriver implements CompatHost {
   #legacyReplied = false
   /** The authenticated principal's send rules, read once per AUTH. */
   #submitter: Promise<Submitter> | null = null
-  /** Body bytes of this transaction counted in `rt.bodies`. */
-  #held = 0
   /** The budget refused a chunk: the transaction ends with 452. */
   #noRoom = false
+  /** Reading is paused until the spool catches up. */
+  #paused = false
 
   constructor(rt: SmtpRuntime, conn: DriverConnection<SmtpServerInput>) {
     this.#rt = rt
@@ -442,8 +447,7 @@ export class SessionDriver implements CompatHost {
 
   #endTransaction(outcome: 'queued' | 'rejected' | 'tempfailed' | 'reset' | 'aborted'): void {
     const txn = this.session.transaction as SmtpTransaction
-    this.#rt.bodies.release(this.#held)
-    this.#held = 0
+    void txn.body?.dispose()
     this.#noRoom = false
     this.#rt.explained(txn.id, { decisions: txn.decisions, changes: txn.changes.entries })
     channels.txnEnd.publish({ txn: txn.id, outcome })
@@ -653,37 +657,43 @@ export class SessionDriver implements CompatHost {
     const txn = this.session.transaction as SmtpTransaction
     const out = await this.#rt.kernel.decide('data', txn)
     const m = this.#answer('data', out.decision, out.decidedBy)
-    if (m.reply !== null && m.reply.code === 354) txn.startBody()
+    if (m.reply !== null && m.reply.code === 354) txn.startBody(this.#rt.spool, this.#rt.bodies)
     else if (m.reply === null) {
-      txn.startBody()
+      txn.startBody(this.#rt.spool, this.#rt.bodies)
       this.#submit(r(354, undefined, 'go ahead, make my day'))
     } else await this.#resetTransaction()
   }
 
   #bdat(size: number, last: boolean): void | Promise<void> {
     const txn = this.session.transaction as SmtpTransaction
-    if (txn.body === null) txn.startBody()
+    if (txn.body === null) txn.startBody(this.#rt.spool, this.#rt.bodies)
     // RFC 3030 §2: the reply to a non-final chunk is written once the chunk is read; the final one follows DATA's
     if (!last) return this.#submit(r(250, '2.0.0', `${size} octets received`))
   }
 
-  async #data(bytes: Uint8Array, last: boolean): Promise<void> {
+  #data(bytes: Uint8Array, last: boolean): void | Promise<void> {
     const txn = this.session.transaction as SmtpTransaction
-    if (!last) {
-      if (txn.tooLarge || this.#noRoom) return
-      if (!this.#rt.bodies.take(bytes.length)) {
-        this.#noRoom = true
-        this.#log.warn(
-          `message memory full (${this.#rt.bodies.used} of ${this.#rt.bodies.max} bytes): 452 at end of data`,
-        )
-        return
-      }
-      this.#held += bytes.length
-      ;(txn.body as MessageBody).push(bytes)
+    if (last) {
+      this.#pending = true
+      return this.#endOfData(txn)
+    }
+    if (txn.tooLarge || this.#noRoom) return
+    const body = txn.body as MessageBody
+    if (!body.push(bytes)) {
+      this.#noRoom = true
+      this.#log.warn(
+        `message memory full (${this.#rt.bodies.used} of ${this.#rt.bodies.max} bytes): 452 at end of data`,
+      )
       return
     }
-    this.#pending = true
-    await this.#endOfData(txn)
+    if (this.#paused || body.backlog <= SPOOL_WINDOW) return
+    // the disk is slower than the client: stop reading until the spool has written half its window
+    this.#paused = true
+    this.#conn.submit({ type: 'pause-reading' })
+    void body.drained(SPOOL_WINDOW / 2).then(() => {
+      this.#paused = false
+      this.#conn.submit({ type: 'resume-reading' })
+    })
   }
 
   async #endOfData(txn: SmtpTransaction): Promise<void> {
@@ -701,6 +711,12 @@ export class SessionDriver implements CompatHost {
       return this.#finish('rejected')
     }
     await txn.finishBody()
+    const spoolError = (txn.body as MessageBody).failed
+    if (spoolError !== null) {
+      this.#log.error(`message spool failed: ${spoolError.message}`, spoolError)
+      this.#submit(r(452, '4.3.1', 'Insufficient system storage, try again later'))
+      return this.#finish('tempfailed')
+    }
     const headers = txn.headers
     if (headers.get('received').length > settings.maxReceived) {
       this.#submit(r(550, '5.4.6', 'Too many received headers - possible mail loop'))
