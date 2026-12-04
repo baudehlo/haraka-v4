@@ -81,8 +81,10 @@ plugin by default, or a v3 JS plugin with `--legacy`), `-t` (in-process plugin t
 plugins), `--qlist`, `--qstat` and `--qunstick` remain; the queue flags call the admin API of the running server, so
 `http.ini` must enable it.
 
-**Plugin timeouts.** Legacy plugins keep v3's `<name>.timeout`, then `plugin_timeout`, then 30 s. The phase deadline
-for every plugin is smtp.ini `[main] plugin_timeout` (30 s); `timeout_ms=` on a config/plugins line sets one plugin's.
+**Plugin timeouts.** As in v3, a plugin's own timeout governs its hooks, also when it is longer than the phase
+deadline (N28): `timeout_ms=` on its config/plugins line, else (legacy plugins) v3's `<name>.timeout` or the timeout its
+`register()` sets. Other plugins get smtp.ini `[main] plugin_timeout`, else v3's `config/plugin_timeout`, else 30 s.
+A timeout of 0 means no timeout of its own, as in v3; the phase deadline (`plugin_timeout`) still ends the hook.
 
 ## Config mapping
 
@@ -91,7 +93,8 @@ for every plugin is smtp.ini `[main] plugin_timeout` (30 s); `timeout_ms=` on a 
 | `smtp.ini [main] listen=ip:port,…`, `port`, `listen_host`, `smtps_port` | read as before when smtp.ini has no `[listener:<name>]` section: listeners `smtp`, `smtp-2`, …; the `smtps_port` one uses implicit TLS. Ports 587 and 465 require AUTH before MAIL, as in v3, now answered `530 5.7.0` (v3: `550`); a session a plugin made relaying (a `relay` ACL) sends there without AUTH, as in v3 (N24). `[listener:<name>]` sections set `auth` per listener (`optional` accepts mail without AUTH). New installs use `[listener:<name>] host=, port=, tls=none\|starttls\|implicit, auth=` (names scope plugins: `[listener:submission]` in config/plugins) |
 | `smtp.ini [main] nodes` (default 1) | `nodes` (default 0: one process; `N`; `cpus`) |
 | `smtp.ini [main] inactivity_timeout` (s) | `[main] idle_timeout` (`5m`) |
-| `config/plugin_timeout` | `smtp.ini [main] plugin_timeout` (legacy plugins still read the file) |
+| `config/plugin_timeout` (s) | `smtp.ini [main] plugin_timeout`, which wins when both are set |
+| `config/<name>.timeout` (s) | read as before: that plugin's deadline (`timeout_ms=` on its config/plugins line wins) |
 | `config/host_list` | read by `rcpt_to.in_host_list` as before; without that plugin, `smtp.ini [main] host_list` or the directory's domains |
 | `config/xclient.hosts` | read as before, beside `smtp.ini [xclient] hosts` |
 | `connection.ini [main] spool_after`, `spool_dir` | read as before (default 25 MiB, -1 never, as haraka-message-stream 2.x); the spool file is encrypted and has no name on disk |

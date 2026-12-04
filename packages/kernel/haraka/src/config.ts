@@ -1,6 +1,6 @@
 import { isIPv6 } from 'node:net'
 import os from 'node:os'
-import { type ConfigLoader, type Infer, schema } from '@haraka/config'
+import { type ConfigLoader, type Infer, preprocess, schema } from '@haraka/config'
 import { HarakaError, type ListenerName, type LogFormat, type LogLevel } from '@haraka/core'
 
 /** `smtp.ini [main]` and the sections every listener shares (00 §3.2.6, v3 smtp.ini + connection.ini). */
@@ -41,6 +41,31 @@ export const smtpShape = {
 
 export type SmtpConfig = Infer<typeof smtpShape>
 export const smtpSchema = schema(smtpShape)
+
+type Sections = Record<string, Record<string, unknown>>
+
+/** `v3` values under the input's keys, where the input (the file or an env override) does not set them. */
+function underV3(input: unknown, v3: Sections): Sections {
+  const out: Sections = { ...(input as Sections | undefined) }
+  for (const [section, keys] of Object.entries(v3)) {
+    const set = Object.entries(keys).filter(([, v]) => v !== undefined && v !== null)
+    out[section] = { ...Object.fromEntries(set), ...out[section] }
+  }
+  return out
+}
+
+/** smtp.ini, with v3's settings for the keys it does not set (v3-to-v4.md, Config mapping). */
+export async function readSmtpConfig(loader: ConfigLoader): Promise<SmtpConfig> {
+  const v3: Sections = {
+    main: { plugin_timeout: await loader.raw('plugin_timeout', 'value') },
+  }
+  return (
+    await loader.load(
+      'smtp.ini',
+      preprocess(smtpSchema, (input) => underV3(input, v3)),
+    )
+  ).current().value
+}
 
 /** v3 `connection.ini [main]` keys v4 reads. */
 export const connectionShape = {

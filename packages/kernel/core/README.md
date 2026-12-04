@@ -9,8 +9,8 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
   (parallel inside a decide phase, findings mapped to decisions by policy), `lifecycle` and `observe`.
 - Flattens chains per scope (server → listener → tenant → sender → domain → account): listener chains at boot, other
   scopes on first use, shared by scope key.
-- Stays synchronous until a handler returns a promise; one deadline timer per phase (default 30 s), re-armed only for
-  a binding with `timeout_ms`.
+- Stays synchronous until a handler returns a promise; one deadline timer per phase (default 30 s), re-armed for a
+  plugin with its own `timeout_ms`, which is that plugin's deadline even past the phase's.
 - Applies `on_error` (binding > definition > default `tempfail`): a throw, rejection, timeout or invalid return becomes
   451 4.3.0 (421 4.3.0 and a disconnect where the hook closes), logged at crit, counted in `plugin_errors_total`, and
   published on the `haraka:plugin:error` diagnostics channel. `continue` logs and moves on.

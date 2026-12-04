@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { ConfigError, schema, type Shape } from '@haraka/config'
+import { ConfigError, preprocess, schema, type Shape } from '@haraka/config'
 
 const validate = (shape: Shape, input: unknown) => schema(shape)['~standard'].validate(input)
 const value = (shape: Shape, input: unknown) => {
@@ -223,5 +223,20 @@ describe('schema() metadata', () => {
       properties: { o: { type: ['string', 'null'] } },
       additionalProperties: true,
     })
+  })
+})
+
+describe('preprocess()', () => {
+  it('validates the mapped input and keeps the shape', () => {
+    const base = schema({ main: { idle: 'duration=5m' } })
+    const v3 = preprocess(base, (input) => {
+      const main = (input as { main?: Record<string, unknown> } | undefined)?.main ?? {}
+      return { main: { idle: main.inactivity, ...main } }
+    })
+    assert.deepEqual(v3['~standard'].validate({ main: { inactivity: '90' } }), { value: { main: { idle: 90_000 } } })
+    assert.deepEqual(v3['~standard'].validate({ main: { inactivity: '90', idle: '1m' } }), {
+      value: { main: { idle: 60_000 } },
+    })
+    assert.equal(v3.shape, base.shape)
   })
 })

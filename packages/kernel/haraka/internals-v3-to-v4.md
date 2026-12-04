@@ -176,7 +176,8 @@ kinds with typed decisions (`packages/kernel/core/src/hooks.ts`, `decision.ts`; 
 - **Crashes** (00 §9.1, `on_error`): a throw, rejection, timeout or invalid return answers 451 4.3.0 (421 + close at
   connect), is logged at crit and counted in `plugin_errors_total` (#13). v3 continued after a synchronous throw and
   died on an async rejection. `on_error=continue` on a `config/plugins` line restores v3's behaviour (#39). Phase
-  deadline: `smtp.ini plugin_timeout` (30 s), `timeout_ms=` per plugin line.
+  deadline: `smtp.ini plugin_timeout` (30 s); a plugin's own timeout (`timeout_ms=`, a legacy `<name>.timeout`) replaces
+  it for that plugin's handlers (N28).
 - **Allowed decisions** per hook are in the hook map; the compiler refuses a wrong one for native plugins. A v3 verdict
   the hook cannot carry (OK on `noop`) continues the chain (S8).
 - **Checks and policy** (#19–#21): a check returns findings (`spf.mfrom=fail`), stored as top-level keys of its
