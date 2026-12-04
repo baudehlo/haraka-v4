@@ -26,7 +26,7 @@ ports under the same names. This page lists what changes. The per-feature table,
 | A copy of a bundled plugin in your own `plugins/` dir | Your copy wins, as in v3 |
 | A package directory `plugins/<name>/` (`package.json` with `main`, e.g. a TypeScript build in `dist/`) | Loads by its `main`, as in v3, and wins over a built-in of that name |
 | An npm plugin (`haraka-plugin-*`, scoped packages) | Loads on the legacy stage, found as Node finds packages from the install root (a workspace's hoisted `node_modules`, `NODE_PATH`); so do the bases it `inherits()`. All plugins installed with v3 3.4.2 behave as in v3 (one exception, below) |
-| `spf`, `dkim`, `rspamd` | Native checks of those names. `dkim` verifies only: add `dkim_sign` to sign (dkim_sign.ini, keys in `config/dkim/<domain>/<selector>.pem`) |
+| `spf`, `dkim`, `arc`, `rspamd` | An installed `haraka-plugin-<name>` (or `plugins/<name>`) runs as in v3, before v4's built-in of that name (N27). Without one, the native checks of those names run: `dkim` and `arc` verify only; add `dkim_sign` to sign (dkim_sign.ini, keys in `config/dkim/<domain>/<selector>.pem`) |
 | `process_title` | Runs unchanged. With `nodes` > 0 each worker's title shows that worker's counters; the supervisor runs no plugins, so it has no title and no totals (use `/api/v1/metrics`; N23) |
 | `clamd` | Still runs as the npm plugin; v4 also has the native `clamav` check |
 | `auth/flat_file` | Native: your `[users]` log in unchanged. PLAIN and LOGIN need TLS first (see below). Like every auth plugin it provides the server's SASL service, so use one auth plugin, or `@haraka/auth`, per server |

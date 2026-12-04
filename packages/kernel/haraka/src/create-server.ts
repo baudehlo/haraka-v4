@@ -309,8 +309,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   const v3XclientHosts = ((await loader.raw('xclient.hosts', 'list')) ?? []) as readonly string[]
   const configOf = pluginConfig(loader)
   const pluginRoot = root ?? process.cwd()
-  // the embedder's plugins and the install's own plugins/<name> files and packages: v3 names and built-ins never
-  // shadow them
+  // the embedder's plugins and the install's own plugins/<name> files and packages: v3's renamed names never shadow them
   const ownPlugin = (name: string) =>
     (options.plugins ?? []).some((d) => d.name === name) ||
     ['.ts', '.mjs', '.js', '/package.json'].some((ext) =>
@@ -320,13 +319,9 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   const loaded = await loadPlugins({
     file,
     root: pluginRoot,
-    // built-in native plugins load only when config/plugins names them; the install's own file of a name wins
-    byValue: [
-      ...(options.plugins ?? []),
-      ...(await builtinPlugins(configDir, new Set(file.bindings.map((b) => b.plugin)))).filter(
-        (d) => !ownPlugin(d.name),
-      ),
-    ],
+    byValue: options.plugins ?? [],
+    // built-in native plugins load only when config/plugins names them; the install's own file or npm package wins
+    builtins: await builtinPlugins(configDir, new Set(file.bindings.map((b) => b.plugin))),
     fallbackDirs: [bundledPluginsDir],
     config: (def, binding) => configOf(def, binding),
     legacy: async (_source, binding) => {

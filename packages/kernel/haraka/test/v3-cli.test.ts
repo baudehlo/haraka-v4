@@ -112,6 +112,18 @@ describe('v3 CLI flags', () => {
     const renamed = await run(['-o', '-c', root])
     assert.equal(renamed.err, "dkim_verify has been replaced by 'dkim'. Please update config/plugins\n")
     assert.match(renamed.out, /^dkim\s+native\s+built-in$/m)
+    // an installed v3 package of a built-in's name runs, as in v3 (haraka-plugin-dkim signs; v4's dkim only verifies)
+    const pkg = path.join(root, 'node_modules', 'haraka-plugin-dkim')
+    fs.mkdirSync(pkg)
+    fs.writeFileSync(path.join(pkg, 'package.json'), '{"name":"haraka-plugin-dkim","main":"index.js"}')
+    fs.writeFileSync(path.join(pkg, 'index.js'), 'exports.hook_queue_outbound = (next) => next()\n')
+    fs.writeFileSync(path.join(cfg(), 'plugins'), 'dkim\n')
+    try {
+      const npmDkim = await run(['-o', '-c', root])
+      assert.match(npmDkim.out, /^dkim\s+legacy\s+node_modules\/haraka-plugin-dkim\n\s+queue_outbound$/m)
+    } finally {
+      fs.rmSync(pkg, { recursive: true })
+    }
     fs.writeFileSync(path.join(cfg(), 'plugins'), 'tls\ndata.signatures\nmine\nnpmone\nspf\nnat\n')
     const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-x-parity-cli-bare-'))
     try {

@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(legacy): installed v3 plugins beat built-ins
 - feat(smtp): spool large bodies, encrypted
 - feat(smtp): pause reading while the spool is behind
 - fix(smtp): bound header parse without blank line
