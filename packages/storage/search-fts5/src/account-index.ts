@@ -113,22 +113,28 @@ export class AccountIndex {
       .prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('version', ?), ('watermark', '0')")
       .run(String(SCHEMA_VERSION))
     const p = (sql: string) => this.#db.prepare(sql)
+    // FTS5's own segment writes leave last_insert_rowid above 2^53; Node 27 throws converting it to a number in run()
+    const w = (sql: string) => {
+      const s = this.#db.prepare(sql)
+      s.setReadBigInts(true)
+      return s
+    }
     this.#s = {
       watermark: p("SELECT value FROM meta WHERE key = 'watermark'"),
-      setWatermark: p("UPDATE meta SET value = ? WHERE key = 'watermark'"),
+      setWatermark: w("UPDATE meta SET value = ? WHERE key = 'watermark'"),
       docOf: p('SELECT rowid, has_text FROM doc WHERE id = ?'),
       addDoc: p('INSERT INTO doc (id, has_text) VALUES (?, 0) RETURNING rowid'),
-      place: p('INSERT OR REPLACE INTO place (mailbox, uid, doc) VALUES (?, ?, ?)'),
+      place: w('INSERT OR REPLACE INTO place (mailbox, uid, doc) VALUES (?, ?, ?)'),
       unplaceRange: p('DELETE FROM place WHERE mailbox = ? AND uid BETWEEN ? AND ? RETURNING doc'),
       unplaceBox: p('DELETE FROM place WHERE mailbox = ? RETURNING doc'),
       hasPlace: p('SELECT 1 FROM place WHERE doc = ? LIMIT 1'),
       textOf: p('SELECT has_text FROM doc WHERE rowid = ?'),
-      setText: p('UPDATE doc SET has_text = 1 WHERE rowid = ?'),
-      addText: p(
+      setText: w('UPDATE doc SET has_text = 1 WHERE rowid = ?'),
+      addText: w(
         `INSERT INTO fts (rowid, ${SEARCH_COLUMNS.map((c) => COLUMN[c]).join(', ')}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       ),
-      dropText: p('DELETE FROM fts WHERE rowid = ?'),
-      dropDoc: p('DELETE FROM doc WHERE rowid = ?'),
+      dropText: w('DELETE FROM fts WHERE rowid = ?'),
+      dropDoc: w('DELETE FROM doc WHERE rowid = ?'),
       candidatesAll: p(
         'SELECT p.mailbox, p.uid FROM fts JOIN place p ON p.doc = fts.rowid WHERE fts MATCH ? ORDER BY p.mailbox, p.uid',
       ),

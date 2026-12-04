@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(search-fts5): Node 27 rowid overflow on write
 - fix(legacy): v3 pipe options dot-stuff for SMTP
 - ci: bench and imaptest as manual workflows
 - fix(tools): retry a greeting on early close
