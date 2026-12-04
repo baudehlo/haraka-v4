@@ -140,6 +140,8 @@ describe('v3 plugins through the real server (legacy stage, 00 §5)', () => {
     fs.writeFileSync(path.join(root, 'config', 'plugins'), 'old_connect\nold_extras\npkgtest\nold_policy\nold_send\n')
     fs.writeFileSync(path.join(root, 'config', 'me'), 'legacy.test\n')
     fs.writeFileSync(path.join(root, 'config', 'http.ini'), '[main]\nenabled=false\n')
+    // no outbound: the queued items stay for the test to read, not delivered (or bounced) while it looks
+    fs.writeFileSync(path.join(root, 'config', 'services'), 'smtp\n')
     // every body goes through the encrypted spool: v3 plugins read it as they read one in memory
     fs.writeFileSync(path.join(root, 'config', 'connection.ini'), '[main]\nspool_after=0\n')
     fs.writeFileSync(
