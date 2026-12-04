@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(smtp): let relay ACL skip AUTH on submission
 - fix(legacy): pipe to old-style write streams
 - fix(legacy): load plugins/<name>/ packages
 - fix(legacy): resolve npm plugins as Node does
