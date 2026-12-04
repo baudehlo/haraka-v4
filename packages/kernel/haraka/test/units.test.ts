@@ -530,6 +530,21 @@ describe('metrics, dns, notes, routes, config helpers', () => {
       readListeners(createConfigLoader({ kind: 'objects', objects: { smtp: { main } }, env: false }, log)).then((ls) =>
         ls.map((l) => [l.name, l.host, l.port, l.tls]),
       )
+    // v3 refused MAIL on 587 and 465 until the session relayed (Haraka 3.4.2 connection.js cmd_mail); no sender check
+    const auth = await readListeners(
+      createConfigLoader(
+        { kind: 'objects', objects: { smtp: { main: { listen: '[::0]:25,[::0]:587,[::0]:465' } } }, env: false },
+        log,
+      ),
+    )
+    assert.deepEqual(
+      auth.map((l) => [l.port, l.auth, l.sender_check]),
+      [
+        [25, 'optional', false],
+        [587, 'required', false],
+        [465, 'required', false],
+      ],
+    )
     assert.deepEqual(await v3({ listen: '127.0.0.1:2525, [::0]:465 ,mx.example' }), [
       ['smtp', '127.0.0.1', 2525, 'starttls'],
       ['smtp-2', '::', 465, 'implicit'],

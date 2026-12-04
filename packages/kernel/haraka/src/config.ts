@@ -140,6 +140,8 @@ function endpoint(text: string, port: number): { host: string; port: number } {
   return { host, port: m[2] === undefined ? port : Number(m[2]) }
 }
 
+const V3_SUBMISSION_PORTS = [587, 465]
+
 /**
  * v3's `[main] listen` (comma-separated), `port`/`listen_host`, and `smtps_port` (implicit TLS on that port), when
  * smtp.ini has no `[listener:*]` section. Named `smtp`, then `smtp-2`, … in listen order.
@@ -154,7 +156,14 @@ function v3Listeners(main: Record<string, unknown>): [string, Record<string, unk
   const smtps = Number(main.smtps_port ?? 465)
   return addrs.map((a, i) => [
     i === 0 ? 'smtp' : `smtp-${i + 1}`,
-    { host: a.host, port: a.port, auth: 'optional', ...(a.port === smtps ? { tls: 'implicit' } : {}) },
+    {
+      host: a.host,
+      port: a.port,
+      // v3 refused MAIL on 587 and 465 until the session relayed (connection.js cmd_mail) and had no sender check
+      auth: V3_SUBMISSION_PORTS.includes(a.port) ? 'required' : 'optional',
+      sender_check: false,
+      ...(a.port === smtps ? { tls: 'implicit' } : {}),
+    },
   ])
 }
 

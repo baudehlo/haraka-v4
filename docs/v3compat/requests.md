@@ -6,3 +6,4 @@ Add under Unreleased (each entry < 50 chars, Conventional Commit, imperative moo
 - `fix(legacy): load plugins/<name>/ packages`
 - `fix(legacy): resolve npm plugins as Node does`
 - `fix(legacy): run process_title in workers`
+- `fix(smtp): require AUTH on v3 listen 587/465`
