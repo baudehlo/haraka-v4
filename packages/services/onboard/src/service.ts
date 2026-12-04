@@ -155,6 +155,11 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
           challenges = await listenForChallenges(acmeCfg.listen, acme.responder)
           log.info(`acme: HTTP-01 responder on ${acmeCfg.listen} (port ${challenges.port})`)
         }
+        // quickstart's promise: enabling ACME gets the server's own name a certificate, no operator order needed
+        if ((await acme.certStore.lookup(ctx.me)) === null) {
+          const order = await acme.order([ctx.me])
+          log.info(`acme: ordered a certificate for ${ctx.me} (${order.id})`)
+        }
       },
       drain: async () => {
         await challenges?.close()

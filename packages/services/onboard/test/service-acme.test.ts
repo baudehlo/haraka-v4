@@ -38,13 +38,21 @@ const acme: AcmeManagerLike = {
     lookup: async (name) =>
       name === 'mx2.example.test' ? { key: '', cert: selfPem, names: [name], notAfter: 0 } : null,
   },
-  order: async (names) => {
+  // as the real manager: an order runs in the background and an aborted signal fails it
+  order: async (names, signal) => {
     const o: AcmeOrder = {
       id: `o${orders.length + 1}`,
       names: [...names],
       status: 'pending',
       createdAt: new Date(0).toISOString(),
     }
+    signal?.addEventListener(
+      'abort',
+      () => {
+        o.status = 'invalid'
+      },
+      { once: true },
+    )
     orders.push(o)
     return o
   },
@@ -108,6 +116,12 @@ test('DANE records from tls.ini and ACME certificates; ACME routes; responder mo
   )
   assert.deepEqual(service.certStores, [acme.certStore])
   await service.start?.()
+  // no certificate for the server's own name yet: starting orders one
+  assert.deepEqual(
+    orders.map((o) => o.names),
+    [['mx1.example.test']],
+  )
+  orders.length = 0
   await service.drain?.(1000)
   assert.equal(started, 1)
   assert.equal(stopped, 1)
@@ -149,14 +163,18 @@ test('records and ACME behind an operator session', async () => {
     signal: new AbortController().signal,
   } as unknown as ServiceContext)
   const call = async (method: string, p: string, body?: unknown) => {
+    // the server aborts a request's signal once its response is sent
+    const sent = new AbortController()
     const r = (await svc.http?.[0]?.handle(
       new Request(`http://x/api/v1/onboard${p}`, {
         method,
         ...(body ? { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } } : {}),
       }),
-      undefined,
+      sent.signal,
     )) as Response
-    return { status: r.status, body: (await r.json()) as Reply }
+    const reply = { status: r.status, body: (await r.json()) as Reply }
+    sent.abort()
+    return reply
   }
   const records = (await call('GET', '/domains/example.test/records')).body.records as { id: string; value: string }[]
   const tlsa = Object.fromEntries(records.filter((r) => r.id.startsWith('tlsa:')).map((r) => [r.id, r.value]))

@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(onboard): certificate orders outlive the request
+- feat(onboard): order the host's certificate at start
 - fix(http): no admin API by default on v3 installs
 - fix(cli): say why the queue flags cannot reach the API
 - fix(legacy): let <name>.timeout outlast the phase

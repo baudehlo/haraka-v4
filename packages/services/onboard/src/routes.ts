@@ -145,7 +145,7 @@ export function onboardMount(opts: OnboardRoutesOptions): HttpMount {
     route('GET', '/certificates', 'operator', async () =>
       json({ certificates: opts.acme ? await opts.acme.certificates() : [], orders: opts.acme?.orders() ?? [] }),
     ),
-    route('POST', '/certificates', 'operator', async ({ request, signal }) => {
+    route('POST', '/certificates', 'operator', async ({ request }) => {
       const body = await readBody(request)
       const names = body.names
       if (
@@ -155,13 +155,8 @@ export function onboardMount(opts: OnboardRoutesOptions): HttpMount {
         !names.every((n) => typeof n === 'string' && DNS_NAME.test(n.toLowerCase()))
       )
         throw new HttpError(400, 'invalid-request', 'names must be a list of DNS names')
-      return json(
-        await acme().order(
-          names.map((n: string) => n.toLowerCase()),
-          signal,
-        ),
-        202,
-      )
+      // 202: the order runs on after this response, so the request's signal (aborted once it is sent) must not end it
+      return json(await acme().order(names.map((n: string) => n.toLowerCase())), 202)
     }),
     route('GET', '/certificates/orders/:id', 'operator', async ({ params }) => {
       const order = acme().getOrder(params.id as string)
