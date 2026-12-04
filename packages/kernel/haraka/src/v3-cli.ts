@@ -6,7 +6,7 @@ import { bundledPluginsDir, renameV3Plugins } from '@haraka/legacy'
 import { readAdminToken } from './admin-token.ts'
 import { runPluginCli } from './cli-plugin.ts'
 import { runTestCli } from './cli-runner.ts'
-import { httpSchema } from './config.ts'
+import { httpEnabled, httpSchema } from './config.ts'
 import { builtinPlugins } from './create-server.ts'
 import { loadLegacyPlugin } from './legacy/plugins.ts'
 
@@ -21,16 +21,20 @@ export interface V3Io {
 const quiet = () => createLogger({ sinks: [], level: 'emerg' }, { scope: 'config' })
 const rootOf = (dir: string) => (path.basename(dir) === 'config' ? path.dirname(dir) : dir)
 
-/** One admin API call against the running server (http.ini host, port, `[admin] token`). */
 /** One admin API call to the running server named by `<dir>/http.ini` (address and admin token). */
 export async function admin(dir: string, io: V3Io, route: string, method = 'GET'): Promise<unknown> {
   const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, quiet())
   const http = (await loader.load('http.ini', httpSchema)).current().value
+  const on = await httpEnabled(loader, http.main.enabled)
   await loader.close()
+  if (!on) throw new Error('the admin API is off: set http.ini [main] enabled=true')
   const host = http.main.host === '0.0.0.0' ? '127.0.0.1' : http.main.host
   const token = http.admin.token || readAdminToken(rootOf(dir))
   const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {}
-  const res = await io.fetch(`http://${host}:${http.main.port}/api/v1${route}`, { method, headers })
+  const url = `http://${host}:${http.main.port}/api/v1${route}`
+  const res = await io.fetch(url, { method, headers }).catch((err: Error) => {
+    throw new Error(`cannot reach the admin API at ${url}: ${err.message}`)
+  })
   if (!res.ok) throw new Error(`admin API answered ${res.status}`)
   return res.json()
 }

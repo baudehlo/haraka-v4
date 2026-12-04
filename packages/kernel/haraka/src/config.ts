@@ -164,7 +164,8 @@ export const tlsSchema = schema(tlsShape)
 
 export const httpShape = {
   main: {
-    enabled: 'bool=true',
+    /** Unset: on, except in a v3 install (a daemon without config/services), which had no HTTP listener (`httpEnabled`). */
+    enabled: 'bool?',
     host: 'string=127.0.0.1',
     port: 'int=8080',
     tls: 'bool=false',
@@ -299,6 +300,17 @@ export async function readServices(loader: ConfigLoader, daemon = true): Promise
   const list = (await loader.raw('services', 'list')) as readonly string[] | null | undefined
   if (list?.length) return list
   return daemon ? ['smtp', 'outbound'] : ['smtp']
+}
+
+/** http.ini `[main] enabled`, else on unless this is a v3 install: a daemon without config/services. */
+export async function httpEnabled(
+  loader: ConfigLoader,
+  enabled: boolean | null | undefined,
+  daemon = true,
+): Promise<boolean> {
+  if (enabled !== null && enabled !== undefined) return enabled
+  const list = (await loader.raw('services', 'list')) as readonly string[] | null | undefined
+  return !daemon || Boolean(list?.length)
 }
 
 /** `nodes` → worker count: `0` single process, `cpus` one per CPU. */

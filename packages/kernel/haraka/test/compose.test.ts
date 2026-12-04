@@ -388,6 +388,27 @@ describe('a v3 install without config/services', () => {
       fs.rmSync(root, { recursive: true, force: true })
     }
   })
+  it('has no HTTP listener unless http.ini or config/services asks for one: v3 had none', async () => {
+    fs.mkdirSync(work, { recursive: true })
+    const root = fs.mkdtempSync(path.join(work, 'v3-http-'))
+    fs.mkdirSync(path.join(root, 'config'))
+    const boot = async (files: Record<string, string>) => {
+      for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(root, 'config', f), text)
+      const s = await createServer({ config: { dir: path.join(root, 'config') }, log: { sinks: [recordSink()] } })
+      await s.listen()
+      const on = s.http !== undefined && s.http !== null
+      await s.close()
+      return on
+    }
+    try {
+      assert.equal(await boot({ plugins: '', 'smtp.ini': '[main]\nlisten=127.0.0.1:0\n' }), false)
+      assert.equal(await boot({ 'http.ini': '[main]\nenabled=true\nport=0\n' }), true)
+      assert.equal(await boot({ 'http.ini': '[main]\nport=0\n', services: 'smtp\n' }), true)
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   // No local delivery runs, so v3's answer: a 250 here would leave the mail in the queue for ever
   it('answers 451 for mail to its own domains that no queue plugin took', async () => {
     fs.mkdirSync(work, { recursive: true })

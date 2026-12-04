@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
+import { closedPort } from '@haraka/testing'
 import { main } from '../src/cli.ts'
 import { createServer } from '../src/create-server.ts'
 import type { Server } from '../src/server.ts'
@@ -50,7 +51,7 @@ before(async () => {
   )
   const files: Record<string, string> = {
     me: 'mx.test\n',
-    'http.ini': '[main]\nport=0\n[admin]\ntoken=t0k3n\n',
+    'http.ini': '[main]\nenabled=true\nport=0\n[admin]\ntoken=t0k3n\n',
     'smtp.ini': '[main]\nnodes=0\nhost_list=test.com\n[listener:mx]\nhost=127.0.0.1\nport=0\ntls=none\n',
     plugins: 'tls\ndata.signatures\nmine\nnpmone\nspf\nnat\nrelay_me\n',
   }
@@ -58,7 +59,10 @@ before(async () => {
   server = await createServer({ config: { dir: cfg(), watch: false }, log: { sinks: [recordSink()] } })
   port = (await server.listen())[0]?.info.port ?? 0
   // the CLI reads http.ini for the admin API's address
-  fs.writeFileSync(path.join(cfg(), 'http.ini'), `[main]\nport=${server.http?.port}\n[admin]\ntoken=t0k3n\n`)
+  fs.writeFileSync(
+    path.join(cfg(), 'http.ini'),
+    `[main]\nenabled=true\nport=${server.http?.port}\n[admin]\ntoken=t0k3n\n`,
+  )
   const c = await Client.connect(port)
   await c.read()
   await c.send('EHLO relay.test')
@@ -92,6 +96,15 @@ describe('v3 CLI flags', () => {
     // 0.0.0.0 means this host
     fs.writeFileSync(path.join(cfg(), 'http.ini'), `${http.replace('[main]', '[main]\nhost=0.0.0.0')}`)
     assert.equal((await run(['--qstat', '-c', root])).code, 0)
+    // a v3 install has no admin API unless http.ini turns it on; the flags say so
+    fs.writeFileSync(path.join(cfg(), 'http.ini'), http.replace('enabled=true\n', ''))
+    await assert.rejects(run(['--qlist', '-c', root]), /the admin API is off: set http\.ini \[main\] enabled=true/)
+    const closed = await closedPort()
+    fs.writeFileSync(path.join(cfg(), 'http.ini'), http.replace(/port=\d+/, `port=${closed}`))
+    await assert.rejects(
+      run(['--qlist', '-c', root]),
+      new RegExp(`cannot reach the admin API at http://127\\.0\\.0\\.1:${closed}/`),
+    )
     fs.writeFileSync(path.join(cfg(), 'http.ini'), http)
   })
 

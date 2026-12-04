@@ -72,6 +72,7 @@ import {
   readListeners,
   workerCount,
   readMe,
+  httpEnabled,
   readServices,
   readSmtpConfig,
   tlsSchema,
@@ -222,6 +223,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   const me = await readMe(loader)
   const listenerConfigs = await readListeners(loader)
   const serviceNames = await readServices(loader, root !== null)
+  const httpOn = await httpEnabled(loader, httpCfg.main.enabled, root !== null)
 
   // --- services
   const registry = new ServiceRegistry()
@@ -713,7 +715,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
         }
       }
       ;(server as { listeners: readonly ListenerInfo[] }).listeners = running.map((r) => r.listener.info)
-      if (httpCfg.main.enabled) {
+      if (httpOn) {
         http = await startHttp({
           host: httpCfg.main.host,
           port: httpCfg.main.port,

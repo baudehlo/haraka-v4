@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(http): no admin API by default on v3 installs
+- fix(cli): say why the queue flags cannot reach the API
 - fix(legacy): let <name>.timeout outlast the phase
 - feat(core): timeout_ms may exceed plugin_timeout
 - fix(smtp): read v3 config/plugin_timeout
