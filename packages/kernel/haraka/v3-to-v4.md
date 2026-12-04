@@ -87,7 +87,7 @@ for every plugin is smtp.ini `[main] plugin_timeout` (30 s); `timeout_ms=` on a 
 
 | v3 | v4 |
 |---|---|
-| `smtp.ini [main] listen=ip:port,…`, `port`, `listen_host`, `smtps_port` | read as before when smtp.ini has no `[listener:<name>]` section: listeners `smtp`, `smtp-2`, …; the `smtps_port` one uses implicit TLS. Ports 587 and 465 require AUTH before MAIL, as in v3, now answered `530 5.7.0` (v3: `550`); a session a plugin made relaying (a `relay` ACL) must also AUTH there, which v3 did not ask (N24). `[listener:<name>]` sections set `auth` per listener (`optional` accepts mail without AUTH). New installs use `[listener:<name>] host=, port=, tls=none\|starttls\|implicit, auth=` (names scope plugins: `[listener:submission]` in config/plugins) |
+| `smtp.ini [main] listen=ip:port,…`, `port`, `listen_host`, `smtps_port` | read as before when smtp.ini has no `[listener:<name>]` section: listeners `smtp`, `smtp-2`, …; the `smtps_port` one uses implicit TLS. Ports 587 and 465 require AUTH before MAIL, as in v3, now answered `530 5.7.0` (v3: `550`); a session a plugin made relaying (a `relay` ACL) sends there without AUTH, as in v3 (N24). `[listener:<name>]` sections set `auth` per listener (`optional` accepts mail without AUTH). New installs use `[listener:<name>] host=, port=, tls=none\|starttls\|implicit, auth=` (names scope plugins: `[listener:submission]` in config/plugins) |
 | `smtp.ini [main] nodes` (default 1) | `nodes` (default 0: one process; `N`; `cpus`) |
 | `smtp.ini [main] inactivity_timeout` (s) | `[main] idle_timeout` (`5m`) |
 | `config/plugin_timeout` | `smtp.ini [main] plugin_timeout` (legacy plugins still read the file) |

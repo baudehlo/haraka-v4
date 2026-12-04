@@ -9,3 +9,6 @@ Add under Unreleased (each entry < 50 chars, Conventional Commit, imperative moo
 - `fix(smtp): require AUTH on v3 listen 587/465`
 - `fix(outbound): put local reasons in DSNs`
 - `fix(server): run outbound without config/services`
+
+## v3compat2: `CHANGELOG.md`
+- `fix(smtp): let relay ACL skip AUTH on submission`

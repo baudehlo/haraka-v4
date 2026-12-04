@@ -71,6 +71,12 @@ const authPolicy = definePlugin({
   hooks: { auth: (_ctx, id) => (id.username === 'banned' ? reject(535, '5.7.8', 'account disabled') : undefined) },
 })
 
+// a v3 relay ACL: the session relays without AUTH
+const relayAcl = definePlugin({
+  name: 'relay_acl',
+  hooks: { ehlo: (ctx, host) => void (host === 'acl.test' && ctx.session.setRelaying(true)) },
+})
+
 const b64 = (s: string) => Buffer.from(s).toString('base64')
 const pem = (b: Buffer) => b.toString()
 
@@ -94,10 +100,10 @@ describe('submission, AUTH, STARTTLS, XCLIENT, relay rules', () => {
           },
         },
         tls: { main: { key: pem(tlsKey), cert: pem(tlsCert) } },
-        plugins: ['auth_policy'],
+        plugins: ['auth_policy', 'relay_acl'],
       },
       {
-        plugins: [authPolicy],
+        plugins: [authPolicy, relayAcl],
         queue,
         services: [
           { ref: saslServiceRef, impl: sasl },
@@ -151,6 +157,15 @@ describe('submission, AUTH, STARTTLS, XCLIENT, relay rules', () => {
       '<x!far.test@local.test>',
     ])
       assert.match(await c.send(`RCPT TO:${rcpt}`), /^5\d\d /, rcpt)
+    c.close()
+  })
+
+  it('submission: a session a plugin made relaying sends without AUTH (RFC 6409 §4.3, v3)', async () => {
+    const c = await Client.connect(submission())
+    await c.read()
+    await c.send('EHLO acl.test')
+    assert.equal(await c.send('MAIL FROM:<x@acl.test>'), '250 2.1.0 <x@acl.test> OK')
+    assert.equal(await c.send('RCPT TO:<x@far.test>'), '250 2.1.5 <x@far.test> OK')
     c.close()
   })
 
