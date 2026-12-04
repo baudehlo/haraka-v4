@@ -119,8 +119,12 @@ describe('routing', () => {
       assert.equal(dsn?.from, '')
       assert.deepEqual(dsn?.to, ['a@src.test'])
       const text = dsn?.body.toString() ?? ''
-      assert.match(text, /Final-Recipient: rfc822; x@null\.test\r\nAction: failed\r\nStatus: 5\.1\.10/)
-      assert.doesNotMatch(text, /Diagnostic-Code/)
+      assert.match(text, /<x@null\.test>: 556 null\.test does not accept mail \(null MX\)\r\n/)
+      // a local failure: the reason without a Remote-MTA
+      assert.match(
+        text,
+        /Final-Recipient: rfc822; x@null\.test\r\nAction: failed\r\nStatus: 5\.1\.10\r\nDiagnostic-Code: smtp; 556 5\.1\.10 null\.test does not accept mail \(null MX\)\r\n/,
+      )
       assert.match(text, /Subject: hello/)
       await waitFor(() => h.store.size === 0, 'queue empty')
       // the DSN itself (null sender) produces no further report
@@ -179,6 +183,15 @@ describe('routing', () => {
         assert.ok(rec.events.includes('delivered:a@anything.test'))
         assert.ok(rec.events.includes('bounce:b@refused.test'))
         assert.ok(rec.events.includes('deferred:c@later.test'))
+        // the plugin's reason reaches the report, in the text and in Diagnostic-Code; no Remote-MTA said it
+        const dsn = await waitFor(
+          () => s.messages.find((m) => m.body.includes('Final-Recipient: rfc822; b@refused.test')),
+          'the DSN',
+        )
+        const text = dsn.body.toString()
+        assert.match(text, /<b@refused\.test>: 550 not here\r\n/)
+        assert.match(text, /Status: 5\.7\.1\r\nDiagnostic-Code: smtp; 550 5\.7\.1 not here\r\n/)
+        assert.doesNotMatch(text, /Remote-MTA/)
       },
     )
   })

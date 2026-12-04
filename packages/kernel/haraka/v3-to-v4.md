@@ -61,6 +61,11 @@ The differential run found three third-party plugins that crash with their defau
 | Replies | no enhanced status codes | RFC 3463 codes (`250 2.1.0 …`); the 250 after DATA no longer carries the queue id in parentheses |
 | AUTH PLAIN/LOGIN | offered on private networks without TLS (flat_file) | only after TLS, everywhere |
 
+**Bounces are RFC 3464 reports.** `config/outbound.bounce_message` is not read. The report gives each recipient
+with the reason, as v3's `Reason:` line did (`<rcpt>: 550 No MX for example.com`), and the same reply in
+`Diagnostic-Code`; a refusal from the remote server names it in `Remote-MTA` (N25). A legacy get_mx DENY bounces as
+`No MX for <domain>`, as in v3.
+
 **IMAP URLAUTH is off and BURL is not offered** (N16): `imap.ini [extensions] urlauth=true` turns URLAUTH on.
 
 **Passwords never reach plugin notes.** v3 set `connection.notes.auth_passwd`; v4 does not. The native

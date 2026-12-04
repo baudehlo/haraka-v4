@@ -17,7 +17,7 @@ export type FailureStage = 'connect' | 'greeting' | 'ehlo' | 'starttls' | 'auth'
 export class SmtpFailure extends Error {
   readonly reply: Reply
   readonly stage: FailureStage
-  /** The reply came from the peer (it goes into a DSN's Diagnostic-Code). */
+  /** The reply came from the peer (a DSN names it as Remote-MTA). */
   readonly remote: boolean
 
   constructor(stage: FailureStage, reply: Reply, remote: boolean) {
@@ -29,7 +29,7 @@ export class SmtpFailure extends Error {
   }
 }
 
-/** A reply made here, not by a peer; `local` keeps it out of a DSN's Remote-MTA and Diagnostic-Code. */
+/** A reply made here, not by a peer; `local` keeps a DSN from naming a Remote-MTA for it. */
 export interface LocalReply extends Reply {
   readonly local: true
 }

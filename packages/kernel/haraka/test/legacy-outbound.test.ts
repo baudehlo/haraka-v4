@@ -32,6 +32,9 @@ exports.hook_send_email = function (next, hmail) {
   next(OK)
 }
 exports.hook_get_mx = function (next, hmail, domain) {
+  if (domain === 'denied.test') return next(DENY, 'no route for denied.test')
+  // reports go back to the sender's domain, which the sink stands in for
+  if (domain === 'src.test') return next(OK, '127.0.0.1:' + server.notes.sink_port)
   next(OK, '127.0.0.1:' + hmail.todo.notes.route_port)
 }
 exports.hook_deferred = function (next, hmail, params) {
@@ -40,6 +43,7 @@ exports.hook_deferred = function (next, hmail, params) {
 }
 exports.hook_bounce = function (next, hmail, err) {
   server.notes.bounce = err.bounced_rcpt.map((a) => a.address)
+  if (hmail.todo.domain === 'denied.test') return next()
   next(OK)
 }
 exports.hook_delivered = function (next, hmail, params) {
@@ -127,6 +131,18 @@ describe('v3 outbound hooks through the real server and outbound runner', () => 
     assert.match(notes.deferred?.[1], /try later/)
     // no DSN for the suppressed bounce, no retry for the dropped deferral
     assert.equal((await queue.list({}, { limit: 10 })).items.length, 0)
+  })
+
+  it('a get_mx DENY bounces with the reason in the report, worded as v3 worded it', async () => {
+    await send(['who@denied.test'], 'denied')
+    const dsn = await waitFor(
+      () => sink.messages.find((m) => m.body.includes('Final-Recipient: rfc822; who@denied.test')),
+      'the DSN',
+    )
+    const text = dsn.body.toString()
+    // hmail.js get_mx_respond: v3 logged the plugin's message and bounced with this text
+    assert.match(text, /<who@denied\.test>: 550 No MX for denied\.test\r\n/)
+    assert.match(text, /Status: 5\.1\.2\r\nDiagnostic-Code: smtp; 550 5\.1\.2 No MX for denied\.test\r\n/)
   })
 
   it('relays a header that is not UTF-8 byte for byte, so a DKIM signature over it still verifies', async () => {
