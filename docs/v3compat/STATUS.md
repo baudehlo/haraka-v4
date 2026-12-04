@@ -12,5 +12,5 @@ failing test first.
 | v3 `listen` on 587/465 accepted mail without AUTH | gap 13 | `auth = required`, `sender_check = false` (v3 refused MAIL there too) | N24 |
 | DSNs lose the reason | gap 14 (reason part) | every non-2xx reply goes into the text and `Diagnostic-Code` | N25 |
 
-Open: v3 let a session a plugin made relaying (relay ACL) send on 587/465 without AUTH; v4's `auth = required` does
-not (N24). DKIM signing of bounces and `outbound.bounce_message` (rest of gap 14) are not done.
+v3compat2: on `auth = required` listeners a session a plugin made relaying (relay ACL) sends without AUTH, as v3
+did on 587/465 (N24). Open: DKIM signing of bounces and `outbound.bounce_message` (rest of gap 14) are not done.

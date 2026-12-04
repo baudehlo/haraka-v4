@@ -451,7 +451,8 @@ export class SessionDriver implements CompatHost {
 
   async #mail(raw: string, params: Readonly<Record<string, string | true>>): Promise<void> {
     const s = this.session
-    if (this.#rt.settings.auth === 'required' && s.auth === null) {
+    // RFC 6409 §4.3: authorization established another way (a relay ACL plugin) stands in for AUTH, as in v3
+    if (this.#rt.settings.auth === 'required' && s.auth === null && !s.relaying) {
       return this.#submit(r(530, '5.7.0', 'Authentication required'))
     }
     let from: Address
