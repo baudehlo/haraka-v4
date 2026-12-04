@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { fork } from 'node:child_process'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -8,6 +9,7 @@ import type { AccountId } from '@haraka/core'
 import { GroupwareError, UidConflictError } from '@haraka/groupware'
 import { DEFAULT_GROUPWARE_DEFAULTS, StoreError } from '@haraka/store'
 import { createSqliteDriver, createStoreClient, fromWire, SQLITE_CAPABILITIES, toWire } from '@haraka/store-sqlite'
+import { bounded } from '@haraka/testing'
 import { groupwareTests } from '../../../../conformance/store/groupware-kit.ts'
 import {
   sqliteGroupwareHarness,
@@ -61,7 +63,7 @@ it('sqlite groupware: over the RPC, accounts and deleteAccount; a dead store pro
     env: withoutCoverage(process.env),
   })
   try {
-    await new Promise((resolve) => child.once('message', resolve))
+    await bounded(once(child, 'message'), 'the store process ready message')
     const client = createStoreClient({ sockets: [socket], capabilities: SQLITE_CAPABILITIES, connectTimeoutMs: 50 })
     await client.createAccount('a' as AccountId, { mailboxes: [] })
     await client.groupware.open('a' as AccountId, DEFAULT_GROUPWARE_DEFAULTS)

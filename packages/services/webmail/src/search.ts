@@ -11,7 +11,7 @@ export interface SearchOptions {
   /** Maps an `in:` value (a folder name, path `a/b`, or role such as `sent`) to a mailbox id. */
   readonly mailbox?: (name: string) => Id | undefined
   readonly now?: Date
-  /** Minutes to add to local time to get UTC (`Date#getTimezoneOffset`); dates are local midnights. */
+  /** Minutes to add to local time to get UTC (`Date#getTimezoneOffset`); default the host zone's offset on each date. */
   readonly tzOffsetMinutes?: number
 }
 
@@ -126,9 +126,16 @@ export function parseSize(value: string): number | undefined {
 
 const utc = (ms: number): string => `${new Date(ms).toISOString().slice(0, 19)}Z`
 
-/** Local midnight of the given day as a JMAP UTCDate, or `undefined` for an unreadable date. */
-export function parseDate(value: string, now: Date, tzOffsetMinutes: number): string | undefined {
-  const local = new Date(now.getTime() - tzOffsetMinutes * 60_000)
+/**
+ * Local midnight of the given day as a JMAP UTCDate, or `undefined` for an unreadable date. Without
+ * `tzOffsetMinutes` the day is in the host zone, at that day's own offset.
+ */
+export function parseDate(value: string, now: Date, tzOffsetMinutes?: number): string | undefined {
+  const local = new Date(
+    tzOffsetMinutes === undefined
+      ? Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+      : now.getTime() - tzOffsetMinutes * 60_000,
+  )
   let y = local.getUTCFullYear()
   let m = local.getUTCMonth()
   let d = local.getUTCDate()
@@ -149,7 +156,7 @@ export function parseDate(value: string, now: Date, tzOffsetMinutes: number): st
     else if (rel[2] === 'm') m -= k
     else y -= k
   } else if (v !== 'today') return undefined
-  return utc(Date.UTC(y, m, d) + tzOffsetMinutes * 60_000)
+  return utc(tzOffsetMinutes === undefined ? new Date(y, m, d).getTime() : Date.UTC(y, m, d) + tzOffsetMinutes * 60_000)
 }
 
 class Parser {
@@ -221,7 +228,6 @@ class Parser {
   #condition(field: string | undefined, value: string, negated: boolean): FilterCondition | null {
     const opts = this.#opts
     const now = opts.now ?? new Date()
-    const tz = opts.tzOffsetMinutes ?? now.getTimezoneOffset()
     switch (field) {
       case undefined:
         if (!negated) this.terms.push(value)
@@ -260,7 +266,7 @@ class Parser {
       }
       case 'before':
       case 'after': {
-        const date = parseDate(value, now, tz)
+        const date = parseDate(value, now, opts.tzOffsetMinutes)
         if (date !== undefined) return { [field]: date }
         break
       }

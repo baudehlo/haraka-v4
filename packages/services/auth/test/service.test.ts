@@ -17,7 +17,7 @@ import {
 } from '@haraka/auth'
 import { banServiceRef, createMemoryKv } from '@haraka/ban'
 import { createConfigLoader } from '@haraka/config'
-import { kvServiceRef, ServiceRegistry } from '@haraka/core'
+import { clockServiceRef, kvServiceRef, ServiceRegistry } from '@haraka/core'
 import type { ServiceFactory } from 'haraka'
 import { ctx as saslCtx, testLog } from './support.ts'
 
@@ -123,6 +123,42 @@ test('the SCRAM decoy secret persists in the KV store across restarts', async ()
   const svc = await createAuthService(ctx, { cwd })
   const step = await svc.sasl.start('SCRAM-SHA-256', saslCtx())?.step(new TextEncoder().encode('n,,n=ghost,r=abc'))
   assert.notEqual(step?.type === 'challenge' && new TextDecoder().decode(step.data).split(',')[1], a)
+  await svc.close()
+})
+
+test('the clock service drives sessions when no now seam is given', async () => {
+  let now = 1_800_000_000_000
+  const services = new ServiceRegistry()
+  services.provide(clockServiceRef, { now: () => now, monotonic: () => now })
+  const { ctx } = context(
+    {
+      auth: {
+        main: fast,
+        kv: { backend: 'memory' },
+        web: { idle: '1m' },
+        bootstrap: { operator: 'clock@example.com', password: 'operator-password' },
+      },
+    },
+    services,
+  )
+  const cwd = fs.mkdtempSync(path.join(tmp, 'clock-'))
+  const svc = await createAuthService(ctx, { cwd })
+  await svc.start()
+  const login = await svc.webAuth.handle(
+    new Request('https://mail.example.com/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'clock@example.com', password: 'operator-password' }),
+    }),
+    undefined,
+    { ip: '198.51.100.7', secure: true },
+  )
+  assert.equal(login.status, 200)
+  const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] as string
+  const verify = () => svc.webAuth.verifyRequest(new Request('https://mail.example.com/', { headers: { cookie } }))
+  assert.equal((await verify()).ok, true)
+  now += 61_000
+  assert.equal((await verify()).ok, false)
   await svc.close()
 })
 

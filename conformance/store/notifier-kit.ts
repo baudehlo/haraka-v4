@@ -3,6 +3,7 @@ import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { AccountId, MailboxId } from '@haraka/core'
 import type { ChangeBeacon, MailboxSet, Notifier } from '@haraka/store'
+import { bounded } from '@haraka/testing'
 
 export interface NotifierUnderTest {
   /** may be the same notifier as `subscriber` (in-process) or another client of the same bus */
@@ -36,9 +37,12 @@ export async function settle({ publisher, subscriber }: NotifierUnderTest): Prom
   const send = () => void publisher.publish(beacon(acct, null))
   send()
   const timer = setInterval(send, 20)
-  await arrived
-  clearInterval(timer)
-  controller.abort()
+  try {
+    await bounded(arrived, 'a barrier beacon')
+  } finally {
+    clearInterval(timer)
+    controller.abort()
+  }
 }
 
 function recorder(n: Notifier, acct: AccountId, set: MailboxSet, signal?: AbortSignal) {

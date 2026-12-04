@@ -3,6 +3,7 @@ import { after, before, describe, it } from 'node:test'
 import type { AccountId, MailboxId } from '@haraka/core'
 import { type MailStoreDriver, StoreError, uidSet } from '@haraka/store'
 import { createPostgresDriver, type PostgresDriverOptions, SCHEMA_VERSION } from '@haraka/store-postgres'
+import { closedPort, waitFor } from '@haraka/testing'
 import pg from 'pg'
 import { collect } from '../../../../conformance/store/kit.ts'
 import { freshSchema, lazyPostgres, waitForPostgres } from '../../../../conformance/store/postgres.ts'
@@ -64,19 +65,18 @@ async function untilAvailable<T>(call: () => Promise<T>, tries = 100): Promise<T
 }
 
 /** Waits until a backend of this database waits on a lock (the call under test is blocked). */
-async function blocked(): Promise<number> {
-  for (;;) {
+function blocked(): Promise<number> {
+  return waitFor(async () => {
     const { rows } = await admin.query(
       `SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND pid <> pg_backend_pid()`,
     )
-    if (rows[0]) return rows[0].pid as number
-    await new Promise((r) => setTimeout(r, 10))
-  }
+    return rows[0]?.pid as number | undefined
+  }, 'a backend waiting on a lock')
 }
 
 describe('store-postgres test server', () => {
   it('waiting for an unreachable server gives up after the timeout', async () => {
-    await assert.rejects(waitForPostgres('postgres://x:y@127.0.0.1:1/none', 300))
+    await assert.rejects(waitForPostgres(`postgres://x:y@127.0.0.1:${await closedPort()}/none`, 300))
   })
 
   it('a lazy server that never started stops at once', () => lazyPostgres().stop())
@@ -125,7 +125,7 @@ describe('store-postgres errors', () => {
   })
 
   it('an unreachable server is STORE_UNAVAILABLE and temporary', async () => {
-    const d = createPostgresDriver({ connectionString: 'postgres://x:y@127.0.0.1:1/none' })
+    const d = createPostgresDriver({ connectionString: `postgres://x:y@127.0.0.1:${await closedPort()}/none` })
     await assert.rejects(d.open(ALICE), code('STORE_UNAVAILABLE', true))
     await d.close()
   })

@@ -7,10 +7,11 @@ import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { AccountId } from '@haraka/core'
 import type { ChangeBeacon } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import { killHard } from '../../../../conformance/lib/spawn.ts'
 import { notifierConformance } from '../../../../conformance/store/notifier-kit.ts'
 import { createInProcessNotifier, createIpcNotifier, createIpcNotifierHub, isResyncBeacon } from '../src/index.ts'
-import { startPeer, until } from './support.ts'
+import { startPeer } from './support.ts'
 
 const dirs: string[] = []
 after(() => Promise.all(dirs.map((d) => fs.rm(d, { recursive: true, force: true }))))
@@ -45,7 +46,7 @@ describe('ipc notifier', () => {
     const hub = await createIpcNotifierHub({ socketPath: sock, onPublish: (b) => seen.push(b) })
     const publisher = createIpcNotifier({ socketPath: sock })
     await publisher.publish(beacon(5n))
-    await until(() => seen.length === 1, 'onPublish')
+    await waitFor(() => seen.length === 1, 'onPublish')
     assert.deepEqual(seen, [beacon(5n)])
     await publisher.close()
     await hub.close()
@@ -71,7 +72,7 @@ describe('ipc notifier', () => {
     const subscriber = createIpcNotifier({ socketPath: sock, ...fast })
     const got: ChangeBeacon[] = []
     subscriber.subscribe(alice, { type: 'account' }, (b) => got.push(b))
-    await until(() => got.length === 1, 'first resync')
+    await waitFor(() => got.length === 1, 'first resync')
     assert.ok(isResyncBeacon(got[0] as ChangeBeacon))
     await hub.close()
     // a publish while the hub is down is queued and never throws; it may still miss a subscriber whose subscription
@@ -79,9 +80,9 @@ describe('ipc notifier', () => {
     await sleep(50)
     await publisher.publish(beacon(7n))
     hub = await createIpcNotifierHub({ socketPath: sock })
-    await until(() => got.filter(isResyncBeacon).length === 2, 'resync after reconnect')
+    await waitFor(() => got.filter(isResyncBeacon).length === 2, 'resync after reconnect')
     const timer = setInterval(() => void publisher.publish(beacon(8n)), 20)
-    await until(() => got.some((b) => b.modseq === 8n), 'a beacon after the restart')
+    await waitFor(() => got.some((b) => b.modseq === 8n), 'a beacon after the restart')
     clearInterval(timer)
     await publisher.close()
     await subscriber.close()
@@ -96,7 +97,7 @@ describe('ipc notifier', () => {
     /** subscribes and waits for the hub's confirmation; frames before it on this connection have arrived */
     const barrier = async (name: string) => {
       const off = client.subscribe(name as AccountId, { type: 'account' }, (b) => acked.add(b.account))
-      await until(() => acked.has(name), `${name} confirmed`)
+      await waitFor(() => acked.has(name), `${name} confirmed`)
       return off
     }
     await barrier('connected')
@@ -128,7 +129,7 @@ describe('ipc notifier', () => {
     })
     await new Promise<void>((resolve) => bad.listen(sock, resolve))
     const client = createIpcNotifier({ socketPath: sock, ...fast })
-    await until(() => connections.length >= 2, 'a reconnect after the bad frame')
+    await waitFor(() => connections.length >= 2, 'a reconnect after the bad frame')
     await client.close()
     for (const s of connections) s.destroy()
     await new Promise((resolve) => bad.close(resolve))
@@ -148,15 +149,15 @@ describe('ipc notifier across processes', () => {
       publisher.send({ op: 'pub', beacon: { account: 'alice', mailbox: 'INBOX', modseq, types: ['append'] } })
 
     subscriber.send({ op: 'sub', account: 'alice' })
-    await until(() => resyncs() === 1, 'subscription active')
+    await waitFor(() => resyncs() === 1, 'subscription active')
     pub('1')
-    await until(() => seen('1'), 'beacon 1')
+    await waitFor(() => seen('1'), 'beacon 1')
 
     await killHard(hub.child)
     hub = await startPeer('hub.ts', { socketPath: sock })
-    await until(() => resyncs() === 2, 'resync after the hub restart')
+    await waitFor(() => resyncs() === 2, 'resync after the hub restart')
     pub('2')
-    await until(() => seen('2'), 'beacon 2')
+    await waitFor(() => seen('2'), 'beacon 2')
 
     for (const p of [subscriber, publisher]) p.send({ op: 'close' })
     await Promise.all([subscriber, publisher].map((p) => new Promise((resolve) => p.child.once('exit', resolve))))

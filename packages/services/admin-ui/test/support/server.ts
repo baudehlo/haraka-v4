@@ -2,7 +2,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createServer, dnsServiceRef, type LogRecord, type Server } from 'haraka'
+import { clockServiceRef, createServer, dnsServiceRef, type LogRecord, type Server } from 'haraka'
+import { TestClock } from './clock.ts'
 import { Zone } from './zone.ts'
 
 const here = (f: string) => fileURLToPath(new URL(f, import.meta.url))
@@ -18,6 +19,7 @@ export interface Suite {
   readonly smtp: { readonly mx: number; readonly submission: number }
   readonly zone: Zone
   readonly logs: LogRecord[]
+  readonly clock: TestClock
   close(): Promise<void>
 }
 
@@ -42,6 +44,7 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
   const tmp = opts.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-admin-ui-'))
   const logs: LogRecord[] = []
   const zone = new Zone()
+  const clock = new TestClock()
   let server: Server | undefined
   try {
     server = await createServer({
@@ -79,7 +82,10 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
         onboard: { main: { ipv4: [SERVER_IP] }, dkim: { dir: path.join(tmp, 'dkim') } },
         admin: { main: { title: 'Haraka Admin', ...(opts.assets ? { assets: opts.assets } : {}) } },
       },
-      services: [{ ref: dnsServiceRef, impl: zone }],
+      services: [
+        { ref: dnsServiceRef, impl: zone },
+        { ref: clockServiceRef, impl: clock },
+      ],
       log: { sinks: [{ format: 'json', write: (r) => void logs.push(r) }] },
     })
     await server.listen()
@@ -96,6 +102,7 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
     smtp: { mx: port('mx'), submission: port('submission') },
     zone,
     logs,
+    clock,
     close: async () => {
       await s.close()
       if (opts.dataDir === undefined) fs.rmSync(tmp, { recursive: true, force: true })

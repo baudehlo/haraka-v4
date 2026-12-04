@@ -8,15 +8,7 @@ import { startMiniServer } from '../../../../conformance/smtp/server.ts'
 import { createDeliverService, createLmtpHandler, createLmtpStoreTransport } from '../src/index.ts'
 import { memoryDirectory } from './support/directory.ts'
 import { bodyOf, counts, logger, MESSAGE, makeItem, memoryStore, stored } from './support/harness.ts'
-
-/** A port nothing listens on: bound by the OS, then released. */
-async function closedPort(): Promise<number> {
-  const server = net.createServer()
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
-  const { port } = server.address() as net.AddressInfo
-  await new Promise<void>((r) => server.close(() => r()))
-  return port
-}
+import { closedPort } from '@haraka/testing'
 
 async function lmtpStore() {
   const directory = memoryDirectory({

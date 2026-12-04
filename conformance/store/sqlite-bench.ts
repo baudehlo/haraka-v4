@@ -62,7 +62,7 @@ async function setup(driver: MailStoreDriver, accounts: number) {
   return out
 }
 
-/** `concurrency` appenders spread over the accounts, each one APPEND per call, for `seconds`. */
+/** `concurrency` appenders spread over the accounts, each one APPEND per call, at least once, for `seconds`. */
 async function appendRate(
   targets: { d: AccountDriver; inbox: MailboxId }[],
   concurrency: number,
@@ -74,10 +74,10 @@ async function appendRate(
   await Promise.all(
     Array.from({ length: concurrency }, async (_, i) => {
       const t = targets[i % targets.length] as (typeof targets)[number]
-      while (Date.now() < end) {
+      do {
         await t.d.append(t.inbox, [await msg()])
         n++
-      }
+      } while (Date.now() < end)
     }),
   )
   return n / seconds

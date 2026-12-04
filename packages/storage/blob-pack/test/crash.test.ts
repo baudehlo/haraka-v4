@@ -11,10 +11,10 @@ const host = path.join(import.meta.dirname, '..', '..', '..', '..', 'conformance
 it(`kill -9 of three writers and a compacting sweeper sharing one pack: ${ITERATIONS} iterations`, async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-blobpack-crash-'))
   try {
-    const result = await blobCrashTest({ module: host, dir, iterations: ITERATIONS })
+    const result = await blobCrashTest({ module: host, dir, iterations: ITERATIONS, killWhen: (p) => p.acked >= 10 })
     assert.deepEqual(result.failures, [])
     assert.equal(result.iterations, ITERATIONS)
-    assert.ok(result.acked > ITERATIONS * 10, JSON.stringify(result))
+    assert.ok(result.acked > 0, JSON.stringify(result))
     t.diagnostic(JSON.stringify(result))
   } finally {
     // children killed on a failure may still be closing files: retry, so the test's own error is the one reported
@@ -32,7 +32,9 @@ it('the blob crash kit reports lost, torn, resurrected and leftover blobs', asyn
       iterations: 3,
       writers: 1,
       sweeper: false,
-      killAfterMs: [1500, 1600],
+      // The planted bugs hit ids by first hex digit; with this many uniform ids each kind shows (a miss: < 1e-4).
+      killWhen: (p) => p.acked >= 100 && p.deleted >= 5 && p.torn >= 1,
+      killAfterMs: [0, 50],
     })
     const kinds = new Set(
       result.failures.map((f) => /(lost|torn read|came back|do not hash|missing|left)/.exec(f)?.[1]),

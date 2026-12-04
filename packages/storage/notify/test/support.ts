@@ -1,26 +1,10 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import net from 'node:net'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { closedPort, waitFor } from '@haraka/testing'
 import { type Container, docker, runDetached } from '../../../../conformance/lib/docker.ts'
 import { withoutCoverage } from '../../../../conformance/lib/spawn.ts'
 import type { WireBeacon } from '../src/subscriptions.ts'
-
-export async function freePort(): Promise<number> {
-  const server = net.createServer()
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address() as net.AddressInfo
-  await new Promise((resolve) => server.close(resolve))
-  return port
-}
-
-export async function until(check: () => boolean, what: string, timeoutMs = 15_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
-    await sleep(10)
-  }
-}
 
 export interface Valkey {
   readonly port: number
@@ -36,7 +20,7 @@ export async function startValkey(base: string): Promise<Valkey> {
   let container: Container | undefined
   // another run can take the free port before Docker binds it
   for (let attempt = 1; !container; attempt++) {
-    port = await freePort()
+    port = await closedPort()
     const args = ['-p', `127.0.0.1:${port}:6379`, 'valkey/valkey:latest', 'valkey-server', '--requirepass', password]
     container = await runDetached(base, [...args, '--save', '', '--appendonly', 'no']).catch((err: Error) => {
       if (attempt >= 5 || !/port is already allocated|address already in use/i.test(err.message)) throw err
@@ -87,6 +71,6 @@ export async function startPeer(script: string, config: unknown): Promise<Peer> 
     if (m.ready) ready = true
     if (m.got) got.push(m.got)
   })
-  await until(() => ready, `${script} ready`)
+  await waitFor(() => ready, `${script} ready`)
   return { child, got, send: (message) => child.send(message as object) }
 }

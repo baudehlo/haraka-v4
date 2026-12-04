@@ -38,6 +38,7 @@ export interface PackBenchRow {
   readonly mode: 'blob' | 'blob+append'
   readonly driver: BlobDriverName
   readonly concurrency: number
+  readonly messages: number
   readonly msgPerSec: number
   /** Median and 99th percentile commit latency, ms (blob commit, or blob commit + APPEND). */
   readonly p50Ms: number
@@ -71,7 +72,7 @@ async function openBlobs(
 const quantile = (sorted: readonly number[], q: number) =>
   sorted.length ? (sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] as number) : 0
 
-/** `concurrency` loops of `op` for `seconds`: messages per second and latency quantiles. */
+/** `concurrency` loops of `op`, each at least once, for `seconds`: messages per second and latency quantiles. */
 async function rate(concurrency: number, seconds: number, op: (n: number) => Promise<void>) {
   const lat: number[] = []
   let seq = 0
@@ -79,16 +80,21 @@ async function rate(concurrency: number, seconds: number, op: (n: number) => Pro
   const t0 = performance.now()
   await Promise.all(
     Array.from({ length: concurrency }, async () => {
-      while (Date.now() < end) {
+      do {
         const t = performance.now()
         await op(seq++)
         lat.push(performance.now() - t)
-      }
+      } while (Date.now() < end)
     }),
   )
   const elapsed = (performance.now() - t0) / 1000
   lat.sort((a, b) => a - b)
-  return { msgPerSec: Math.round(lat.length / elapsed), p50Ms: quantile(lat, 0.5), p99Ms: quantile(lat, 0.99) }
+  return {
+    messages: lat.length,
+    msgPerSec: Math.round(lat.length / elapsed),
+    p50Ms: quantile(lat, 0.5),
+    p99Ms: quantile(lat, 0.99),
+  }
 }
 
 async function put(blobs: BlobStore, bytes: Buffer) {

@@ -15,5 +15,8 @@
     "@haraka/core": "*",
     "@haraka/message-index": "*",
     "@haraka/store": "*"
+  },
+  "devDependencies": {
+    "@haraka/testing": "*"
   }
 }

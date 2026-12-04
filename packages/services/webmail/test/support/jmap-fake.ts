@@ -270,6 +270,11 @@ export class JmapFake {
     }
   }
 
+  /** Open event sources: a test delivers after the client listens. */
+  get openStreams(): number {
+    return this.#streams.size
+  }
+
   close(): void {
     for (const s of this.#streams) s.close()
     this.#streams.clear()

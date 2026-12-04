@@ -7,6 +7,7 @@ import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { BlobId } from '@haraka/core'
 import { StoreError } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import { listAll, putChunks, readAll } from '../../../../conformance/store/blob-kit.ts'
 import { createPackBlobStore, type PackBlobStoreOptions } from '../src/index.ts'
 import { Catalog } from '../src/catalog.ts'
@@ -28,6 +29,11 @@ const put = (store: { writer: () => import('@haraka/store').BlobWriter }, bytes:
   putChunks(store as never, [bytes])
 const bytesOf = (label: string, size = 200) => Buffer.concat([Buffer.from(`${label}\n`), randomBytes(size)])
 const DEAD = '1:0:dead'
+/** A sweep with `graceMs: 0` takes blobs touched before its `Date.now()`; this waits until that covers every write. */
+const afterWrites = () => {
+  const last = Date.now()
+  return waitFor(() => Date.now() > last, 'the clock to pass the last write')
+}
 
 function db(dir: string): DatabaseSync {
   return new DatabaseSync(path.join(dir, 'index.sqlite'))
@@ -259,7 +265,7 @@ describe('blob-pack', () => {
     const before = (await segmentFiles(dir)).length
     const reading = blobs.find((b) => keep.has(b.id)) as { id: BlobId; bytes: Buffer }
     const stream = await store.get(reading.id)
-    await new Promise((r) => setTimeout(r, 5))
+    await afterWrites()
     const swept = await store.sweep((id) => keep.has(id), { graceMs: 0 })
     assert.equal(swept.removed, 48)
     await store.compact()
@@ -384,7 +390,7 @@ describe('blob-pack', () => {
     const kept = await put(store, bytesOf('kept', 100))
     const before = rowOf(db(dir), kept.id)
     const dropped = await put(store, bytesOf('dropped', 1000))
-    await new Promise((r) => setTimeout(r, 5))
+    await afterWrites()
     await store.sweep((id) => id !== dropped.id, { graceMs: 0 })
     await store.compact()
     const moved = rowOf(db(dir), kept.id)
@@ -421,7 +427,7 @@ describe('blob-pack', () => {
     await fh.write(Buffer.from('Z'), 0, 1, row.offset + HEADER_BYTES + 2)
     await fh.close()
     const keep = new Set([bad.id, good.id])
-    await new Promise((r) => setTimeout(r, 5))
+    await afterWrites()
     await store.sweep((id) => keep.has(id), { graceMs: 0 })
     await store.compact()
     assert.ok((await segmentFiles(dir)).includes(path.basename(segFile(dir, row.segment))))
@@ -479,7 +485,7 @@ describe('blob-pack', () => {
     const ids: BlobId[] = []
     for (let i = 0; i < 40; i++) ids.push((await put(store, bytesOf(`bg ${i}`, 400))).id)
     const keep = new Set(ids.filter((_, i) => i % 4 === 0))
-    await new Promise((r) => setTimeout(r, 5))
+    await afterWrites()
     await store.sweep((id) => keep.has(id), { graceMs: 0 })
     const compacting = store.compact()
     await store.close()

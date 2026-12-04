@@ -7,6 +7,7 @@ import { after, describe, it } from 'node:test'
 import type { AccountId, MailboxId, MessageId } from '@haraka/core'
 import { accountFile, createFts5SearchIndex, matchExpression, narrows, startFts5Process } from '@haraka/search-fts5'
 import { type Located, type SearchIndex, StoreError } from '@haraka/store'
+import { bounded } from '@haraka/testing'
 import { withoutCoverage } from '../../../../conformance/lib/spawn.ts'
 import { indexedText, searchIndexTests } from '../../../../conformance/search/kit.ts'
 import { type HostPort, runFts5Host } from '../src/host.ts'
@@ -173,8 +174,15 @@ describe('fts5 host', () => {
   })
 
   it('ignores replies after the IPC channel disconnects', async () => {
-    const port = new EventEmitter() as EventEmitter & HostPort & { connected: boolean }
-    port.connected = false
+    let connected = false
+    let replying = Promise.withResolvers<void>()
+    // the host checks `connected` when it replies: reading it is the observable reply attempt
+    const port = Object.defineProperty(new EventEmitter(), 'connected', {
+      get: () => {
+        replying.resolve()
+        return connected
+      },
+    }) as EventEmitter & HostPort
     let sent = 0
     port.send = () => {
       sent++
@@ -182,14 +190,18 @@ describe('fts5 host', () => {
     }
     runFts5Host(dir(), port)
     port.emit('message', { id: 1, method: 'watermark', args: [A] })
-    await new Promise((r) => setTimeout(r, 20))
+    await bounded(replying.promise, 'the reply to watermark')
     assert.equal(sent, 0)
-    port.connected = true
+    connected = true
+    replying = Promise.withResolvers<void>()
+    let threw = false
     port.send = () => {
+      threw = true
       throw new Error('EPIPE')
     }
     port.emit('message', { id: 2, method: 'close', args: [] })
-    await new Promise((r) => setTimeout(r, 20))
+    await bounded(replying.promise, 'the reply to close')
+    assert.equal(threw, true)
   })
 })
 

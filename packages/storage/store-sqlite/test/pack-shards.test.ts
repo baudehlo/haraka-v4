@@ -6,6 +6,7 @@ import { describe, it } from 'node:test'
 import type { AccountId, BlobId, MailboxId } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import { type BlobStore, createInProcessNotifier, createStoreService, StoreError } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import {
   createSqliteDriver,
   createStoreClient,
@@ -144,7 +145,9 @@ describe('per-store-process blob-pack shards', () => {
         )
         assert.equal(await blobs.size('0'.repeat(64) as BlobId), null)
 
-        await new Promise((r) => setTimeout(r, 15))
+        // gcGraceMs 0 sweeps blobs touched before the sweep's Date.now(): let the clock pass the orphan's write
+        const wrote = Date.now()
+        await waitFor(() => Date.now() > wrote, 'the clock to pass the orphan write')
         const swept = await svc.gc()
         assert.ok(swept.removed >= 1)
         assert.equal(await blobs.has(orphan.id), false)

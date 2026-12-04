@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import { PRESETS } from '@haraka/core/rights'
+import { waitFor } from '@haraka/testing'
 import { JmapClient } from '../src/jmap/client.ts'
 import type { Email, GetResponse, Mailbox, SetResponse } from '../src/jmap/types.ts'
 import {
@@ -17,16 +18,6 @@ import { ContactsModel } from '../src/state/contacts.ts'
 import { MailModel } from '../src/state/mail.ts'
 import { ownerLabel, SharingModel } from '../src/state/sharing.ts'
 import { ALICE, startSuite } from './support/suite-server.ts'
-
-async function until<T>(f: () => Promise<T | undefined>, ms = 10_000): Promise<T> {
-  const end = Date.now() + ms
-  for (;;) {
-    const v = await f()
-    if (v !== undefined) return v
-    if (Date.now() > end) throw new Error('timed out')
-    await new Promise((r) => setTimeout(r, 100))
-  }
-}
 
 const BOB = { username: 'bob@suite.test', password: 'bob-dev-password' }
 const OPERATOR = { username: 'admin@suite.test', password: 'admin-dev-password' }
@@ -254,11 +245,16 @@ describe('sharing against the suite server', () => {
     )
     assert.equal(await c.send(), true, c.state.error ?? '')
     // delivered to alice herself: From her, Sender bob (RFC 5322 §3.6.2)
-    const got = await until(async () => {
-      const q = await a.client.call<{ ids: string[] }>('Email/query', { filter: { subject: 'For Alice' } })
-      if (q.ids.length === 0) return undefined
-      return (await a.client.call<GetResponse<Email>>('Email/get', { ids: q.ids, properties: ['from', 'sender'] })).list
-    })
+    const got = await waitFor(
+      async () => {
+        const q = await a.client.call<{ ids: string[] }>('Email/query', { filter: { subject: 'For Alice' } })
+        if (q.ids.length === 0) return undefined
+        return (await a.client.call<GetResponse<Email>>('Email/get', { ids: q.ids, properties: ['from', 'sender'] }))
+          .list
+      },
+      "the delivered message in alice's mailbox",
+      { intervalMs: 50 },
+    )
     assert.deepEqual(
       got.map((e) => [e.from?.[0]?.email, e.sender?.[0]?.email]),
       [[ALICE.username, BOB.username]],

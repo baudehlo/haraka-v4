@@ -1,6 +1,7 @@
 import type { QueueId } from '@haraka/core'
 import type { QueueStore } from '@haraka/queue'
 import { type CrashLoopResult, runCrashLoop } from '../../crash/loop.ts'
+import { killHard } from '../../lib/spawn.ts'
 import { readBody } from './kit.ts'
 import { type QueueHost, spawnQueueHost } from './processes.ts'
 
@@ -50,15 +51,17 @@ export class QueueLedger {
 }
 
 /** One enqueue loop and one lease/complete-or-defer loop against the host until it is killed. */
+async function enqueueOne(host: QueueHost, ledger: QueueLedger, n: number): Promise<void> {
+  const body = `Subject: crash ${n}\r\n\r\n${'x'.repeat(n % 3000)}\r\n`
+  const ids = await host.enqueue([`r${n}@${DOMAINS[n % 2]}`], body)
+  for (const id of ids) ledger.acked.set(id, body)
+  ledger.counts.enqueue++
+}
+
 async function workload(host: QueueHost, ledger: QueueLedger, alive: () => boolean): Promise<void> {
   let n = ledger.acked.size
   const enqueue = async () => {
-    while (alive()) {
-      const body = `Subject: crash ${++n}\r\n\r\n${'x'.repeat(n % 3000)}\r\n`
-      const ids = await host.enqueue([`r${n}@${DOMAINS[n % 2]}`], body)
-      for (const id of ids) ledger.acked.set(id, body)
-      ledger.counts.enqueue++
-    }
+    while (alive()) await enqueueOne(host, ledger, ++n)
   }
   const work = async () => {
     let k = 0
@@ -80,7 +83,10 @@ async function workload(host: QueueHost, ledger: QueueLedger, alive: () => boole
   await Promise.all([enqueue(), work()])
 }
 
-/** kill -9 the host at random moments under load; after each kill every acknowledged item is where it was promised. */
+/**
+ * kill -9 the host at random moments under load, each after at least one acknowledged enqueue; after each kill every
+ * acknowledged item is where it was promised.
+ */
 export async function runQueueCrashLoop(opts: QueueCrashOptions): Promise<CrashLoopResult & { ledger: QueueLedger }> {
   const ledger = new QueueLedger()
   const result = await runCrashLoop<QueueHost>({
@@ -88,6 +94,11 @@ export async function runQueueCrashLoop(opts: QueueCrashOptions): Promise<CrashL
     killAfterMs: opts.killAfterMs ?? [30, 250],
     async start() {
       const host = await spawnQueueHost(opts.module, opts.ref)
+      // The kill timer starts after one acknowledged enqueue: on a loaded machine a timed kill can land before any.
+      await enqueueOne(host, ledger, ledger.acked.size + 1).catch(async (err) => {
+        await killHard(host.child)
+        throw err
+      })
       return { child: host.child, endpoints: host }
     },
     workload: (host, alive) => workload(host, ledger, alive),

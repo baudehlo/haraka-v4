@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import net from 'node:net'
+import os from 'node:os'
 import tls from 'node:tls'
 import path from 'node:path'
 import https from 'node:https'
@@ -219,6 +220,40 @@ describe('createServer failures and library-mode stores', () => {
     )
     fs.rmSync(bad)
     fs.rmSync(nolisten)
+  })
+
+  it('a failed boot releases what it opened: plugin shutdown steps, booted services, the queue', async () => {
+    const { definePlugin } = await import('haraka')
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-failed-boot-'))
+    try {
+      fs.mkdirSync(path.join(root, 'config'))
+      fs.writeFileSync(path.join(root, 'config', 'plugins'), 'closer\n')
+      const held = path.join(root, 'held.ts')
+      fs.writeFileSync(
+        held,
+        `import fs from 'node:fs'\nexport const service = () => ({ name: 'held', drain: () => fs.writeFileSync(${JSON.stringify(path.join(root, 'drained'))}, '') })\n`,
+      )
+      fs.writeFileSync(path.join(root, 'config', 'services'), `smtp\n${held}\n@haraka/no-such-service\n`)
+      fs.writeFileSync(path.join(root, 'config', 'http.ini'), '[main]\nenabled = false\n')
+      let shutDown = false
+      const closer = definePlugin({
+        name: 'closer',
+        setup(env) {
+          env.onShutdown(() => {
+            shutDown = true
+          })
+        },
+      })
+      await assert.rejects(
+        createServer({ config: { dir: path.join(root, 'config') }, plugins: [closer], log: { sinks: [recordSink()] } }),
+        /no-such-service/,
+      )
+      assert.equal(shutDown, true)
+      assert.ok(fs.statSync(path.join(root, 'queue')).isDirectory())
+      assert.ok(fs.existsSync(path.join(root, 'drained')))
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('an init_master crash stops boot; workers run init_child', async () => {

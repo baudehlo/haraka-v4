@@ -3,9 +3,10 @@ import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { AccountId } from '@haraka/core'
 import type { ChangeBeacon } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import { notifierConformance } from '../../../../conformance/store/notifier-kit.ts'
 import { createRedisNotifier, isResyncBeacon, redisEndpoint } from '../src/index.ts'
-import { startPeer, startValkey, until, type Valkey } from './support.ts'
+import { startPeer, startValkey, type Valkey } from './support.ts'
 
 let started: Promise<Valkey> | undefined
 const valkey = () => {
@@ -49,7 +50,7 @@ describe('redis notifier', () => {
     const wrong = createRedisNotifier({ port, password: 'wrong', onError: (err) => errors.push(err) })
     wrong.subscribe(alice, { type: 'account' }, () => undefined)
     await wrong.publish({ account: alice, mailbox: null, modseq: 1n, types: ['append'] })
-    await until(() => errors.length >= 3, 'error replies')
+    await waitFor(() => errors.length >= 3, 'error replies')
     assert.match(errors.map(String).join('\n'), /WRONGPASS|invalid username-password/)
     await wrong.close()
     const none = createRedisNotifier({ port })
@@ -70,7 +71,7 @@ describe('redis notifier', () => {
       ...fast,
       onError: (e) => errors.push(e),
     })
-    await until(() => connections.length >= 4, 'reconnects')
+    await waitFor(() => connections.length >= 4, 'reconnects')
     assert.match(String(errors[0]), /unexpected type byte/)
     await n.close()
     for (const s of connections) s.destroy()
@@ -91,14 +92,14 @@ describe('redis notifier', () => {
       publisher.send({ op: 'pub', beacon: { account: 'alice', mailbox: 'INBOX', modseq, types: ['append'] } })
 
     subscriber.send({ op: 'sub', account: 'alice' })
-    await until(() => resyncs() === 1 && localGot.length === 1, 'subscriptions active')
+    await waitFor(() => resyncs() === 1 && localGot.length === 1, 'subscriptions active')
     pub('1')
-    await until(() => seen('1') && localGot.some((b) => b.modseq === 1n), 'beacon 1')
+    await waitFor(() => seen('1') && localGot.some((b) => b.modseq === 1n), 'beacon 1')
 
     await v.restart()
-    await until(() => resyncs() === 2 && localGot.filter(isResyncBeacon).length === 2, 'resync after the restart')
+    await waitFor(() => resyncs() === 2 && localGot.filter(isResyncBeacon).length === 2, 'resync after the restart')
     pub('2')
-    await until(() => seen('2') && localGot.some((b) => b.modseq === 2n), 'beacon 2')
+    await waitFor(() => seen('2') && localGot.some((b) => b.modseq === 2n), 'beacon 2')
 
     await local.close()
     for (const p of [subscriber, publisher]) p.send({ op: 'close' })

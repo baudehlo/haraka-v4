@@ -12,7 +12,7 @@ import {
 } from '@haraka/store'
 import { createStoreClient, SQLITE_CAPABILITIES } from '@haraka/store-sqlite'
 import { runCrashLoop } from '../crash/loop.ts'
-import { spawnServer, withoutCoverage } from '../lib/spawn.ts'
+import { killHard, spawnServer, withoutCoverage } from '../lib/spawn.ts'
 import type { HostModule } from './crash-kit.ts'
 import { ipcCaller } from './crash-kit.ts'
 import { event } from './groupware-fixture.ts'
@@ -165,29 +165,31 @@ class GroupwareLedger {
   }
 }
 
+async function writeOne(ops: GroupwareCrashOps, ledger: GroupwareLedger, put: boolean): Promise<void> {
+  const free = NAMES.filter((n) => !ledger.busy.has(n))
+  const name = free[Math.floor(Math.random() * free.length)] as string
+  ledger.busy.add(name)
+  if (put) {
+    const v = ledger.version()
+    ledger.maybe.set(name, [...(ledger.maybe.get(name) ?? []), v])
+    const r = await ops.put(name, v)
+    ledger.token(r.token)
+    ledger.acked.set(name, v)
+    ledger.counts.put++
+  } else {
+    ledger.maybe.set(name, [...(ledger.maybe.get(name) ?? []), null])
+    const r = await ops.remove(name)
+    if (r) ledger.token(r.token)
+    ledger.acked.set(name, null)
+    ledger.counts.remove++
+  }
+  ledger.maybe.delete(name)
+  ledger.busy.delete(name)
+}
+
 async function workload(ops: GroupwareCrashOps, ledger: GroupwareLedger, alive: () => boolean): Promise<void> {
   const writer = async () => {
-    while (alive()) {
-      const free = NAMES.filter((n) => !ledger.busy.has(n))
-      const name = free[Math.floor(Math.random() * free.length)] as string
-      ledger.busy.add(name)
-      if (Math.random() < 0.75) {
-        const v = ledger.version()
-        ledger.maybe.set(name, [...(ledger.maybe.get(name) ?? []), v])
-        const r = await ops.put(name, v)
-        ledger.token(r.token)
-        ledger.acked.set(name, v)
-        ledger.counts.put++
-      } else {
-        ledger.maybe.set(name, [...(ledger.maybe.get(name) ?? []), null])
-        const r = await ops.remove(name)
-        if (r) ledger.token(r.token)
-        ledger.acked.set(name, null)
-        ledger.counts.remove++
-      }
-      ledger.maybe.delete(name)
-      ledger.busy.delete(name)
-    }
+    while (alive()) await writeOne(ops, ledger, Math.random() < 0.75)
   }
   await Promise.all([writer(), writer(), writer(), writer()])
 }
@@ -232,7 +234,7 @@ export interface GroupwareCrashResult {
 }
 
 /**
- * 08 §8 for groupware: kill -9 at a random moment under concurrent PUT and DELETE, then check that every
+ * 08 §8 for groupware: kill -9 at a random moment under concurrent PUT and DELETE (after one acknowledged PUT), then check that every
  * acknowledged write is there (or was overtaken only by an unacknowledged one), no token was handed out twice, the
  * account token covers every token seen, the bytes are intact, and verify passes.
  */
@@ -248,6 +250,11 @@ export async function groupwareCrashTest(
     async start() {
       const s = await target.start()
       stop = s.stop
+      // The kill timer starts after one acknowledged PUT: on a loaded machine a timed kill can land before any.
+      await writeOne(s.ops, ledger, true).catch(async (err) => {
+        await killHard(s.child)
+        throw err
+      })
       return { child: s.child, endpoints: s.ops }
     },
     workload: (ops, alive) => workload(ops, ledger, alive),

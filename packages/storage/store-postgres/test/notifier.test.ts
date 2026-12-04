@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import net from 'node:net'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { after, before, describe, it } from 'node:test'
 import type { AccountId, MailboxId } from '@haraka/core'
 import { type ChangeBeacon, isResyncBeacon } from '@haraka/store'
 import { createPostgresNotifier } from '@haraka/store-postgres'
+import { waitFor } from '@haraka/testing'
 import pg from 'pg'
 import { notifierConformance } from '../../../../conformance/store/notifier-kit.ts'
 import { lazyPostgres } from '../../../../conformance/store/postgres.ts'
@@ -22,14 +24,6 @@ before(async () => {
 })
 after(() => server.stop())
 
-async function until(ok: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 10_000
-  while (!ok()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
-    await new Promise((r) => setTimeout(r, 10))
-  }
-}
-
 const isResync = (b: ChangeBeacon) => isResyncBeacon(b) && b.mailbox === null && b.modseq === 0n
 
 describe('store-postgres LISTEN/NOTIFY notifier', () => {
@@ -40,7 +34,7 @@ describe('store-postgres LISTEN/NOTIFY notifier', () => {
     n.subscribe(ALICE, { type: 'selected', mailbox: '1' as MailboxId }, (b) => got.selected.push(b))
     n.subscribe(ALICE, { type: 'account' }, (b) => got.account.push(b))
     n.subscribe(BOB, { type: 'mailboxes', mailboxes: ['2' as MailboxId] }, (b) => got.bob.push(b))
-    await until(() => got.bob.length === 1, 'the resync beacons')
+    await waitFor(() => got.bob.length === 1, 'the resync beacons')
     assert.ok([got.selected, got.account, got.bob].every((list) => list.length === 1 && isResync(list[0] as never)))
     const big = `${2n ** 62n + 1n}`
     const beacons = [
@@ -51,7 +45,7 @@ describe('store-postgres LISTEN/NOTIFY notifier', () => {
       { account: BOB, mailbox: '3', modseq: '1', types: ['append'] },
     ]
     await exec(process.execPath, [PUBLISHER, url, channel, JSON.stringify(beacons)])
-    await until(() => got.bob.length === 2 && got.account.length === 4, 'the published beacons')
+    await waitFor(() => got.bob.length === 2 && got.account.length === 4, 'the published beacons')
     const modseqs = (list: ChangeBeacon[]) => list.slice(1).map((b) => b.modseq)
     assert.deepEqual(modseqs(got.selected), [5n, 7n])
     assert.deepEqual(modseqs(got.account), [5n, 6n, 7n])
@@ -64,7 +58,7 @@ describe('store-postgres LISTEN/NOTIFY notifier', () => {
     const n = createPostgresNotifier({ connectionString: url, reconnectMs: 20 })
     const got: ChangeBeacon[] = []
     n.subscribe(ALICE, { type: 'account' }, (b) => got.push(b))
-    await until(() => got.length === 1, 'the first resync')
+    await waitFor(() => got.length === 1, 'the first resync')
     await n.publish({ account: BOB, mailbox: null, modseq: 1n, types: [] })
     const admin = new pg.Client({ connectionString: url })
     await admin.connect()
@@ -73,9 +67,9 @@ describe('store-postgres LISTEN/NOTIFY notifier', () => {
       `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()`,
     )
     await admin.end()
-    await until(() => got.length === 2, 'the resync after the reconnect')
+    await waitFor(() => got.length === 2, 'the resync after the reconnect')
     await n.publish({ account: ALICE, mailbox: null, modseq: 9n, types: ['metadata'] })
-    await until(() => got.length === 3, 'a beacon after the reconnect')
+    await waitFor(() => got.length === 3, 'a beacon after the reconnect')
     assert.ok(isResync(got[1] as ChangeBeacon))
     assert.equal(got[2]?.modseq, 9n)
     await n.close()
@@ -92,24 +86,35 @@ describe('store-postgres LISTEN/NOTIFY notifier', () => {
     const aborted = new AbortController()
     aborted.abort()
     n.subscribe(ALICE, { type: 'account' }, (b) => dropped.push(b), aborted.signal)()
-    await until(() => kept.length === 1, 'the resync')
+    await waitFor(() => kept.length === 1, 'the resync')
     off()
     ac.abort()
     dropped.length = 0
     await n.publish({ account: ALICE, mailbox: null, modseq: 3n, types: [] })
-    await until(() => kept.length === 2, 'the beacon')
+    await waitFor(() => kept.length === 2, 'the beacon')
     assert.deepEqual(dropped, [])
     await n.close()
   })
 
   it('keeps retrying an unreachable server and stops on close, also mid-connect', async () => {
-    const away = createPostgresNotifier({ connectionString: 'postgres://x:y@127.0.0.1:1/none', reconnectMs: 5 })
-    away.subscribe(ALICE, { type: 'account' }, () => {})
-    await new Promise((r) => setTimeout(r, 100))
-    await away.close()
-    const closing = createPostgresNotifier({ connectionString: 'postgres://x:y@127.0.0.1:1/none' })
-    closing.subscribe(ALICE, { type: 'account' }, () => {})
-    await closing.close()
+    let attempts = 0
+    const refusing = net.createServer((socket) => {
+      attempts++
+      socket.destroy()
+    })
+    await new Promise<void>((resolve) => refusing.listen(0, '127.0.0.1', resolve))
+    const nowhere = `postgres://x:y@127.0.0.1:${(refusing.address() as net.AddressInfo).port}/none`
+    try {
+      const away = createPostgresNotifier({ connectionString: nowhere, reconnectMs: 5 })
+      away.subscribe(ALICE, { type: 'account' }, () => {})
+      await waitFor(() => attempts >= 3, 'two reconnects')
+      await away.close()
+      const closing = createPostgresNotifier({ connectionString: nowhere })
+      closing.subscribe(ALICE, { type: 'account' }, () => {})
+      await closing.close()
+    } finally {
+      await new Promise((resolve) => refusing.close(resolve))
+    }
     const quick = createPostgresNotifier({ client: { connectionString: url } })
     const got: ChangeBeacon[] = []
     quick.subscribe(ALICE, { type: 'account' }, (b) => got.push(b))

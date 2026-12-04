@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { and, parseDate, parseSearch, parseSize, searchFilter, tokenize } from '../src/search.ts'
+import { inZone } from './support/zone.ts'
 
 const now = new Date('2026-11-29T15:00:00Z')
 const opts = {
@@ -124,6 +125,16 @@ test('parseDate relative forms', () => {
   assert.equal(parseDate('1y', now, 0), '2025-11-29T00:00:00Z')
   // 23:30 UTC is already the next day at UTC+1
   assert.equal(parseDate('today', new Date('2026-11-29T23:30:00Z'), -60), '2026-11-29T23:00:00Z')
+})
+
+test('parseDate without an offset: the host zone, at the offset of each date', () => {
+  inZone('Europe/Berlin', () => {
+    assert.equal(parseDate('today', new Date('2026-11-29T23:30:00Z')), '2026-11-29T23:00:00Z')
+    // asked in winter, a summer date is still CEST midnight
+    assert.equal(parseDate('2026-07-01', now), '2026-06-30T22:00:00Z')
+    assert.equal(parseDate('6m', now), '2026-05-28T22:00:00Z')
+    assert.deepEqual(parseSearch('after:2026-07-01', { now }).filter, { after: '2026-06-30T22:00:00Z' })
+  })
 })
 
 test('parseSize', () => {

@@ -2,7 +2,7 @@ import path from 'node:path'
 import { createFsBlobStore } from '@haraka/blob-fs'
 import { createPackBlobStore, packConfigShape, packOptions } from '@haraka/blob-pack'
 import { type ConfigLoader, type Infer, schema } from '@haraka/config'
-import { type AccountId, type Cancellable, HarakaError, type Logger } from '@haraka/core'
+import { type AccountId, type Cancellable, clockServiceRef, HarakaError, type Logger } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import { directoryPrincipals, directoryServiceRef } from '@haraka/auth'
 import { davConfigShape } from '@haraka/dav/config'
@@ -474,6 +474,7 @@ export async function storeService(
     })
     closers.push(() => service.close())
     const gwSettings = await groupwareSettings(ctx)
+    const clock = ctx.services.get(clockServiceRef)
     const groupware = createGroupwareService({
       driver: groupwareDriver,
       // groupwareBeaconAccount keeps groupware beacons apart from mail's on a shared notifier
@@ -482,8 +483,8 @@ export async function storeService(
       // `haraka store verify` re-derives each index the way DAV and JMAP wrote it
       parse: (kind, bytes, name, window) =>
         kind === 'calendar'
-          ? groupwareParser.parseObject('calendar', bytes, name, { window: window ?? indexWindow(Date.now()) })
-          : groupwareParser.parseObject('addressbook', bytes, name, { window: indexWindow(Date.now()) }),
+          ? groupwareParser.parseObject('calendar', bytes, name, { window: window ?? indexWindow(clock.now()) })
+          : groupwareParser.parseObject('addressbook', bytes, name, { window: indexWindow(clock.now()) }),
       // D28: the directory's STORAGE limit less what mail uses; the directory may be composed after the store
       storageQuota: async (account, signal) => {
         const owner = await ctx.services.find(directoryServiceRef)?.principalByAccount?.(account, signal)

@@ -179,7 +179,7 @@ test('folders: create, move mail into it, rename, delete', async ({ page }) => {
 
 test('a pushed message appears without a reload', async ({ page, request }) => {
   await login(page)
-  await page.waitForTimeout(300)
+  await expect.poll(async () => (await serverState(request)).pushStreams).toBeGreaterThan(0)
   await request.post('/__test/deliver', { data: { subject: 'Pushed while open', from: 'Nina Push' } })
   await expect(rows(page).first().locator('.subject')).toHaveText('Pushed while open')
   await expect(rows(page).first()).toHaveClass(/unread/)
