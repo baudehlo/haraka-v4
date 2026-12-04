@@ -521,7 +521,8 @@ describe('metrics, dns, notes, routes, config helpers', () => {
     await assert.rejects(readListeners(loader), /listener:a/)
     const empty = createConfigLoader({ kind: 'objects', objects: {}, env: false }, log)
     assert.ok((await readMe(empty)).length > 0)
-    assert.deepEqual(await readServices(empty), ['smtp'])
+    assert.deepEqual(await readServices(empty), ['smtp', 'outbound'])
+    assert.deepEqual(await readServices(empty, false), ['smtp'])
     assert.deepEqual(
       (await readListeners(empty)).map((l) => [l.name, l.port]),
       [['smtp', 25]],

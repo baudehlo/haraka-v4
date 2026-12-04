@@ -195,10 +195,15 @@ export async function readMe(loader: ConfigLoader): Promise<string> {
   return typeof me === 'string' && me.trim() !== '' ? me.trim() : os.hostname()
 }
 
-/** `config/services`: which service factories to compose, in order (like config/plugins). */
-export async function readServices(loader: ConfigLoader): Promise<readonly string[]> {
+/**
+ * `config/services`: which service factories to compose, in order (like config/plugins). Without it a daemon runs
+ * v3's pair, the SMTP listeners and outbound delivery of the queue; library mode has no queue unless given one, so
+ * only `smtp`.
+ */
+export async function readServices(loader: ConfigLoader, daemon = true): Promise<readonly string[]> {
   const list = (await loader.raw('services', 'list')) as readonly string[] | null | undefined
-  return list?.length ? list : ['smtp']
+  if (list?.length) return list
+  return daemon ? ['smtp', 'outbound'] : ['smtp']
 }
 
 /** `nodes` → worker count: `0` single process, `cpus` one per CPU. */

@@ -218,7 +218,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   const httpCfg = (await loader.load('http.ini', httpSchema)).current().value
   const me = await readMe(loader)
   const listenerConfigs = await readListeners(loader)
-  const serviceNames = await readServices(loader)
+  const serviceNames = await readServices(loader, root !== null)
 
   // --- services
   const registry = new ServiceRegistry()

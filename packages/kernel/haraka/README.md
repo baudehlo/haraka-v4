@@ -85,7 +85,7 @@ haraka -l | -o | -p <name> | -t <plugin|all> | --qlist | --qstat | --qunstick [d
 
 | File | Keys (defaults) |
 | --- | --- |
-| `config/services` | service list in start order; default `smtp` |
+| `config/services` | service list in start order; default `smtp` and `outbound` (v3's pair; library mode: `smtp`) |
 | `config/plugins` | plugin list with scopes (see `@haraka/core`) |
 | `config/me` | server name; default the host name |
 | `smtp.ini [main]` | `nodes` (`0`; N or `cpus`), `drain_timeout` (30s), `max_message_bytes` (25MB), `max_message_memory` (512MB: in-memory bodies of all SMTP sessions of a process; past it 452 4.3.1), `max_received` (100), `max_recipients` (1000 per transaction, then 452 4.5.3; 0 no limit), `banner`, `host_list`, `plugin_timeout` (30s), `bare_lf` (`reject`; `normalise`), `max_errors` (10), `early_talker_delay` (0ms), `idle_timeout` (5m), `explain_keep` (10000); v3's `listen`, `port`, `listen_host`, `smtps_port` when no listener section exists (ports 587 and 465 get `auth = required`, as v3 required it there; no `sender_check`) |

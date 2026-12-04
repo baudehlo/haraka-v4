@@ -8,3 +8,4 @@ Add under Unreleased (each entry < 50 chars, Conventional Commit, imperative moo
 - `fix(legacy): run process_title in workers`
 - `fix(smtp): require AUTH on v3 listen 587/465`
 - `fix(outbound): put local reasons in DSNs`
+- `fix(server): run outbound without config/services`
