@@ -2,16 +2,20 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Cancellable, Rights } from '@haraka/core'
 import { hasAnyRight, hasRights, KNOWN_RIGHTS, normalizeRights, SUPPORTED_RIGHTS } from '@haraka/core'
 import {
+  busyInstances,
   type Collection,
   type CollectionId,
   type CollectionKind,
   type CollectionPatch,
   type FreeBusyType,
+  FREEBUSY_MAX_INSTANCES,
   GroupwareError,
   type GroupwareStore,
   type ParsedCalendar,
   type ParsedObject,
+  type RecurrenceExpander,
   type SyncToken,
+  type TimeZoneId,
 } from '@haraka/groupware'
 import { toChangeBeacon } from '../groupware/service.ts'
 import type { AclEntry } from '../model.ts'
@@ -144,6 +148,7 @@ export function groupwareView(
   ctx: Ctx,
   inner: GroupwareStore,
   sd: AccountSharingDriver,
+  expander: RecurrenceExpander | undefined,
 ): GroupwareView {
   const refuse = groupwareRefusals
   const { isOwner } = ctx
@@ -196,6 +201,17 @@ export function groupwareView(
     isOwner ? new Map<CollectionId, PerUserCollection>() : await sd.perUserCollections(principal, signal)
 
   const target = (c: Collection, acl: readonly AclEntry[]) => collectionTarget(core, ctx, sd, c, acl)
+
+  /** The busy instances of one object; past FREEBUSY_MAX_INSTANCES in the range, busy for the whole range. */
+  const busyOf = (parsed: ParsedCalendar, range: { start: number; end: number }, zone: TimeZoneId | null) => {
+    try {
+      return [...busyInstances(parsed, range, zone, expander, FREEBUSY_MAX_INSTANCES)]
+    } catch (err) {
+      if (err instanceof GroupwareError && err.code === 'GW_LIMIT')
+        return [{ start: range.start, end: range.end, freeBusy: 'BUSY' as const }]
+      throw err
+    }
+  }
 
   /** Rule 2 for account-level calls: an actor who knows nothing in the account is told it does not exist. */
   const knows = async (all: Awaited<ReturnType<typeof shares>>, signal?: Cancellable) => {
@@ -371,18 +387,24 @@ export function groupwareView(
     },
     async freeBusy(range, signal, maskUid) {
       const ids: CollectionId[] = []
+      const zones = new Map<CollectionId, TimeZoneId | null>()
       for (const c of await inner.collections('calendar', signal))
-        if (c.role !== 'inbox' && c.includeInAvailability !== 'none' && (await rightsOf(c, signal)).includes('0'))
+        if (c.role !== 'inbox' && c.includeInAvailability !== 'none' && (await rightsOf(c, signal)).includes('0')) {
           ids.push(c.id)
+          zones.set(c.id, c.timeZone)
+        }
       if (!ids.length) return []
       const out: { start: number; end: number; freeBusy: FreeBusyType }[] = []
       const q = { kind: 'calendar', collections: ids, timeRange: range } as const
       for await (const page of inner.query(q, { parsed: true }, signal))
-        for (const hit of page)
-          if (hit.parsed?.kind === 'calendar' && hit.parsed.index.uid !== maskUid)
-            for (const i of hit.parsed.index.instances)
-              if (i.start < range.end && i.end > range.start && i.freeBusy !== 'FREE')
-                out.push({ start: i.start, end: i.end, freeBusy: i.freeBusy })
+        for (const hit of page) {
+          const parsed = hit.parsed
+          if (parsed?.kind !== 'calendar' || parsed.index.uid === maskUid) continue
+          // a range outside the object's index window is answered by expanding it (busyInstances)
+          for (const i of busyOf(parsed, range, zones.get(hit.collection) ?? null))
+            if (i.start < range.end && i.end > range.start)
+              out.push({ start: i.start, end: i.end, freeBusy: i.freeBusy })
+        }
       return out.sort((a, b) => a.start - b.start)
     },
     async perUser(ids, signal) {

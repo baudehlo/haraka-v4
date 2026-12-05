@@ -13,9 +13,10 @@ import type {
 import { GroupwareError } from '../errors.ts'
 import { todoSeries } from '../expand/todo.ts'
 import { icalValueText } from './icalendar.ts'
-import { alarmKey, dateValue, inZone, utcOf } from './jscal-in.ts'
+import { dateValue, inZone, utcOf } from './jscal-in.ts'
 import { durationParts, durationSeconds } from './time.ts'
 import { intlTimeZones } from './timezones.ts'
+import { alarmTriggers } from '../freebusy.ts'
 
 const DAY = 86400_000
 /** Expansion bound for COUNT rules when the end of the last instance is asked for. */
@@ -105,27 +106,7 @@ function alarmsOf(
   out: AlarmTrigger[],
   window: { start: number; end: number },
 ): void {
-  for (const alarm of c[2]) {
-    if (alarm[0] !== 'valarm') continue
-    const trigger = prop(alarm, 'trigger')
-    if (!trigger) continue
-    let at: number
-    if (trigger[2] === 'date-time') at = Date.parse(`${String(trigger[3]).replace(/Z?$/, 'Z')}`)
-    else {
-      const d = durationMs(trigger)
-      if (d === null) continue
-      const related = String(trigger[1].related ?? 'START').toUpperCase()
-      at = (related === 'END' ? inst.end : inst.start) + d
-    }
-    const repeat = Number(prop(alarm, 'repeat')?.[3] ?? 0)
-    const every = durationMs(prop(alarm, 'duration')) ?? 0
-    const action = String(prop(alarm, 'action')?.[3] ?? 'display').toLowerCase()
-    for (let i = 0; i <= (every > 0 ? Math.min(repeat, 1000) : 0); i++) {
-      const t = at + i * every
-      if (t >= window.start && t < window.end)
-        out.push({ at: t, alertId: alarmKey(alarm), recurrenceId: inst.recurrenceId, action })
-    }
-  }
+  for (const a of alarmTriggers(c, inst)) if (a.at >= window.start && a.at < window.end) out.push(a)
 }
 
 /** RDATE instances of the master: UTC start, recurrence id in the master's zone, length. */

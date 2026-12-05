@@ -2,17 +2,19 @@ import {
   type CalendarIndex,
   type ExpandedInstance,
   GroupwareError,
-  type RecurrenceExpander,
   icalendarCodec,
   ianaZoneFor,
+  instancesOf,
   intlTimeZones,
   type JCalComponent,
   type JCalProperty,
   type JCalValue,
+  overlaps,
   type ParsedCalendar,
+  type RecurrenceExpander,
   type StoredObject,
   vtimezone,
-  withVTimezones,
+  zoneOffset,
 } from '@haraka/groupware'
 import { CAL, DavError } from './http.ts'
 import type { LiveProperty } from './props.ts'
@@ -44,14 +46,6 @@ export function timeRange(el: XmlElement): { start: number; end: number } {
   return { start, end }
 }
 
-/** The UTC offset of `zone` at `utc`, 0 without a zone: floating times are read in the calendar's zone (RFC 4791 §9.9). */
-export const zoneOffset = (zone: string | null, utc: number): number =>
-  zone === null ? 0 : (intlTimeZones.offset(zone, utc) as number)
-
-/** `[start, end)` overlaps a span; a zero-length span at `s` overlaps when `start <= s < end` (RFC 4791 §9.9). */
-export const overlaps = (s: number, e: number, start: number, end: number): boolean =>
-  e > s ? start < e && end > s : start <= s && end > s
-
 /**
  * Whether an object's instances overlap `[start, end)`, from its index (D12): the instance spans inside the index
  * window, the overall span of a non-recurring object outside it. Without the expander a recurring object is a candidate
@@ -76,25 +70,6 @@ export function indexOverlaps(
     return index.instances.some((i) => overlaps(i.start, i.end, s, e))
   if (index.recurrence === null) return overlaps(index.start, index.end ?? Number.POSITIVE_INFINITY, s, e)
   return 'unknown'
-}
-
-/** The bounds an expansion takes for an open time-range end. */
-const FAR = 8.64e15
-
-/** The expanded instances of an object overlapping `range` (RFC 4791 §9.9); a VTODO or VJOURNAL has no JSCalendar view. */
-export function* instancesOf(
-  parsed: ParsedCalendar,
-  range: { start: number; end: number },
-  zone: string | null,
-  expander: RecurrenceExpander,
-  limit: number,
-): Generator<ExpandedInstance> {
-  const span = { start: Math.max(range.start, -FAR), end: Math.min(range.end, FAR) }
-  // the object's own VTIMEZONEs win (RFC 7809 §3)
-  const timeZones = withVTimezones(parsed.ical, intlTimeZones)
-  for (const event of parsed.events)
-    for (const i of expander.expand(event, span, { floatingTimeZone: zone ?? 'Etc/UTC', limit, timeZones }))
-      if (overlaps(i.utcStart, i.utcEnd, range.start, range.end)) yield i
 }
 
 /** An expansion past `max_instances` (GW_LIMIT) as 403 CALDAV:max-instances; anything else unchanged. */
@@ -213,6 +188,22 @@ const RULES = new Set(['rrule', 'rdate', 'exdate', 'exrule', 'recurrence-id', 'd
 /** A RECURRENCE-ID or JSCalendar recurrence id as `YYYY-MM-DDThh:mm:ss`. */
 export const ridKey = (value: string) => (value.length === 10 ? `${value}T00:00:00` : value.slice(0, 19))
 
+/** The master component of an object's component type and its overrides by RECURRENCE-ID (`ridKey`). */
+export function seriesOf(parsed: ParsedCalendar): {
+  master: JCalComponent | undefined
+  overrides: Map<string, JCalComponent>
+} {
+  const name = parsed.index.component.toLowerCase()
+  const comps = parsed.ical[2].filter((c) => c[0] === name)
+  const master = comps.find((c) => !c[1].some((p) => p[0] === 'recurrence-id')) ?? comps[0]
+  const overrides = new Map<string, JCalComponent>()
+  for (const c of comps) {
+    const rid = c[1].find((p) => p[0] === 'recurrence-id')
+    if (rid) overrides.set(ridKey(String(rid[3])), c)
+  }
+  return { master, overrides }
+}
+
 /**
  * RFC 4791 §9.6.5 CALDAV:expand: each instance in the range as its own component, in UTC, with a RECURRENCE-ID when the
  * object recurs and without recurrence properties. VTODO and VJOURNAL (no JSCalendar view) come back unexpanded.
@@ -225,14 +216,8 @@ function expandCalendar(
 ): JCalComponent {
   const ical = parsed.ical
   if (parsed.events.length === 0 || req.expander === undefined) return ical
-  const name = parsed.index.component.toLowerCase()
-  const comps = ical[2].filter((c) => c[0] === name)
-  const master = comps.find((c) => !c[1].some((p) => p[0] === 'recurrence-id')) ?? (comps[0] as JCalComponent)
-  const overrides = new Map<string, JCalComponent>()
-  for (const c of comps) {
-    const rid = c[1].find((p) => p[0] === 'recurrence-id')
-    if (rid) overrides.set(ridKey(String(rid[3])), c)
-  }
+  const { master: found, overrides } = seriesOf(parsed)
+  const master = found as JCalComponent
   const recurring = parsed.index.recurrence !== null
   const start = master[1].find((p) => p[0] === 'dtstart')
   const allDay = start?.[2] === 'date'

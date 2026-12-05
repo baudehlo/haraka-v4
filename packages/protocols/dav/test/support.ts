@@ -295,7 +295,13 @@ export function usersDirectory(): DirectoryBackend {
 
 /** A DAV fixture with the scheduling service: local users from `USERS`, other addresses into a memory queue. */
 export function schedulingFixture(
-  options: { config?: Record<string, unknown>; dkim?: DkimKeyStore; kernel?: HookKernel<ImipHooks> } = {},
+  options: {
+    config?: Record<string, unknown>
+    dkim?: DkimKeyStore
+    kernel?: HookKernel<ImipHooks>
+    /** The clock the handler and the scheduler read; the fixtures' fixed now. */
+    now?: () => number
+  } = {},
 ) {
   const world = davWorld()
   const { groupware } = world
@@ -311,7 +317,7 @@ export function schedulingFixture(
     config: () => davConfig(options.config),
     log: createLogger({ sinks: [textSink((l) => lines.push(l))] }, { scope: 'boot' }),
     me: 'dav.test',
-    now: () => FIXED_NOW,
+    now: options.now ?? (() => FIXED_NOW),
     ...(options.kernel && { kernel: options.kernel }),
     onApplied: async (a) => void applied.push(a),
   })
@@ -319,6 +325,7 @@ export function schedulingFixture(
     world,
     scheduler,
     expander: recurrenceExpander,
+    ...(options.now && { now: options.now }),
     ...(options.config && { config: options.config }),
   })
   return { ...f, scheduler, queue, applied, schedulerLog: lines }

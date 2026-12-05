@@ -57,7 +57,7 @@ store it reads.
 | --- | --- |
 | `[main]` | `allow_insecure` (false) |
 | `[limits]` | `max_resource_size` (10MB), `max_collections` (100), `max_objects_per_collection` (100000), `max_results` (5000), `max_instances` (10000) |
-| `[index]` | `past` (730d), `future` (730d) |
+| `[index]` | `past` (730d), `future` (730d): the instance index window around now. A time range outside an object's window (free-busy, a VALARM time-range, the scheduling outbox) is answered by expanding its recurrence over the range, at most `max_instances` instances per event (403 `CALDAV:max-instances` past it); another user's free-busy comes from the sharing view, which stops at 10,000 and counts the event busy for the whole range |
 | `[calendar]` | `default_name` (`Calendar`), `default_timezone` (empty = UTC) |
 | `[addressbook]` | `default_name` (`Contacts`) |
 | `[scheduling]` | `imip` (true), `inbound` (`updates`; `off`, `all`), `require_aligned` (true: the first Authentication-Results, read per RFC 8601 resinfo, has `dmarc=pass header.from=<From domain>` or `dkim=pass header.d=<From domain>`) |
