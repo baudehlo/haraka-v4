@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(webmail): compose recipients fill the row
+- feat(autoconfig): sign the Apple profile (CMS)
 - fix(onboard): ACME start order covers all domains
 - fix(onboard): SRV "." target prints as ".."
 - feat(bundle): quickstart --password-file
