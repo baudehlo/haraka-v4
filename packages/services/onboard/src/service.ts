@@ -1,12 +1,13 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { webAuthServiceRef, directoryServiceRef, problem } from '@haraka/auth'
+import { webAuthServiceRef, directoryServiceRef, problem, type VerifiedRequest } from '@haraka/auth'
 import { loadClientSettings, mtaStsPolicy } from '@haraka/autoconfig'
 import { schema } from '@haraka/config'
-import { type DnsResolver, dnsServiceRef } from '@haraka/core'
+import { type DnsResolver, dnsServiceRef, type PrincipalId } from '@haraka/core'
 import { dkimSignConfigShape } from '@haraka/outbound'
-import { readSmtpConfig } from 'haraka'
+import { adminTokenRef, readSmtpConfig } from 'haraka'
 import type { HarakaService, HttpMount, ServiceContext, ServiceFactory } from 'haraka'
 import { createAcmeManager } from './acme/index.ts'
 import type { AcmeManagerLike } from './certificates.ts'
@@ -46,6 +47,39 @@ const defaultAcme: NonNullable<OnboardServiceOptions['acme']> = (cfg, ctx) =>
     renewBeforeDays: cfg.renew_before_days,
     ...(cfg.email ? { email: cfg.email } : {}),
   })
+
+const digest = (s: string) => createHash('sha256').update(s).digest()
+const sameSecret = (given: string, expected: string) => timingSafeEqual(digest(given), digest(expected))
+
+const TOKEN_OPERATOR = 'admin-token' as PrincipalId
+
+/** The operator behind a correct admin token: a principal with no account, named for the request log. */
+const tokenOperator: VerifiedRequest = {
+  ok: true,
+  identity: {
+    principal: TOKEN_OPERATOR,
+    account: null,
+    username: TOKEN_OPERATOR,
+    authzid: null,
+    mechanism: 'BEARER',
+    credential: 'token',
+    tenant: null,
+    domain: null,
+  },
+  principal: {
+    id: TOKEN_OPERATOR,
+    kind: 'individual',
+    name: TOKEN_OPERATOR,
+    tenant: null,
+    account: null,
+    emails: [],
+    disabled: false,
+    roles: ['operator'],
+  },
+  via: 'bearer',
+  session: null,
+  token: null,
+}
 
 /** The client-facing host names of a domain (records.ts: CNAMEs to the client host); each needs the certificate. */
 export const serviceHosts = (domain: string): string[] =>
@@ -163,6 +197,10 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
     const mount = onboardMount({
       onboarding,
       verify: async (request, signal, client) => {
+        // the install's admin token (http.ini [admin] token, else <root>/admin.token) is an operator, as on /api/v1
+        const token = ctx.services.find(adminTokenRef)
+        const given = request.headers.get('authorization')?.match(/^Bearer (\S+)$/)?.[1]
+        if (token !== undefined && given !== undefined && sameSecret(given, token)) return tokenOperator
         const web = ctx.services.find(webAuthServiceRef)
         if (!web)
           return { ok: false, response: problem(503, 'no-web-auth', 'list @haraka/auth before @haraka/onboard') }

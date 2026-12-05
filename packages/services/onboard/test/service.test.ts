@@ -198,6 +198,20 @@ describe('onboard API', () => {
     assert.equal(anon.status, 401)
   })
 
+  test("the install's admin token as a Bearer is an operator credential, as on the core admin mounts", async () => {
+    const call = (bearer: string, p = '/api/v1/onboard/certificates') =>
+      fetch(`${base}${p}`, { headers: { authorization: `Bearer ${bearer}` } })
+    assert.equal(server.adminToken.length, 43)
+    const ok = await call(server.adminToken)
+    assert.equal(ok.status, 200)
+    assert.deepEqual(await ok.json(), { certificates: [], orders: [] })
+    assert.equal((await call(server.adminToken, '/api/v1/onboard/domains/other.test/records')).status, 200)
+    assert.equal((await call('x'.repeat(43))).status, 401)
+    assert.equal((await call(`${server.adminToken}x`)).status, 401)
+    // a wrong Bearer is no credential at all, so an operator route stays closed
+    assert.equal((await call('x'.repeat(43), '/api/v1/onboard/domains/other.test/records')).status, 401)
+  })
+
   test('cookie sessions need the CSRF token on unsafe methods', async () => {
     const login = await fetch(`${base}/auth/login`, {
       method: 'POST',

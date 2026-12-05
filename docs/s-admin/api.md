@@ -9,7 +9,7 @@ itself, like s-auth's `/api/v1/directory`). JSON in and out; errors are RFC 9457
 - A request verified by s-auth's `webAuthServiceRef.verifyRequest` (cookie + `X-CSRF-Token` on unsafe methods, or
   Bearer) whose principal has the `operator` role: every route.
 - A `tenant-admin`: the `GET` routes for domains of its own tenant (directory `domain(name).tenant`); others 404.
-- `Authorization: Bearer <http.ini [admin] token>`: operator.
+- `Authorization: Bearer <http.ini [admin] token>` (else the install's `<root>/admin.token`): operator.
 - Anything else: 401 (no credentials) or 403/404.
 
 ## Types

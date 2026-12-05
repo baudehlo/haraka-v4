@@ -90,6 +90,7 @@ import { Registry, subscribeMetrics } from './metrics.ts'
 import { defaultEnqueue } from './queue-default.ts'
 import {
   adminRoutesExtensionPoint,
+  adminTokenRef,
   type AdminRoute,
   httpDispatchRef,
   type CreateServerOptions,
@@ -570,6 +571,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   // Local tools read the install's token file; library mode makes one per process (`Server.adminToken`).
   const adminToken =
     httpCfg.admin.token || (root === null ? randomBytes(32).toString('base64url') : ensureAdminToken(root))
+  registry.provide(adminTokenRef, adminToken)
   const forbidden = () => new Response('operator role required\n', { status: 403 })
   const authorize = async (mount: HttpMount, request: Request, client: HttpClient): Promise<Response | null> => {
     if (mount.auth !== 'operator') return null
