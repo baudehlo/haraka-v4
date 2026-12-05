@@ -38,6 +38,12 @@ test('domains, users, passwords, aliases, app passwords, resolve', async () => {
   assert.deepEqual(JSON.parse((await cli('user add bob --email bob@example.com --tenant-admin')).out).roles, [
     'tenant-admin',
   ])
+  const promoted = await cli('user role bob --add operator')
+  assert.equal(promoted.code, 0, promoted.err)
+  assert.deepEqual(JSON.parse(promoted.out).roles, ['operator', 'tenant-admin'])
+  assert.deepEqual(JSON.parse((await cli('user role bob --remove tenant-admin')).out).roles, ['operator'])
+  assert.equal((await cli('user role bob --add operator')).code, 0, 'adding a role the user has is fine')
+  assert.equal((await cli('user role nobody --add operator')).err, 'no principal nobody\n')
   assert.equal((await cli('user add carol --email carol@example.com')).code, 0)
   assert.equal((await cli('user passwd carol --password-stdin', 'carol-password')).code, 0)
   assert.equal((await cli('user passwd carol')).code, 2)
@@ -45,7 +51,7 @@ test('domains, users, passwords, aliases, app passwords, resolve', async () => {
   assert.equal((await cli('user disable carol')).code, 0)
   assert.equal(
     (await cli('user list')).out,
-    'alice@example.com\tindividual\tenabled\talice@example.com\nbob\tindividual\tenabled\tbob@example.com\ncarol\tindividual\tdisabled\tcarol@example.com\n',
+    'alice@example.com\tindividual\tenabled\talice@example.com\toperator\nbob\tindividual\tenabled\tbob@example.com\toperator\ncarol\tindividual\tdisabled\tcarol@example.com\n',
   )
   assert.equal((await cli('user enable carol')).code, 0)
   assert.equal(
@@ -76,6 +82,10 @@ test('usage errors exit 2', async () => {
     'user passwd',
     'user enable',
     'user del',
+    'user role',
+    'user role carol',
+    'user role carol --add superuser',
+    'user role carol --remove superuser',
     'alias del',
     'app-password',
   ]) {
