@@ -12,7 +12,7 @@ ports under the same names. This page lists what changes. The per-feature table,
 ## Before you switch
 
 1. Install v4 beside v3 and run `haraka config check -c /path/to/haraka`. It resolves every config/plugins line and
-   validates smtp.ini, http.ini and the listeners.
+   validates smtp.ini, http.ini and the listeners; a directory that does not exist is an error (exit 1).
 2. Read the boot log. Each line of config/plugins logs where it was found: your `plugins/` dir, `node_modules`, the v3
    plugins v4 ships (`packages/kernel/legacy/plugins`), or a native built-in. Built-ins that replace a v3 plugin with built-in
    behaviour (`tls`, `xclient`, `reseed_rng`, `profile`) log a notice saying where the feature lives now.

@@ -100,6 +100,14 @@ describe('the haraka CLI', () => {
     fs.writeFileSync(path.join(root, 'config', 'plugins'), 'present\n')
   })
 
+  it('config check refuses a directory that does not exist, instead of passing an empty config', async () => {
+    const a = io()
+    const missing = path.join(root, 'nowhere')
+    assert.equal(await main(['config', 'check', '-c', missing], a.io), 1)
+    assert.match(a.err.join(''), new RegExp(`${missing}.*does not exist`))
+    assert.equal(a.out.join(''), '')
+  })
+
   it('explain asks the admin API with the operator token', async () => {
     const a = io()
     assert.equal(await main(['explain', 'known', '-c', root], a.io), 0)
