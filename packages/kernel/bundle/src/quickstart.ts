@@ -1,6 +1,10 @@
+import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { constants as fsConstants, existsSync } from 'node:fs'
 import fs from 'node:fs/promises'
+import { userInfo } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { type AuthConfig, authConfigSchema, openDirectory } from '@haraka/auth'
 import { autoconfigConfigShape, clientSettings, mtaStsPolicy } from '@haraka/autoconfig'
 import { schema } from '@haraka/config'
@@ -51,6 +55,8 @@ export interface QuickstartSeams {
   readonly dns: DnsResolver | null
   readonly out: (text: string) => void
   readonly now?: () => number
+  /** Builds the browser apps of this checkout; default `buildUiPackages()`. */
+  readonly buildUi?: () => Promise<UiBuilds>
 }
 
 export interface QuickstartResult {
@@ -88,6 +94,80 @@ export function ini(sections: Ini): string {
 }
 
 const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
+
+export interface UiPackage {
+  /** The workspace name (`npm run build:ui -w <name>`). */
+  readonly name: string
+  readonly dir: string
+}
+
+/** The browser apps beside this package (`packages/services/`): a checkout has `ui/` sources, an installed package ships `ui-dist/`. */
+export const UI_PACKAGES: readonly UiPackage[] = ['webmail', 'admin-ui'].map((name) => ({
+  name: `@haraka/${name}`,
+  dir: path.resolve(fileURLToPath(new URL(`../../../services/${name}/`, import.meta.url))),
+}))
+
+export interface UiBuilds {
+  /** The packages built. */
+  readonly built: readonly string[]
+  /** One line per package that could not be built here: what to run, as whom. */
+  readonly notices: readonly string[]
+}
+
+const canWrite = (dir: string) =>
+  fs.access(dir, fsConstants.W_OK).then(
+    () => true,
+    () => false,
+  )
+
+/** The build replaces `ui-dist/`: it needs write access there and to the package directory. */
+async function canBuildIn(dir: string): Promise<boolean> {
+  const out = path.join(dir, 'ui-dist')
+  return (await canWrite(dir)) && (!existsSync(out) || canWrite(out))
+}
+
+/** `npm run build:ui` in `dir`; fails with the script's last output line (npm's own logging is silenced). */
+async function npmBuildUi(dir: string): Promise<void> {
+  const child = spawn('npm', ['run', 'build:ui', '--silent'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] })
+  let output = ''
+  for (const stream of [child.stdout, child.stderr])
+    stream.on('data', (d: Buffer) => {
+      output += d
+    })
+  // 'close' comes after the last output, 'exit' may not
+  const code = await new Promise<number | null>((resolve, reject) => {
+    child.once('error', reject)
+    child.once('close', (c) => resolve(c))
+  })
+  if (code !== 0) throw new Error(output.trim().split('\n').at(-1) || `exit ${code}`)
+}
+
+/**
+ * Builds the browser apps of this checkout, so a server that later runs from a tree it cannot write to (a source
+ * install with a service user) finds them built. Packages without `ui/` sources are skipped: they ship built.
+ */
+export async function buildUiPackages(
+  packages: readonly UiPackage[] = UI_PACKAGES,
+  run: (dir: string) => Promise<void> = npmBuildUi,
+): Promise<UiBuilds> {
+  const built: string[] = []
+  const notices: string[] = []
+  for (const p of packages) {
+    if (!existsSync(path.join(p.dir, 'ui', 'main.tsx'))) continue
+    const advice = `run "cd ${p.dir} && npm run build:ui" as the owner of ${p.dir}`
+    if (!(await canBuildIn(p.dir))) {
+      notices.push(`${p.name}: not built: ${p.dir} is not writable by ${userInfo().username}; ${advice}`)
+      continue
+    }
+    try {
+      await run(p.dir)
+      built.push(p.name)
+    } catch (err) {
+      notices.push(`${p.name}: not built: npm run build:ui failed (${(err as Error).message}); ${advice}`)
+    }
+  }
+  return { built, notices }
+}
 
 /** A password users can read back: 20 base32 characters, 100 bits. */
 export function generatedPassword(): string {
@@ -269,6 +349,8 @@ export async function quickstart(options: QuickstartOptions, seams: QuickstartSe
   const keys = new DkimKeyDirectory(path.join(root, 'config', 'dkim'), seams.now)
   if (!(await keys.list(domain)).some((k) => k.state === 'active')) await keys.generate(domain)
 
+  const ui = await (seams.buildUi ? seams.buildUi() : buildUiPackages())
+
   const onboardCfg = parse<OnboardConfig>(schema(onboardConfigShape), {
     main: { mx: host, ipv4: (options.ipv4 ?? []).join(','), ipv6: (options.ipv6 ?? []).join(',') },
   })
@@ -298,6 +380,12 @@ export async function quickstart(options: QuickstartOptions, seams: QuickstartSe
   out(`  haraka -c ${root}\n\n`)
   out('The certificate is self-signed: browsers and mail clients warn until you set [acme] enabled=true in\n')
   out("config/onboard.ini (Let's Encrypt, HTTP-01 on port 80) or put a real certificate in config/tls_*.pem.\n\n")
+  if (ui.built.length) out(`Built ${ui.built.join(', ')} of this checkout (npm run build:ui).\n\n`)
+  if (ui.notices.length) {
+    out('The webmail and admin UI apps are not built; they answer 503 until they are:\n')
+    for (const n of ui.notices) out(`  ${n}\n`)
+    out('\n')
+  }
   out(`Publish these DNS records for ${domain} (zone-file form):\n\n${zoneFile(records)}\n\n`)
   out(`Reverse DNS (PTR) of the server's addresses must name ${host}; ask your hosting provider.\n\n`)
 

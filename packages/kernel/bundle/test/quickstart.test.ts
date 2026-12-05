@@ -9,7 +9,7 @@ import { createServer, type Server } from 'haraka'
 import { waitFor } from '@haraka/testing'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
 import { selfSignedCertificate } from '@haraka/onboard'
-import { autoconfigSections, quickstart, type QuickstartResult } from '../src/index.ts'
+import { autoconfigSections, buildUiPackages, quickstart, type QuickstartResult, UI_PACKAGES } from '../src/index.ts'
 
 // The quickstart end to end: write an install into a temp dir, boot the real server from it, then use every
 // protocol as a client would.
@@ -258,6 +258,7 @@ describe('haraka quickstart', () => {
       certificate: (names: readonly string[]) => selfSignedCertificate(names),
       dns: null,
       out: () => {},
+      buildUi: async () => ({ built: [], notices: [] }),
     }
     await assert.rejects(quickstart({ domain: 'example.test', dir: root }, seams), /already has an install/)
     const again = await quickstart(
@@ -271,12 +272,96 @@ describe('haraka quickstart', () => {
     )
   })
 
+  test('builds the webmail and admin UI apps of this checkout, so the server need not (it may lack write access)', () => {
+    assert.match(out, /Built @haraka\/webmail, @haraka\/admin-ui of this checkout \(npm run build:ui\)\.\n/)
+    for (const p of UI_PACKAGES) assert.ok(fs.existsSync(path.join(p.dir, 'ui-dist', 'index.html')), p.name)
+    assert.deepEqual(
+      UI_PACKAGES.map((p) => p.name),
+      ['@haraka/webmail', '@haraka/admin-ui'],
+    )
+  })
+
+  test('UI builds: an installed package has nothing to build; a failing build is a notice with the command and the owner', async () => {
+    const installed = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-ui-installed-'))
+    const failing = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-ui-failing-'))
+    try {
+      fs.writeFileSync(path.join(installed, 'index.html'), '')
+      assert.deepEqual(
+        await buildUiPackages([{ name: '@haraka/webmail', dir: installed }], async () =>
+          assert.fail('no sources: nothing to build'),
+        ),
+        { built: [], notices: [] },
+      )
+      // a source package whose npm script fails: the notice carries the script's last output line
+      fs.mkdirSync(path.join(failing, 'ui'))
+      fs.writeFileSync(path.join(failing, 'ui', 'main.tsx'), '')
+      fs.writeFileSync(
+        path.join(failing, 'build.js'),
+        `console.error("Cannot find package 'esbuild'\\n    at makeError"); process.exit(1)`,
+      )
+      fs.writeFileSync(
+        path.join(failing, 'package.json'),
+        JSON.stringify({ name: 'failing-ui', scripts: { 'build:ui': 'node build.js' } }),
+      )
+      const failed = await buildUiPackages([{ name: '@haraka/webmail', dir: failing }])
+      assert.deepEqual(failed.built, [])
+      assert.deepEqual(failed.notices, [
+        `@haraka/webmail: not built: npm run build:ui failed (    at makeError); run "cd ${failing} && npm run build:ui" as the owner of ${failing}`,
+      ])
+      // quickstart prints the notices
+      let text = ''
+      const dir = path.join(tmp, 'notices')
+      await quickstart(
+        { domain: 'example.test', dir, ports: 'ephemeral', password: 'admin-password-3' },
+        {
+          certificate: (names: readonly string[]) => selfSignedCertificate(names),
+          dns: null,
+          out: (t) => {
+            text += t
+          },
+          buildUi: async () => ({ built: [], notices: failed.notices }),
+        },
+      )
+      assert.match(text, /The webmail and admin UI apps are not built;[^\n]*\n(?: {2}[^\n]*\n)+\n/)
+      assert.ok(text.includes(`  ${failed.notices[0]}\n`))
+      assert.doesNotMatch(text, /Built @haraka/)
+    } finally {
+      for (const d of [installed, failing]) fs.rmSync(d, { recursive: true, force: true })
+    }
+  })
+
+  test('UI builds: a checkout the user cannot write to is skipped with a notice', {
+    skip: process.getuid?.() === 0 && 'root writes anywhere',
+  }, async () => {
+    const locked = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-ui-locked-'))
+    try {
+      fs.mkdirSync(path.join(locked, 'ui'))
+      fs.writeFileSync(path.join(locked, 'ui', 'main.tsx'), '')
+      fs.chmodSync(locked, 0o500)
+      const { built, notices } = await buildUiPackages([{ name: '@haraka/webmail', dir: locked }], async () =>
+        assert.fail('must not run'),
+      )
+      assert.deepEqual(built, [])
+      assert.equal(notices.length, 1)
+      assert.match(
+        notices[0] as string,
+        new RegExp(
+          `^@haraka/webmail: not built: ${locked} is not writable by [^;]+; run "cd ${locked} && npm run build:ui" as the owner of ${locked}$`,
+        ),
+      )
+    } finally {
+      fs.chmodSync(locked, 0o700)
+      fs.rmSync(locked, { recursive: true, force: true })
+    }
+  })
+
   test('--password-file: the password goes into a 0600 file, not the output', async () => {
     const file = path.join(tmp, 'admin-password')
     const seams = {
       certificate: (names: readonly string[]) => selfSignedCertificate(names),
       dns: null,
       out: () => {},
+      buildUi: async () => ({ built: [], notices: [] }),
     }
     const pwDir = path.join(tmp, 'pw-file-install')
     const printed = () => {
@@ -324,6 +409,7 @@ describe('haraka quickstart', () => {
       certificate: () => ({ key: '', cert: '' }),
       dns: null,
       out: () => {},
+      buildUi: async () => ({ built: [], notices: [] }),
     }
     await assert.rejects(quickstart({ domain: 'not a domain', dir: tmp }, seams), /not a domain name/)
     await assert.rejects(quickstart({ domain: 'example.test', host: 'bad host', dir: tmp }, seams), /not a host name/)

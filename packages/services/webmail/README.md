@@ -10,7 +10,9 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
 - Service: serves the built app from memory with ETag/304, brotli/gzip and immutable caching of hashed files; serves
   `/webmail/config.json` from `webmail.ini` (hot reload); sends a strict CSP, `X-Frame-Options: DENY`, nosniff,
   no-referrer, COOP/CORP and Permissions-Policy; refuses path traversal; in a repository checkout builds the app at
-  start when `ui-dist/` is missing or older than the app's sources (esbuild).
+  start when `ui-dist/` is missing or older than the app's sources (esbuild), into a sibling directory swapped in by
+  rename; when that build fails (the server cannot write to the checkout) the health detail and the 503 say what to
+  run as which user (`haraka quickstart` builds the apps beforehand for the user running it).
 - JMAP client: session, per-microtask batching split by `maxCallsInRequest`, back-references, upload/download, push
   over EventSource with reconnect and resync through `/changes` and `/queryChanges`.
 - Mail: folder tree with counts; conversation list (collapseThreads, paged on demand, virtual list), full width with

@@ -19,6 +19,10 @@ dispatches `haraka quickstart` to it.
     writes it to a file with mode 0600 instead, for unattended installs whose output ends up in logs) and a
     postmaster alias in a new SQLite directory.
   - A DKIM key, a self-signed certificate for the host, the DNS records as a zone file, and a DNS doctor run.
+  - The webmail and admin UI apps of the checkout it runs from (`npm run build:ui` in `@haraka/webmail` and
+    `@haraka/admin-ui`): a server started later from a tree it cannot write to (a service user, a read-only tree)
+    finds them built. An installed package ships them built, so there is nothing to run; a directory the user cannot
+    write to, or a failing build, prints the command to run as the owner, and the two apps answer 503 until then.
   - Calendars and contacts: `@haraka/dav` at `/dav/`, `autoconfig.ini [dav] url` when the HTTPS port is not 443; the
     output lists the CalDAV and CardDAV URL and the Apple profile link. Each account's default calendar and address
     book are created by the groupware store on first use (docs/d0-dav D22).
@@ -36,7 +40,7 @@ dispatches `haraka quickstart` to it.
 - `quickstart(options, seams)` → `QuickstartResult` (`dir`, `admin`, `password`, `records`, `doctor`).
   `options.passwordFile` writes the password to that file instead of the output.
 - `quickstartFiles(options)`, `autoconfigSections(domain, host, ports)`, `portsOf(plan)`, `generatedPassword()`,
-  `ini(sections)`.
+  `ini(sections)`, `UI_PACKAGES` (the browser apps beside this package), `buildUiPackages()` → `{ built, notices }`.
 - `runQuickstartCli(argv, io)`, `QUICKSTART_USAGE`:
 
 ```
@@ -67,10 +71,11 @@ npm run quickstart -- example.com --dir /tmp/hq --port-offset 30000   # then: no
 docker build -f packages/kernel/bundle/docker/Dockerfile -t haraka:4 . && node conformance/admin/docker/smoke.ts haraka:4
 ```
 
-`quickstart.test.ts` boots the real server from a written install and checks SMTP submission, local delivery, IMAPS
-SEARCH, HTTPS webmail and admin, the JMAP session, autoconfig, the onboard API and DAV discovery (well-known
-redirect, principal, default calendar and address book, the Apple profile) and `--password-file`. `docker-smoke.test.ts`
-checks the smoke runner's hardened run arguments; the container run itself is manual.
+`quickstart.test.ts` builds this checkout's browser apps through the real `npm run build:ui`, boots the real server
+from a written install and checks SMTP submission, local delivery, IMAPS SEARCH, HTTPS webmail and admin, the JMAP
+session, autoconfig, the onboard API and DAV discovery (well-known redirect, principal, default calendar and address
+book, the Apple profile), `--password-file`, and the UI build notices. `docker-smoke.test.ts` checks the smoke
+runner's hardened run arguments; the container run itself is manual.
 
 ## Limits and gaps
 

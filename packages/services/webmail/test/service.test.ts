@@ -3,14 +3,14 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { tmpdir, userInfo } from 'node:os'
 import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { gunzipSync, brotliDecompressSync } from 'node:zlib'
 import { createConfigLoader } from '@haraka/config'
 import { createLogger, type LogRecord } from '@haraka/core'
 import type { HarakaService, HttpMount, ServiceContext } from 'haraka'
-import { buildUi, uiIsStale } from '../src/build.ts'
+import { buildCommand, buildFailed, buildUi, uiIsStale, userNameOf } from '../src/build.ts'
 import { appCsp, runtimeConfig, webmailConfigShape } from '../src/config.ts'
 import { DEFAULT_ASSETS, webmailService } from '../src/index.ts'
 import { asset, assetName, pickEncoding } from '../src/static.ts'
@@ -145,8 +145,33 @@ describe('webmail service', () => {
     const { svc, logs } = await service(path.join(file, 'sub'), { build: true })
     await svc.start?.()
     assert.equal(svc.health?.()[0]?.ok, false)
-    assert.match(svc.health?.()[0]?.detail ?? '', /building it failed/)
+    const detail = svc.health?.()[0]?.detail ?? ''
+    assert.match(detail, /building it failed/)
+    // a custom assets dir: the build script with that directory
+    assert.ok(
+      detail.endsWith(
+        `; run "node ${fileURLToPath(new URL('../src/build.ts', import.meta.url))} ${path.join(file, 'sub')}" as ${userInfo().username} (the owner of ${file}), then restart the server`,
+      ),
+      detail,
+    )
     assert.ok(logs.some((l) => l.level === 'error'))
+  })
+
+  test('the build advice: the npm script for the package ui-dist, the build script for another directory, as its owner', () => {
+    const pkg = fileURLToPath(new URL('../', import.meta.url)).replace(/\/$/, '')
+    assert.equal(buildCommand(DEFAULT_ASSETS), `cd ${pkg} && npm run build:ui`)
+    assert.equal(buildCommand(path.join(pkg, 'ui-dist') + path.sep), `cd ${pkg} && npm run build:ui`)
+    const other = path.join(tmpdir(), 'elsewhere')
+    assert.equal(buildCommand(other), `node ${fileURLToPath(new URL('../src/build.ts', import.meta.url))} ${other}`)
+    // the owner is of the nearest directory that exists: the one the build would have written into
+    const advice = buildFailed(path.join(built, 'x'), new Error("EACCES: permission denied, mkdir 'x'"))
+    assert.equal(
+      advice,
+      `the app is not built and building it failed (EACCES: permission denied, mkdir 'x'); run "node ${fileURLToPath(new URL('../src/build.ts', import.meta.url))} ${path.join(built, 'x')}" as ${userInfo().username} (the owner of ${built}), then restart the server`,
+    )
+    // another user's directory names that user; a uid without a name is named by number
+    assert.match(buildFailed('/', new Error('EACCES')), /as root \(the owner of \/\), then restart the server$/)
+    assert.equal(userNameOf(999999999), 'uid 999999999')
   })
 
   test('rebuilds at start when the sources are newer than the built app', async () => {

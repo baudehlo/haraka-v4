@@ -1,12 +1,12 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { schema } from '@haraka/config'
 import type { HarakaService, HttpMount, ServiceContext, ServiceFactory } from 'haraka'
+import { DEFAULT_ASSETS } from './build.ts'
 import { appCsp, type RuntimeConfig, runtimeConfig, type WebmailConfig, webmailConfigShape } from './config.ts'
 import { type Asset, asset, assetName, loadAssets, pickEncoding } from './static.ts'
 
-export const DEFAULT_ASSETS = fileURLToPath(new URL('../ui-dist/', import.meta.url))
+export { DEFAULT_ASSETS } from './build.ts'
 
 export interface WebmailServiceOptions {
   /** Default `/webmail`. */
@@ -110,14 +110,14 @@ export function webmailService(opts: WebmailServiceOptions = {}): ServiceFactory
           return
         }
         if (build) {
-          const { buildUi, uiIsStale } = await import('./build.ts')
+          const { buildFailed, buildUi, uiIsStale } = await import('./build.ts')
           // a checkout keeps ui-dist across pulls, so rebuild when the sources are newer
           if (missing || (await uiIsStale(dir))) {
             log.info(`webmail: building the app into ${dir}`)
             try {
               await buildUi({ outDir: dir })
             } catch (err) {
-              problem = `the app is not built and building it failed (${(err as Error).message}); run npm run build:ui -w @haraka/webmail`
+              problem = buildFailed(dir, err)
               log.error(`webmail: ${problem}`)
               return
             }
