@@ -36,7 +36,7 @@ test('tenant admin sees its tenant: no dashboard, queue, bans; read-only domains
   const accounts = page.getByRole('table', { name: 'Accounts' })
   await expect(accounts).toContainText(USER.username)
   await expect(accounts).not.toContainText(OPERATOR.username)
-  await expect(page.getByLabel('Tenant')).toHaveCount(0)
+  await expect(page.getByRole('combobox', { name: 'Tenant', exact: true })).toHaveCount(0)
   await page.goto('/admin/#/queue')
   await expect(page.getByRole('heading', { level: 1, name: 'Not available' })).toBeVisible()
 })

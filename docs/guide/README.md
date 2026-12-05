@@ -72,7 +72,8 @@ admin UI after publishing.
 Sign in to `https://<host>/admin/` as the operator.
 
 - **Domains**: add a domain; the wizard shows its DNS records and checks them live. DKIM keys rotate from the same page.
-- **Accounts**: add users, set passwords and quotas, add aliases and groups.
+- **Accounts**: add users (with a password, quota and roles, so an operator or tenant admin in one step), aliases and
+  groups.
 - **App passwords**: each user can create them under their own settings. Use one per client; scopes limit it to
   `smtp`, `imap`, `pop3`, `sieve` or `http`.
 

@@ -36,6 +36,15 @@ const ACCOUNT_KINDS: readonly { kind: PrincipalKind; label: string }[] = [
 
 export const SCOPES = ['imap', 'pop3', 'smtp', 'http'] as const
 
+const ROLE_LABELS: Record<Role, string> = {
+  operator: 'Operator (everything)',
+  'tenant-admin': 'Tenant admin (this tenant)',
+}
+/** Operators may grant both roles; the server refuses `operator` from a tenant admin, who is offered only its own. */
+const roleChoices = (operator: boolean): Role[] => (operator ? ['operator', 'tenant-admin'] : ['tenant-admin'])
+const checkedRoles = (form: HTMLFormElement): Role[] =>
+  [...form.querySelectorAll<HTMLInputElement>('input[name=role]:checked')].map((i) => i.value as Role)
+
 export function Accounts(): JSX.Element {
   const { session, access, navigate, notify } = useApp()
   const [kind, setKind] = useState<PrincipalKind>('individual')
@@ -62,6 +71,7 @@ export function Accounts(): JSX.Element {
       ...(f.displayName ? { displayName: f.displayName } : {}),
       ...(f.password ? { password: f.password } : {}),
       ...(access.operator ? { tenant: f.tenant || null } : {}),
+      roles: checkedRoles(form),
       ...(quota.storage !== null || quota.messages !== null || quota.mailboxes !== null ? { quota } : {}),
     }
     void create.run(async () => {
@@ -137,6 +147,7 @@ export function Accounts(): JSX.Element {
               </select>
             </label>
           ) : null}
+          <RoleFields choices={roleChoices(access.operator)} />
           {newKind === 'shared' ? (
             <p class="muted">
               A shared mailbox has no password (nobody signs in as it). After creating it, choose who can use it.
@@ -213,6 +224,20 @@ export function PrincipalTable({
   )
 }
 
+function RoleFields({ choices, roles }: { choices: readonly Role[]; roles?: readonly Role[] }): JSX.Element {
+  return (
+    <fieldset>
+      <legend>Roles</legend>
+      {choices.map((r) => (
+        <label key={r} class="check">
+          <input type="checkbox" name="role" value={r} defaultChecked={roles?.includes(r) ?? false} />
+          {ROLE_LABELS[r]}
+        </label>
+      ))}
+    </fieldset>
+  )
+}
+
 function QuotaFields({ quota }: { quota?: Quota | undefined }): JSX.Element {
   return (
     <fieldset>
@@ -261,7 +286,7 @@ export function AccountDetail({ id }: { id: string }): JSX.Element {
     if (emails.bad.length) return setFormError(`Not valid addresses: ${emails.bad.join(', ')}`)
     const quota = quotaFrom(f)
     if (typeof quota === 'string') return setFormError(quota)
-    const roles = [...form.querySelectorAll<HTMLInputElement>('input[name=role]:checked')].map((i) => i.value as Role)
+    const roles = checkedRoles(form)
     setFormError(null)
     void update(
       {
@@ -274,7 +299,6 @@ export function AccountDetail({ id }: { id: string }): JSX.Element {
       `Saved ${principal.name}`,
     )
   }
-  const roleChoices: Role[] = access.operator ? ['operator', 'tenant-admin'] : ['tenant-admin']
   return (
     <Page
       title={principal.displayName ? `${principal.displayName} <${principal.name}>` : principal.name}
@@ -332,15 +356,7 @@ export function AccountDetail({ id }: { id: string }): JSX.Element {
             </label>
           ) : null}
           <QuotaFields quota={principal.quota} />
-          <fieldset>
-            <legend>Roles</legend>
-            {roleChoices.map((r) => (
-              <label key={r} class="check">
-                <input type="checkbox" name="role" value={r} defaultChecked={principal.roles?.includes(r) ?? false} />
-                {r === 'operator' ? 'Operator (everything)' : 'Tenant admin (this tenant)'}
-              </label>
-            ))}
-          </fieldset>
+          <RoleFields choices={roleChoices(access.operator)} roles={principal.roles} />
           <ErrorText error={formError ?? save.error} />
           <button class="primary" type="submit" disabled={save.busy}>
             Save
