@@ -108,6 +108,8 @@ export interface MatrixWorld {
   readonly logs: LogRecord[]
   /** The server's clock: from 2026-01-01 at real speed, so the cases' 2026 events stay inside the index window. */
   now(): number
+  /** Moves the server's clock forward; what was indexed before keeps its index window around the old now. */
+  advance(ms: number): void
   /** One JMAP request as `who` (HTTP Basic against the directory); the method responses. */
   call(who: Principal, calls: readonly (readonly [string, Record<string, unknown>, string])[]): Promise<Json[]>
   fetch(who: Principal, path: string): Promise<Response>
@@ -141,7 +143,8 @@ export async function matrixWorld(): Promise<MatrixWorld> {
   const queue = memoryQueue()
   const logs: LogRecord[] = []
   const started = performance.now()
-  const now = () => Date.UTC(2026, 0, 1) + (performance.now() - started)
+  let offset = 0
+  const now = () => Date.UTC(2026, 0, 1) + (performance.now() - started) + offset
   const server = await createServer({
     config: {
       services: ['store', '@haraka/jmap'],
@@ -170,6 +173,9 @@ export async function matrixWorld(): Promise<MatrixWorld> {
     queue,
     logs,
     now,
+    advance(ms) {
+      offset += ms
+    },
     sharing: server.services.get(sharingServiceRef),
     store: server.services.get(storeServiceRef),
     jmap: server.services.get(jmapServerRef),

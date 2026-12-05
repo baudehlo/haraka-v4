@@ -250,6 +250,97 @@ describe('SPF, DKIM and DMARC (RFC 7208, 6376, 9989) through the kernel', () => 
   })
 })
 
+describe('the [skip] section: relaying and authenticated sessions', () => {
+  it('skips every check on a relaying session and writes no Authentication-Results or Received-SPF field', async () => {
+    const k = kit(zone, all)
+    const r = await deliver(k, {
+      ip: '198.51.100.7',
+      from: 'x@evil.test',
+      raw: message('ceo@example.test'),
+      relaying: true,
+    })
+    for (const check of ['spf', 'dkim', 'arc', 'dmarc']) {
+      assert.deepEqual(r.txn.results.get(check)?.skip, ['when'], check)
+      assert.equal(r.dataPost.findings.of(check), undefined, check)
+    }
+    assert.equal(r.dataPost.decision, undefined)
+    assert.equal(r.body.headers.has('Authentication-Results'), false)
+    assert.equal(r.body.headers.has('Received-SPF'), false)
+    assert.equal(r.txn.notes.get(junkNote), undefined)
+  })
+
+  it('skips an authenticated session by [skip] auth even when it does not relay', async () => {
+    const k = kit(zone, all)
+    const r = await deliver(k, {
+      ip: '198.51.100.7',
+      from: 'x@evil.test',
+      raw: message('ceo@example.test'),
+      user: 'bob',
+    })
+    assert.deepEqual(r.txn.results.get('dmarc')?.skip, ['when'])
+    assert.equal(r.body.headers.has('Authentication-Results'), false)
+    const off = kit(zone, [
+      ...all.map((p) =>
+        p.definition === dmarcCheck
+          ? { ...p, config: { main: { strict: false, min_bits: 1024, me: 'mx.test' }, skip: { auth: false } } }
+          : p,
+      ),
+    ])
+    const ran = await deliver(off, {
+      ip: '198.51.100.7',
+      from: 'x@evil.test',
+      raw: message('ceo@example.test'),
+      user: 'bob',
+    })
+    assert.equal(ran.txn.results.get('dmarc')?.result, 'fail')
+  })
+
+  it('[skip] relaying=false keeps one check on: its findings exist, and auth_results still writes nothing', async () => {
+    const k = kit(zone, [
+      ...all.map((p) =>
+        p.definition === spfCheck
+          ? { ...p, config: { main: { strict: false, min_bits: 1024, me: 'mx.test' }, skip: { relaying: false } } }
+          : p,
+      ),
+    ])
+    const r = await deliver(k, {
+      ip: '192.0.2.1',
+      from: 'bob@example.test',
+      raw: message('a@example.test'),
+      relaying: true,
+    })
+    assert.equal(r.txn.results.get('spf')?.mfrom, 'pass')
+    assert.deepEqual(r.txn.results.get('dkim')?.skip, ['when'])
+    assert.equal(r.body.headers.has('Authentication-Results'), false)
+    assert.equal(r.body.headers.has('Received-SPF'), false)
+  })
+
+  it('auth_results.ini [skip] relaying=false writes the fields again, with `none` when every check was skipped', async () => {
+    const k = kit(zone, [
+      ...all.map((p) =>
+        p.definition === authResultsPolicy
+          ? { ...p, config: { main: { authserv_id: 'mx.test', received_spf: true }, skip: { relaying: false } } }
+          : p,
+      ),
+    ])
+    const r = await deliver(k, {
+      ip: '192.0.2.1',
+      from: 'bob@example.test',
+      raw: message('a@example.test'),
+      relaying: true,
+    })
+    assert.equal(r.body.headers.first('Authentication-Results'), 'mx.test; none')
+    assert.equal(r.body.headers.has('Received-SPF'), false)
+  })
+
+  it('a relaying session still loses a forged Authentication-Results field with our authserv-id (RFC 8601 §5)', async () => {
+    const k = kit(zone, all)
+    const forged = `Authentication-Results: mx.test; dmarc=pass header.from=example.test\r\n${message('a@example.test')}`
+    const r = await deliver(k, { ip: '192.0.2.1', from: 'bob@example.test', raw: forged, relaying: true })
+    assert.equal(r.body.headers.has('Authentication-Results'), false)
+  })
+})
+
 describe('the DNS adapter', () => {
   it('speaks Node dns error codes', async () => {
     const resolve = mailauthResolver(

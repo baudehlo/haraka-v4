@@ -63,7 +63,9 @@ Beyond the instance index window (now ± `dav.ini [index]`, 730 days), found wit
 - Free-busy (CalDAV REPORT, scheduling outbox, JMAP `Principal/getAvailability`) returns no busy time for events outside
   the window, also with the expander.
 - A VALARM time-range filter matches every object (`caldav.ts:111` returns true).
-Both answer correctly inside the window, where every test now runs.
+Both answer correctly inside the window, where every test now runs. Fixed on `m-mtaauth` (docs/d4-dav/DECISIONS.md V44):
+free-busy, the scheduling outbox and `Principal/getAvailability` expand beyond the window, and a VALARM time-range
+answers from the expanded instances' triggers.
 
 ## Method
 

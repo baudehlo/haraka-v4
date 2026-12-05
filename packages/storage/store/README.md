@@ -55,7 +55,9 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
   `ShareIndexDriver`. `createSharingService({ store, groupware, driver, principals, notifier, config })` implements
   it; `groupwareSharingDriver({ groupware, index, defaults })` keeps the sharing rows in any groupware driver;
   `createMemoryShareIndex`. Per-user state: `StoreService.open(account, signal, { perUser, seen })`. The enforcement
-  matrix: `ENFORCEMENT_MATRIX`, `expandMatrix`, `matrixMarkdown`.
+  matrix: `ENFORCEMENT_MATRIX`, `expandMatrix`, `matrixMarkdown`. `GroupwareView.freeBusy` reads the index inside an
+  object's index window and expands its recurrence outside it (`expander`, D2's by default), at most
+  `FREEBUSY_MAX_INSTANCES` instances per event; past that the event is busy for the whole range.
 - Submission (SH12, SH35): `checkSubmission(sharing, actor, emails, { mailFrom, from, sender })` (SMTP submission and
   JMAP EmailSubmission), `submissionRight`, `ownsAddress`, `primaryAddress`.
 

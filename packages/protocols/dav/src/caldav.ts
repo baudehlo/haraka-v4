@@ -1,12 +1,17 @@
 import {
+  alarmReach,
+  alarmTriggers,
+  busyInstances,
+  type BusyType,
   type CalendarComponent,
   type Collection,
   type GroupwareStore,
+  GroupwareError,
   icalendarCodec,
+  instancesOf,
   isIanaZone,
   type JCalComponent,
   type JCalProperty,
-  type JSCalendarEvent,
   type ParsedCalendar,
   type RecurrenceExpander,
 } from '@haraka/groupware'
@@ -14,13 +19,12 @@ import {
   expandedOverlaps,
   icalText,
   indexOverlaps,
-  instancesOf,
   limitError,
   propertyTime,
   ridKey,
+  seriesOf,
   timeRange,
   zoneOfVtimezone,
-  zoneOffset,
 } from './calendar-data.ts'
 import { CAL, D, DavError, multistatus, propstatResponse, statusResponse } from './http.ts'
 import { propstats } from './props.ts'
@@ -111,10 +115,37 @@ function componentInRange(comp: JCalComponent, range: Range, ctx: FilterCtx, dep
   }
   if (comp[0] === 'valarm') {
     if (index.recurrence !== null && ctx.expander === undefined) return true
-    if (!(range.start >= index.window.start && range.end <= index.window.end)) return true
+    if (!(range.start >= index.window.start && range.end <= index.window.end)) return expandedAlarmInRange(ctx, range)
     return index.alarms.some((a) => a.at >= range.start && a.at < range.end)
   }
   return true
+}
+
+/**
+ * A VALARM time-range beyond the index window: the triggers of the instances the expander finds around the range, each
+ * from the component it comes from, widened by the longest trigger. At the instance limit the object stays a candidate.
+ */
+function expandedAlarmInRange(ctx: FilterCtx, range: Range): boolean {
+  if (ctx.expander === undefined || ctx.parsed.events.length === 0) return true
+  const { master, overrides } = seriesOf(ctx.parsed)
+  const reach = alarmReach(ctx.parsed.ical)
+  try {
+    for (const i of instancesOf(
+      ctx.parsed,
+      { start: range.start - reach, end: range.end + reach },
+      ctx.zone,
+      ctx.expander,
+      ctx.limit,
+    )) {
+      const source = (i.recurrenceId && overrides.get(ridKey(i.recurrenceId))) || master
+      const at = { start: i.utcStart, end: i.utcEnd, recurrenceId: i.recurrenceId }
+      if (source && alarmTriggers(source, at).some((a) => a.at >= range.start && a.at < range.end)) return true
+    }
+    return false
+  } catch (err) {
+    if (err instanceof GroupwareError && err.code === 'GW_LIMIT') return true
+    throw err
+  }
 }
 
 /** Which components may be nested in which (RFC 5545 §3.6, RFC 7953); x-components anywhere below VCALENDAR. */
@@ -264,8 +295,6 @@ const widened = (range: Range) => ({
   end: Number.isFinite(range.end) ? range.end + FLOATING_SLACK : null,
 })
 
-type FbType = 'BUSY' | 'BUSY-TENTATIVE' | 'BUSY-UNAVAILABLE'
-
 /** RFC 5545 §3.3.6 durations (`PT1H30M`, `P1D`, `P2W`) in ms; 0 for anything else. */
 function durationMs(value: string): number {
   const m = /^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(value)
@@ -275,7 +304,7 @@ function durationMs(value: string): number {
 }
 
 /** The FREEBUSY periods of a stored VFREEBUSY (RFC 5545 §3.8.2.6), FBTYPE BUSY by default; FREE ones are left out. */
-function* freeBusyPeriods(ical: JCalComponent): Generator<[FbType, number, number]> {
+function* freeBusyPeriods(ical: JCalComponent): Generator<[BusyType, number, number]> {
   for (const c of ical[2])
     for (const p of c[0] === 'vfreebusy' ? c[1] : [])
       if (p[0] === 'freebusy') {
@@ -285,15 +314,9 @@ function* freeBusyPeriods(ical: JCalComponent): Generator<[FbType, number, numbe
           const [start, end] = v as [string, string]
           const s = Date.parse(start)
           const e = end.startsWith('P') || end.startsWith('-') ? s + durationMs(end) : Date.parse(end)
-          yield [type as FbType, s, e]
+          yield [type as BusyType, s, e]
         }
       }
-}
-
-/** RFC 5545 §3.2.9 FBTYPE of an expanded instance: cancelled and transparent ones are free. */
-function fbTypeOf(event: JSCalendarEvent): FbType | null {
-  if (event.status === 'cancelled' || event.freeBusyStatus === 'free') return null
-  return event.status === 'tentative' ? 'BUSY-TENTATIVE' : 'BUSY'
 }
 
 const stamp = (t: number) => `${new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z')}`
@@ -325,14 +348,14 @@ export async function freeBusyQuery(req: DavRequest, r: Resource, body: XmlEleme
   })
 }
 
-export type Busy = Map<FbType, [number, number][]>
+export type Busy = Map<BusyType, [number, number][]>
 
 /** `GroupwareView.freeBusy` periods by FBTYPE. */
 export function viewBusy(periods: readonly { start: number; end: number; freeBusy: string }[]): Busy {
   const busy: Busy = new Map()
   // the view leaves FREE time out
   for (const p of periods) {
-    const type = p.freeBusy as FbType
+    const type = p.freeBusy as BusyType
     busy.set(type, [...(busy.get(type) ?? []), [p.start, p.end]])
   }
   return busy
@@ -347,7 +370,7 @@ export async function busyPeriods(
   maskUid?: string,
 ): Promise<Busy> {
   const busy: Busy = new Map()
-  const add = (type: FbType, start: number, end: number) => {
+  const add = (type: BusyType, start: number, end: number) => {
     const s = Math.max(start, range.start)
     const e = Math.min(end, range.end)
     if (e > s) busy.set(type, [...(busy.get(type) ?? []), [s, e]])
@@ -360,33 +383,20 @@ export async function busyPeriods(
     ))
       for (const o of page) {
         const parsed = o.parsed as ParsedCalendar
-        const index = parsed.index
-        if (index.uid === maskUid) continue
-        if (index.component === 'VFREEBUSY') {
+        if (parsed.index.uid === maskUid) continue
+        if (parsed.index.component === 'VFREEBUSY') {
           for (const [type, s, e] of freeBusyPeriods(parsed.ical)) add(type, s, e)
           continue
         }
-        if (index.component !== 'VEVENT') continue
-        const inWindow = range.start >= index.window.start && range.end <= index.window.end
-        if (inWindow || req.expander === undefined) {
-          for (const i of index.instances) {
-            const shift = index.floating ? zoneOffset(collection.timeZone, i.start) : 0
-            if (i.freeBusy !== 'FREE') add(i.freeBusy, i.start - shift, i.end - shift)
-          }
-          continue
-        }
-        // outside the index window the expander answers, at most max-instances instances per event
         try {
-          for (const i of instancesOf(
+          for (const i of busyInstances(
             parsed,
             range,
             collection.timeZone,
             req.expander,
             req.config.limits.max_instances,
-          )) {
-            const type = fbTypeOf(i.event)
-            if (type) add(type, i.utcStart, i.utcEnd)
-          }
+          ))
+            add(i.freeBusy, i.start, i.end)
         } catch (err) {
           throw limitError(err)
         }

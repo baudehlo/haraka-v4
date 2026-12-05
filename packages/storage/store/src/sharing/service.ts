@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { AccountId, Cancellable, Grantee, PrincipalId, Rights, ShareKind } from '@haraka/core'
 import { hasAnyRight, hasRights, KNOWN_RIGHTS, normalizeRights, unionRights } from '@haraka/core'
-import { GroupwareError, type GroupwareService } from '@haraka/groupware'
+import { GroupwareError, type GroupwareService, recurrenceExpander, type RecurrenceExpander } from '@haraka/groupware'
 import type { StoreService } from '../account-store.ts'
 import { StoreError } from '../errors.ts'
 import type { Notifier } from '../notifier.ts'
@@ -39,6 +39,8 @@ export interface SharingServiceOptions {
   readonly config?: Partial<SharingConfig>
   readonly now?: () => number
   readonly newId?: () => string
+  /** Expands recurrences for free/busy beyond an object's index window; D2's `recurrenceExpander` by default. */
+  readonly expander?: RecurrenceExpander
 }
 
 const KINDS: readonly ShareKind[] = ['mailbox', 'calendar', 'addressbook']
@@ -192,7 +194,7 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
       if (!ctx.isOwner && !core.reaches(ctx)) throw noCollection(account)()
       const inner = await groupware.open(account, signal)
       const sd = await core.sharing(account, signal)
-      const view = groupwareView(core, ctx, inner, sd)
+      const view = groupwareView(core, ctx, inner, sd, opts.expander ?? recurrenceExpander)
       if (ctx.isOwner) return view
       // known collections, free/busy alone (it lists nothing but feeds `freeBusy`) and the scheduling templates
       const { shares } = await sd.shares(signal)

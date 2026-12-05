@@ -19,7 +19,8 @@ server process.
   generated VTIMEZONEs).
 - vCard ⇄ JSContact per RFC 9555 (as updated by RFC 9982), lossless through `vCardProps`.
 - Indexes: `CalendarIndex` (time spans, free-busy type, recurrence summary, alarms, organizer and attendees, text)
-  within a window of two years either side of now, and `CardIndex`.
+  within a window of two years either side of now, and `CardIndex`. Outside an object's window, time ranges, free-busy
+  and VALARM triggers are answered by expanding its recurrence (`instancesOf`, `busyInstances`, `alarmTriggers`).
 - `GroupwareParser`: validates an object for its collection (one UID, no METHOD, one component type, vCard 3.0 or 4.0)
   and parses iTIP messages. Content lines with control characters other than HTAB are refused (RFC 5545 §3.1,
   RFC 6350 §3.3).
@@ -35,6 +36,9 @@ server process.
   `toJSContact`, `fromJSContact`, `calendarIndex`, `cardIndex`, `vtimezone`, `intlTimeZones`, `ianaZoneFor`,
   `isIanaZone`, `indexWindow`, `DEFAULT_PRODID`.
 - Interfaces `ICalendarCodec`, `VCardCodec`, `GroupwareParser`, `RecurrenceExpander`, `TimeZoneSource`.
+- Free-busy beyond the index window: `busyInstances` (the index inside an object's window, the expander outside it;
+  `GW_LIMIT` past the caller's limit), `instancesOf`, `fbTypeOf`, `zoneOffset`, `alarmTriggers`, `alarmReach`, and
+  `FREEBUSY_MAX_INSTANCES` (10,000), the cap of the sharing view's free-busy.
 - Errors: `GroupwareError` (`GW_*` codes), `UidConflictError`; ids helpers; JSCalendar and JSContact types,
   `isExclusion`.
 - `GW_NO_PERMISSION`: a sharee lacks the right on a collection it knows (docs/s0-share/DESIGN.md §3).
@@ -71,7 +75,9 @@ dependencies); the RFC examples are in `test/fixtures/rfc-corpus.json`.
 - `ImipService` has no implementation; `imipServiceRef` is unprovided.
 - LANGUAGE/ALTID alternatives do not become JSContact `localizations`; vCard GEO/TZ stay in `vCardProps`;
   VCALENDAR-level properties have no JSON form; vCard 2.1 quoted-printable is not decoded.
-- No rolling re-index when an object's index window has passed (such rows match time ranges as candidates).
+- No rolling re-index when an object's index window has passed: such rows match time ranges as candidates and are
+  answered by expansion (free-busy past `FREEBUSY_MAX_INSTANCES` instances in the range counts the event busy for all
+  of it).
 - No JMAP Tasks, RFC 9670 sharing or RFC 8607 managed attachments.
 
 Details: [docs/d0-dav/README.md](../../../docs/d0-dav/README.md), [docs/d0-dav/DECISIONS.md](../../../docs/d0-dav/DECISIONS.md),

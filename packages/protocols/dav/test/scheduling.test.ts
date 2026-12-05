@@ -236,6 +236,56 @@ describe('implicit scheduling over CalDAV (RFC 6638 §3.2)', () => {
     )
   })
 
+  it('answers free-busy requests beyond the attendees’ index windows from their recurrences (RFC 6638 §5)', async () => {
+    let now = Date.UTC(2026, 0, 1)
+    const f = schedulingFixture({ now: () => now })
+    const weekly = (uid: string, rule: string) =>
+      meeting([], [])
+        .replace('meeting-1', uid)
+        .replace(/ORGANIZER[^\r]*\r\n/, '')
+        .replace(/ATTENDEE[^\r]*\r\n/g, '')
+        .replace('SUMMARY:Planning', `RRULE:${rule}`)
+    assert.equal(
+      (await f.request('PUT', `${BOB}/default/b.ics`, { user: 'bob', body: weekly('busy-1', 'FREQ=WEEKLY') })).status,
+      201,
+    )
+    assert.equal(
+      (await f.request('PUT', `${BOB}/default/daily.ics`, { user: 'bob', body: weekly('daily-1', 'FREQ=DAILY') }))
+        .status,
+      201,
+    )
+    now = Date.UTC(2031, 0, 1)
+    const request = (start: string, end: string) =>
+      [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//test//EN',
+        'METHOD:REQUEST',
+        'BEGIN:VFREEBUSY',
+        'UID:fb-1',
+        'DTSTAMP:20310101T000000Z',
+        `DTSTART:${start}`,
+        `DTEND:${end}`,
+        'ORGANIZER:mailto:alice@example.com',
+        'ATTENDEE:mailto:bob@example.com',
+        'END:VFREEBUSY',
+        'END:VCALENDAR',
+        '',
+      ].join('\r\n')
+    const freebusyOf = async (start: string, end: string) => {
+      const res = await f.request('POST', `${ALICE}/outbox/`, {
+        body: request(start, end),
+        headers: { 'content-type': 'text/calendar' },
+      })
+      assert.equal(res.status, 200)
+      return [...unfold((await res.text()).replace(/&#13;/g, '')).matchAll(/^FREEBUSY[^:\n]*:(\S+)/gm)].map((m) => m[1])
+    }
+    // the weekly event of 2026 recurs on 2031-03-03, five years after the window bob's copy was indexed in
+    assert.deepEqual(await freebusyOf('20310303T000000Z', '20310304T000000Z'), ['20310303T090000Z/20310303T100000Z'])
+    // the daily one has more instances in thirty years than the free-busy expansion cap: busy for the whole range
+    assert.deepEqual(await freebusyOf('20310303T000000Z', '20610303T000000Z'), ['20310303T000000Z/20610303T000000Z'])
+  })
+
   it("leaves the event being scheduled out of everyone's busy time (Apple X-CALENDARSERVER-MASK-UID)", async () => {
     const f = schedulingFixture()
     // alice invites bob; bob's copy (and alice's) would otherwise show as a conflict with the meeting itself

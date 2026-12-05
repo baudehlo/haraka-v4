@@ -667,6 +667,7 @@ describe('calendar edges', () => {
       ),
       ['a.ics'],
     )
+    // beyond the window the alarm's own trigger answers: a.ics's absolute one is in 2026, not in 2035
     assert.deepEqual(
       await hits(
         f as never,
@@ -674,7 +675,7 @@ describe('calendar edges', () => {
           '<c:comp-filter name="VALARM"><c:time-range start="20350302T084000Z" end="20350302T085000Z"/></c:comp-filter>',
         ),
       ),
-      ['a.ics'],
+      [],
     )
   })
 
@@ -896,6 +897,54 @@ describe('recurrences with the expander (d2-recur)', () => {
     assert.deepEqual(await hits(f as never, range('20260304T150000Z', '20260304T153000Z')), ['moved.ics'])
   })
 
+  it('a VALARM time-range beyond the index window answers from the expanded instances', async () => {
+    let now = Date.UTC(2026, 0, 1)
+    const f = davFixture({ expander: recurrenceExpander, now: () => now })
+    const alarmed = vevent('alarmed', [
+      'DTSTART:20260302T090000Z',
+      'DTEND:20260302T100000Z',
+      'RRULE:FREQ=WEEKLY',
+      'SUMMARY:Weekly',
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      'DESCRIPTION:x',
+      'TRIGGER:-PT15M',
+      'END:VALARM',
+    ])
+    const far = vevent('far-alarm', [
+      'DTSTART:20310304T090000Z',
+      'DTEND:20310304T100000Z',
+      'SUMMARY:Far',
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      'DESCRIPTION:x',
+      'TRIGGER:-PT1H',
+      'END:VALARM',
+    ])
+    for (const [name, body] of [
+      ['alarmed.ics', alarmed],
+      ['far-alarm.ics', far],
+    ] as const)
+      assert.equal((await f.request('PUT', `${CALS}/default/${name}`, { body })).status, 201, name)
+    now = Date.UTC(2031, 0, 1)
+    const alarm = (s: string, e: string) =>
+      inEvent(`<c:comp-filter name="VALARM"><c:time-range start="${s}" end="${e}"/></c:comp-filter>`)
+    // the weekly instance of 2031-03-03 (a Monday) triggers at 08:45; the one-off one at 08:00 the day after
+    assert.deepEqual(await hits(f, alarm('20310303T084500Z', '20310303T090000Z')), ['alarmed.ics'])
+    assert.deepEqual(await hits(f, alarm('20310304T080000Z', '20310304T080100Z')), ['far-alarm.ics'])
+    assert.deepEqual(await hits(f, alarm('20310303T084400Z', '20310303T084500Z')), [])
+    assert.deepEqual(await hits(f, alarm('20310303T090000Z', '20310303T090100Z')), [])
+    assert.deepEqual(await hits(f, alarm('20310310T084500Z', '20310310T090000Z')), ['alarmed.ics'])
+    // at the instance limit the object stays a candidate, as a VEVENT time-range does
+    const limited = davFixture({
+      expander: recurrenceExpander,
+      now: () => now,
+      config: { limits: { max_instances: '2' } },
+    })
+    assert.equal((await limited.request('PUT', `${CALS}/default/alarmed.ics`, { body: alarmed })).status, 201)
+    assert.deepEqual(await hits(limited, alarm('20310301T000000Z', '20310401T000000Z')), ['alarmed.ics'])
+  })
+
   it('expands instances into UTC components with RECURRENCE-IDs (RFC 4791 §9.6.5)', async () => {
     const f = await cal()
     const data = async (href: string, d: string) =>
@@ -959,6 +1008,15 @@ describe('recurrences with the expander (d2-recur)', () => {
       body: `<c:free-busy-query ${NS}><c:time-range start="20350101T000000Z" end="20360101T000000Z"/></c:free-busy-query>`,
     })
     assert.equal(fb.status, 200)
+    // beyond the window the free-busy expansion is capped the same way
+    await f.request('PUT', `${CALS}/default/far.ics`, {
+      body: vevent('far', ['DTSTART:20350105T090000Z', 'DTEND:20350105T100000Z', 'RRULE:FREQ=DAILY;COUNT=3']),
+    })
+    const capped = await f.request('REPORT', `${CALS}/default/`, {
+      body: `<c:free-busy-query ${NS}><c:time-range start="20350105T000000Z" end="20350108T000000Z"/></c:free-busy-query>`,
+    })
+    assert.equal(capped.status, 403)
+    assert.match(await capped.text(), /max-instances/)
   })
 
   it('computes free-busy over recurrences, in the window and beyond it', async () => {

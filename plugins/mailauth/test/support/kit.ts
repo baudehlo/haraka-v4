@@ -78,6 +78,15 @@ export interface Plugged {
 
 const authDefaults = { main: { strict: false, min_bits: 1024, me: 'mx.test' } }
 
+/** The checks' and auth_results' `[skip]` defaults, which the test kit does not apply itself. */
+const skipDefaults = { relaying: true, auth: true }
+/** The config as the kernel takes it, with `[skip]` filled in as the server's loader would. */
+const configOf = (p: Plugged): unknown => {
+  if (p.config === undefined) return { ...authDefaults, skip: skipDefaults }
+  const { skip, ...rest } = p.config as { skip?: object }
+  return { ...rest, skip: { ...skipDefaults, ...skip } }
+}
+
 /** The real kernel with `mail` and `data_post` and the given checks, DNS from a zone. */
 export function kit(zone: Zone, plugins: readonly Plugged[]) {
   const k: TestKernel<H> = createTestKernel<H>({
@@ -87,7 +96,7 @@ export function kit(zone: Zone, plugins: readonly Plugged[]) {
     } as unknown as HookTable<H>,
     plugins: plugins.map((p) => ({
       definition: p.definition,
-      config: p.config ?? authDefaults,
+      config: configOf(p),
       ...(p.rules && { rules: p.rules }),
     })),
     services: [{ ref: dnsServiceRef as never, impl: zoneResolver(zone) }],
@@ -98,14 +107,23 @@ export function kit(zone: Zone, plugins: readonly Plugged[]) {
 /** One SMTP transaction through `mail` and `data_post`. */
 export async function deliver(
   k: ReturnType<typeof kit>,
-  msg: { ip: string; helo?: string; from: string; raw: string | Uint8Array; rcpts?: string[]; user?: string },
+  msg: {
+    ip: string
+    helo?: string
+    from: string
+    raw: string | Uint8Array
+    rcpts?: string[]
+    user?: string
+    /** A relay ACL session (v3 `connection.relaying`); an authenticated session relays in the server. */
+    relaying?: boolean
+  },
 ): Promise<{
   txn: Transaction
   body: ReturnType<typeof messageBody>
   mail: unknown
   dataPost: Awaited<ReturnType<TestKernel<H>['kernel']['decide']>>
 }> {
-  const session = k.session({ ip: msg.ip, helo: msg.helo ?? 'client.test' })
+  const session = k.session({ ip: msg.ip, helo: msg.helo ?? 'client.test', relaying: msg.relaying })
   const txn = k.transaction(session)
   const body = messageBody(msg.raw)
   const from = envelopeAddress(msg.from)
