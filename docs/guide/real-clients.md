@@ -94,7 +94,8 @@ timestamp and the connection id in the second bracket:
 ### iPhone (Mail, Calendar, Contacts)
 
 1. In Safari open `https://matts-macbook-pro.tail4aab45.ts.net:58443/mobileconfig?email=alice@suite.test`, allow the download.
-2. Settings → Profile Downloaded → Install. Enter `alice-dev-password` when asked (mail, CalDAV, CardDAV).
+2. Settings → Profile Downloaded → Install. The profile is signed with the Tailscale HTTPS certificate ("Signed by"
+   its name; "Verified" before iOS 18). Enter `alice-dev-password` when asked (mail, CalDAV, CardDAV).
 3. Look for: a "Haraka v4 (clients)" mail account, a Calendar account with "Calendar", a Contacts account with
    "Contacts" and alice's two sample events and contacts.
 4. Fails: `grep 'mobileconfig' …` for the download; `auth failed` for a wrong password; for "Cannot verify

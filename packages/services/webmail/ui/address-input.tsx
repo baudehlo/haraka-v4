@@ -27,7 +27,7 @@ export function AddressInput({
     setOpen(false)
   }
   return (
-    <span class="address-input">
+    <div class="address-input">
       <input
         ref={inputRef}
         type="text"
@@ -77,6 +77,6 @@ export function AddressInput({
           ))}
         </div>
       ) : null}
-    </span>
+    </div>
   )
 }

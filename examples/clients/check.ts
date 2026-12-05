@@ -227,14 +227,29 @@ async function main(): Promise<void> {
     return `${calendars.length} alice calendars, invitation in ${new URL(got).pathname}, ${books.length} address books`
   })
 
-  await check('Apple profile: plist with mail, CalDAV and CardDAV for the host', async () => {
+  await check('Apple profile: signed, a plist with mail, CalDAV and CardDAV for the host', async () => {
     const res = await fetch(`${t.base}/mobileconfig?email=${encodeURIComponent(USERS.alice.user)}`)
     assert(res.ok, `status ${res.status}`)
-    const text = await res.text()
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'c-clients-profile-')), 'alice.mobileconfig')
+    let text: string
     try {
-      fs.writeFileSync(file, text)
-      if (process.platform === 'darwin') await run('plutil', ['-lint', file])
+      fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()))
+      // signed (CMS) with the TLS certificate, so openssl verifies it as the browser trusts the connection; a local
+      // run's certificate is its own CA
+      const verified = await run('openssl', [
+        'smime',
+        '-verify',
+        '-inform',
+        'DER',
+        '-in',
+        file,
+        ...(t.mode === 'local' ? ['-CAfile', t.certFile] : []),
+      ])
+      text = verified.stdout
+      if (process.platform === 'darwin') {
+        fs.writeFileSync(file, text)
+        await run('plutil', ['-lint', file])
+      }
     } finally {
       fs.rmSync(path.dirname(file), { recursive: true, force: true })
     }
@@ -250,7 +265,7 @@ async function main(): Promise<void> {
     assert(mail.OutgoingMailServerPortNumber === advertised.submissions, 'SMTP port')
     assert(caldav.CalDAVHostName === host && caldav.CalDAVPort === ports.https && caldav.CalDAVUseSSL, 'CalDAV')
     assert(carddav.CardDAVHostName === host && carddav.CardDAVPort === ports.https, 'CardDAV')
-    return `${res.headers.get('content-type')}, plutil -lint OK`
+    return `${res.headers.get('content-type')}, signature verified, plutil -lint OK`
   })
 
   await check('Thunderbird autoconfig names the host and ports', async () => {
