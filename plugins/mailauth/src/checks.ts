@@ -5,6 +5,19 @@ import { type SpfInput, type VerifyOptions, verifyArc, verifyDkim, verifyDmarc, 
 
 const defineCheck = defineCheckFor<SmtpHooks<MessageBody>, SmtpNeeds<MessageBody>>()
 
+/**
+ * v3 `spf.ini [skip]`: an authenticated submission (which relays) or a relay ACL sends outbound mail, and SPF, DKIM and
+ * DMARC on it only report the user's home IP and their unsigned MUA.
+ */
+export const skipShape = {
+  /** Skip the check when the session relays. */
+  relaying: 'bool=true',
+  /** Skip the check when the session authenticated (v3 `skip.auth`). */
+  auth: 'bool=true',
+} as const
+
+export type SkipConfig = Infer<typeof skipShape>
+
 /** Shared by the four checks' ini files. */
 export const authConfigShape = {
   main: {
@@ -15,10 +28,19 @@ export const authConfigShape = {
     /** This host for Received-SPF and SPF macros; the OS host name when unset. */
     me: 'host?',
   },
+  skip: skipShape,
 } as const
 
 export type AuthConfig = Infer<typeof authConfigShape>
 const config = (file: string) => ({ file, schema: schema(authConfigShape) })
+
+/** True when the session is outgoing mail (`[skip]`): the `when` of every check, and the A-R writer's. */
+export function skipForRelay(
+  ctx: { readonly session: { readonly relaying: boolean; readonly auth: unknown } },
+  skip: SkipConfig,
+): boolean {
+  return (skip.relaying && ctx.session.relaying) || (skip.auth && ctx.session.auth !== null)
+}
 
 const options = (ctx: {
   readonly dns: VerifyOptions['dns']
@@ -48,6 +70,7 @@ const norm = (r: string): Result => r as Result
  */
 export const spfCheck = defineCheck<{ mfrom: Result; domain: string }, 'remote.ip', AuthConfig, 'mail'>({
   name: 'spf',
+  when: (ctx) => !skipForRelay(ctx, ctx.config.skip),
   phase: 'mail',
   needs: ['remote.ip'],
   config: config('spf.ini'),
@@ -76,6 +99,7 @@ export const dkimCheck = defineCheck<
   'data_post'
 >({
   name: 'dkim',
+  when: (ctx) => !skipForRelay(ctx, ctx.config.skip),
   phase: 'data_post',
   needs: ['body'],
   config: config('dkim.ini'),
@@ -94,6 +118,7 @@ export const dkimCheck = defineCheck<
 /** ARC verify (RFC 8617), no sealing: ARC is going Historic. Findings: `result`, `instance` (0 for no chain). */
 export const arcCheck = defineCheck<{ result: Result; instance: number }, 'body', AuthConfig, 'data_post'>({
   name: 'arc',
+  when: (ctx) => !skipForRelay(ctx, ctx.config.skip),
   phase: 'data_post',
   needs: ['body'],
   config: config('arc.ini'),
@@ -118,6 +143,7 @@ export const dmarcCheck = defineCheck<
   'data_post'
 >({
   name: 'dmarc',
+  when: (ctx) => !skipForRelay(ctx, ctx.config.skip),
   phase: 'data_post',
   needs: ['body'],
   config: config('dmarc.ini'),

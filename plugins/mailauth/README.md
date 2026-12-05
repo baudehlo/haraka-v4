@@ -17,6 +17,9 @@ service.
   `disposition=reject` → 550 5.7.1, `result=temperror` → 451 4.7.5.
 - `auth_results` policy (`data_post`): writes one Authentication-Results field (and Received-SPF) and removes fields
   that already carry our authserv-id.
+- Relaying and authenticated sessions (submission, a relay ACL) get none of the checks and neither header: `[skip]` in
+  each ini file, `relaying` and `auth` true by default. SPF, DKIM and DMARC on a user's submission only report the
+  user's home IP and their unsigned MUA, and a `dmarc=fail` would file their outgoing mail in Junk.
 - `junk` policy and `junk_classify` (`deliver_classify`): rules over findings (default: DMARC `quarantine`, Rspamd
   `add_header`/`rewrite_subject`) mark the transaction; the delivery step files each local copy in the Junk mailbox.
 
@@ -32,8 +35,8 @@ service.
 
 | File | Keys (defaults) |
 | --- | --- |
-| `spf.ini`, `dkim.ini`, `arc.ini`, `dmarc.ini` | `[main] strict` (false), `min_bits` (1024), `me` (host name); `[policy]` `finding=value` rules |
-| `auth_results.ini` | `[main] authserv_id` (host name), `received_spf` (true) |
+| `spf.ini`, `dkim.ini`, `arc.ini`, `dmarc.ini` | `[main] strict` (false), `min_bits` (1024), `me` (host name); `[skip] relaying`, `auth` (true: skip the check for a relaying or authenticated session); `[policy]` `finding=value` rules |
+| `auth_results.ini` | `[main] authserv_id` (host name), `received_spf` (true); `[skip] relaying`, `auth` (true: neither field is added) |
 | `junk.ini` | `[main] rules` (`dmarc.disposition=quarantine,rspamd.action=add_header,rspamd.action=rewrite_subject`), `mailbox` (`Junk`) |
 
 Enable with `config/plugins` lines `spf`, `dkim`, `arc`, `dmarc`, `auth_results`, `junk`, `junk_classify`.
