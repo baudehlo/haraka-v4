@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
@@ -75,6 +76,17 @@ describe('the haraka CLI', () => {
     // the default io writes to the process's own stdout and stderr
     assert.equal(await main(['--version']), 0)
     assert.equal(await main(['frobnicate']), 2)
+  })
+
+  it('a fresh process prints nothing before --version, --help, config check and the queue flags', () => {
+    const cli = path.join(import.meta.dirname, '..', 'src', 'cli.ts')
+    const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' })
+    const version = run('--version')
+    assert.equal(version.stdout, 'haraka 4.0.0-dev.0\n')
+    assert.equal(version.stderr, '')
+    assert.match(run('--help').stdout, /^usage:\n {2}haraka -c <dir>/)
+    assert.equal(run('config', 'check', '-c', root).stdout, `config OK (${path.join(root, 'config')})\n`)
+    assert.equal(run('--qlist', '-c', root).stdout, '')
   })
 
   it('config check passes a good config and names every problem in a bad one', async () => {

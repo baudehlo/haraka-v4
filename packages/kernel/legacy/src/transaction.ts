@@ -1,13 +1,17 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: v3 compat objects and plugin APIs are untyped; plugins add expando properties
 // biome-ignore-all lint/complexity/noBannedTypes: v3 hooks are plain functions of any arity
+import { createRequire } from 'node:module'
 import util from 'node:util'
-
-import message from 'haraka-email-message'
 
 import { addLogMethods } from './logger.ts'
 import { newTxn, stateAccessors, type TxnState } from './state.ts'
 
 type Cfg = { headers: { max_lines: number }; [k: string]: unknown } | undefined
+
+const here = createRequire(import.meta.url)
+// haraka-email-message prints its "iconv-lite only" notice while it loads, so the first message loads it: the CLI's
+// help, version and queue flags print nothing of the sort
+const emailMessage = () => here('haraka-email-message') as typeof import('haraka-email-message').default
 
 function isBlankLine(line: Buffer): boolean {
   let i = 0
@@ -51,6 +55,7 @@ export class Transaction {
 
   constructor(uuid?: string, cfg?: Cfg) {
     const id = uuid || '111111-222222-333-4444444'
+    const message = emailMessage()
     const header = new message.Header()
     this.state = newTxn(id, header, new message.stream(cfg, id, header.header_list))
     this.cfg = cfg
@@ -58,7 +63,8 @@ export class Transaction {
 
   ensure_body() {
     if (this.body) return
-    this.body = new message.Body(this.header)
+    const { Body } = emailMessage()
+    this.body = new Body(this.header)
     for (const hook of this.attachment_start_hooks) this.body.on('attachment_start', hook)
     if (this.banner) this.body.set_banner(this.banner)
     for (const o of this.body_filters) {

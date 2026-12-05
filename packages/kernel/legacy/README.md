@@ -13,7 +13,8 @@ whenever `config/plugins` names one; it also carries Haraka v3.4.2's bundled plu
   connect and data; DENYSOFT 450, 451 from DATA on).
 - Compat surfaces: `Connection` and `Transaction` with v3's fields, `notes`, `results`, `message_stream` (including
   `unpipe`), v3 address shapes (`LegacyAddress`), and an `outbound` shim whose `send_email` reaches the v4 queue
-  (`send_trans_email` keeps the transaction notes).
+  (`send_trans_email` keeps the transaction notes). `haraka-email-message` loads with the first transaction, so a
+  process that handles no message (the CLI's help, version and queue flags) prints nothing of its own.
 - `HMailItem`: v3's hmail for outbound hooks over one delivery attempt (`todo.domain`, `mail_from`, `rcpt_to`,
   haraka-notes `notes`, `queue_time`, `uuid`; `num_failures`, `filename`; `path` is null), with the v3 params of
   `deferred`, `bounce` and `delivered`, and `mxHosts` for `get_mx` answers (through haraka-net-utils `HarakaMx`).

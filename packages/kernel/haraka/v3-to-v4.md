@@ -86,6 +86,11 @@ deadline (N28): `timeout_ms=` on its config/plugins line, else (legacy plugins) 
 `register()` sets. Other plugins get smtp.ini `[main] plugin_timeout`, else v3's `config/plugin_timeout`, else 30 s.
 A timeout of 0 means no timeout of its own, as in v3; the phase deadline (`plugin_timeout`) still ends the hook.
 
+**The iconv notice waits for the first message.** v3 printed `Using iconv-lite only. To support rare encodings: npm
+install iconv` at startup, when haraka-email-message loaded. v4 loads that module with the first transaction, so the
+line comes once per process with the first message; `haraka --version`, `--help`, `config check` and the queue flags
+print nothing of the sort.
+
 ## Config mapping
 
 A v4 key set in its file or by a `HARAKA_*` env override wins over the v3 key mapped to it. v3 booleans keep v3's
