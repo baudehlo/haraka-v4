@@ -6,6 +6,7 @@ import { loadClientSettings, mtaStsPolicy } from '@haraka/autoconfig'
 import { schema } from '@haraka/config'
 import { type DnsResolver, dnsServiceRef } from '@haraka/core'
 import { dkimSignConfigShape } from '@haraka/outbound'
+import { readSmtpConfig } from 'haraka'
 import type { HarakaService, HttpMount, ServiceContext, ServiceFactory } from 'haraka'
 import { createAcmeManager } from './acme/index.ts'
 import type { AcmeManagerLike } from './certificates.ts'
@@ -46,6 +47,22 @@ const defaultAcme: NonNullable<OnboardServiceOptions['acme']> = (cfg, ctx) =>
     ...(cfg.email ? { email: cfg.email } : {}),
   })
 
+/** The client-facing host names of a domain (records.ts: CNAMEs to the client host); each needs the certificate. */
+export const serviceHosts = (domain: string): string[] =>
+  ['mta-sts', 'autoconfig', 'autodiscover'].map((label) => `${label}.${domain}`)
+
+/** The names with neither a stored certificate nor an order in flight. */
+export async function uncovered(acme: AcmeManagerLike, names: readonly string[]): Promise<string[]> {
+  const open = acme.orders().filter((o) => o.status === 'pending' || o.status === 'ready')
+  const out: string[] = []
+  for (const name of names) {
+    if (open.some((o) => o.names.includes(name))) continue
+    if ((await acme.certStore.lookup(name)) !== null) continue
+    out.push(name)
+  }
+  return out
+}
+
 /** DNS records, the doctor, DKIM keys and ACME behind `/api/v1/onboard`, as a service for `config/services`. */
 export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory {
   return async (ctx: ServiceContext): Promise<HarakaService> => {
@@ -57,6 +74,7 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
     const keys = new DkimKeyDirectory(path.resolve(configDir, cfg().dkim.dir || signCfg.main.keys_dir), opts.now)
     const dns = () => opts.dns ?? ctx.services.get(dnsServiceRef)
     const log = ctx.log.child({ scope: 'admin', origin: 'onboard' })
+    const directory = ctx.services.find(directoryServiceRef)
     const acmeCfg = cfg().acme
     const acme = acmeCfg.enabled
       ? (opts.acme ?? defaultAcme)({ ...acmeCfg, dir: path.resolve(configDir, acmeCfg.dir || 'acme') }, ctx)
@@ -88,6 +106,17 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
         ...(c.dane.enabled ? { certificates: await certificates(mxHosts({ config: c, me: ctx.me })) } : {}),
       })
     }
+    /** The domains this server hosts mail for: the directory's local ones, else smtp.ini `host_list` (no directory). */
+    const hostedDomains = async (): Promise<readonly string[]> => {
+      if (!directory?.admin) return (await readSmtpConfig(ctx.config)).main.host_list
+      try {
+        return (await directory.admin.listDomains({})).flatMap((d) => (d.kind === 'local' ? [d.name] : []))
+      } catch (err) {
+        log.warn(`acme: cannot list the hosted domains: ${(err as Error).message}; ordering for ${ctx.me} only`)
+        return []
+      }
+    }
+
     const doctorOptions = () => ({
       dns: dns(),
       timeoutMs: cfg().doctor.timeout,
@@ -141,7 +170,7 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
       },
       log,
       ...(acme ? { acme } : {}),
-      ...(ctx.services.find(directoryServiceRef) ? { directory: ctx.services.get(directoryServiceRef) } : {}),
+      ...(directory ? { directory } : {}),
     })
     const http: HttpMount[] = [mount, ...(acme ? [acme.responder] : [])]
     return {
@@ -155,10 +184,11 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
           challenges = await listenForChallenges(acmeCfg.listen, acme.responder)
           log.info(`acme: HTTP-01 responder on ${acmeCfg.listen} (port ${challenges.port})`)
         }
-        // quickstart's promise: enabling ACME gets the server's own name a certificate, no operator order needed
-        if ((await acme.certStore.lookup(ctx.me)) === null) {
-          const order = await acme.order([ctx.me])
-          log.info(`acme: ordered a certificate for ${ctx.me} (${order.id})`)
+        // quickstart's promise: enabling ACME gets the server its certificates, no operator order needed
+        const names = await uncovered(acme, [ctx.me, ...(await hostedDomains()).flatMap(serviceHosts)])
+        if (names.length) {
+          const order = await acme.order(names)
+          log.info(`acme: ordered a certificate for ${names.join(', ')} (${order.id})`)
         }
       },
       drain: async () => {

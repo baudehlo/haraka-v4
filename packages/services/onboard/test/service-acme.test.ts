@@ -135,6 +135,124 @@ test('DANE records from tls.ini and ACME certificates; ACME routes; responder mo
   assert.equal(((await res.json()) as { type: string }).type, 'no-web-auth')
 })
 
+/** A stand-in manager: `covered` names have a certificate, `open` orders are in flight; `placed` is what start ordered. */
+function fakeAcme(covered: readonly string[], open: AcmeOrder[] = []) {
+  const placed: string[][] = []
+  const responder = acme.responder
+  const manager: AcmeManagerLike = {
+    responder,
+    certStore: {
+      name: 'acme',
+      lookup: async (name) =>
+        name !== null && covered.includes(name) ? { key: '', cert: selfPem, names: [name], notAfter: 0 } : null,
+    },
+    order: async (names) => {
+      placed.push([...names])
+      const o: AcmeOrder = {
+        id: `o${open.length + 1}`,
+        names: [...names],
+        status: 'pending',
+        createdAt: new Date(0).toISOString(),
+      }
+      open.push(o)
+      return o
+    },
+    getOrder: (id) => open.find((o) => o.id === id) ?? null,
+    orders: () => [...open],
+    certificates: async () => [],
+    start: async () => {},
+    stop: async () => {},
+  }
+  return { acme: manager, placed }
+}
+
+/** Starts the service over the shared config dir with these services (by ref id) and this smtp.ini. */
+async function startWith(
+  services: Record<string, unknown>,
+  smtpIni: string | null,
+  covered: readonly string[] = [],
+  open: AcmeOrder[] = [],
+) {
+  if (smtpIni === null) fs.rmSync(path.join(conf, 'smtp.ini'), { force: true })
+  else fs.writeFileSync(path.join(conf, 'smtp.ini'), smtpIni)
+  const { createConfigLoader } = await import('@haraka/config')
+  const { createLogger } = await import('@haraka/core')
+  const log = createLogger({ sinks: [] }, { scope: 'boot' })
+  const config = createConfigLoader({ kind: 'directory', dir: conf, watch: false }, log)
+  const fake = fakeAcme(covered, open)
+  const svc = await onboardService({ dns: zoneResolver({}), acme: () => fake.acme })({
+    config,
+    me: 'mx1.example.test',
+    root: tmp,
+    log,
+    services: {
+      get: () => {
+        throw new Error('unused')
+      },
+      find: (ref: { id: string }) => services[ref.id],
+    },
+    kernel: undefined,
+    signal: new AbortController().signal,
+  } as unknown as ServiceContext)
+  await svc.start?.()
+  await svc.drain?.(0)
+  return fake
+}
+
+test('start orders one certificate for the server name and the service names of every hosted domain, less what is covered', async () => {
+  const all = [
+    'mx1.example.test',
+    'mta-sts.example.test',
+    'autoconfig.example.test',
+    'autodiscover.example.test',
+    'mta-sts.example.org',
+    'autoconfig.example.org',
+    'autodiscover.example.org',
+  ]
+  // no directory: the domains smtp.ini host_list accepts
+  assert.deepEqual((await startWith({}, '[main]\nhost_list=example.test,example.org\n')).placed, [all])
+  // a directory: its local domains (relay and alias domains get no client hosts)
+  const directory = {
+    domain: async () => null,
+    admin: {
+      listDomains: async () => [
+        { name: 'example.test', tenant: null, kind: 'local' },
+        { name: 'relay.test', tenant: null, kind: 'relay' },
+        { name: 'alias.test', tenant: null, kind: 'alias', aliasOf: 'example.org' },
+        { name: 'example.org', tenant: 'acme', kind: 'local' },
+      ],
+    },
+  }
+  assert.deepEqual((await startWith({ 'auth.directory': directory }, null)).placed, [all])
+  // a certificate for a name, or an order in flight for it, covers it; the rest goes into one order
+  const running: AcmeOrder[] = [{ id: 'o0', names: ['autoconfig.example.org'], status: 'pending', createdAt: '' }]
+  assert.deepEqual((await startWith({ 'auth.directory': directory }, null, ['mta-sts.example.test'], running)).placed, [
+    all.filter((n) => n !== 'mta-sts.example.test' && n !== 'autoconfig.example.org'),
+  ])
+  // an order that failed covers nothing
+  const failed: AcmeOrder[] = [{ id: 'o0', names: ['autoconfig.example.org'], status: 'invalid', createdAt: '' }]
+  assert.deepEqual(
+    (await startWith({ 'auth.directory': directory }, null, ['mx1.example.test', 'mta-sts.example.test'], failed))
+      .placed,
+    [all.slice(2)],
+  )
+  // everything covered: no order
+  assert.deepEqual((await startWith({ 'auth.directory': directory }, null, all)).placed, [])
+  // a directory that cannot list: the server's own name only
+  const broken = {
+    domain: async () => null,
+    admin: {
+      listDomains: async () => {
+        throw new Error('directory unavailable')
+      },
+    },
+  }
+  assert.deepEqual((await startWith({ 'auth.directory': broken }, '[main]\nhost_list=example.test\n')).placed, [
+    ['mx1.example.test'],
+  ])
+  fs.rmSync(path.join(conf, 'smtp.ini'), { force: true })
+})
+
 test('records and ACME behind an operator session', async () => {
   const { createConfigLoader } = await import('@haraka/config')
   const { createLogger } = await import('@haraka/core')
