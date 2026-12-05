@@ -30,6 +30,8 @@ export interface QuickstartOptions {
   readonly admin?: string
   /** Default: a generated one, printed once. */
   readonly password?: string
+  /** Write the password to this file (mode 0600) instead of the output; unattended installs keep it out of logs. */
+  readonly passwordFile?: string
   readonly ports?: PortPlan
   /** Listen address; default `0.0.0.0` (standard ports), else `127.0.0.1`. */
   readonly listen?: string
@@ -191,6 +193,12 @@ export function quickstartFiles(o: Required<Pick<QuickstartOptions, 'domain' | '
   return files
 }
 
+/** `writeFile`'s mode applies only to a new file (and the umask masks it), so the mode is set again after writing. */
+async function writePasswordFile(file: string, password: string): Promise<void> {
+  await fs.writeFile(file, `${password}\n`, { mode: 0o600 })
+  await fs.chmod(file, 0o600)
+}
+
 const parse = <T>(s: { '~standard': { validate(v: unknown): unknown } }, v: unknown): T => {
   const r = s['~standard'].validate(v) as { value?: T; issues?: unknown }
   if (r.issues) throw new Error(`quickstart: invalid generated config: ${JSON.stringify(r.issues)}`)
@@ -272,9 +280,11 @@ export async function quickstart(options: QuickstartOptions, seams: QuickstartSe
 
   const out = seams.out
   out(`Haraka is set up in ${root}\n\n`)
-  out(
-    `  admin:     ${admin}\n  password:  ${password}${options.password ? '' : '   (generated: shown once, change it in the admin UI)'}\n`,
-  )
+  const passwordFile = options.passwordFile ? path.resolve(options.passwordFile) : undefined
+  if (passwordFile) await writePasswordFile(passwordFile, password)
+  const shown = passwordFile ? `written to ${passwordFile}` : password
+  const note = options.password ? '' : `   (generated: ${passwordFile ? '' : 'shown once, '}change it in the admin UI)`
+  out(`  admin:     ${admin}\n  password:  ${shown}${note}\n`)
   const ports = portsOf(options.ports ?? 'standard')
   const web = `https://${host}${ports.http === 443 ? '' : `:${ports.http}`}`
   out(`  admin UI:  ${web}/admin/\n  webmail:   ${web}/webmail/\n  MCP:       ${web}/mcp  (AI assistants)\n`)

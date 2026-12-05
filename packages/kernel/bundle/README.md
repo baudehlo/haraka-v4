@@ -15,8 +15,9 @@ dispatches `haraka quickstart` to it.
     AUTH required), IMAP 143/993, POP3 110/995, ManageSieve 4190, HTTPS 443.
   - Store: SQLite accounts with blob-pack (`--blob pack`, the default) or blob-fs, FTS5 search, all under `data/`; the
     queue under `queue/`; an SRS secret and an auth `secret_key`, written with restricted file modes.
-  - The first operator (`admin@<domain>` by default, password generated and printed once) and a postmaster alias in
-    a new SQLite directory.
+  - The first operator (`admin@<domain>` by default, password generated and printed once; `--password-file <path>`
+    writes it to a file with mode 0600 instead, for unattended installs whose output ends up in logs) and a
+    postmaster alias in a new SQLite directory.
   - A DKIM key, a self-signed certificate for the host, the DNS records as a zone file, and a DNS doctor run.
   - Calendars and contacts: `@haraka/dav` at `/dav/`, `autoconfig.ini [dav] url` when the HTTPS port is not 443; the
     output lists the CalDAV and CardDAV URL and the Apple profile link. Each account's default calendar and address
@@ -33,14 +34,15 @@ dispatches `haraka quickstart` to it.
 ## Public API
 
 - `quickstart(options, seams)` → `QuickstartResult` (`dir`, `admin`, `password`, `records`, `doctor`).
+  `options.passwordFile` writes the password to that file instead of the output.
 - `quickstartFiles(options)`, `autoconfigSections(domain, host, ports)`, `portsOf(plan)`, `generatedPassword()`,
   `ini(sections)`.
 - `runQuickstartCli(argv, io)`, `QUICKSTART_USAGE`:
 
 ```
 haraka quickstart <domain> [--dir <path>] [--host <name>] [--admin <address>] [--password <secret>]
-                           [--ip <address>]... [--listen <address>] [--blob pack|fs] [--port-offset <n>]
-                           [--no-doctor] [--force]
+                           [--password-file <path>] [--ip <address>]... [--listen <address>] [--blob pack|fs]
+                           [--port-offset <n>] [--no-doctor] [--force]
 ```
 
 ## Configuration
@@ -67,8 +69,8 @@ docker build -f packages/kernel/bundle/docker/Dockerfile -t haraka:4 . && node c
 
 `quickstart.test.ts` boots the real server from a written install and checks SMTP submission, local delivery, IMAPS
 SEARCH, HTTPS webmail and admin, the JMAP session, autoconfig, the onboard API and DAV discovery (well-known
-redirect, principal, default calendar and address book, the Apple profile). `docker-smoke.test.ts` checks the
-smoke runner's hardened run arguments; the container run itself is manual.
+redirect, principal, default calendar and address book, the Apple profile) and `--password-file`. `docker-smoke.test.ts`
+checks the smoke runner's hardened run arguments; the container run itself is manual.
 
 ## Limits and gaps
 

@@ -254,7 +254,11 @@ describe('haraka quickstart', () => {
   })
 
   test('a second run refuses to overwrite; --force keeps the admin and the DKIM key', async () => {
-    const seams = { certificate: (names: readonly string[]) => selfSignedCertificate(names), dns: null, out: () => {} }
+    const seams = {
+      certificate: (names: readonly string[]) => selfSignedCertificate(names),
+      dns: null,
+      out: () => {},
+    }
     await assert.rejects(quickstart({ domain: 'example.test', dir: root }, seams), /already has an install/)
     const again = await quickstart(
       { domain: 'example.test', dir: root, force: true, password: 'admin-password-2' },
@@ -267,6 +271,47 @@ describe('haraka quickstart', () => {
     )
   })
 
+  test('--password-file: the password goes into a 0600 file, not the output', async () => {
+    const file = path.join(tmp, 'admin-password')
+    const seams = {
+      certificate: (names: readonly string[]) => selfSignedCertificate(names),
+      dns: null,
+      out: () => {},
+    }
+    const pwDir = path.join(tmp, 'pw-file-install')
+    const printed = () => {
+      let text = ''
+      return {
+        text: () => text,
+        out: (t: string) => {
+          text += t
+        },
+      }
+    }
+    const first = printed()
+    const made = await quickstart(
+      { domain: 'example.test', dir: pwDir, ports: 'ephemeral', passwordFile: file },
+      { ...seams, out: first.out },
+    )
+    assert.equal(fs.readFileSync(file, 'utf8'), `${made.password}\n`)
+    assert.equal(fs.statSync(file).mode & 0o600, 0o600)
+    assert.doesNotMatch(first.text(), new RegExp(made.password))
+    assert.match(first.text(), new RegExp(`password: {2}written to ${file} {3}\\(generated`))
+    // a given password and a file left world-readable: still the file, still 0600
+    fs.chmodSync(file, 0o644)
+    const second = printed()
+    const given = await quickstart(
+      { domain: 'example.test', dir: pwDir, force: true, password: 'given-password-1', passwordFile: file },
+      { ...seams, out: second.out },
+    )
+    assert.equal(given.password, 'given-password-1')
+    assert.equal(fs.readFileSync(file, 'utf8'), 'given-password-1\n')
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600)
+    assert.doesNotMatch(second.text(), /given-password-1/)
+    assert.match(second.text(), new RegExp(`password: {2}written to ${file}\\n`))
+    assert.doesNotMatch(second.text(), /generated/)
+  })
+
   test('a non-standard HTTPS port goes into the DAV URL', () => {
     assert.deepEqual(autoconfigSections('example.test', 'mail.example.test', { offset: 8000 }).dav, {
       url: 'https://mail.example.test:8443/dav/',
@@ -275,7 +320,11 @@ describe('haraka quickstart', () => {
   })
 
   test('bad input', async () => {
-    const seams = { certificate: () => ({ key: '', cert: '' }), dns: null, out: () => {} }
+    const seams = {
+      certificate: () => ({ key: '', cert: '' }),
+      dns: null,
+      out: () => {},
+    }
     await assert.rejects(quickstart({ domain: 'not a domain', dir: tmp }, seams), /not a domain name/)
     await assert.rejects(quickstart({ domain: 'example.test', host: 'bad host', dir: tmp }, seams), /not a host name/)
     await assert.rejects(

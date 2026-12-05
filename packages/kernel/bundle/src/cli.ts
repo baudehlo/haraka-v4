@@ -11,6 +11,8 @@ export const QUICKSTART_USAGE = `usage: haraka quickstart <domain> [options]
   --host <name>        the server's host name (default mail.<domain>)
   --admin <address>    first operator (default admin@<domain>)
   --password <secret>  its password (default: generated and printed once)
+  --password-file <path>
+                      write the password to this file (mode 0600) instead of the output
   --ip <address>       a public IPv4/IPv6 address of the server (repeatable): SPF, A/AAAA, PTR check
   --listen <address>   bind address (default 0.0.0.0)
   --blob pack|fs       blob store: segment files (default) or one file per message
@@ -66,6 +68,7 @@ export async function runQuickstartCli(argv: readonly string[], io: QuickstartIo
         ...(values.host ? { host: values.host } : {}),
         ...(values.admin ? { admin: values.admin } : {}),
         ...(values.password ? { password: values.password } : {}),
+        ...(values['password-file'] ? { passwordFile: values['password-file'] } : {}),
         ...(values.listen ? { listen: values.listen } : {}),
         ...(values.force ? { force: true } : {}),
       },
@@ -87,6 +90,7 @@ function parse(argv: readonly string[]) {
       host: { type: 'string' },
       admin: { type: 'string' },
       password: { type: 'string' },
+      'password-file': { type: 'string' },
       ip: { type: 'string', multiple: true },
       listen: { type: 'string' },
       blob: { type: 'string' },
