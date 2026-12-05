@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(admin-ui): New account form sets roles
+- feat(auth): `user role`; `user list` shows roles
+- fix(haraka): config check fails on a missing dir
+- fix(haraka): iconv notice at first message only
 - fix(onboard): certificate orders outlive the request
 - feat(onboard): order the host's certificate at start
 - fix(http): no admin API by default on v3 installs
