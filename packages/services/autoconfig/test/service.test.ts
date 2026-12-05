@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -6,19 +7,38 @@ import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { createServer, type Server } from 'haraka'
 import plist from 'plist'
-import { autoconfigMounts, clientSettings, mtaStsId } from '../src/index.ts'
+import {
+  autoconfigMounts,
+  type CertificateSource,
+  type ClientSettings,
+  clientSettings,
+  mtaStsId,
+} from '../src/index.ts'
+import { testChain } from './support/chain.ts'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-autoconfig-'))
 let server: Server
+/** The server's TLS certificate (leaf, then intermediate) and the root a device trusts. */
+const chain = testChain()
 
-interface Reply {
+interface Reply<B = string> {
   status: number
   headers: http.IncomingHttpHeaders
-  body: string
+  body: B
 }
 
-function request(p: string, opts: { host?: string; method?: string; body?: string } = {}): Promise<Reply> {
-  return new Promise((resolve, reject) => {
+interface RequestOptions {
+  host?: string
+  method?: string
+  body?: string
+  /** The body as the bytes sent (a signed profile is DER). */
+  raw?: boolean
+}
+
+function request(p: string, opts: RequestOptions & { raw: true }): Promise<Reply<Buffer>>
+function request(p: string, opts?: RequestOptions): Promise<Reply<string>>
+function request(p: string, opts: RequestOptions = {}): Promise<Reply<string> | Reply<Buffer>> {
+  return new Promise<Reply<string> | Reply<Buffer>>((resolve, reject) => {
     const req = http.request(
       {
         host: '127.0.0.1',
@@ -28,12 +48,15 @@ function request(p: string, opts: { host?: string; method?: string; body?: strin
         headers: { host: opts.host ?? 'mail.example.test', ...(opts.body ? { 'content-type': 'text/xml' } : {}) },
       },
       (res) => {
-        let body = ''
-        res.setEncoding('utf8')
-        res.on('data', (c) => {
-          body += c
+        const chunks: Buffer[] = []
+        res.on('data', (c: Buffer) => {
+          chunks.push(c)
         })
-        res.on('end', () => resolve({ status: res.statusCode as number, headers: res.headers, body }))
+        res.on('end', () => {
+          const bytes = Buffer.concat(chunks)
+          const base = { status: res.statusCode as number, headers: res.headers }
+          resolve(opts.raw ? { ...base, body: bytes } : { ...base, body: bytes.toString('utf8') })
+        })
       },
     )
     req.on('error', reject)
@@ -41,7 +64,22 @@ function request(p: string, opts: { host?: string; method?: string; body?: strin
   })
 }
 
+/** `openssl cms -verify` against the root alone: the profile text once the signature and the chain verify. */
+function verifyProfile(der: Buffer): string {
+  const file = path.join(tmp, 'profile.mobileconfig')
+  const out = path.join(tmp, 'profile.plist')
+  fs.writeFileSync(file, der)
+  const r = spawnSync('openssl', ['cms', '-verify', '-inform', 'DER', '-in', file, '-CAfile', CA, '-out', out], {
+    encoding: 'utf8',
+  })
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stderr ?? '', /Verification successful/)
+  return fs.readFileSync(out, 'utf8')
+}
+const CA = path.join(tmp, 'root.pem')
+
 before(async () => {
+  fs.writeFileSync(CA, chain.rootPem)
   const accounts = path.join(tmp, 'accounts.json')
   fs.writeFileSync(
     accounts,
@@ -52,6 +90,7 @@ before(async () => {
       services: ['@haraka/auth', '@haraka/autoconfig'],
       me: 'mail.example.test',
       http: { main: { host: '127.0.0.1', port: 0 } },
+      tls: { main: { key: chain.keyPem, cert: chain.chainPem } },
       auth: {
         main: { scrypt_cost: 10, scram_iterations: 4096 },
         directory: { path: path.join(tmp, 'directory.sqlite') },
@@ -172,15 +211,18 @@ describe('MTA-STS policy and Apple profile', () => {
     assert.match(mtaStsId(r.body), /^[0-9a-f]{20}$/)
   })
 
-  test('an unsigned mobileconfig with a stable UUID per address', async () => {
-    const r = await request('/mobileconfig?email=alice@example.test')
+  test('a mobileconfig signed with the TLS certificate (CMS), with a stable UUID per address', async () => {
+    const r = await request('/mobileconfig?email=alice@example.test', { raw: true })
     assert.equal(r.status, 200)
     assert.equal(r.headers['content-type'], 'application/x-apple-aspen-config')
     assert.match(r.headers['content-disposition'] as string, /example\.test\.mobileconfig/)
-    assert.match(r.body, /<key>PayloadType<\/key>\s*<string>com\.apple\.mail\.managed<\/string>/)
-    assert.match(r.body, /<key>IncomingMailServerPortNumber<\/key>\s*<integer>993<\/integer>/)
-    assert.match(r.body, /<key>OutgoingMailServerUseSSL<\/key>\s*<true\/>/)
-    const profile = plist.parse(r.body) as { PayloadContent: Record<string, unknown>[] }
+    // DER, as a signed profile is; the root alone verifies it, the intermediate rides along
+    assert.equal(r.body[0], 0x30)
+    const text = verifyProfile(r.body)
+    assert.match(text, /<key>PayloadType<\/key>\s*<string>com\.apple\.mail\.managed<\/string>/)
+    assert.match(text, /<key>IncomingMailServerPortNumber<\/key>\s*<integer>993<\/integer>/)
+    assert.match(text, /<key>OutgoingMailServerUseSSL<\/key>\s*<true\/>/)
+    const profile = plist.parse(text) as { PayloadContent: Record<string, unknown>[] }
     assert.deepEqual(
       profile.PayloadContent.map((p) => [p.PayloadType, p.CalDAVPrincipalURL ?? p.CardDAVPrincipalURL ?? null]),
       [
@@ -189,8 +231,8 @@ describe('MTA-STS policy and Apple profile', () => {
         ['com.apple.carddav.account', 'https://mail.example.test/dav/'],
       ],
     )
-    const again = await request('/mobileconfig?email=alice@example.test')
-    assert.equal(again.body, r.body)
+    // the same profile each time (the ECDSA signature itself never repeats)
+    assert.equal(verifyProfile((await request('/mobileconfig?email=alice@example.test', { raw: true })).body), text)
     assert.equal((await request('/mobileconfig?email=nope')).status, 404)
     assert.equal((await request('/mobileconfig?email=alice@example.test', { method: 'POST', body: 'x' })).status, 405)
   })
@@ -236,6 +278,39 @@ describe('without a directory', () => {
     assert.equal((await call('/mobileconfig', 'http://x.test/mobileconfig?email=a@any.test')).status, 404)
     const pox = await call('/autodiscover', 'http://x.test/autodiscover/autodiscover.xml')
     assert.equal(pox.status, 200)
+  })
+
+  test('the Apple profile: unsigned without a certificate, signed for [main] host with one; a signing failure warns once', async () => {
+    const withImap: ClientSettings = { ...settings, imap: { host: 'mx.example.org', port: 993, tls: 'implicit' } }
+    const warnings: string[] = []
+    const mountsFor = (certificate?: CertificateSource) =>
+      autoconfigMounts(() => withImap, { certificate, log: { warn: (m) => warnings.push(m) } })
+    const get = async (m: ReturnType<typeof autoconfigMounts>): Promise<Response> => {
+      const mount = m.find((x) => x.prefix === '/mobileconfig')
+      assert.ok(mount)
+      return mount.handle(new Request('http://x.test/mobileconfig?email=a@any.test'), undefined)
+    }
+    const unsigned = await (await get(mountsFor())).text()
+    assert.match(unsigned, /^<\?xml/)
+    assert.deepEqual(warnings, [])
+
+    const asked: string[] = []
+    const signed = await get(
+      mountsFor(async (host) => {
+        asked.push(host)
+        return { key: chain.keyPem, cert: chain.chainPem, names: [], notAfter: 0 }
+      }),
+    )
+    assert.equal(verifyProfile(Buffer.from(await signed.arrayBuffer())), unsigned)
+    assert.deepEqual(asked, ['mx.example.org'])
+    assert.deepEqual(warnings, [])
+
+    const failing = mountsFor(async () => {
+      throw new Error('bad key')
+    })
+    assert.equal(await (await get(failing)).text(), unsigned)
+    assert.equal(await (await get(failing)).text(), unsigned)
+    assert.deepEqual(warnings, ['mobileconfig served unsigned: bad key'])
   })
 
   test('POX without a body is an invalid request', async () => {

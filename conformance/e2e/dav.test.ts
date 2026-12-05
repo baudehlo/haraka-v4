@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import https from 'node:https'
 import os from 'node:os'
 import path from 'node:path'
+import { X509Certificate } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { quickstart, type QuickstartResult } from '@haraka/bundle'
 import { dnsServiceRef } from '@haraka/core'
@@ -224,11 +226,24 @@ describe('calendars and contacts from a bare address', () => {
 })
 
 describe('one-step client setup files', () => {
-  test('the Apple profile: a valid plist with mail, CalDAV and CardDAV payloads, unique UUIDs', async () => {
+  test('the Apple profile: signed with the TLS certificate, a valid plist with mail, CalDAV and CardDAV payloads, unique UUIDs', async () => {
     const res = await network(`https://${HOST}/mobileconfig?email=${ADMIN.user}`)
     assert.equal(res.status, 200)
     assert.equal(res.headers.get('content-type'), 'application/x-apple-aspen-config')
-    const profile = plist.parse(await res.text()) as Record<string, unknown> & {
+    // CMS over the plist, signed with the install's certificate: the signature verifies, and the certificate it
+    // carries is `ca`, the one this test's clients trust (the self-signed install certificate is no CA to chain to)
+    const file = path.join(tmp, 'profile.mobileconfig')
+    const certs = path.join(tmp, 'profile-certs.pem')
+    fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()))
+    const verified = spawnSync(
+      'openssl',
+      ['cms', '-verify', '-inform', 'DER', '-in', file, '-noverify', '-certsout', certs],
+      { encoding: 'utf8' },
+    )
+    assert.equal(verified.status, 0, verified.stderr)
+    assert.match(verified.stderr, /Verification successful/)
+    assert.ok(new X509Certificate(fs.readFileSync(certs)).raw.equals(new X509Certificate(ca).raw))
+    const profile = plist.parse(verified.stdout) as Record<string, unknown> & {
       PayloadContent: Record<string, string | number | boolean>[]
     }
     assert.equal(profile.PayloadType, 'Configuration')

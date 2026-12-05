@@ -1,4 +1,5 @@
 export * from './autodiscover.ts'
+export * from './cms.ts'
 export * from './config.ts'
 export * from './mobileconfig.ts'
 export * from './mozilla.ts'

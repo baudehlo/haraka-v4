@@ -18,6 +18,11 @@ export interface ServiceContext {
   readonly root: string | null
   /** tls.ini has a certificate. Without one the server runs `starttls` mounts in plaintext: do not offer STARTTLS. */
   readonly certificate?: boolean
+  /**
+   * The certificate source every TLS listener uses: the registered cert stores (ACME) for the host name, else tls.ini's.
+   * `lookup(host)` gives what a client connecting as `host` sees, or null without any certificate.
+   */
+  readonly certStore?: CertStore
   readonly log: Logger
   /** Shared services by ref: the store (`storeServiceRef`), SASL and directory, the queue store, DNS, clock. */
   readonly services: Services

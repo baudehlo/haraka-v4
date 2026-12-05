@@ -102,8 +102,9 @@ The username is the full email address.
 
 - **iPhone, iPad, Mac**: open `https://<host>/mobileconfig?email=<you@domain>` in Safari and install the profile
   (Settings → General → VPN & Device Management on iOS; System Settings → Privacy & Security → Profiles on macOS). One
-  profile adds the mail, calendar and contacts accounts; each asks for the app password. The profile is unsigned, so
-  the device warns once.
+  profile adds the mail, calendar and contacts accounts; each asks for the app password. The profile is signed with the
+  server's TLS certificate, so the device shows it "Verified" when that certificate comes from a CA it trusts (Let's
+  Encrypt via `[acme]`); with a self-signed certificate it warns that the profile is not verified.
   Without the profile: Settings → Calendar → Accounts → Add Account → Other → Add CalDAV Account, server `<host>`
   (contacts: Add CardDAV Account).
 - **Thunderbird**: add the mail account first. Its autoconfig file names the CalDAV and CardDAV URL. To add them by

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { X509Certificate } from 'node:crypto'
 import fs from 'node:fs'
 import https from 'node:https'
 import os from 'node:os'
@@ -71,10 +73,11 @@ async function tlsClient(p: number) {
   return { send: (s: string) => socket.write(`${s}\r\n`), until, close: () => socket.destroy() }
 }
 
+/** `bytes` is the body as sent (a signed Apple profile is DER); `body` the same as UTF-8. */
 function httpsGet(
   p: string,
   headers: Record<string, string> = {},
-): Promise<{ status: number; body: string; headers: Record<string, unknown> }> {
+): Promise<{ status: number; body: string; bytes: Buffer; headers: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
     const req = https.request(
       {
@@ -86,12 +89,14 @@ function httpsGet(
         headers: { host: 'mail.example.test', ...headers },
       },
       (res) => {
-        let body = ''
-        res.setEncoding('utf8')
-        res.on('data', (c) => {
-          body += c
+        const chunks: Buffer[] = []
+        res.on('data', (c: Buffer) => {
+          chunks.push(c)
         })
-        res.on('end', () => resolve({ status: res.statusCode as number, body, headers: res.headers }))
+        res.on('end', () => {
+          const bytes = Buffer.concat(chunks)
+          resolve({ status: res.statusCode as number, body: bytes.toString('utf8'), bytes, headers: res.headers })
+        })
       },
     )
     req.on('error', reject)
@@ -249,8 +254,21 @@ describe('haraka quickstart', () => {
     assert.match(books.body, /<[^>]*displayname>Contacts</)
     const profile = await httpsGet('/mobileconfig?email=admin@example.test')
     assert.equal(profile.status, 200)
+    // signed (CMS) with the install's TLS certificate: the signature verifies, and the certificate it carries is the
+    // one this test's client trusts (`ca`); the self-signed install certificate is no CA to chain to
+    const file = path.join(tmp, 'profile.mobileconfig')
+    const certs = path.join(tmp, 'profile-certs.pem')
+    fs.writeFileSync(file, profile.bytes)
+    const verified = spawnSync(
+      'openssl',
+      ['cms', '-verify', '-inform', 'DER', '-in', file, '-noverify', '-certsout', certs],
+      { encoding: 'utf8' },
+    )
+    assert.equal(verified.status, 0, verified.stderr)
+    assert.match(verified.stderr, /Verification successful/)
+    assert.ok(new X509Certificate(fs.readFileSync(certs)).raw.equals(new X509Certificate(ca).raw))
     for (const type of ['com.apple.mail.managed', 'com.apple.caldav.account', 'com.apple.carddav.account'])
-      assert.ok(profile.body.includes(`<string>${type}</string>`), type)
+      assert.ok(verified.stdout.includes(`<string>${type}</string>`), type)
   })
 
   test('a second run refuses to overwrite; --force keeps the admin and the DKIM key', async () => {

@@ -416,6 +416,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     me,
     root,
     certificate: creds !== null,
+    certStore,
     log,
     services: registry,
     kernel,
