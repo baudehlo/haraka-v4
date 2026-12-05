@@ -57,13 +57,21 @@ export function zoneTxt(value: string): string {
   return parts.join(' ')
 }
 
+/** A host name in presentation form: absolute, unless it already is (SRV's "." target, RFC 2782 §2). */
+const absolute = (name: string): string => (name.endsWith('.') ? name : `${name}.`)
+
 /** One zone-file line per record. */
 export function zoneFile(records: readonly DnsRecord[]): string {
   return records
-    .map(
-      (r) =>
-        `${r.name}. ${r.ttl} IN ${r.type} ${r.type === 'TXT' ? zoneTxt(r.value) : r.type === 'MX' || r.type === 'SRV' || r.type === 'CNAME' ? `${r.value}.` : r.value}`,
-    )
+    .map((r) => {
+      const value =
+        r.type === 'TXT'
+          ? zoneTxt(r.value)
+          : r.type === 'MX' || r.type === 'SRV' || r.type === 'CNAME'
+            ? absolute(r.value)
+            : r.value
+      return `${r.name}. ${r.ttl} IN ${r.type} ${value}`
+    })
     .join('\n')
 }
 

@@ -145,10 +145,42 @@ describe('domain records', () => {
       },
       { id: 'spf', type: 'TXT', name: 'example.test', value: 'v=spf1 mx -all', ttl: 60, purpose: '', required: true },
       { id: 'a', type: 'A', name: 'mail.example.test', value: '192.0.2.1', ttl: 60, purpose: '', required: true },
+      {
+        id: 'srv:imaps',
+        type: 'SRV',
+        name: '_imaps._tcp.example.test',
+        value: '0 1 993 mail.example.test',
+        ttl: 60,
+        purpose: '',
+        required: false,
+      },
+      {
+        id: 'srv:imap',
+        type: 'SRV',
+        name: '_imap._tcp.example.test',
+        value: '0 0 0 .',
+        ttl: 60,
+        purpose: '',
+        required: false,
+      },
+      {
+        id: 'autoconfig',
+        type: 'CNAME',
+        name: 'autoconfig.example.test',
+        value: 'mail.example.test',
+        ttl: 60,
+        purpose: '',
+        required: false,
+      },
     ])
     assert.equal(
       zone,
-      'example.test. 60 IN MX 10 mail.example.test.\nexample.test. 60 IN TXT "v=spf1 mx -all"\nmail.example.test. 60 IN A 192.0.2.1',
+      'example.test. 60 IN MX 10 mail.example.test.\n' +
+        'example.test. 60 IN TXT "v=spf1 mx -all"\n' +
+        'mail.example.test. 60 IN A 192.0.2.1\n' +
+        '_imaps._tcp.example.test. 60 IN SRV 0 1 993 mail.example.test.\n' +
+        '_imap._tcp.example.test. 60 IN SRV 0 0 0 .\n' +
+        'autoconfig.example.test. 60 IN CNAME mail.example.test.',
     )
   })
 })

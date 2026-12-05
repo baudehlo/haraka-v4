@@ -1,3 +1,4 @@
 ui-dist/
+ui-dist.new-*/
 test-results/
 playwright-report/

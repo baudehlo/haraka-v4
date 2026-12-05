@@ -17,18 +17,23 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
   pending → active → retired rotation; activation checks that the TXT record resolves (or is forced).
 - ACME (RFC 8555) HTTP-01 client and manager: account key, CSR, order, challenge responder on the shared listener (or
   a standalone port-80 listener), issuance, renewal before expiry; issued certificates are served to the TLS
-  listeners through a cert store with live swap. `selfSignedCertificate` for first starts.
-- `/api/v1/onboard` behind `@haraka/auth` web sessions (CSRF, roles, tenant scoping): `domains/:domain/records`,
-  `domains/:domain/doctor`, `domains/:domain/dkim` (list, generate, activate, delete), `certificates` (list, order),
-  `certificates/orders/:id`.
+  listeners through a cert store with live swap. `selfSignedCertificate` for first starts. At start the service
+  orders one certificate for the server's own name and the client host names (`mta-sts.`, `autoconfig.`,
+  `autodiscover.`) of every domain it hosts (the directory's local domains, else smtp.ini `host_list`), leaving out
+  the names a stored certificate or an order in flight already covers.
+- `/api/v1/onboard` behind `@haraka/auth` web sessions (CSRF, roles, tenant scoping) or the install's admin token
+  (`Authorization: Bearer <http.ini [admin] token or admin.token>`, an operator, as on `/api/v1`):
+  `domains/:domain/records`, `domains/:domain/doctor`, `domains/:domain/dkim` (list, generate, activate, delete),
+  `certificates` (list, order), `certificates/orders/:id`.
 
 ## Public API
 
 - Service: `service` (`onboardService()`), `onboardService({ dns?, fetchPolicy?, fetchRedirect?, acme?, now? })`. Uses
-  `dnsServiceRef`, `webAuthServiceRef` (required for the API) and `directoryServiceRef`. HTTP mounts:
+  `dnsServiceRef`, `webAuthServiceRef` (required for the API), `directoryServiceRef` and `adminTokenRef`. HTTP mounts:
   `/api/v1/onboard`, and the ACME HTTP-01 responder when ACME is on. Provides a cert store for the server's TLS
   listeners when ACME is on. Health: `onboard`.
-- `domainRecords`, `mxHosts`, `runDoctor`, `DkimKeyDirectory`, `onboardMount`, `listenForChallenges`, `configDirOf`.
+- `domainRecords`, `mxHosts`, `runDoctor`, `DkimKeyDirectory`, `onboardMount`, `listenForChallenges`, `configDirOf`,
+  `serviceHosts(domain)` (the client host names ACME orders), `uncovered(acme, names)`.
 - ACME: `createAcmeManager`, `AcmeClient`, `AcmeError`, `AcmeProblemError`, `selfSignedCertificate`,
   `buildCertificate`, the CSR, JWS and DER helpers.
 - `onboardConfigShape`, `OnboardConfig`.
@@ -56,7 +61,7 @@ RFC 1035, 3596, 5321 (MX), 7208 (SPF), 6376 and 8463 (DKIM), 9989 (DMARC), 8461 
 ## Depends on / used by
 
 - Depends on: `@haraka/core`, `@haraka/config`, `@haraka/auth`, `@haraka/autoconfig`, `@haraka/outbound`, `haraka`
-  (service types); `mailauth` (tests).
+  (service types, `readSmtpConfig`, `adminTokenRef`); `mailauth` (tests).
 - Used by: `bundle` (quickstart writes its DKIM key and records); `admin-ui` talks to its API.
 
 ## Tests

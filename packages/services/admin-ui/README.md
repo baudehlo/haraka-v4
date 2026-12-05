@@ -14,7 +14,9 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
 
 - Service: serves the built app from memory with ETags, brotli/gzip, a strict CSP (no inline script or style),
   `X-Frame-Options: DENY`, nosniff, no-referrer, COOP/CORP; serves `/admin/config.json` from `admin.ini`; in a
-  checkout builds `ui-dist/` at start when it is missing.
+  checkout builds `ui-dist/` at start when it is missing (into a sibling directory swapped in by rename); when that
+  build fails (the server cannot write to the checkout) the health detail and the 503 say what to run as which user
+  (`haraka quickstart` builds the apps beforehand for the user running it).
 - Sign-in through `/auth` (cookie and in-memory CSRF token), TOTP step, passkey sign-in, sign-out, session expiry.
 - Role-based navigation: `operator` sees everything; `tenant-admin` its tenant's domains (read-only DNS and DKIM),
   accounts, groups and aliases; every user their own password, app passwords, two-step sign-in and passkeys.

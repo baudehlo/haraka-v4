@@ -30,6 +30,7 @@ test('usage and argument errors', async () => {
   const a = io()
   assert.equal(await runQuickstartCli(['--help'], a.io), 0)
   assert.equal(a.o.out, `${QUICKSTART_USAGE}\n`)
+  assert.match(QUICKSTART_USAGE, /--password-file <path>/)
   const b = io()
   assert.equal(await runQuickstartCli([], b.io), 2)
   assert.match(b.o.err, /usage: haraka quickstart/)
@@ -83,15 +84,33 @@ test('a dev install with offset ports, then the doctor over the given DNS', asyn
     /public_url=https:\/\/mx\.example\.test:10443/,
   )
   const again = io()
+  const passwordFile = path.join(tmp, 'admin-password')
   assert.equal(
     await runQuickstartCli(
-      ['example.test', '--dir', dir, '--no-doctor', '--password', 'p-a-s-s-w-o-r-d', '--force', '--blob', 'fs'],
+      [
+        'example.test',
+        '--dir',
+        dir,
+        '--no-doctor',
+        '--password',
+        'p-a-s-s-w-o-r-d',
+        '--password-file',
+        passwordFile,
+        '--force',
+        '--blob',
+        'fs',
+      ],
       again.io,
     ),
     0,
   )
   assert.doesNotMatch(again.o.out, /generated/)
   assert.doesNotMatch(again.o.out, /DNS check/)
+  // the password is in the file (0600), never in the output
+  assert.doesNotMatch(again.o.out, /p-a-s-s-w-o-r-d/)
+  assert.match(again.o.out, new RegExp(`password: {2}written to ${passwordFile}\\n`))
+  assert.equal(fs.readFileSync(passwordFile, 'utf8'), 'p-a-s-s-w-o-r-d\n')
+  assert.equal(fs.statSync(passwordFile).mode & 0o777, 0o600)
   assert.match(fs.readFileSync(path.join(dir, 'config', 'store.ini'), 'utf8'), /blob=fs/)
 })
 

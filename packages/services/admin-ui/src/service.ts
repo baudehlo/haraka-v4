@@ -1,12 +1,12 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { schema } from '@haraka/config'
 import type { HarakaService, HttpMount, ServiceContext, ServiceFactory } from 'haraka'
+import { DEFAULT_ASSETS } from './build.ts'
 import { type AdminConfig, adminConfigShape, appCsp, type RuntimeConfig, runtimeConfig } from './config.ts'
 import { type Asset, asset, assetName, loadAssets, pickEncoding } from './static.ts'
 
-export const DEFAULT_ASSETS = fileURLToPath(new URL('../ui-dist/', import.meta.url))
+export { DEFAULT_ASSETS } from './build.ts'
 
 export interface AdminUiServiceOptions {
   /** Default `/admin`. */
@@ -110,11 +110,11 @@ export function adminUiService(opts: AdminUiServiceOptions = {}): ServiceFactory
             return
           }
           log.info(`admin-ui: building the app into ${dir}`)
+          const { buildFailed, buildUi } = await import('./build.ts')
           try {
-            const { buildUi } = await import('./build.ts')
             await buildUi({ outDir: dir })
           } catch (err) {
-            problem = `the app is not built and building it failed (${(err as Error).message}); run npm run build:ui -w @haraka/admin-ui`
+            problem = buildFailed(dir, err)
             log.error(`admin-ui: ${problem}`)
             return
           }

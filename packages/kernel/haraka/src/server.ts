@@ -116,3 +116,9 @@ export const adminRoutesExtensionPoint = createExtensionPoint<{ add(route: Admin
  */
 export type HttpDispatch = (request: Request, signal?: Cancellable) => Promise<Response>
 export const httpDispatchRef = createServiceRef<HttpDispatch>('haraka.http')
+
+/**
+ * The Bearer token `operator` routes accept (`Server.adminToken`), for a mount that checks credentials itself
+ * because it also takes lesser credentials (`/api/v1/onboard`: tenant admins read their own domains).
+ */
+export const adminTokenRef = createServiceRef<string>('haraka.adminToken')
