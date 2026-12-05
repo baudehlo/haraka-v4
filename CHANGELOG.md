@@ -4,6 +4,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(onboard): ACME start order covers all domains
+- fix(onboard): SRV "." target prints as ".."
+- feat(bundle): quickstart --password-file
+- fix(bundle): quickstart builds the UI apps
+- fix(ui): build failure names the command and user
+- feat(onboard): admin token on the onboard API
 - feat(admin-ui): New account form sets roles
 - feat(auth): `user role`; `user list` shows roles
 - fix(haraka): config check fails on a missing dir
