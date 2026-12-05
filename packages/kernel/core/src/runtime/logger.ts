@@ -190,6 +190,12 @@ function lines(record: LogRecord): string[] {
 }
 
 /**
+ * The tracing service sets this when it runs: text lines then carry `trace_id` as the JSON and logfmt sinks always do
+ * (LogContext.trace_id). Off, v3's text format stays byte for byte what log parsers expect (01 §10 C4).
+ */
+export const textTraceIds: { enabled: boolean } = { enabled: false }
+
+/**
  * v3's text format: `[LEVEL] [<id>] [<origin>] message`. Each line of a multi-line message or stack trace repeats the
  * id (00 §3.2.14.5).
  */
@@ -198,12 +204,11 @@ export function textSink(write: (line: string) => void): LogSink {
     format: 'text',
     write(record) {
       const head = `[${record.level.toUpperCase()}] [${idSlot(record)}] [${record.origin ?? 'core'}] `
-      const tail =
-        record.fields === undefined
-          ? ''
-          : ` ${Object.entries(record.fields)
-              .map(([k, v]) => `${k}=${quoteLogfmt(String(v))}`)
-              .join(' ')}`
+      const fields: string[] = []
+      if (textTraceIds.enabled && record.trace_id !== undefined) fields.push(`trace_id=${record.trace_id}`)
+      if (record.fields !== undefined)
+        for (const [k, v] of Object.entries(record.fields)) fields.push(`${k}=${quoteLogfmt(String(v))}`)
+      const tail = fields.length ? ` ${fields.join(' ')}` : ''
       const [first = '', ...rest] = lines(record)
       write(`${head}${first}${tail}`)
       for (const line of rest) write(`${head}${line}`)

@@ -236,7 +236,14 @@ export class Kernel<H extends HookMapShape<H>> implements HookKernel<H> {
       .find(metricsServiceRef)
       ?.counter('plugin_errors_total', 'Plugin crashes, timeouts and invalid returns', ['plugin', 'hook', 'failure'])
     this.#errors?.inc({ plugin: entry.name, hook, failure })
-    if (errorChannel.hasSubscribers) errorChannel.publish({ hook, plugin: entry.name, error })
+    if (errorChannel.hasSubscribers)
+      errorChannel.publish({
+        hook,
+        plugin: entry.name,
+        error,
+        session: view.session?.id ?? null,
+        txn: view.txn?.id ?? null,
+      })
   }
 
   #track(phase: Phase, on: boolean): void {

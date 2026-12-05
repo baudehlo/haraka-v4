@@ -390,7 +390,7 @@ describe('legacy header and message_stream views', () => {
 })
 
 describe('metrics, dns, notes, routes, config helpers', () => {
-  it('renders counters, gauges and histograms in Prometheus text', () => {
+  it('renders counters, gauges and histograms in Prometheus text', async () => {
     const m = new Registry()
     m.counter('a_total', 'A', ['k']).inc({ k: 'x"y' })
     m.counter('a_total', 'A', ['k']).inc({ k: 'x"y' }, 2)
@@ -400,7 +400,7 @@ describe('metrics, dns, notes, routes, config helpers', () => {
     g.dec(undefined, 2)
     m.gauge('empty', 'E')
     m.histogram('h_seconds', 'H', [0.1, 1]).observe(0.5)
-    const out = m.render()
+    const out = await m.render()
     assert.match(out, /haraka_a_total\{k="x\\"y"\} 3/)
     assert.match(out, /haraka_g 3/)
     assert.match(out, /haraka_empty 0/)

@@ -21,11 +21,19 @@ export interface QueueFilter {
   readonly olderThan?: number
 }
 
+export type QueueState = 'ready' | 'deferred' | 'leased' | 'quarantined'
+
 export interface QueueStats {
   readonly items: number
   readonly bytes: number
   readonly byClass: ReadonlyMap<TrafficClass, number>
   readonly oldest: number | null
+  /** Items per class and state; a class and state with no item has no row. */
+  readonly byClassState: readonly {
+    readonly class: TrafficClass
+    readonly state: QueueState
+    readonly count: number
+  }[]
 }
 
 /**

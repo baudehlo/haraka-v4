@@ -176,6 +176,42 @@ test('unreadable files move to error.<name>; unknown names are skipped with one 
     assert.equal(records.filter((r) => r.msg.includes('README')).length, 1)
   }))
 
+test('stats: items per class and state (ready, deferred, leased, quarantined), bytes and the oldest', () =>
+  withDir(async ({ open }) => {
+    const store = await open()
+    const [first] = await store.enqueue(request({ rcpts: ['a@example.com'] }))
+    const [ready] = await store.enqueue(request({ rcpts: ['b@example.com'] }))
+    const [held] = await store.enqueue(
+      request({
+        rcpts: [
+          {
+            address: 'c@local.test',
+            destination: { class: 'local', domain: 'local.test', transport: 'store', relay: null },
+          },
+        ],
+      }),
+    )
+    const [later] = await store.enqueue(request({ rcpts: ['d@example.net'] }))
+    const [leaseA] = await store.lease(first.destination, 1, 60_000)
+    const [leaseD] = await store.lease(later.destination, 1, 60_000)
+    await store.defer(leaseD, Date.now() + 3_600_000, later.rcpts)
+    await store.quarantine(held.id, 'test')
+    const s = await store.stats()
+    assert.equal(s.items, 4)
+    assert.equal(s.bytes, first.size + ready.size + held.size + later.size)
+    assert.equal(s.oldest, first.queuedAt)
+    assert.deepEqual(
+      [...s.byClassState].sort((x, y) => x.class.localeCompare(y.class) || x.state.localeCompare(y.state)),
+      [
+        { class: 'local', state: 'quarantined', count: 1 },
+        { class: 'remote', state: 'deferred', count: 1 },
+        { class: 'remote', state: 'leased', count: 1 },
+        { class: 'remote', state: 'ready', count: 1 },
+      ],
+    )
+    await store.release(leaseA)
+  }))
+
 test('open removes temp files of dead processes on this host and old ones from anywhere', () =>
   withDir(async ({ dir, open }) => {
     const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))']).stdout.toString()

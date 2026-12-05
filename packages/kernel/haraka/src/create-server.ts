@@ -228,7 +228,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   // --- services
   const registry = new ServiceRegistry()
   const metrics = new Registry()
-  teardown.push(subscribeMetrics(metrics))
+  teardown.push(subscribeMetrics(metrics, { queue: () => registry.find(queueStoreRef)?.stats() ?? null }))
   const injected = new Set((options.services ?? []).map((p) => p.ref.id))
   for (const p of options.services ?? []) registry.provide(p.ref, p.impl)
   if (!injected.has(metricsServiceRef.id)) registry.provide(metricsServiceRef, metrics)

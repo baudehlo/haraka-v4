@@ -18,6 +18,7 @@ import {
   logScope,
   ServiceRegistry,
   textSink,
+  textTraceIds,
 } from '@haraka/core'
 
 const capture = () => {
@@ -43,6 +44,26 @@ describe('logger', () => {
     assert.equal(c.lines[3], '[ERROR] [C1] [smtp] failed')
     assert.ok(c.lines.slice(4, -1).every((l) => l.startsWith('[ERROR] [C1] [smtp]     at ')))
     assert.equal(c.lines.at(-1), '[CRIT] [C1] [smtp] flat Error: flat')
+  })
+
+  it('a text line carries trace_id only while the tracing service has it on', () => {
+    const c = capture()
+    const log = createLogger({ sinks: [textSink(c.write)] }, { conn_id: 'C2' as never, trace_id: 'ab12' as never })
+    log.info('plain', { a: 1 })
+    textTraceIds.enabled = true
+    try {
+      log.info('traced')
+      log.info('traced with fields', { a: 1 })
+      log.child({ trace_id: undefined }).info('no trace id')
+    } finally {
+      textTraceIds.enabled = false
+    }
+    assert.deepEqual(c.lines, [
+      '[INFO] [C2] [core] plain a=1',
+      '[INFO] [C2] [core] traced trace_id=ab12',
+      '[INFO] [C2] [core] traced with fields trace_id=ab12 a=1',
+      '[INFO] [C2] [core] no trace id',
+    ])
   })
 
   it('a CR, LF or CRLF in a message, an error message or a field never starts a line without the id', () => {

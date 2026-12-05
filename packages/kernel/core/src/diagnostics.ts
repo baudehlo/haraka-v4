@@ -1,26 +1,47 @@
+import type { Protocol } from './context.ts'
 import type { DecidedBy, Reply } from './decision.ts'
-import type { PluginName, SessionId, TransactionId } from './ids.ts'
+import type { PluginName, SessionId, TraceId, TransactionId } from './ids.ts'
+
+/** The session and transaction a message belongs to; null outside a session (connect_init, init_master). */
+export interface DiagnosticIds {
+  readonly session: SessionId | null
+  readonly txn: TransactionId | null
+}
 
 /**
  * `node:diagnostics_channel` names and their message types (00 §3.2.9). Metrics and OTel subscribe; nothing is built
  * when nobody subscribes. Other packages export their own channel maps, composed like hook maps.
  */
 export interface DiagnosticChannels {
-  'haraka:session:start': { readonly session: SessionId }
-  'haraka:session:end': { readonly session: SessionId; readonly durationMs: number }
+  'haraka:session:start': {
+    readonly session: SessionId
+    readonly protocol: Protocol
+    /** The SMTP session's trace id (the W3C one OTel continues); the other protocols' ids are their own. */
+    readonly traceId?: TraceId
+  }
+  'haraka:session:end': { readonly session: SessionId; readonly protocol: Protocol; readonly durationMs: number }
   'haraka:transaction:start': { readonly session: SessionId; readonly txn: TransactionId }
   'haraka:transaction:end': {
     readonly txn: TransactionId
     readonly outcome: 'queued' | 'rejected' | 'tempfailed' | 'reset' | 'aborted'
   }
+  /** Published once the call's outcome is known: a promise's `durationMs` is its total. */
   'haraka:hook': {
     readonly hook: string
     readonly plugin: PluginName
     readonly durationMs: number
     readonly async: boolean
-  }
-  'haraka:decision': { readonly decidedBy: DecidedBy; readonly reply?: Reply }
-  'haraka:plugin:error': { readonly hook: string; readonly plugin: PluginName; readonly error: unknown }
+  } & DiagnosticIds
+  'haraka:decision': { readonly decidedBy: DecidedBy; readonly reply?: Reply } & DiagnosticIds
+  'haraka:plugin:error': { readonly hook: string; readonly plugin: PluginName; readonly error: unknown } & DiagnosticIds
+  /** One command of a line protocol (IMAP, POP3) or one JMAP method call, once answered. */
+  'haraka:command': {
+    readonly protocol: Protocol | 'jmap'
+    readonly command: string
+    /** The tagged response's status (`OK`, `NO`, `BAD`), `error` for a failed JMAP method. */
+    readonly status: string
+    readonly durationMs: number
+  } & DiagnosticIds
 }
 
 export type DiagnosticChannelName = keyof DiagnosticChannels & string

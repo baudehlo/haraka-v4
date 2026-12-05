@@ -1,5 +1,8 @@
 import diagnostics_channel from 'node:diagnostics_channel'
-import type { Counter, DecidedBy, Gauge, Histogram, MetricLabels, Metrics, Reply } from '@haraka/core'
+import type { QueueStats } from '@haraka/queue'
+import type { Counter, DecidedBy, Gauge, Histogram, MaybePromise, MetricLabels, Metrics, Reply } from '@haraka/core'
+import { openSpoolBytes } from './smtp/spool.ts'
+import { collectProcessMetrics } from './process-metrics.ts'
 
 const DEFAULT_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60]
 
@@ -21,6 +24,8 @@ export type MetricFamilySnapshot =
       readonly type: 'counter' | 'gauge'
       readonly labels: readonly string[]
       readonly values: readonly [string, number][]
+      /** A gauge read per process whose merged value is the largest, not the sum (the oldest queued item's age). */
+      readonly merge?: 'max'
     }
   | {
       readonly name: string
@@ -44,17 +49,32 @@ interface Family {
   snapshot(): MetricFamilySnapshot
 }
 
+/** A gauge whose series may all be cleared, for one rebuilt at every scrape. */
+export interface ResettableGauge extends Gauge {
+  reset(): void
+}
+
+export type GaugeOptions = { readonly merge?: 'max' }
+
 class CounterFamily implements Family, Counter, Gauge {
   readonly type: 'counter' | 'gauge'
   readonly values = new Map<string, number>()
   readonly name: string
   readonly help: string
   readonly labels: readonly string[]
-  constructor(name: string, help: string, labels: readonly string[], type: 'counter' | 'gauge') {
+  readonly #merge: GaugeOptions['merge']
+  constructor(
+    name: string,
+    help: string,
+    labels: readonly string[],
+    type: 'counter' | 'gauge',
+    merge: GaugeOptions['merge'] = undefined,
+  ) {
     this.name = name
     this.help = help
     this.labels = labels
     this.type = type
+    this.#merge = merge
   }
   inc(labels?: MetricLabels, by = 1): void {
     const k = key(labels, this.labels)
@@ -66,6 +86,9 @@ class CounterFamily implements Family, Counter, Gauge {
   set(value: number, labels?: MetricLabels): void {
     this.values.set(key(labels, this.labels), value)
   }
+  reset(): void {
+    this.values.clear()
+  }
   snapshot(): MetricFamilySnapshot {
     return {
       name: this.name,
@@ -73,6 +96,7 @@ class CounterFamily implements Family, Counter, Gauge {
       type: this.type,
       labels: this.labels,
       values: [...this.values.entries()],
+      ...(this.#merge === undefined ? {} : { merge: this.#merge }),
     }
   }
 }
@@ -147,7 +171,8 @@ export function mergeSnapshots(snapshots: readonly MetricsSnapshot[]): MetricsSn
         byName.set(f.name, { ...existing, series: [...merged.entries()] })
       } else if (existing.type !== 'histogram' && f.type !== 'histogram') {
         const merged = new Map(existing.values)
-        for (const [k, v] of f.values) merged.set(k, (merged.get(k) ?? 0) + v)
+        for (const [k, v] of f.values)
+          merged.set(k, existing.merge === 'max' ? Math.max(merged.get(k) ?? 0, v) : (merged.get(k) ?? 0) + v)
         byName.set(f.name, { ...existing, values: [...merged.entries()] })
       }
     }
@@ -180,6 +205,7 @@ export function renderSnapshot(snapshot: MetricsSnapshot): string {
 /** The `Metrics` service and its Prometheus text exposition (00 §3.2.9). Names get the `haraka_` prefix here. */
 export class Registry implements Metrics {
   readonly #families = new Map<string, Family>()
+  readonly #collectors: (() => MaybePromise<void>)[] = []
 
   #get<F extends Family>(name: string, make: () => F): F {
     const full = `haraka_${name}`
@@ -195,31 +221,55 @@ export class Registry implements Metrics {
     return this.#get(name, () => new CounterFamily(`haraka_${name}`, help, labelNames, 'counter'))
   }
 
-  gauge(name: string, help: string, labelNames: readonly string[] = []): Gauge {
-    return this.#get(name, () => new CounterFamily(`haraka_${name}`, help, labelNames, 'gauge'))
+  gauge(name: string, help: string, labelNames: readonly string[] = [], options: GaugeOptions = {}): ResettableGauge {
+    return this.#get(name, () => new CounterFamily(`haraka_${name}`, help, labelNames, 'gauge', options.merge))
   }
 
   histogram(name: string, help: string, buckets = DEFAULT_BUCKETS, labelNames: readonly string[] = []): Histogram {
     return this.#get(name, () => new HistogramFamily(`haraka_${name}`, help, buckets, labelNames))
   }
 
+  /** Runs before every `collect()`: a gauge read at scrape time (queue depth, process memory) is set here. */
+  collector(fn: () => MaybePromise<void>): () => void {
+    this.#collectors.push(fn)
+    return () => {
+      const i = this.#collectors.indexOf(fn)
+      if (i >= 0) this.#collectors.splice(i, 1)
+    }
+  }
+
   snapshot(): MetricsSnapshot {
     return [...this.#families.values()].map((f) => f.snapshot())
   }
 
-  render(): string {
-    return renderSnapshot(this.snapshot())
+  async collect(): Promise<MetricsSnapshot> {
+    for (const c of this.#collectors) await c()
+    return this.snapshot()
+  }
+
+  async render(): Promise<string> {
+    return renderSnapshot(await this.collect())
   }
 }
 
+export interface MetricsOptions {
+  /** The queue store's stats at scrape time (depth, age, bytes); absent without a queue. */
+  readonly queue?: () => MaybePromise<QueueStats | null>
+}
+
+const HOOK_BUCKETS = [0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]
+const SIZE_BUCKETS = [1e3, 1e4, 1e5, 1e6, 5e6, 1e7, 25e6, 5e7, 1e8]
+
 /**
- * Subscribes the server metrics to core's diagnostics channels; nothing is built when nobody subscribes (00 §3.2.9).
- * Returns the unsubscribe.
+ * Subscribes the server metrics to the diagnostics channels (00 §3.2.9); nothing is built when nobody subscribes.
+ * Returns the unsubscribe. Every metric here is listed in METRICS.md.
  */
-export function subscribeMetrics(registry: Registry): () => void {
-  const sessions = registry.counter('sessions_total', 'SMTP sessions opened')
-  const active = registry.gauge('sessions_active', 'SMTP sessions open now')
-  const duration = registry.histogram('session_duration_seconds', 'SMTP session length')
+export function subscribeMetrics(registry: Registry, options: MetricsOptions = {}): () => void {
+  const sessions = registry.counter('sessions_total', 'Sessions opened, by protocol', ['protocol'])
+  const active = registry.gauge('sessions_active', 'Sessions open now, by protocol', ['protocol'])
+  const duration = registry.histogram('session_duration_seconds', 'Session length, by protocol', DEFAULT_BUCKETS, [
+    'protocol',
+  ])
   const txns = registry.counter('transactions_total', 'Transactions by outcome', ['outcome'])
   const decisions = registry.counter('decisions_total', 'Decisions by plugin, hook and reason', [
     'plugin',
@@ -227,19 +277,46 @@ export function subscribeMetrics(registry: Registry): () => void {
     'reason',
     'code',
   ])
+  const hooks = registry.histogram('hook_duration_seconds', 'Hook call time', HOOK_BUCKETS, ['plugin', 'hook'])
+  const messages = registry.histogram(
+    'message_size_bytes',
+    'Message size at the end of DATA, by outcome',
+    SIZE_BUCKETS,
+    ['outcome'],
+  )
+  const spoolPauses = registry.counter(
+    'spool_pauses_total',
+    'Times a session stopped reading while its spool caught up',
+  )
+  const spoolBytes = registry.gauge('spool_bytes', 'Plaintext bytes the open spool files hold on disk')
+  const depth = registry.gauge('queue_depth', 'Queued items by traffic class and state', ['class', 'state'])
+  const queueBytes = registry.gauge('queue_bytes', 'Bytes of the queued messages')
+  const oldest = registry.gauge('queue_oldest_queued_seconds', 'Age of the oldest queued item', [], { merge: 'max' })
+
+  // the SMTP session publishes a decision again once it has the reply (00 §3.2.14): counted once, with the code
+  const replied = new WeakSet<DecidedBy>()
+  const count = (by: DecidedBy, reply: Reply | undefined) =>
+    decisions.inc({
+      plugin: by.plugin,
+      hook: by.hook,
+      reason: by.reason,
+      code: String(reply?.code ?? ''),
+    })
   const handlers: [string, (m: unknown) => void][] = [
     [
       'haraka:session:start',
-      () => {
-        sessions.inc()
-        active.inc()
+      (m) => {
+        const protocol = (m as { protocol: string }).protocol
+        sessions.inc({ protocol })
+        active.inc({ protocol })
       },
     ],
     [
       'haraka:session:end',
       (m) => {
-        active.dec()
-        duration.observe((m as { durationMs: number }).durationMs / 1000)
+        const { protocol, durationMs } = m as { protocol: string; durationMs: number }
+        active.dec({ protocol })
+        duration.observe(durationMs / 1000, { protocol })
       },
     ],
     ['haraka:transaction:end', (m) => txns.inc({ outcome: (m as { outcome: string }).outcome })],
@@ -247,17 +324,51 @@ export function subscribeMetrics(registry: Registry): () => void {
       'haraka:decision',
       (m) => {
         const { decidedBy, reply } = m as { decidedBy: DecidedBy; reply?: Reply }
-        decisions.inc({
-          plugin: decidedBy.plugin,
-          hook: decidedBy.hook,
-          reason: decidedBy.reason,
-          code: String(reply?.code ?? ''),
+        if (reply !== undefined) {
+          replied.add(decidedBy)
+          return count(decidedBy, reply)
+        }
+        // no session maps this one: the reply, if any, comes within the same turn
+        setImmediate(() => {
+          if (!replied.has(decidedBy)) count(decidedBy, undefined)
         })
       },
     ],
+    [
+      'haraka:hook',
+      (m) => {
+        const { hook, plugin, durationMs } = m as { hook: string; plugin: string; durationMs: number }
+        hooks.observe(durationMs / 1000, { plugin, hook })
+      },
+    ],
+    [
+      'haraka:message',
+      (m) => messages.observe((m as { bytes: number }).bytes, { outcome: (m as { outcome: string }).outcome }),
+    ],
+    ['haraka:spool:pause', () => spoolPauses.inc()],
+  ]
+  const uncollect = [
+    registry.collector(() => void spoolBytes.set(openSpoolBytes())),
+    ...(options.queue
+      ? [
+          registry.collector(async () => {
+            depth.reset()
+            queueBytes.reset()
+            oldest.reset()
+            const s = await options.queue?.()
+            if (s === null || s === undefined) return
+            for (const row of s.byClassState) depth.set(row.count, { class: row.class, state: row.state })
+            queueBytes.set(s.bytes)
+            if (s.oldest !== null) oldest.set(Math.max(0, (Date.now() - s.oldest) / 1000))
+          }),
+        ]
+      : []),
   ]
   for (const [name, fn] of handlers) diagnostics_channel.subscribe(name, fn)
+  const unprocess = collectProcessMetrics(registry)
   return () => {
     for (const [name, fn] of handlers) diagnostics_channel.unsubscribe(name, fn)
+    for (const off of uncollect) off()
+    unprocess()
   }
 }

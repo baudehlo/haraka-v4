@@ -171,29 +171,45 @@ export abstract class Phase<O = unknown> implements ContextPhase {
     } catch (err) {
       return this.crash(entry, 'throw', err)
     }
-    if (timed) {
-      hookChannel.publish({
-        hook: this.hook,
-        plugin: entry.name,
-        durationMs: performance.now() - t0,
-        async: isThenable(r),
-      })
+    if (isThenable(r)) {
+      // the promise's own time: a hook that times out or outlives the phase publishes nothing
+      const settled = timed ? () => this.hookTimed(entry, performance.now() - t0, true) : undefined
+      return this.wait(r, entry, (v) => step(entry, v), settled)
     }
-    if (isThenable(r)) return this.wait(r, entry, (v) => step(entry, v))
+    if (timed) this.hookTimed(entry, performance.now() - t0, false)
     return step(entry, r)
   }
 
-  wait(p: PromiseLike<unknown>, entry: Entry | null, then: (v: unknown) => Step<O>): typeof ASYNC {
+  hookTimed(entry: Entry, durationMs: number, async: boolean): void {
+    hookChannel.publish({
+      hook: this.hook,
+      plugin: entry.name,
+      durationMs,
+      async,
+      session: this.view.session?.id ?? null,
+      txn: this.view.txn?.id ?? null,
+    })
+  }
+
+  wait(
+    p: PromiseLike<unknown>,
+    entry: Entry | null,
+    then: (v: unknown) => Step<O>,
+    settled?: () => void,
+  ): typeof ASYNC {
     const token = ++this.token
     this.pending = entry
     if (this.deadline === 0) this.host.track(this, true)
     this.arm(entry)
     p.then(
       (v) => {
-        if (token === this.token && !this.done) this.proceed(then(v))
+        if (token !== this.token || this.done) return
+        settled?.()
+        this.proceed(then(v))
       },
       (err: unknown) => {
         if (token !== this.token || this.done) return
+        settled?.()
         // A null entry is a deny chain, which never rejects.
         this.proceed(this.crash(entry as Entry, 'reject', err))
       },
@@ -276,7 +292,12 @@ export abstract class Phase<O = unknown> implements ContextPhase {
       ...extra,
       at: Date.now(),
     }
-    if (decisionChannel.hasSubscribers) decisionChannel.publish({ decidedBy: by })
+    if (decisionChannel.hasSubscribers)
+      decisionChannel.publish({
+        decidedBy: by,
+        session: this.view.session?.id ?? null,
+        txn: this.view.txn?.id ?? null,
+      })
     return by
   }
 

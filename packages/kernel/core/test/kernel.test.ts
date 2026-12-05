@@ -1114,11 +1114,18 @@ describe('scopes and plans', () => {
     assert.deepEqual(inside, { conn_id: session.id, trace_id: session.traceId })
   })
 
-  it('publishes hook timings and decisions when subscribed', async () => {
-    const hooksSeen: unknown[] = []
-    const decisions: unknown[] = []
-    const onHook = (m: unknown) => void hooksSeen.push(m)
-    const onDecision = (m: unknown) => void decisions.push(m)
+  it('publishes hook timings and decisions when subscribed, under their session', async () => {
+    const hooksSeen: {
+      plugin: string
+      hook: string
+      async: boolean
+      durationMs: number
+      session: string | null
+      txn: string | null
+    }[] = []
+    const decisions: { session: string | null; txn: string | null }[] = []
+    const onHook = (m: unknown) => void hooksSeen.push(m as (typeof hooksSeen)[number])
+    const onDecision = (m: unknown) => void decisions.push(m as (typeof decisions)[number])
     diagnostics_channel.subscribe('haraka:hook', onHook)
     diagnostics_channel.subscribe('haraka:decision', onDecision)
     const { kernel, session } = setup([
@@ -1129,9 +1136,34 @@ describe('scopes and plans', () => {
     diagnostics_channel.unsubscribe('haraka:hook', onHook)
     diagnostics_channel.unsubscribe('haraka:decision', onDecision)
     assert.deepEqual(
-      hooksSeen.map((h) => (h as { plugin: string; async: boolean }).async),
-      [true, false],
+      hooksSeen.map((h) => [h.plugin, h.hook, h.async, typeof h.durationMs, h.session, h.txn]),
+      [
+        ['a', 'helo', true, 'number', session.id, null],
+        ['b', 'helo', false, 'number', session.id, null],
+      ],
     )
-    assert.equal(decisions.length, 1)
+    assert.deepEqual(
+      decisions.map(({ session: s, txn: t }) => [s, t]),
+      [[session.id, null]],
+    )
+  })
+
+  it('an async hook publishes its total time once, under its transaction; one that times out publishes nothing', async () => {
+    const hooksSeen: { plugin: string; txn: string | null; async: boolean; durationMs: number }[] = []
+    const onHook = (m: unknown) => void hooksSeen.push(m as (typeof hooksSeen)[number])
+    diagnostics_channel.subscribe('haraka:hook', onHook)
+    const { kernel, txn } = setup([
+      definePlugin({ name: 'slow', hooks: { rcpt: () => new Promise((r) => setTimeout(r, 20)) } }),
+      definePlugin({ name: 'hang', timeout_ms: 5, hooks: { rcpt: () => new Promise(() => {}) } }),
+    ])
+    const out = await kernel.decide('rcpt', txn, 'a', 'b', 'c')
+    await tick()
+    diagnostics_channel.unsubscribe('haraka:hook', onHook)
+    assert.equal(out.decidedBy?.reason, 'timeout')
+    assert.equal(hooksSeen.length, 1)
+    assert.equal(hooksSeen[0]?.plugin, 'slow')
+    assert.equal(hooksSeen[0]?.txn, txn.id)
+    assert.equal(hooksSeen[0]?.async, true)
+    assert.ok((hooksSeen[0]?.durationMs ?? 0) >= 15)
   })
 })
