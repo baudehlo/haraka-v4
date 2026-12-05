@@ -84,8 +84,10 @@ read-only LDAP), web sessions, passkeys and the directory admin API. The `auth` 
 - CLI: `runAuthCli`, `AUTH_USAGE`:
 
 ```sh
-node packages/services/auth/src/cli.ts -c <config-dir> user add alice@example.com --password-stdin
+node packages/services/auth/src/cli.ts -c <config-dir> user add alice@example.com --password-stdin --operator
+node packages/services/auth/src/cli.ts -c <config-dir> user role bob@example.com --add operator --remove tenant-admin
 # user passwd|enable|disable|del|sign-out-everywhere|list, domain add|list, alias add|del, app-password, resolve
+# user list: name, kind, status, addresses, then the roles when it has any
 # (passwd, disable, del and sign-out-everywhere end the running server's sessions through the shared KV)
 ```
 

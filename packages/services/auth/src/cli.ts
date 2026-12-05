@@ -12,9 +12,10 @@ import { SessionStore } from './web/sessions.ts'
 export const AUTH_USAGE = `usage: haraka-auth -c <dir> <command>
   user add <login> [--email <addr>]... [--password-stdin] [--display-name <n>] [--tenant <t>] [--operator|--tenant-admin]
   user passwd <login> --password-stdin
+  user role <login> (--add <role>)... (--remove <role>)...   roles: operator, tenant-admin
   user enable|disable|del <login>
   user sign-out-everywhere <login>
-  user list [--tenant <t>]
+  user list [--tenant <t>]   name, kind, status, addresses, then the roles when it has any
   domain add <name> [--tenant <t>] [--alias-of <domain>]
   domain list
   alias add <address> <target>...
@@ -62,6 +63,8 @@ export async function runAuthCli(argv: readonly string[], io: AuthCliIo = defaul
       tenant: { type: 'string' },
       'alias-of': { type: 'string' },
       label: { type: 'string' },
+      add: { type: 'string', multiple: true, default: [] },
+      remove: { type: 'string', multiple: true, default: [] },
       operator: { type: 'boolean', default: false },
       'tenant-admin': { type: 'boolean', default: false },
     },
@@ -106,8 +109,20 @@ type Values = {
   tenant?: string | undefined
   'alias-of'?: string | undefined
   label?: string | undefined
+  add: string[]
+  remove: string[]
   operator: boolean
   'tenant-admin': boolean
+}
+
+const ROLES: readonly PrincipalRole[] = ['operator', 'tenant-admin']
+
+/** `--add` and `--remove` checked against `ROLES`; `user role` needs at least one of them. */
+function roleArgs(add: readonly string[], remove: readonly string[]) {
+  if (!add.length && !remove.length) throw new UsageError('user role: --add or --remove is required')
+  for (const role of [...add, ...remove])
+    if (!(ROLES as readonly string[]).includes(role)) throw new UsageError(`unknown role ${role}: ${ROLES.join(', ')}`)
+  return { add: add as readonly PrincipalRole[], remove: remove as readonly PrincipalRole[] }
 }
 
 async function command(
@@ -169,6 +184,15 @@ async function command(
       await changed(p.id, 'password')
       return io.out(`password set for ${p.name}\n`)
     }
+    case 'user role': {
+      need(3)
+      const { add, remove } = roleArgs(v.add, v.remove)
+      const p = await principal(arg as string)
+      const roles = new Set(p.roles ?? [])
+      for (const role of remove) roles.delete(role)
+      for (const role of add) roles.add(role)
+      return json(await writable().upsertPrincipal({ ...p, roles: ROLES.filter((role) => roles.has(role)) }))
+    }
     case 'user enable':
     case 'user disable': {
       need(3)
@@ -199,7 +223,9 @@ async function command(
           ...(after ? { after } : {}),
         })
         for (const p of page.items)
-          io.out(`${p.name}\t${p.kind}\t${p.disabled ? 'disabled' : 'enabled'}\t${p.emails.join(',')}\n`)
+          io.out(
+            `${p.name}\t${p.kind}\t${p.disabled ? 'disabled' : 'enabled'}\t${p.emails.join(',')}${p.roles?.length ? `\t${p.roles.join(',')}` : ''}\n`,
+          )
         after = page.next ?? undefined
       } while (after)
       return

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { OPERATOR, operatorApi, signIn, unique, watchErrors } from './support.ts'
+import { OPERATOR, operatorApi, signIn, TENANT, TENANT_ADMIN, unique, watchErrors } from './support.ts'
 
 test.beforeEach(async ({ page }) => signIn(page, OPERATOR.username, OPERATOR.password))
 
@@ -125,7 +125,7 @@ test('tenants and the tenant-admin role', async ({ page }) => {
   const name = `${unique('ta')}@admin.test`
   const form = page.getByRole('region', { name: 'New account' })
   await form.getByLabel('Email address').fill(name)
-  await form.getByLabel('Tenant').selectOption(tenant)
+  await form.getByRole('combobox', { name: 'Tenant', exact: true }).selectOption(tenant)
   await form.getByRole('button', { name: 'Create account' }).click()
   const profile = page.getByRole('region', { name: 'Profile' })
   await profile.getByLabel('Tenant admin (this tenant)').check()
@@ -141,4 +141,51 @@ test('tenants and the tenant-admin role', async ({ page }) => {
   await row.getByRole('button', { name: 'Delete' }).click()
   await row.getByRole('button', { name: 'Confirm' }).click()
   await expect(page.getByRole('table', { name: 'Tenants' })).not.toContainText(tenant)
+})
+
+test('the New account form sets the roles in one step', async ({ page }) => {
+  const errors = watchErrors(page)
+  const name = `${unique('op')}@admin.test`
+  await page.getByRole('link', { name: 'Accounts', exact: true }).click()
+  const form = page.getByRole('region', { name: 'New account' })
+  await expect(form.getByLabel('Operator (everything)')).not.toBeChecked()
+  await expect(form.getByLabel('Tenant admin (this tenant)')).not.toBeChecked()
+  await form.getByLabel('Email address').fill(name)
+  await form.getByLabel('Password', { exact: true }).fill('operator-password')
+  await form.getByLabel('Repeat password').fill('operator-password')
+  await form.getByLabel('Operator (everything)').check()
+  await form.getByRole('button', { name: 'Create account' }).click()
+  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
+  const profile = page.getByRole('region', { name: 'Profile' })
+  await expect(profile.getByLabel('Operator (everything)')).toBeChecked()
+  await expect(profile.getByLabel('Tenant admin (this tenant)')).not.toBeChecked()
+  const { directory } = await operatorApi()
+  const id = decodeURIComponent(page.url().split('/').at(-1) as string)
+  expect((await directory.principal(id)).roles).toEqual(['operator'])
+  await page.getByRole('link', { name: '← All accounts' }).click()
+  const row = page.getByRole('table', { name: 'Accounts' }).getByRole('row').filter({ hasText: name })
+  await expect(row).toContainText('operator')
+  await directory.deletePrincipal(id)
+  expect(errors).toEqual([])
+})
+
+test('a tenant admin creates a tenant admin in one step and is offered no operator role', async ({ page }) => {
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await signIn(page, TENANT_ADMIN.username, TENANT_ADMIN.password)
+  await page.getByRole('link', { name: 'Accounts', exact: true }).click()
+  const form = page.getByRole('region', { name: 'New account' })
+  await expect(form.getByLabel('Tenant admin (this tenant)')).toHaveCount(1)
+  await expect(form.getByLabel('Operator')).toHaveCount(0)
+  const name = `${unique('boss2')}@${TENANT.domain}`
+  await form.getByLabel('Email address').fill(name)
+  await form.getByLabel('Tenant admin (this tenant)').check()
+  await form.getByRole('button', { name: 'Create account' }).click()
+  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Profile' }).getByLabel('Tenant admin (this tenant)')).toBeChecked()
+  const { directory } = await operatorApi()
+  const id = decodeURIComponent(page.url().split('/').at(-1) as string)
+  const created = await directory.principal(id)
+  expect(created.roles).toEqual(['tenant-admin'])
+  expect(created.tenant).toBe(TENANT.id)
+  await directory.deletePrincipal(id)
 })

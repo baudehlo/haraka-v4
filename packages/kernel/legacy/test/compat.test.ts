@@ -1,5 +1,6 @@
 // biome-ignore-all lint/complexity/noBannedTypes: v3 hooks are plain functions of any arity
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
@@ -234,6 +235,21 @@ describe('Transaction', () => {
     const body = await new Promise<string>((r) => txn.message_stream.get_data((buf: Buffer) => r(buf.toString())))
     assert.match(body, /X-B: 2/)
     assert.match(body, /\r\n\.dotted\r\n/)
+  })
+
+  it('loads haraka-email-message, with its "iconv-lite only" notice, at the first message only', () => {
+    // a fresh process: this one loaded the module with its first Transaction long ago
+    const notices = (code: string) =>
+      spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' })
+        .stdout.split('\n')
+        .filter((line) => line.includes('iconv-lite only')).length
+    const from = (file: string) => JSON.stringify(new URL(`../src/${file}`, import.meta.url).href)
+    assert.equal(notices(`import * as legacy from ${from('index.ts')}`), 0, 'importing the package')
+    assert.equal(
+      notices(`import { Transaction } from ${from('transaction.ts')}\nnew Transaction('a')\nnew Transaction('b')\n`),
+      1,
+      'two transactions',
+    )
   })
 
   it('accepts \r\r\n and \r\r\r\n as end of headers and normalises the separator (#3649)', async () => {

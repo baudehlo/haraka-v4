@@ -73,6 +73,7 @@ const quietLog = (): Logger => createLogger({ sinks: [], level: 'emerg' }, { sco
 
 /** Loads everything boot validates, without listening or loading plugins' code; returns the problems found. */
 export async function checkConfig(dir: string): Promise<string[]> {
+  if (!fs.existsSync(dir)) return [`config directory ${dir} does not exist (haraka quickstart <domain> writes one)`]
   const problems: string[] = []
   const loader: ConfigLoader = createConfigLoader({ kind: 'directory', dir, watch: false }, quietLog())
   const step = async (what: string, fn: () => Promise<unknown>) => {

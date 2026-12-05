@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
@@ -77,6 +78,17 @@ describe('the haraka CLI', () => {
     assert.equal(await main(['frobnicate']), 2)
   })
 
+  it('a fresh process prints nothing before --version, --help, config check and the queue flags', () => {
+    const cli = path.join(import.meta.dirname, '..', 'src', 'cli.ts')
+    const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' })
+    const version = run('--version')
+    assert.equal(version.stdout, 'haraka 4.0.0-dev.0\n')
+    assert.equal(version.stderr, '')
+    assert.match(run('--help').stdout, /^usage:\n {2}haraka -c <dir>/)
+    assert.equal(run('config', 'check', '-c', root).stdout, `config OK (${path.join(root, 'config')})\n`)
+    assert.equal(run('--qlist', '-c', root).stdout, '')
+  })
+
   it('config check passes a good config and names every problem in a bad one', async () => {
     const a = io()
     assert.equal(await main(['config', 'check', '-c', root], a.io), 0)
@@ -98,6 +110,14 @@ describe('the haraka CLI', () => {
     assert.match(problems.join('\n'), /listener:mx/)
     fs.writeFileSync(path.join(root, 'config', 'smtp.ini'), '[listener:mx]\nhost=127.0.0.1\nport=0\ntls=none\n')
     fs.writeFileSync(path.join(root, 'config', 'plugins'), 'present\n')
+  })
+
+  it('config check refuses a directory that does not exist, instead of passing an empty config', async () => {
+    const a = io()
+    const missing = path.join(root, 'nowhere')
+    assert.equal(await main(['config', 'check', '-c', missing], a.io), 1)
+    assert.match(a.err.join(''), new RegExp(`${missing}.*does not exist`))
+    assert.equal(a.out.join(''), '')
   })
 
   it('explain asks the admin API with the operator token', async () => {
