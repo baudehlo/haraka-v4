@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { expect, test } from '@playwright/test'
 import { login, reset, rows, serverState } from './support.ts'
 
@@ -145,3 +146,68 @@ test('attachments by file picker and by drag and drop; discard deletes the draft
   await expect(compose).toHaveCount(0)
   expect((await serverState(request)).emails.some((e) => e.subject === 'With a photo')).toBe(false)
 })
+
+for (const width of [1280, 390]) {
+  test(`compose recipient row at ${width}px: the To field fills the row, Cc/Bcc sits at the far right, suggestions fit on one line`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 })
+    await login(page)
+    await page.keyboard.press('c')
+    const compose = page.getByRole('region', { name: 'Compose' })
+    const row = compose.locator('.field').first()
+    const to = compose.getByRole('combobox', { name: 'To' })
+    const ccBcc = compose.getByRole('button', { name: 'Cc/Bcc' })
+    const [rowBox, toBox, ccBccBox] = await Promise.all([row.boundingBox(), to.boundingBox(), ccBcc.boundingBox()])
+    assert(rowBox && toBox && ccBccBox)
+    // the input takes the width between the label and the link; the link ends the row
+    expect(toBox.width).toBeGreaterThan(180)
+    expect(Math.abs(toBox.x + toBox.width + 8 - ccBccBox.x)).toBeLessThan(1.5)
+    expect(Math.abs(ccBccBox.x + ccBccBox.width - (rowBox.x + rowBox.width))).toBeLessThan(1.5)
+
+    const popup = page.locator('#to-suggestions')
+    const checkOptions = async (typed: string, name: RegExp): Promise<void> => {
+      await to.fill('')
+      await to.pressSequentially(typed)
+      const option = popup.getByRole('option', { name })
+      const [popupBox, paneBox, ...optionBoxes] = await Promise.all([
+        popup.boundingBox(),
+        compose.boundingBox(),
+        ...['strong', '.muted'].map((sel) => option.locator(sel).boundingBox()),
+      ])
+      const [nameBox, emailBox] = optionBoxes
+      assert(popupBox && paneBox && nameBox && emailBox)
+      // sized to its content, within the compose pane
+      expect(popupBox.x).toBeGreaterThanOrEqual(paneBox.x)
+      expect(popupBox.x + popupBox.width).toBeLessThanOrEqual(paneBox.x + paneBox.width + 0.5)
+      if (typed === 'car' && width === 1280) expect(popupBox.width).toBeLessThan(rowBox.width / 2)
+      // name and address on one row, both inside the popup
+      const mid = (b: { y: number; height: number }) => b.y + b.height / 2
+      expect(Math.abs(mid(nameBox) - mid(emailBox))).toBeLessThan(2)
+      expect(emailBox.x).toBeGreaterThanOrEqual(nameBox.x + nameBox.width)
+      expect(emailBox.x + emailBox.width).toBeLessThanOrEqual(popupBox.x + popupBox.width)
+      // the address is dimmed beside the name
+      expect(await option.locator('.muted').evaluate((el) => getComputedStyle(el).color)).not.toBe(
+        await option.locator('strong').evaluate((el) => getComputedStyle(el).color),
+      )
+      await testInfo.attach(`compose-recipients-${typed}-${width}`, {
+        body: await page.screenshot(),
+        contentType: 'image/png',
+      })
+    }
+    await checkOptions('car', /Carol Danvers/)
+    await checkOptions('max', /Maximilian/)
+
+    // with Cc and Bcc shown, every address field fills its row
+    await ccBcc.click()
+    for (const name of ['To', 'Cc', 'Bcc']) {
+      const field = compose.getByRole('combobox', { name, exact: true })
+      const [box, fieldRow] = await Promise.all([
+        field.boundingBox(),
+        field.locator('xpath=ancestor::div[contains(@class,"field")][1]').boundingBox(),
+      ])
+      assert(box && fieldRow)
+      expect(Math.abs(box.x + box.width - (fieldRow.x + fieldRow.width))).toBeLessThan(1.5)
+    }
+  })
+}

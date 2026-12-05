@@ -87,8 +87,15 @@ export class FakeAccount {
   readonly querySnapshots = new Map<string, string[]>()
   readonly threadSizes = new Map<string, number>()
   totp: string | undefined
-  /** JSContact cards (JMAP Contacts) for address suggestions. */
-  readonly cards: Obj[] = [{ id: 'c1', name: { full: 'Zoe Card' }, emails: { e1: { address: 'zoe@cards.example' } } }]
+  /** JSContact cards (JMAP Contacts) for address suggestions; `c2` has a name and an address too long for one narrow row. */
+  readonly cards: Obj[] = [
+    { id: 'c1', name: { full: 'Zoe Card' }, emails: { e1: { address: 'zoe@cards.example' } } },
+    {
+      id: 'c2',
+      name: { full: 'Maximilian Montgomery-Fotherington' },
+      emails: { e1: { address: 'maximilian.montgomery-fotherington@example.co.uk' } },
+    },
+  ]
   #seq = 0
 
   constructor(username: string, password: string, name: string) {

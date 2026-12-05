@@ -1779,14 +1779,22 @@ time,
 
 .address-input {
   position: relative;
+  display: flex;
   flex: 1;
+  min-width: 0;
+}
+
+.address-input input {
+  flex: 1;
+  min-width: 0;
 }
 
 .suggestions {
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
-  right: 0;
+  width: max-content;
+  max-width: 100%;
   z-index: 20;
   list-style: none;
   margin: 0;
@@ -1805,6 +1813,13 @@ time,
   border-radius: var(--r-sm);
   font-size: 13px;
   cursor: pointer;
+}
+
+.suggestions [role="option"] > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .suggestions .active,
