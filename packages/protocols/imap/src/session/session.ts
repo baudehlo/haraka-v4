@@ -1323,6 +1323,9 @@ export class ImapSession {
     if (path === 'INBOX') no('INBOX already exists', 'ALREADYEXISTS')
     const use = cmd.use.map((u) => [...SPECIAL_USE].find((s) => s.toLowerCase() === u.toLowerCase()) ?? u)
     if (use.some((u) => !SPECIAL_USE.has(u))) no('Unsupported special-use attribute', 'USEATTR')
+    // RFC 8621 §2: a special use is a JMAP role, held by one mailbox at most
+    if (use.length && (await view.mailboxes(this.#conn.signal)).some((m) => m.specialUse.some((u) => use.includes(u))))
+      no('Another mailbox has that special use', 'USEATTR')
     await view
       .createMailbox(path, use.length ? { specialUse: use as never } : {}, this.#origin(), this.#conn.signal)
       .catch(asNoPerm)

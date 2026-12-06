@@ -232,7 +232,7 @@ describe('ComposeController', () => {
     assert.equal(new ComposeController(m, emptyDraft(), { timers }).state.draft.identityId, null)
   })
 
-  test('save fails without a Drafts folder, and on a refused create', async () => {
+  test('a refused create fails the save; a Drafts folder that lost its role takes it back', async () => {
     const c = new ComposeController(
       m,
       { ...emptyDraft(), to: 'x@example.org', attachments: [{ blobId: 'missing', type: 'x/y', name: 'n', size: 1 }] },
@@ -241,18 +241,29 @@ describe('ComposeController', () => {
     await assert.rejects(c.save(), /blobNotFound|not saved/)
     assert.equal(c.state.dirty, true)
     assert.equal(await c.send(), false)
-    f.fake.account().role('drafts').role = null
+    const box = f.fake.account().role('drafts')
+    box.role = null
     await m.loadMailboxes()
-    await assert.rejects(c.save(), /no Drafts folder/)
-    assert.equal(c.state.error, 'There is no Drafts folder')
+    const d = new ComposeController(m, { ...emptyDraft(), subject: 'kept' }, { timers })
+    await d.save()
+    assert.equal(m.mailbox('drafts')?.id, box.id)
+    box.role = 'important'
+    await m.loadMailboxes()
+    await assert.rejects(d.save(), /Cannot make the Drafts folder: alreadyExists/)
+    assert.match(d.state.error ?? '', /Cannot make the Drafts folder/)
   })
 
-  test('without a Sent folder the sent draft stays put but loses $draft', async () => {
-    f.fake.account().role('sent').role = null
+  test('without a Sent folder, sending makes one and files the message there', async () => {
+    const old = f.fake.account().role('sent')
+    old.role = null
+    old.name = 'Sent 2025'
     await m.loadMailboxes()
     const c = new ComposeController(m, { ...emptyDraft(), to: 'x@example.org' }, { timers, undoSendMs: 0 })
     assert.equal(await c.send(), true)
-    assert.equal(f.fake.account().emails.get(c.state.savedId as string)?.keywords.$draft, undefined)
+    const sent = f.fake.account().role('sent')
+    assert.equal(sent.name, 'Sent')
+    assert.deepEqual(f.fake.account().emails.get(c.state.savedId as string)?.mailboxIds, { [sent.id]: true })
+    assert.equal(m.state.toast?.message, 'Message sent')
   })
 
   test('real timers are the default', async () => {

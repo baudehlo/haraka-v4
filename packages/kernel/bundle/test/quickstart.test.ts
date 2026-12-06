@@ -77,6 +77,7 @@ async function tlsClient(p: number) {
 function httpsGet(
   p: string,
   headers: Record<string, string> = {},
+  post?: string,
 ): Promise<{ status: number; body: string; bytes: Buffer; headers: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
     const req = https.request(
@@ -84,6 +85,7 @@ function httpsGet(
         host: '127.0.0.1',
         port: server.http?.port,
         path: p,
+        method: post === undefined ? 'GET' : 'POST',
         ca,
         servername: 'mail.example.test',
         headers: { host: 'mail.example.test', ...headers },
@@ -100,7 +102,7 @@ function httpsGet(
       },
     )
     req.on('error', reject)
-    req.end()
+    req.end(post)
   })
 }
 
@@ -178,6 +180,55 @@ describe('haraka quickstart', () => {
     assert.ok(found, 'the message reached INBOX')
     imap.send('z LOGOUT')
     imap.close()
+  })
+
+  test('iOS Mail finds Sent by its special use; the copy it APPENDs after sending is in the JMAP Sent mailbox', async () => {
+    const imap = await tlsClient(port('imaps'))
+    await imap.until(/^\* OK.*\r\n/m)
+    imap.send('a LOGIN admin@example.test admin-password-1')
+    await imap.until(/^a (OK|NO|BAD).*\r\n/m)
+    imap.send('l LIST "" "*"')
+    assert.match(await imap.until(/^l (OK|NO|BAD).*\r\n/m), /^\* LIST \(\\HasNoChildren \\Sent\) "\/" Sent\r$/m)
+    const copy = 'From: admin@example.test\r\nTo: bob@example.net\r\nSubject: sent from iOS\r\n\r\nhello\r\n'
+    imap.send(`p APPEND Sent (\\Seen) "06-Dec-2026 10:00:00 -0800" {${copy.length}+}\r\n${copy}`)
+    assert.match(await imap.until(/^p (OK|NO|BAD).*\r\n/m), /^p OK \[APPENDUID /m)
+    imap.send('z LOGOUT')
+    imap.close()
+
+    const basic = `Basic ${Buffer.from('admin@example.test:admin-password-1').toString('base64')}`
+    const session = JSON.parse((await httpsGet('/.well-known/jmap', { authorization: basic })).body)
+    const accountId = session.primaryAccounts['urn:ietf:params:jmap:mail']
+    const using = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail']
+    const call = async (methodCalls: unknown[]) =>
+      JSON.parse(
+        (
+          await httpsGet(
+            '/jmap/api',
+            { authorization: basic, 'content-type': 'application/json' },
+            JSON.stringify({ using, methodCalls }),
+          )
+        ).body,
+      ).methodResponses
+    const [
+      [
+        ,
+        {
+          ids: [sent],
+        },
+      ],
+    ] = await call([['Mailbox/query', { accountId, filter: { role: 'sent' } }, 'm']])
+    const found = await call([
+      ['Email/query', { accountId, filter: { inMailbox: sent } }, 'q'],
+      [
+        'Email/get',
+        { accountId, '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' }, properties: ['subject'] },
+        'g',
+      ],
+    ])
+    assert.deepEqual(
+      found[1][1].list.map((e: { subject: string }) => e.subject),
+      ['sent from iOS'],
+    )
   })
 
   test('HTTPS: webmail, JMAP session, autoconfig, onboard records for the admin', async () => {
