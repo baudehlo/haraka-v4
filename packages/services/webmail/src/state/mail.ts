@@ -21,6 +21,9 @@ import { parseSearch, searchFilter } from '../search.ts'
 import { byRole, findMailbox, type MailboxNode, mailboxTree } from './mailboxes.ts'
 import { Store } from './store.ts'
 
+/** The store's default names (store.ini `[defaults] mailboxes`). */
+const ROLE_NAMES = { drafts: 'Drafts', sent: 'Sent' } as const
+
 export const LIST_PROPERTIES = [
   'id',
   'blobId',
@@ -235,6 +238,28 @@ export class MailModel {
 
   mailbox(role: string): Mailbox | undefined {
     return byRole(this.state.mailboxes, role)
+  }
+
+  /**
+   * The mailbox with `role`, made again when an IMAP client deleted it. A top-level folder of the standard name and
+   * no role takes the role, since the server refuses a second folder of that name.
+   */
+  async roleMailbox(role: 'drafts' | 'sent'): Promise<Mailbox> {
+    const found = this.mailbox(role)
+    if (found !== undefined) return found
+    const name = ROLE_NAMES[role]
+    const named = this.state.mailboxes.find(
+      (m) => m.parentId === null && m.role === null && m.name.toLowerCase() === name.toLowerCase(),
+    )
+    const res = await this.client.call<SetResponse<Mailbox>>(
+      'Mailbox/set',
+      named === undefined ? { create: { box: { name, role } } } : { update: { [named.id]: { role } } },
+    )
+    const err = named === undefined ? res.notCreated?.box : res.notUpdated?.[named.id]
+    if (err !== undefined)
+      throw new JmapError(err.type, `Cannot make the ${name} folder: ${err.description ?? err.type}`)
+    await this.loadMailboxes()
+    return this.mailbox(role) as Mailbox
   }
 
   /**

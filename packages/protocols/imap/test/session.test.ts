@@ -189,6 +189,8 @@ describe('imap session: mailboxes', () => {
     assert.match(last(await c.run('CREATE Work')), /NO \[ALREADYEXISTS\]/)
     assert.match(last(await c.run('CREATE Bad (USE (\\Nope))')), /NO \[USEATTR\]/)
     assert.match(last(await c.run('CREATE Flagged (USE (\\flagged))')), /OK/)
+    // RFC 8621 §2: no two mailboxes share a role; iOS Mail may ask for a \Sent of its own
+    assert.match(last(await c.run('CREATE "Sent Messages" (USE (\\Sent))')), /NO \[USEATTR\]/)
     const list = await c.run('LIST "" *')
     assert.ok(list.includes('* LIST (\\HasNoChildren) "/" INBOX'), list.join('\n'))
     assert.ok(list.includes('* LIST (\\HasChildren) "/" Work'), list.join('\n'))

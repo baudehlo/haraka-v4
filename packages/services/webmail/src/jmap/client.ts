@@ -81,6 +81,8 @@ interface PendingCall {
   readonly method: string
   readonly args: Record<string, unknown>
   readonly id: string
+  /** Resolve with every response of the call, not only its own. */
+  readonly all?: boolean
   resolve(value: unknown): void
   reject(err: unknown): void
 }
@@ -230,8 +232,20 @@ export class JmapClient {
 
   /** One method call, sent with every other call made in the same microtask. */
   call<T = Record<string, unknown>>(method: string, args: Record<string, unknown> = {}): Promise<T> {
+    return this.#enqueue<T>(method, args, false)
+  }
+
+  /**
+   * One method call and the responses it adds after its own (RFC 8620 §3.4), e.g. the implicit Email/set of
+   * EmailSubmission/set with onSuccessUpdateEmail (RFC 8621 §7.5).
+   */
+  callAll(method: string, args: Record<string, unknown> = {}): Promise<[name: string, args: unknown][]> {
+    return this.#enqueue(method, args, true)
+  }
+
+  #enqueue<T>(method: string, args: Record<string, unknown>, all: boolean): Promise<T> {
     return new Promise<T>((resolve, reject) => {
-      this.#queue.push({ method, args, id: this.nextCallId(), resolve: resolve as (v: unknown) => void, reject })
+      this.#queue.push({ method, args, id: this.nextCallId(), all, resolve: resolve as (v: unknown) => void, reject })
       if (this.#flushScheduled) return
       this.#flushScheduled = true
       queueMicrotask(() => {
@@ -273,19 +287,21 @@ export class JmapClient {
       signal,
     })
     const body = (await res.json()) as { methodResponses: Invocation[]; sessionState?: string }
-    const byId = new Map<string, PendingCall>(calls.map((c) => [c.id, c]))
-    for (const [name, args, id] of body.methodResponses) {
-      const call = byId.get(id)
-      if (call === undefined) continue
-      // A method may answer with several responses (RFC 8620 §3.4, e.g. /copy with onSuccessDestroyOriginal);
-      // the first one is the call's own.
-      byId.delete(id)
+    // A method may answer with several responses (RFC 8620 §3.4, e.g. /copy with onSuccessDestroyOriginal);
+    // the first one is the call's own.
+    const byId = Map.groupBy(body.methodResponses, ([, , id]) => id)
+    for (const call of calls) {
+      const responses = byId.get(call.id)
+      if (responses === undefined) {
+        call.reject(new JmapError('serverFail', 'no response', { method: call.method }))
+        continue
+      }
+      const [name, args] = responses[0] as Invocation
       if (name === 'error') {
         const type = String(args.type ?? 'serverFail')
         call.reject(new JmapError(type, String(args.description ?? type), { method: call.method }))
-      } else call.resolve(args)
+      } else call.resolve(call.all ? responses.map(([n, a]) => [n, a]) : args)
     }
-    for (const call of byId.values()) call.reject(new JmapError('serverFail', 'no response', { method: call.method }))
     if (body.sessionState !== undefined && body.sessionState !== this.#session?.state) this.connect().catch(() => {})
   }
 

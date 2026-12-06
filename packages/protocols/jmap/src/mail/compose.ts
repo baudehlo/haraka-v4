@@ -76,15 +76,22 @@ export function rfc5322Date(property: string, date: string): string {
   return `${day}, ${d} ${month} ${m[1]} ${m[4]}:${m[5]}:${m[6]} ${zone}`
 }
 
+/** A space before a word: folding there leaves no line of only white space (RFC 5322 §3.2.2). */
+function foldPoint(rest: string, from: number, step: 1 | -1): number {
+  for (let i = from; i > 0 && i < rest.length - 1; i += step)
+    if (rest[i] === ' ' && rest[i + 1] !== ' ' && rest[i + 1] !== '\t') return i
+  return -1
+}
+
 /** Folds a header line at whitespace so lines stay within 78 characters where possible (RFC 5322 §2.2.3). */
 export function fold(line: string): string {
   if (line.length <= 78) return line
   const out: string[] = []
   let rest = line
   while (rest.length > 78) {
-    let at = rest.lastIndexOf(' ', 78)
-    if (at <= 0) at = rest.indexOf(' ', 78)
-    if (at <= 0) break
+    let at = foldPoint(rest, 78, -1)
+    if (at < 0) at = foldPoint(rest, 79, 1)
+    if (at < 0) break
     out.push(rest.slice(0, at))
     rest = rest.slice(at)
   }
@@ -163,6 +170,10 @@ interface Field {
 
 const at = (path: string, key: string) => (path ? `${path}/${key}` : key)
 
+/** RFC 5322 §3.6.3: an address field names at least one address (Bcc may be empty, but says nothing then). */
+const noAddresses = (form: HeaderForm, value: unknown) =>
+  (form === 'Addresses' || form === 'GroupedAddresses') && Array.isArray(value) && value.length === 0
+
 function headerProperty(property: string): HeaderProperty {
   try {
     return parseHeaderProperty(property.slice(property.lastIndexOf('/') + 1))
@@ -196,12 +207,13 @@ function headerFields(obj: Readonly<Record<string, unknown>>, path: string, conv
     if (prop.name.toLowerCase() === 'content-transfer-encoding')
       invalid(property, 'Content-Transfer-Encoding is set by the server')
     const values = prop.all ? (Array.isArray(value) ? value : invalid(property, 'must be a list')) : [value]
-    for (const v of values) add(property, prop.name, formatForm(property, prop.form, v), prop.form === 'Raw')
+    for (const v of values)
+      if (!noAddresses(prop.form, v)) add(property, prop.name, formatForm(property, prop.form, v), prop.form === 'Raw')
   }
   if (convenience)
     for (const [property, [name, form]] of Object.entries(CONVENIENCE)) {
       const value = obj[property]
-      if (value === undefined || value === null) continue
+      if (value === undefined || value === null || noAddresses(form, value)) continue
       add(property, name, formatForm(property, form, value), false)
     }
   return out

@@ -63,6 +63,8 @@ export class ComposeController {
   #sendTimer: unknown
   /** The server-held submission while its undo window is open. */
   #held: Id | null = null
+  /** Why the implicit move of the last submission into Sent failed (RFC 8621 §7.5). */
+  #notFiled: string | null = null
   #saving: Promise<void> | undefined
 
   constructor(model: MailModel, draft: Draft, opts: ComposeOptions = {}) {
@@ -134,14 +136,10 @@ export class ComposeController {
   }
 
   async #save(): Promise<void> {
-    const drafts = this.#model.mailbox('drafts')
-    if (drafts === undefined) {
-      this.store.set({ error: 'There is no Drafts folder' })
-      throw new JmapError('noDrafts', 'There is no Drafts folder')
-    }
     const { draft, savedId } = this.state
     this.store.set({ saving: true, dirty: false })
     try {
+      const drafts = await this.#model.roleMailbox('drafts')
       const res = await this.#model.client.call<SetResponse<Email>>('Email/set', {
         create: { draft: draftEmail(draft, this.identity(), drafts.id) },
         ...(savedId === null ? {} : { destroy: [savedId] }),
@@ -282,47 +280,52 @@ export class ComposeController {
         .call('Email/set', { update: { [replyOf.emailId]: { [`keywords/${replyOf.keyword}`]: true } } })
         .catch(() => {})
     this.store.set({ status: 'sent', sendAt: null })
-    this.#model.notify('Message sent')
+    this.#notify('Message sent')
+  }
+
+  /** `text`, as an error that says why when the sent message is not in Sent. */
+  #notify(text: string): void {
+    const problem = this.#notFiled
+    this.#notFiled = null
+    this.#model.notify(problem === null ? text : `${text}, but ${problem}`, problem !== null)
   }
 
   /** `hold`: FUTURERELEASE parameters; `later`: a scheduled send, final for this window once accepted. */
   async #submit(hold: Readonly<Record<string, string>> | null = null, later?: number): Promise<boolean> {
     const { draft, savedId } = this.state
     const identity = this.identity() as Identity
-    const drafts = this.#model.mailbox('drafts')?.id
-    const sent = this.#model.mailbox('sent')?.id
     this.store.set({ status: 'sending', sendAt: null })
-    const onSuccess: Record<string, unknown> = { 'keywords/$draft': null }
-    if (drafts !== undefined && sent !== undefined) {
-      onSuccess[`mailboxIds/${drafts}`] = null
-      onSuccess[`mailboxIds/${sent}`] = true
-    }
     try {
-      const res = await this.#model.client.call<SetResponse<{ id: Id; sendAt?: string; undoStatus?: string }>>(
-        'EmailSubmission/set',
-        {
-          create: {
-            send: {
-              identityId: submissionIdentity(identity, this.#model.state.identities),
-              emailId: savedId,
-              envelope: {
-                mailFrom: {
-                  email: identity.email,
-                  parameters: hold,
-                },
-                rcptTo: recipients(draft).map((email) => ({ email, parameters: null })),
+      const drafts = (await this.#model.roleMailbox('drafts')).id
+      const sent = (await this.#model.roleMailbox('sent')).id
+      const [submitted, filed] = await this.#model.client.callAll('EmailSubmission/set', {
+        create: {
+          send: {
+            identityId: submissionIdentity(identity, this.#model.state.identities),
+            emailId: savedId,
+            envelope: {
+              mailFrom: {
+                email: identity.email,
+                parameters: hold,
               },
+              rcptTo: recipients(draft).map((email) => ({ email, parameters: null })),
             },
           },
-          onSuccessUpdateEmail: { '#send': onSuccess },
         },
-      )
+        onSuccessUpdateEmail: {
+          '#send': { 'keywords/$draft': null, [`mailboxIds/${drafts}`]: null, [`mailboxIds/${sent}`]: true },
+        },
+      })
+      const res = submitted?.[1] as SetResponse<{ id: Id; sendAt?: string; undoStatus?: string }>
       const err = res.notCreated?.send
       if (err !== undefined) throw new JmapError(err.type, err.description ?? `Not sent: ${err.type}`)
+      const notFiled = (filed?.[1] as SetResponse<unknown> | undefined)?.notUpdated?.[savedId as Id]
+      this.#notFiled =
+        notFiled === undefined ? null : `it was not filed in Sent: ${notFiled.description ?? notFiled.type}`
       const created = res.created?.send
       if (later !== undefined) {
         this.store.set({ status: 'sent', sendAt: null })
-        this.#model.notify(`Scheduled for ${new Date(later).toLocaleString()}`)
+        this.#notify(`Scheduled for ${new Date(later).toLocaleString()}`)
         return true
       }
       if (hold !== null && created?.undoStatus === 'pending') {

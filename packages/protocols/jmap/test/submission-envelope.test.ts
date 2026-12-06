@@ -118,6 +118,47 @@ describe('EmailSubmission envelope', () => {
     assert.equal(queue.items.length, before)
   })
 
+  it('queues one header block: an empty Cc or Bcc writes no field, and Bcc goes without a trace (#1)', async () => {
+    for (const bcc of [[], [{ email: 'secret@remote.example' }]]) {
+      const [[, e], [, s]] = await h.call([
+        [
+          'Email/set',
+          {
+            accountId: A,
+            create: {
+              d: {
+                mailboxIds: { [drafts]: true },
+                from: [{ email: 'alice@example.com' }],
+                to: [{ email: 'dave@remote.example' }],
+                cc: [],
+                bcc,
+                subject: 'one block',
+                textBody: [{ partId: 't' }],
+                bodyValues: { t: { value: 'x' } },
+              },
+            },
+          },
+          'e',
+        ],
+        ['EmailSubmission/set', { accountId: A, create: { s: { identityId: identity, emailId: '#d' } } }, 's'],
+      ])
+      assert.ok(s.created?.s, JSON.stringify(s))
+      const stored = only(
+        await h.call([
+          ['Email/get', { accountId: A, ids: [e.created.d.id], properties: ['header:Cc', 'header:Bcc'] }, 'g'],
+        ]),
+      ).list[0]
+      assert.equal(stored['header:Cc'], null)
+      assert.equal(stored['header:Bcc'], bcc.length ? ' secret@remote.example' : null)
+      const text = Buffer.from(queue.items.at(-1)?.body as Uint8Array).toString('latin1')
+      const head = text.slice(0, text.indexOf('\r\n\r\n'))
+      assert.doesNotMatch(head, /\r(?!\n)|(?<!\r)\n|^[ \t]*\r$/m, JSON.stringify(head))
+      assert.match(head, /^Subject: one block\r$/m)
+      assert.match(head, /^Message-ID: /m)
+      assert.doesNotMatch(head, /^(Cc|Bcc):/im)
+    }
+  })
+
   it('accepts a catch-all address and valid parameters', async () => {
     const r = await submit({
       mailFrom: { email: 'z@alias.example.com', parameters: { BODY: '8BITMIME', ENVID: 'a+2Bb' } },

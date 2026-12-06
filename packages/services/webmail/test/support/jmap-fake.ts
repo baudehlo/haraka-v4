@@ -659,7 +659,7 @@ export class JmapFake {
         id,
         name,
         parentId,
-        role: null,
+        role: (raw.role as string | undefined) ?? null,
         sortOrder: Number(raw.sortOrder ?? 10),
         isSubscribed: true,
       })
@@ -677,6 +677,7 @@ export class JmapFake {
       if (patch.parentId !== undefined) m.parentId = patch.parentId as string | null
       if (typeof patch.sortOrder === 'number') m.sortOrder = patch.sortOrder
       if (typeof patch.isSubscribed === 'boolean') m.isSubscribed = patch.isSubscribed
+      if (patch.role !== undefined) m.role = patch.role as string | null
       a.bump('Mailbox', id, 'updated')
       ;(res.updated as Obj)[id] = null
     }
