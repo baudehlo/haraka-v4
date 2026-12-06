@@ -179,21 +179,24 @@ test('unreadable files move to error.<name>; unknown names are skipped with one 
 test('stats: items per class and state (ready, deferred, leased, quarantined), bytes and the oldest', () =>
   withDir(async ({ open }) => {
     const store = await open()
-    const [first] = await store.enqueue(request({ rcpts: ['a@example.com'] }))
-    const [ready] = await store.enqueue(request({ rcpts: ['b@example.com'] }))
-    const [held] = await store.enqueue(
-      request({
-        rcpts: [
-          {
-            address: 'c@local.test',
-            destination: { class: 'local', domain: 'local.test', transport: 'store', relay: null },
-          },
-        ],
-      }),
+    const one = <T>(xs: readonly T[]): T => xs[0] as T
+    const first = one(await store.enqueue(request({ rcpts: ['a@example.com'] })))
+    const ready = one(await store.enqueue(request({ rcpts: ['b@example.com'] })))
+    const held = one(
+      await store.enqueue(
+        request({
+          rcpts: [
+            {
+              address: 'c@local.test',
+              destination: { class: 'local', domain: 'local.test', transport: 'store', relay: null },
+            },
+          ],
+        }),
+      ),
     )
-    const [later] = await store.enqueue(request({ rcpts: ['d@example.net'] }))
-    const [leaseA] = await store.lease(first.destination, 1, 60_000)
-    const [leaseD] = await store.lease(later.destination, 1, 60_000)
+    const later = one(await store.enqueue(request({ rcpts: ['d@example.net'] })))
+    const leaseA = one(await store.lease(first.destination, 1, 60_000))
+    const leaseD = one(await store.lease(later.destination, 1, 60_000))
     await store.defer(leaseD, Date.now() + 3_600_000, later.rcpts)
     await store.quarantine(held.id, 'test')
     const s = await store.stats()
