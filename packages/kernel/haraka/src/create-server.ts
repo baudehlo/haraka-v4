@@ -1,5 +1,5 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: v3 server/plugin objects are untyped
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual, X509Certificate } from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import os from 'node:os'
@@ -228,7 +228,12 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   // --- services
   const registry = new ServiceRegistry()
   const metrics = new Registry()
-  teardown.push(subscribeMetrics(metrics, { queue: () => registry.find(queueStoreRef)?.stats() ?? null }))
+  teardown.push(
+    subscribeMetrics(metrics, {
+      queue: () => registry.find(queueStoreRef)?.stats() ?? null,
+      certificates: () => certStore.list(),
+    }),
+  )
   const injected = new Set((options.services ?? []).map((p) => p.ref.id))
   for (const p of options.services ?? []) registry.provide(p.ref, p.impl)
   if (!injected.has(metricsServiceRef.id)) registry.provide(metricsServiceRef, metrics)
@@ -363,8 +368,15 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   }
   const key = readPem(tlsCfg.key)
   const cert = readPem(tlsCfg.cert)
-  const creds: TlsCredentials | null =
-    key && cert ? { key, cert, names: [me], notAfter: Number.MAX_SAFE_INTEGER } : null
+  // a certificate that does not parse never expires as far as the metrics say: the handshake fails on it and logs why
+  const notAfter = (pem: string | Uint8Array): number => {
+    try {
+      return Date.parse(new X509Certificate(pem).validTo)
+    } catch {
+      return Number.MAX_SAFE_INTEGER
+    }
+  }
+  const creds: TlsCredentials | null = key && cert ? { key, cert, names: [me], notAfter: notAfter(cert) } : null
   const certStores: CertStore[] = []
   const certStore = layeredCertStore(certStores, creds)
   if (!offersPqKeyExchange() && firstProcess())

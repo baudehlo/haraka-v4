@@ -16,6 +16,7 @@ import type {
 } from '@haraka/core'
 import type { DeliverChannels } from '@haraka/deliver'
 import type { WireChannels } from '@haraka/wire'
+import type { CertificateExpiry } from './cert-stores.ts'
 import type { DnsChannels } from './dns.ts'
 import { openSpoolBytes } from './smtp/spool.ts'
 import { collectProcessMetrics } from './process-metrics.ts'
@@ -271,6 +272,8 @@ export class Registry implements Metrics {
 export interface MetricsOptions {
   /** The queue store's stats at scrape time (depth, age, bytes); absent without a queue. */
   readonly queue?: () => MaybePromise<QueueStats | null>
+  /** The server's certificates at scrape time (`layeredCertStore().list`); absent without TLS. */
+  readonly certificates?: () => MaybePromise<readonly CertificateExpiry[]>
 }
 
 /** The finding of each mail authentication check that holds its result (plugins/mailauth). */
@@ -319,6 +322,12 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
   const depth = registry.gauge('queue_depth', 'Queued items by traffic class and state', ['class', 'state'])
   const queueBytes = registry.gauge('queue_bytes', 'Bytes of the queued messages')
   const oldest = registry.gauge('queue_oldest_queued_seconds', 'Age of the oldest queued item', [], { merge: 'max' })
+  const expiry = registry.gauge(
+    'certificate_expiry_days',
+    'Days until a TLS certificate expires, by the store serving it and its first name',
+    ['store', 'name'],
+    { merge: 'max' },
+  )
   const handshakes = registry.counter(
     'tls_handshakes_total',
     'TLS handshakes completed, by side, protocol version and key-exchange group',
@@ -399,6 +408,14 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
     COMMAND_BUCKETS,
     ['protocol', 'command'],
   )
+  const httpRequests = registry.counter(
+    'http_requests_total',
+    'HTTP requests of the shared listener by mount, method and status',
+    ['mount', 'method', 'status'],
+  )
+  const httpTime = registry.histogram('http_request_duration_seconds', 'HTTP request time, by mount', DEFAULT_BUCKETS, [
+    'mount',
+  ])
   const storeCalls = registry.counter('store_rpc_total', 'Store process requests by method and result', [
     'method',
     'result',
@@ -430,6 +447,14 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
       code: String(reply?.code ?? ''),
     })
   const handlers: [string, (m: unknown) => void][] = [
+    [
+      'haraka:http:request',
+      (m) => {
+        const { mount, method, status, durationMs } = m as DiagnosticChannels['haraka:http:request']
+        httpRequests.inc({ mount, method, status })
+        httpTime.observe(durationMs / 1000, { mount })
+      },
+    ],
     [
       'haraka:store:rpc',
       (m) => {
@@ -594,6 +619,15 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
   ]
   const uncollect = [
     registry.collector(() => void spoolBytes.set(openSpoolBytes())),
+    ...(options.certificates
+      ? [
+          registry.collector(async () => {
+            expiry.reset()
+            for (const c of (await options.certificates?.()) ?? [])
+              expiry.set((c.notAfter - Date.now()) / 86_400_000, { store: c.store, name: c.names[0] ?? '' })
+          }),
+        ]
+      : []),
     ...(options.queue
       ? [
           registry.collector(async () => {

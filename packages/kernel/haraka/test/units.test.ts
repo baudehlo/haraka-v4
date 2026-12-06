@@ -11,6 +11,7 @@ import { accept, createLogger, disconnect, reject, reply, tempfail, textSink } f
 import constants from 'haraka-constants'
 import { adminCoreRoutes, adminMount } from '../src/admin.ts'
 import { readListeners, readMe, readServices, workerCount } from '../src/config.ts'
+import { layeredCertStore } from '../src/cert-stores.ts'
 import { systemResolver } from '../src/dns.ts'
 import { createHookTable, targetContext } from '../src/hook-table.ts'
 import { matchMount } from '../src/http.ts'
@@ -507,6 +508,22 @@ describe('metrics, dns, notes, routes, config helpers', () => {
     } finally {
       silent.close()
     }
+  })
+
+  it('the layered certificate store lists every certificate with the store serving it, tls.ini last', async () => {
+    const creds = (names: string[], notAfter: number) => ({ key: 'k', cert: 'c', names, notAfter })
+    const acme = {
+      name: 'acme',
+      lookup: async () => creds(['a.example'], 20),
+      list: async () => [{ names: ['a.example', 'www.example'], notAfter: 20 }],
+    }
+    const silent = { name: 'files', lookup: async () => creds(['f.example'], 10) }
+    const both = layeredCertStore([acme, silent] as never, creds(['mx.example'], 30))
+    assert.deepEqual(await both.list?.(), [
+      { store: 'acme', names: ['a.example', 'www.example'], notAfter: 20 },
+      { store: 'tls.ini', names: ['mx.example'], notAfter: 30 },
+    ])
+    assert.deepEqual(await layeredCertStore([], null).list?.(), [])
   })
 
   it('notes keep JSON only; hook table defaults; mount matching', () => {

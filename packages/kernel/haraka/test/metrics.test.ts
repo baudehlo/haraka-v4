@@ -382,6 +382,26 @@ describe('metrics through the server', () => {
     }
   })
 
+  it('counts HTTP requests by mount, method and status with their time', async () => {
+    const registry = new Registry()
+    const stop = subscribeMetrics(registry)
+    try {
+      const request = diagnostics_channel.channel('haraka:http:request')
+      request.publish({ mount: '/jmap', method: 'POST', status: '200', durationMs: 40 })
+      request.publish({ mount: '/jmap', method: 'POST', status: '200', durationMs: 60 })
+      request.publish({ mount: '/webmail', method: 'GET', status: 'aborted', durationMs: 5 })
+      request.publish({ mount: '', method: 'GET', status: '404', durationMs: 1 })
+      const text = renderSnapshot(registry.snapshot())
+      assert.match(text, /haraka_http_requests_total\{mount="\/jmap",method="POST",status="200"\} 2\n/)
+      assert.match(text, /haraka_http_requests_total\{mount="\/webmail",method="GET",status="aborted"\} 1\n/)
+      assert.match(text, /haraka_http_requests_total\{mount="",method="GET",status="404"\} 1\n/)
+      assert.match(text, /haraka_http_request_duration_seconds_count\{mount="\/jmap"\} 2\n/)
+      assert.match(text, /haraka_http_request_duration_seconds_sum\{mount="\/jmap"\} 0\.1\n/)
+    } finally {
+      stop()
+    }
+  })
+
   it('a STARTTLS handshake through the server reaches the registry', async () => {
     const s = await start(
       {
@@ -409,9 +429,39 @@ describe('metrics through the server', () => {
         text,
         /# HELP haraka_tls_handshakes_total TLS handshakes completed, by side, protocol version and key-exchange group\n/,
       )
+      // the fixture certificate expires in 2126: read from tls.ini at scrape
+      assert.match(text, /haraka_certificate_expiry_days\{store="tls.ini",name="mx.test"\} 3\d{4}\.\d+\n/)
     } finally {
       await s.stop()
     }
+  })
+
+  it('reads the certificate expiry gauge at scrape, by store and first name', async () => {
+    const registry = new Registry()
+    const day = 86_400_000
+    const now = Date.now()
+    const stop = subscribeMetrics(registry, {
+      certificates: async () => [
+        { store: 'acme', names: ['mail.example.com', 'example.com'], notAfter: now + 30 * day },
+        { store: 'tls.ini', names: ['mx.test'], notAfter: now + 2 * day },
+      ],
+    })
+    try {
+      const text = renderSnapshot(await registry.collect())
+      // read at once, so the fraction of a day that passed may round to the whole number
+      assert.match(text, /haraka_certificate_expiry_days\{store="acme",name="mail.example.com"\} 29\.9\d+|30\n/)
+      assert.match(text, /haraka_certificate_expiry_days\{store="tls.ini",name="mx.test"\} 1\.9\d+|2\n/)
+      assert.match(
+        text,
+        /# HELP haraka_certificate_expiry_days Days until a TLS certificate expires, by the store serving it and its first name\n/,
+      )
+    } finally {
+      stop()
+    }
+    // without the option the family exists and stays empty
+    const bare = new Registry()
+    subscribeMetrics(bare)()
+    assert.doesNotMatch(renderSnapshot(await bare.collect()), /haraka_certificate_expiry_days\{/)
   })
 
   it('unsubscribing detaches the channels and the collectors', async () => {

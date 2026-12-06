@@ -39,6 +39,13 @@ export interface DiagnosticChannels {
     readonly durationMs: number
     readonly async: boolean
   } & DiagnosticIds
+  /** One HTTP request of the shared listener, once answered: the mount's prefix (empty: none matched), the status or `aborted`. */
+  'haraka:http:request': {
+    readonly mount: string
+    readonly method: string
+    readonly status: string
+    readonly durationMs: number
+  }
   /** A listener cap or a ban refused a connection before the greeting: the cap's name, or `banned`. */
   'haraka:listener:refused': { readonly protocol: Protocol; readonly reason: string }
   /** A check's findings once known, or `skip` with why it did not run (its `when`, a missing need). */

@@ -143,6 +143,8 @@ export interface CertStore {
   lookup(servername: string | null, signal?: Cancellable): Promise<TlsCredentials | null>
   /** Fires when a certificate changes, so listeners swap their SecureContext. */
   watch?(onChange: (names: readonly string[]) => void, signal?: Cancellable): void
+  /** Every certificate the store can serve, for the expiry metrics; absent for a store that cannot list them. */
+  list?(): Promise<readonly Pick<TlsCredentials, 'names' | 'notAfter'>[]>
 }
 
 export const dnsServiceRef = createServiceRef<DnsResolver>('core.dns')

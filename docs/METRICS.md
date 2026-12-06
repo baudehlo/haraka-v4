@@ -62,6 +62,15 @@ consumer domain; `other`; `local` for the store): never a domain.
 | `haraka_delivery_attempt_duration_seconds` | histogram | `step` | Time of one attempt (connection, TLS, the SMTP session). |
 | `haraka_delivery_latency_seconds` | histogram | `provider` | Queued to delivered: the item's age when a recipient was delivered, retries included. |
 
+## HTTP
+
+The shared HTTP(S) listener (admin API, JMAP, webmail, autoconfig, DAV): one event per request once answered.
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `haraka_http_requests_total` | counter | `mount`, `method`, `status` | `mount` is the matched mount's prefix (empty: no mount, a 400 or 404); `status` is the response status or `aborted` (the client left first). |
+| `haraka_http_request_duration_seconds` | histogram | `mount` | Request time, the mount's work included. |
+
 ## DNS
 
 The default DNS service (`systemResolver`, `node:dns` with the system resolvers); a lookup its caller aborted is not
@@ -100,6 +109,7 @@ request per page.
 | `haraka_tls_handshake_duration_seconds` | histogram | `side` | Handshake time. |
 | `haraka_listener_refused_total` | counter | `protocol`, `reason` | Connections a listener cap refused before the greeting (`max_connections`, `max_connections_per_ip`). |
 | `haraka_connection_pauses_total` | counter | `side`, `reason` | Times the wire driver paused a socket under backpressure: `buffer` (unparsed input), `write` (queued output), `inflate` (compressed input). |
+| `haraka_certificate_expiry_days` | gauge | `store`, `name` | Days until a certificate expires: the store serving it (`tls.ini`, `acme`) and its first name. Alert on a low value; ACME renews by itself at `renew_before_days`. |
 
 ## Node process
 
