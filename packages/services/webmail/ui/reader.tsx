@@ -24,6 +24,7 @@ import { InviteCards } from './invite.tsx'
 import { addressMenu, emlName, moveItems } from './mail-menus.tsx'
 import { dropdown } from './shell.tsx'
 import { contextMenu, openInNewTab } from './menu.tsx'
+import { Dialog } from './dialogs.tsx'
 
 export function Toolbar({ onMove }: { onMove: () => void }): JSX.Element {
   const { model } = useApp()
@@ -271,6 +272,7 @@ function MessageView({
   const identities = useStore(model.store, (s) => s.identities)
   const mailboxes = useStore(model.store, (s) => s.mailboxes)
   const [details, setDetails] = useState(false)
+  const [source, setSource] = useState<string | null>(null)
   const from = email.from?.[0] ?? { name: null, email: '' }
   const isDraft = email.keywords.$draft === true
   const flagged = email.keywords.$flagged === true
@@ -278,6 +280,16 @@ function MessageView({
   const folders = Object.keys(email.mailboxIds).flatMap((id) => mailboxes.find((m) => m.id === id) ?? [])
   const report = (p: Promise<unknown>): void => {
     p.catch((err) => model.notify(errorText(err), true))
+  }
+  const showSource = async (): Promise<void> => {
+    setSource('Loading…')
+    try {
+      const blob = await model.client.download(email.blobId, emlName(email.subject), 'message/rfc822')
+      setSource(await blob.text())
+    } catch (err) {
+      setSource(null)
+      model.notify(errorText(err), true)
+    }
   }
   const actions = (e: MouseEvent): void =>
     dropdown(e, 'Message actions', [
@@ -311,7 +323,11 @@ function MessageView({
         },
       '-',
       {
-        label: 'Download original',
+        label: 'Show source',
+        run: () => report(showSource()),
+      },
+      {
+        label: 'Download as .eml file',
         run: () => report(saveBlob(model, email.blobId, emlName(email.subject), 'message/rfc822')),
       },
     ])
@@ -420,6 +436,14 @@ function MessageView({
           <InviteCards email={email} />
           <Attachments email={email} />
         </>
+      ) : null}
+      {source !== null ? (
+        <Dialog title="Message source" onClose={() => setSource(null)} wide>
+          <pre class="source-view">{source}</pre>
+          <button type="button" class="link" onClick={() => setSource(null)}>
+            Close
+          </button>
+        </Dialog>
       ) : null}
     </section>
   )

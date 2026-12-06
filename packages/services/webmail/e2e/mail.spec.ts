@@ -185,14 +185,22 @@ test('a pushed message appears without a reload', async ({ page, request }) => {
   await expect(rows(page).first()).toHaveClass(/unread/)
 })
 
-test('per-message actions: download the original, reply to that message; storage use shown', async ({ page }) => {
+test('per-message actions: show and download the source, reply to that message; storage use shown', async ({
+  page,
+}) => {
   await login(page)
   await expect(page.locator('.quota')).toContainText(/of 1\.0 GB used/)
   await rows(page).first().click()
   const message = page.locator('.message.expanded').last()
+  await message.getByRole('button', { name: 'Actions' }).click()
+  await page.getByRole('menuitem', { name: 'Show source' }).click()
+  const source = page.getByRole('dialog', { name: 'Message source' }).locator('.source-view')
+  await expect(source).toContainText(/^From:/)
+  await expect(source).toContainText('Subject:')
+  await page.getByRole('button', { name: 'Close' }).click()
   const download = page.waitForEvent('download')
   await message.getByRole('button', { name: 'Actions' }).click()
-  await page.getByRole('menuitem', { name: 'Download original' }).click()
+  await page.getByRole('menuitem', { name: 'Download as .eml file' }).click()
   expect((await download).suggestedFilename()).toMatch(/\.eml$/)
   await message.getByRole('button', { name: 'Reply', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Compose' }).locator('input[name=subject]')).toHaveValue(/^Re: /)
