@@ -273,6 +273,7 @@ function MessageView({
   const mailboxes = useStore(model.store, (s) => s.mailboxes)
   const [details, setDetails] = useState(false)
   const [source, setSource] = useState<string | null>(null)
+  const sourceRequest = useRef(0)
   const from = email.from?.[0] ?? { name: null, email: '' }
   const isDraft = email.keywords.$draft === true
   const flagged = email.keywords.$flagged === true
@@ -282,14 +283,22 @@ function MessageView({
     p.catch((err) => model.notify(errorText(err), true))
   }
   const showSource = async (): Promise<void> => {
+    const request = ++sourceRequest.current
     setSource('Loading…')
     try {
       const blob = await model.client.download(email.blobId, emlName(email.subject), 'message/rfc822')
-      setSource(await blob.text())
+      const text = await blob.text()
+      if (sourceRequest.current === request) setSource(text)
     } catch (err) {
-      setSource(null)
-      model.notify(errorText(err), true)
+      if (sourceRequest.current === request) {
+        setSource(null)
+        model.notify(errorText(err), true)
+      }
     }
+  }
+  const closeSource = (): void => {
+    sourceRequest.current++
+    setSource(null)
   }
   const actions = (e: MouseEvent): void =>
     dropdown(e, 'Message actions', [
@@ -438,9 +447,9 @@ function MessageView({
         </>
       ) : null}
       {source !== null ? (
-        <Dialog title="Message source" onClose={() => setSource(null)} wide>
+        <Dialog title="Message source" onClose={closeSource} wide>
           <pre class="source-view">{source}</pre>
-          <button type="button" class="link" onClick={() => setSource(null)}>
+          <button type="button" class="link" onClick={closeSource}>
             Close
           </button>
         </Dialog>

@@ -206,6 +206,46 @@ test('per-message actions: show and download the source, reply to that message; 
   await expect(page.getByRole('region', { name: 'Compose' }).locator('input[name=subject]')).toHaveValue(/^Re: /)
 })
 
+test('closing a loading source dialog ignores a late download result or error', async ({ page }) => {
+  await login(page)
+  await rows(page).first().click()
+  const message = page.locator('.message.expanded').last()
+  const matchesSourceDownload = (url: URL) =>
+    url.pathname.includes('/jmap/download/') && decodeURIComponent(url.pathname).endsWith('.eml')
+
+  for (const status of [200, 500]) {
+    let startDownload!: () => void
+    let finishDownload!: () => void
+    const started = new Promise<void>((resolve) => {
+      startDownload = resolve
+    })
+    const pending = new Promise<void>((resolve) => {
+      finishDownload = resolve
+    })
+    await page.route(matchesSourceDownload, async (route) => {
+      startDownload()
+      await pending
+      await route.fulfill({ status, contentType: 'message/rfc822', body: 'From: sender@example.test\n\nBody' })
+    })
+
+    await message.getByRole('button', { name: 'Actions' }).click()
+    await page.getByRole('menuitem', { name: 'Show source' }).click()
+    await started
+    const dialog = page.getByRole('dialog', { name: 'Message source' })
+    await expect(dialog).toContainText('Loading…')
+    await page.getByRole('button', { name: 'Close' }).click()
+    await expect(dialog).toHaveCount(0)
+
+    const finished = page.waitForEvent('requestfinished', (request) => matchesSourceDownload(new URL(request.url())))
+    finishDownload()
+    await finished
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+    await expect(dialog).toHaveCount(0)
+    if (status !== 200) await expect(page.locator('.toast.error')).toHaveCount(0)
+    await page.unroute(matchesSourceDownload)
+  }
+})
+
 test('an expired session returns to the sign-in form', async ({ page, request }) => {
   await login(page)
   await reset(request)
