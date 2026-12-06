@@ -1166,4 +1166,54 @@ describe('scopes and plans', () => {
     assert.equal(hooksSeen[0]?.async, true)
     assert.ok((hooksSeen[0]?.durationMs ?? 0) >= 15)
   })
+
+  it('a check publishes its findings or its skip under its transaction, and its time as a hook call', async () => {
+    const checks: Record<string, unknown>[] = []
+    const hooksSeen: { plugin: string; hook: string; async: boolean; txn: string | null }[] = []
+    const onCheck = (m: unknown) => void checks.push(m as Record<string, unknown>)
+    const onHook = (m: unknown) => void hooksSeen.push(m as (typeof hooksSeen)[number])
+    diagnostics_channel.subscribe('haraka:check', onCheck)
+    diagnostics_channel.subscribe('haraka:hook', onHook)
+    const { kernel, txn } = setup(
+      [
+        defineCheck({ name: 'spf', phase: 'mail', needs: [], run: () => ({ mfrom: 'pass' }) }),
+        defineCheck({ name: 'skipped', phase: 'mail', needs: [], when: { relaying: true }, run: () => ({ r: 1 }) }),
+        // the phase deadline passes first: its findings are still published once they exist
+        defineCheck({
+          name: 'late',
+          phase: 'mail',
+          needs: [],
+          run: () => new Promise<{ late: boolean }>((r) => setTimeout(() => r({ late: true }), 30)),
+        }),
+      ],
+      { deadlineMs: 10 },
+    )
+    const out = await kernel.decide('mail', txn, 'f')
+    assert.equal(out.decidedBy?.reason, 'timeout')
+    assert.deepEqual(
+      checks.map((c) => [c.plugin, c.skip]),
+      [
+        ['spf', undefined],
+        ['skipped', 'when relaying'],
+      ],
+    )
+    await new Promise((r) => setTimeout(r, 50))
+    diagnostics_channel.unsubscribe('haraka:check', onCheck)
+    diagnostics_channel.unsubscribe('haraka:hook', onHook)
+    assert.deepEqual(
+      checks.map((c) => [c.plugin, c.findings, c.skip, c.txn, c.session]),
+      [
+        ['spf', { mfrom: 'pass' }, undefined, txn.id, txn.session],
+        ['skipped', undefined, 'when relaying', txn.id, txn.session],
+        ['late', { late: true }, undefined, txn.id, txn.session],
+      ],
+    )
+    assert.deepEqual(
+      hooksSeen.map((h) => [h.plugin, h.hook, h.async, h.txn]),
+      [
+        ['spf', 'mail', false, txn.id],
+        ['late', 'mail', true, txn.id],
+      ],
+    )
+  })
 })

@@ -32,6 +32,13 @@ export interface DiagnosticChannels {
     readonly durationMs: number
     readonly async: boolean
   } & DiagnosticIds
+  /** A check's findings once known, or `skip` with why it did not run (its `when`, a missing need). */
+  'haraka:check': {
+    readonly plugin: PluginName
+    readonly hook: string
+    readonly findings?: Readonly<Record<string, unknown>>
+    readonly skip?: string
+  } & DiagnosticIds
   'haraka:decision': { readonly decidedBy: DecidedBy; readonly reply?: Reply } & DiagnosticIds
   'haraka:plugin:error': { readonly hook: string; readonly plugin: PluginName; readonly error: unknown } & DiagnosticIds
   /** One command of a line protocol (IMAP, POP3) or one JMAP method call, once answered. */

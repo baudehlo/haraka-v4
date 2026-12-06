@@ -33,6 +33,18 @@ histogram buckets per label set at scrape, except a gauge declared `merge: max` 
 | `haraka_bans_lifted_total` | counter | `scope` | Bans and locks lifted (an operator, or the admin API). |
 | `haraka_ban_hits_total` | counter | `scope` | Connections and logins refused by an active ban (`ip`) or lock (`account`). |
 
+## Mail authentication
+
+Read from the kernel's `haraka:check` channel, so a check skipped by its `when` (a relaying or authenticated session,
+`[skip]` in `plugins/mailauth`) counts as `skipped` rather than vanishing.
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `haraka_mail_auth_results_total` | counter | `check`, `result` | Verifications by `spf`, `dkim`, `arc`, `dmarc`: `pass`, `fail`, `softfail`, `neutral`, `none`, `temperror`, `permerror`, `policy`, or `skipped`. |
+| `haraka_dkim_signatures_verified_total` | counter | `result` | Each DKIM signature the `dkim` check verified: `pass` or `fail`. |
+| `haraka_dkim_signing_total` | counter | `result` | Messages leaving through `queue_outbound`: `signed`, or `no-key` for the sender domain. |
+| `haraka_dkim_signatures_added_total` | counter | `algorithm` | DKIM signatures the `dkim_sign` plugin wrote: `rsa-sha256`, `ed25519-sha256`. |
+
 ## Queue
 
 | Metric | Type | Labels | Meaning |

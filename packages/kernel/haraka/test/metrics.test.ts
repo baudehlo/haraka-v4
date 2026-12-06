@@ -200,6 +200,50 @@ describe('metrics through the server', () => {
     }
   })
 
+  it('counts SPF, DKIM, ARC and DMARC results (skipped too) and DKIM signing', async () => {
+    const registry = new Registry()
+    const stop = subscribeMetrics(registry)
+    try {
+      const check = (plugin: string, findings: Record<string, unknown>, skip?: string) =>
+        diagnostics_channel
+          .channel('haraka:check')
+          .publish({ plugin, hook: 'data_post', findings, skip, session: 'S1', txn: 'S1.1' })
+      check('spf', { mfrom: 'pass', domain: 'example.com' })
+      check('spf', { mfrom: 'fail', domain: 'example.com' })
+      check('spf', {}, 'when')
+      check('dkim', { result: 'pass', pass: ['a.test'], fail: ['b.test', 'c.test'], signatures: 3 })
+      check('dkim', { result: 'none', pass: [], fail: [], signatures: 0 })
+      check('dmarc', { result: 'fail', policy: 'reject', disposition: 'reject' })
+      check('arc', { result: 'none', instance: 0 })
+      check('dnsbl', { listed: true })
+      diagnostics_channel.channel('haraka:dkim:sign').publish({
+        session: 'S2',
+        txn: 'S2.1',
+        result: 'signed',
+        algorithms: ['rsa-sha256', 'ed25519-sha256'],
+      })
+      diagnostics_channel
+        .channel('haraka:dkim:sign')
+        .publish({ session: 'S2', txn: 'S2.1', result: 'no-key', algorithms: [] })
+      const text = renderSnapshot(registry.snapshot())
+      assert.match(text, /haraka_mail_auth_results_total\{check="spf",result="pass"\} 1\n/)
+      assert.match(text, /haraka_mail_auth_results_total\{check="spf",result="fail"\} 1\n/)
+      assert.match(text, /haraka_mail_auth_results_total\{check="spf",result="skipped"\} 1\n/)
+      assert.match(text, /haraka_mail_auth_results_total\{check="dkim",result="pass"\} 1\n/)
+      assert.match(text, /haraka_mail_auth_results_total\{check="dmarc",result="fail"\} 1\n/)
+      assert.match(text, /haraka_mail_auth_results_total\{check="arc",result="none"\} 1\n/)
+      assert.match(text, /haraka_dkim_signatures_verified_total\{result="pass"\} 1\n/)
+      assert.match(text, /haraka_dkim_signatures_verified_total\{result="fail"\} 2\n/)
+      assert.doesNotMatch(text, /dnsbl|example\.com|a\.test/)
+      assert.match(text, /haraka_dkim_signing_total\{result="signed"\} 1\n/)
+      assert.match(text, /haraka_dkim_signing_total\{result="no-key"\} 1\n/)
+      assert.match(text, /haraka_dkim_signatures_added_total\{algorithm="rsa-sha256"\} 1\n/)
+      assert.match(text, /haraka_dkim_signatures_added_total\{algorithm="ed25519-sha256"\} 1\n/)
+    } finally {
+      stop()
+    }
+  })
+
   it('a STARTTLS handshake through the server reaches the registry', async () => {
     const s = await start(
       {

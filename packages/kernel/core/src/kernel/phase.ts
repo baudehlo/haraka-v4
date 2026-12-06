@@ -66,6 +66,7 @@ function call(fn: Entry['fn'], ctx: unknown, args: readonly unknown[]): unknown 
 
 const hookChannel = diagnostics_channel.channel('haraka:hook')
 const decisionChannel = diagnostics_channel.channel('haraka:decision')
+const checkChannel = diagnostics_channel.channel('haraka:check')
 
 function allowed(decision: Decision, permitted: readonly Action[] | undefined): boolean {
   if (permitted !== undefined && !permitted.includes(decision.action)) return false
@@ -475,28 +476,56 @@ export class DecidePhase extends Phase<DecidedOutcome & { readonly findings: Fin
   startCheck(entry: Entry): CheckState {
     const ctx = this.ctx(entry)
     const skip = this.skipReason(entry, ctx)
-    if (skip !== null) {
-      this.view.results?.add(entry.name, { skip })
-      return { state: 'skip' }
-    }
+    if (skip !== null) return this.checkSkipped(entry, skip)
     const input: Record<string, unknown> = {}
     for (const [key, name, resolve] of entry.needs) {
       const value = resolve(this.view)
-      if (value === undefined) {
-        this.view.results?.add(entry.name, { skip: `needs ${key}` })
-        return { state: 'skip' }
-      }
+      if (value === undefined) return this.checkSkipped(entry, `needs ${key}`)
       input[name] = value
     }
+    const t0 = this.timed ? performance.now() : 0
     try {
       const r = (entry.fn as (c: unknown, i: unknown) => unknown)(ctx, input)
-      if (!isThenable(r)) return { state: 'done', findings: r }
-      // The walk may end before it reaches this check; its rejection is then dropped here.
-      r.then(undefined, () => undefined)
+      if (!isThenable(r)) {
+        this.checkDone(entry, r, t0, false)
+        return { state: 'done', findings: r }
+      }
+      // The walk may end before it reaches this check; its findings are published all the same, its rejection dropped.
+      const settled = () => {
+        if (this.timed) this.hookTimed(entry, performance.now() - t0, true)
+      }
+      r.then((v) => this.checkDone(entry, v, t0, true), settled)
       return { state: 'pending', promise: r }
     } catch (error) {
+      if (this.timed) this.hookTimed(entry, performance.now() - t0, false)
       return { state: 'crash', failure: 'throw', error }
     }
+  }
+
+  /** A finished check: its time on `haraka:hook`, its findings on `haraka:check` (a crash is `haraka:plugin:error`). */
+  checkDone(entry: Entry, v: unknown, t0: number, async: boolean): void {
+    if (this.timed) this.hookTimed(entry, performance.now() - t0, async)
+    if (!checkChannel.hasSubscribers || typeof v !== 'object' || v === null || Array.isArray(v)) return
+    checkChannel.publish({
+      plugin: entry.name,
+      hook: this.hook,
+      findings: v as Readonly<Record<string, unknown>>,
+      session: this.view.session?.id ?? null,
+      txn: this.view.txn?.id ?? null,
+    })
+  }
+
+  checkSkipped(entry: Entry, skip: string): CheckState {
+    this.view.results?.add(entry.name, { skip })
+    if (checkChannel.hasSubscribers)
+      checkChannel.publish({
+        plugin: entry.name,
+        hook: this.hook,
+        skip,
+        session: this.view.session?.id ?? null,
+        txn: this.view.txn?.id ?? null,
+      })
+    return { state: 'skip' }
   }
 
   skipReason(entry: Entry, ctx: HookContext): string | null {

@@ -2,7 +2,18 @@ import diagnostics_channel from 'node:diagnostics_channel'
 import type { QueueStats } from '@haraka/queue'
 import type { AuthChannels } from '@haraka/auth'
 import type { BanChannels } from '@haraka/ban'
-import type { Counter, DecidedBy, Gauge, Histogram, MaybePromise, MetricLabels, Metrics, Reply } from '@haraka/core'
+import type { DkimSignChannels } from '@haraka/outbound'
+import type {
+  Counter,
+  DecidedBy,
+  DiagnosticChannels,
+  Gauge,
+  Histogram,
+  MaybePromise,
+  MetricLabels,
+  Metrics,
+  Reply,
+} from '@haraka/core'
 import type { WireChannels } from '@haraka/wire'
 import { openSpoolBytes } from './smtp/spool.ts'
 import { collectProcessMetrics } from './process-metrics.ts'
@@ -260,6 +271,14 @@ export interface MetricsOptions {
   readonly queue?: () => MaybePromise<QueueStats | null>
 }
 
+/** The finding of each mail authentication check that holds its result (plugins/mailauth). */
+const AUTH_CHECK_RESULT: Readonly<Record<string, string>> = {
+  spf: 'mfrom',
+  dkim: 'result',
+  arc: 'result',
+  dmarc: 'result',
+}
+
 const HOOK_BUCKETS = [0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]
 const SIZE_BUCKETS = [1e3, 1e4, 1e5, 1e6, 5e6, 1e7, 25e6, 5e7, 1e8]
 
@@ -329,6 +348,22 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
   const bans = registry.counter('bans_total', 'Address bans and account locks placed', ['scope', 'origin'])
   const lifts = registry.counter('bans_lifted_total', 'Address bans and account locks lifted', ['scope'])
   const hits = registry.counter('ban_hits_total', 'Connections and logins refused by an active ban or lock', ['scope'])
+  const mailAuth = registry.counter(
+    'mail_auth_results_total',
+    'SPF, DKIM, ARC and DMARC verifications by result; skipped when the session relayed or authenticated',
+    ['check', 'result'],
+  )
+  const signatures = registry.counter('dkim_signatures_verified_total', 'DKIM signatures checked, by result', [
+    'result',
+  ])
+  const dkimSign = registry.counter(
+    'dkim_signing_total',
+    'Messages leaving through queue_outbound by DKIM signing outcome',
+    ['result'],
+  )
+  const dkimAdded = registry.counter('dkim_signatures_added_total', 'DKIM signatures written, by algorithm', [
+    'algorithm',
+  ])
 
   // the SMTP session publishes a decision again once it has the reply (00 §3.2.14): counted once, with the code
   const replied = new WeakSet<DecidedBy>()
@@ -417,6 +452,31 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
       (m) => {
         const { protocol, mechanism, result } = m as AuthChannels['haraka:auth']
         authAttempts.inc({ protocol, mechanism, result })
+      },
+    ],
+    [
+      'haraka:check',
+      (m) => {
+        const { plugin, findings, skip } = m as DiagnosticChannels['haraka:check']
+        const key = AUTH_CHECK_RESULT[plugin]
+        if (key === undefined) return
+        if (skip !== undefined) return mailAuth.inc({ check: plugin, result: 'skipped' })
+        const f = (findings ?? {}) as Record<string, unknown>
+        mailAuth.inc({ check: plugin, result: String(f[key] ?? 'none') })
+        if (plugin === 'dkim') {
+          const pass = Array.isArray(f.pass) ? f.pass.length : 0
+          const fail = Array.isArray(f.fail) ? f.fail.length : 0
+          signatures.inc({ result: 'pass' }, pass)
+          signatures.inc({ result: 'fail' }, fail)
+        }
+      },
+    ],
+    [
+      'haraka:dkim:sign',
+      (m) => {
+        const { result, algorithms } = m as DkimSignChannels['haraka:dkim:sign']
+        dkimSign.inc({ result })
+        for (const algorithm of algorithms) dkimAdded.inc({ algorithm })
       },
     ],
     [
