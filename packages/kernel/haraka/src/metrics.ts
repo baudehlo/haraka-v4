@@ -1,5 +1,7 @@
 import diagnostics_channel from 'node:diagnostics_channel'
 import type { QueueStats } from '@haraka/queue'
+import type { AuthChannels } from '@haraka/auth'
+import type { BanChannels } from '@haraka/ban'
 import type { Counter, DecidedBy, Gauge, Histogram, MaybePromise, MetricLabels, Metrics, Reply } from '@haraka/core'
 import type { WireChannels } from '@haraka/wire'
 import { openSpoolBytes } from './smtp/spool.ts'
@@ -319,6 +321,14 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
     'Times the wire driver paused a socket under backpressure',
     ['side', 'reason'],
   )
+  const authAttempts = registry.counter(
+    'auth_attempts_total',
+    'Credential checks over every protocol (SMTP, IMAP, POP3, web), by result',
+    ['protocol', 'mechanism', 'result'],
+  )
+  const bans = registry.counter('bans_total', 'Address bans and account locks placed', ['scope', 'origin'])
+  const lifts = registry.counter('bans_lifted_total', 'Address bans and account locks lifted', ['scope'])
+  const hits = registry.counter('ban_hits_total', 'Connections and logins refused by an active ban or lock', ['scope'])
 
   // the SMTP session publishes a decision again once it has the reply (00 §3.2.14): counted once, with the code
   const replied = new WeakSet<DecidedBy>()
@@ -400,6 +410,22 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
       (m) => {
         const { side, reason } = m as WireChannels['haraka:connection:pause']
         pauses.inc({ side, reason })
+      },
+    ],
+    [
+      'haraka:auth',
+      (m) => {
+        const { protocol, mechanism, result } = m as AuthChannels['haraka:auth']
+        authAttempts.inc({ protocol, mechanism, result })
+      },
+    ],
+    [
+      'haraka:ban',
+      (m) => {
+        const message = m as BanChannels['haraka:ban']
+        if (message.event === 'banned') bans.inc({ scope: message.scope, origin: message.origin })
+        else if (message.event === 'lifted') lifts.inc({ scope: message.scope })
+        else hits.inc({ scope: message.scope })
       },
     ],
   ]

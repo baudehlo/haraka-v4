@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto'
+import diagnostics_channel from 'node:diagnostics_channel'
 import {
   type AuthIdentity,
   type Cancellable,
@@ -7,6 +8,7 @@ import {
   hasControl,
   type Logger,
   type PrincipalId,
+  type Protocol,
   type SessionId,
 } from '@haraka/core'
 import type {
@@ -63,6 +65,19 @@ export interface PasswordOptions {
   /** The caller checks the TOTP code itself (web login), so an enrolled account may use its password. */
   readonly secondFactor?: boolean
 }
+
+/** `node:diagnostics_channel` names and messages of authentication (core `DiagnosticChannels` style). */
+export interface AuthChannels {
+  /** One credential check's outcome: `ok`, or the `AuthFailureReason`. The user name is not in it: not a label. */
+  'haraka:auth': {
+    readonly session: SessionId | null
+    readonly protocol: Protocol
+    readonly mechanism: string
+    readonly result: 'ok' | AuthFailureReason
+  }
+}
+
+const authChannel = diagnostics_channel.channel('haraka:auth')
 
 const domainOf = (p: Principal): DomainName | null => {
   const email = p.emails[0]
@@ -130,12 +145,28 @@ export class Authenticator {
   }
 
   /** Null to go ahead; a failure when the IP or the account is banned. */
-  async throttled(ctx: SaslContext, username: string, signal?: Cancellable): Promise<AuthResult | null> {
+  async throttled(
+    ctx: SaslContext,
+    username: string,
+    signal?: Cancellable,
+    mechanism = '',
+  ): Promise<AuthResult | null> {
     if (!this.#throttle) return null
     const verdict = await this.#throttle.check(ctx.remoteIp, username, signal)
     if (!verdict.blocked) return null
     this.log(ctx).notice(`auth refused: too many failures ip=${ctx.remoteIp} user=${JSON.stringify(username)}`)
+    this.#publish(ctx, mechanism, 'too-many-attempts')
     return { ok: false, reason: 'too-many-attempts' }
+  }
+
+  #publish(ctx: SaslContext, mechanism: string, result: AuthChannels['haraka:auth']['result']): void {
+    if (!authChannel.hasSubscribers) return
+    authChannel.publish({
+      session: ctx.sessionId ? (ctx.sessionId as SessionId) : null,
+      protocol: ctx.protocol,
+      mechanism,
+      result,
+    })
   }
 
   /**
@@ -154,6 +185,7 @@ export class Authenticator {
       for (const sink of this.#sinks) sink.record(event)
     }
     this.log(ctx).info(`auth failed mech=${mechanism} user=${JSON.stringify(username)} reason=${reason}`)
+    this.#publish(ctx, mechanism, reason)
     return { ok: false, reason }
   }
 
@@ -167,6 +199,7 @@ export class Authenticator {
   ): AuthResult & { ok: true } {
     this.#throttle?.success({ ip: ctx.remoteIp, username, protocol: ctx.protocol, at: this.#now() })
     this.log(ctx).info(`auth ok mech=${mechanism} user=${JSON.stringify(username)} principal=${principal.id}`)
+    this.#publish(ctx, mechanism, 'ok')
     const base = identityOf(principal, username, mechanism, credential)
     const identity = basis.authzid ? { ...base, authzid: basis.authzid } : base
     // An app password or a token has its own check; anything else holds until the next credential change. A failed
@@ -233,7 +266,7 @@ export class Authenticator {
     const malformed = this.refuseControls(ctx, mechanism, username, password, authzid)
     if (malformed) return malformed
     try {
-      const refused = await this.throttled(ctx, username, signal)
+      const refused = await this.throttled(ctx, username, signal, mechanism)
       if (refused) return refused
       const principal = await this.#principal(username, signal)
       if (typeof principal === 'string') {
@@ -284,7 +317,7 @@ export class Authenticator {
     const malformed = this.refuseControls(ctx, 'CRAM-MD5', username)
     if (malformed) return malformed
     try {
-      const refused = await this.throttled(ctx, username, signal)
+      const refused = await this.throttled(ctx, username, signal, 'CRAM-MD5')
       if (refused) return refused
       const principal = await this.#principal(username, signal)
       if (typeof principal === 'string') return this.fail(ctx, username, 'CRAM-MD5', principal)
@@ -314,7 +347,7 @@ export class Authenticator {
     if (malformed) return malformed
     if (!login) return this.fail(ctx, label, 'EXTERNAL', 'bad-credentials')
     try {
-      const refused = await this.throttled(ctx, login, signal)
+      const refused = await this.throttled(ctx, login, signal, 'EXTERNAL')
       if (refused) return refused
       const principal = await this.#principal(login, signal)
       if (typeof principal === 'string') return this.fail(ctx, login, 'EXTERNAL', principal)
@@ -354,7 +387,7 @@ export class Authenticator {
     const malformed = this.refuseControls(ctx, mechanism, username)
     if (malformed) return malformed
     try {
-      const refused = await this.throttled(ctx, label, signal)
+      const refused = await this.throttled(ctx, label, signal, mechanism)
       if (refused) return refused
       let found: Principal | null = null
       let live: TokenLiveness['live']
@@ -380,8 +413,12 @@ export class Authenticator {
   }
 
   #error(ctx: SaslContext, username: string, mechanism: string, err: unknown): AuthResult {
-    if (signalAborted(err)) return { ok: false, reason: 'aborted' }
+    if (signalAborted(err)) {
+      this.#publish(ctx, mechanism, 'aborted')
+      return { ok: false, reason: 'aborted' }
+    }
     this.log(ctx).error(`auth backend error mech=${mechanism} user=${JSON.stringify(username)}`, err as Error)
+    this.#publish(ctx, mechanism, 'temporary')
     const error =
       err instanceof HarakaError
         ? err

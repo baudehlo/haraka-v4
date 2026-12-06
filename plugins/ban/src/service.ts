@@ -1,3 +1,4 @@
+import diagnostics_channel from 'node:diagnostics_channel'
 import {
   HarakaError,
   type Cancellable,
@@ -63,6 +64,23 @@ export interface BanService {
 }
 
 export const banServiceRef = createServiceRef<BanService>('ban.service')
+
+/** `node:diagnostics_channel` names and messages of the ban service (core `DiagnosticChannels` style). */
+export interface BanChannels {
+  /**
+   * `banned` (an address, its IPv6 /64, a range, or an account lock; `origin` says whether the failure count or an
+   * operator did it), `lifted` (unban, unlock), or `hit`: a connection or a login refused by an active ban.
+   */
+  'haraka:ban':
+    | { readonly event: 'banned'; readonly scope: 'ip' | 'range' | 'account'; readonly origin: 'auto' | 'manual' }
+    | { readonly event: 'lifted' | 'hit'; readonly scope: 'ip' | 'range' | 'account' }
+}
+
+const banChannel = diagnostics_channel.channel('haraka:ban')
+
+const publish = (message: BanChannels['haraka:ban']) => {
+  if (banChannel.hasSubscribers) banChannel.publish(message)
+}
 
 export interface BanServiceOptions {
   readonly kv: KeyValueStore
@@ -153,6 +171,7 @@ export function createBanService(options: BanServiceOptions): BanService {
       ip: key,
       until: new Date(entry.until).toISOString(),
     })
+    publish({ event: 'banned', scope: 'ip', origin: 'auto' })
   }
 
   async function lockAccount(user: string, count: number, event: AuthFailure): Promise<void> {
@@ -164,6 +183,7 @@ export function createBanService(options: BanServiceOptions): BanService {
       account: user,
       until: new Date(until).toISOString(),
     })
+    publish({ event: 'banned', scope: 'account', origin: 'auto' })
   }
 
   /** Reads fail open; an abort is the caller's, so it propagates. */
@@ -196,6 +216,7 @@ export function createBanService(options: BanServiceOptions): BanService {
     const hits = [readEntry(single), ...readList(ranges).filter((e) => contains(parseCidr(e.target) as Cidr, address))]
     const active = hits.filter((e): e is BanEntry => e !== undefined && e.until > now)
     if (active.length === 0) return NOT_BANNED
+    publish({ event: 'hit', scope: 'ip' })
     const longest = active.reduce((a, b) => (b.until > a.until ? b : a))
     return { banned: true, until: longest.until, reason: longest.reason }
   }
@@ -214,7 +235,9 @@ export function createBanService(options: BanServiceOptions): BanService {
     async check(ip, username, signal) {
       const [verdict, locked] = await Promise.all([isBanned(ip, signal), lockedUntil(username, signal)])
       const until = Math.max(verdict.until ?? 0, locked ?? 0)
-      return until === 0 ? { blocked: false } : { blocked: true, retryAfterMs: until - clock.now() }
+      if (until === 0) return { blocked: false }
+      if (verdict.banned === false) publish({ event: 'hit', scope: 'account' })
+      return { blocked: true, retryAfterMs: until - clock.now() }
     },
 
     async record(event) {
@@ -255,11 +278,13 @@ export function createBanService(options: BanServiceOptions): BanService {
       if (isSingleKey(cidr)) {
         const entry = await banKeyUntil(banKey(cidr), until, reason)
         log.notice(`ban: banned ${entry.target} for ${formatDuration(durationMs)}: ${reason}`)
+        publish({ event: 'banned', scope: 'ip', origin: 'manual' })
         return entry
       }
       const entry = { target: cidrText(cidr), until, reason }
       await updateList(keys.ranges, (entries) => [...entries.filter((e) => e.target !== entry.target), entry])
       log.notice(`ban: banned range ${entry.target} for ${formatDuration(durationMs)}: ${reason}`)
+      publish({ event: 'banned', scope: 'range', origin: 'manual' })
       return entry
     },
 
@@ -280,7 +305,10 @@ export function createBanService(options: BanServiceOptions): BanService {
       } else {
         await updateList(keys.ranges, without(cidrText(cidr)))
       }
-      if (removed) log.notice(`ban: unbanned ${ipOrCidr}`)
+      if (removed) {
+        log.notice(`ban: unbanned ${ipOrCidr}`)
+        publish({ event: 'lifted', scope: isSingleKey(cidr) ? 'ip' : 'range' })
+      }
       return removed
     },
 
@@ -288,7 +316,10 @@ export function createBanService(options: BanServiceOptions): BanService {
       const user = username.toLowerCase()
       const removed = await kv.delete(keys.lock(user))
       await kv.delete(keys.userFailures(user))
-      if (removed) log.notice(`ban: unlocked account ${JSON.stringify(user)}`)
+      if (removed) {
+        log.notice(`ban: unlocked account ${JSON.stringify(user)}`)
+        publish({ event: 'lifted', scope: 'account' })
+      }
       return removed
     },
 

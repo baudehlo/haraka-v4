@@ -580,7 +580,7 @@ export class WebAuth {
       const challenge = challengeOf(clientData)
       const stored = await this.#auth.directory.webauthn?.find(credential.id, signal)
       const label = stored?.principal ?? ''
-      const refused = await this.#auth.throttled(ctx, label, signal)
+      const refused = await this.#auth.throttled(ctx, label, signal, 'WEBAUTHN')
       if (refused) return statusOf(refused as AuthResult & { ok: false })
       if (!challenge || !(await this.#kv.delete(`auth:webauthn:login:${challenge}`, signal)) || !stored) {
         return statusOf(this.#auth.fail(ctx, label, 'WEBAUTHN', 'bad-credentials') as AuthResult & { ok: false })

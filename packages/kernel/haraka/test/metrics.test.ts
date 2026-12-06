@@ -157,6 +157,49 @@ describe('metrics through the server', () => {
     }
   })
 
+  it('counts auth attempts and bans by scope, never by address or user', async () => {
+    const registry = new Registry()
+    const stop = subscribeMetrics(registry)
+    try {
+      diagnostics_channel.channel('haraka:auth').publish({
+        session: 'S1',
+        protocol: 'smtp',
+        mechanism: 'PLAIN',
+        result: 'ok',
+      })
+      diagnostics_channel.channel('haraka:auth').publish({
+        session: 'S1',
+        protocol: 'imap',
+        mechanism: 'LOGIN',
+        result: 'bad-credentials',
+      })
+      diagnostics_channel.channel('haraka:auth').publish({
+        session: 'S1',
+        protocol: 'imap',
+        mechanism: 'SCRAM-SHA-256',
+        result: 'too-many-attempts',
+      })
+      diagnostics_channel.channel('haraka:ban').publish({ event: 'banned', scope: 'ip', origin: 'auto' })
+      diagnostics_channel.channel('haraka:ban').publish({ event: 'banned', scope: 'account', origin: 'auto' })
+      diagnostics_channel.channel('haraka:ban').publish({ event: 'hit', scope: 'ip' })
+      diagnostics_channel.channel('haraka:ban').publish({ event: 'lifted', scope: 'ip' })
+      const text = renderSnapshot(registry.snapshot())
+      assert.match(text, /haraka_auth_attempts_total\{protocol="smtp",mechanism="PLAIN",result="ok"\} 1\n/)
+      assert.match(text, /haraka_auth_attempts_total\{protocol="imap",mechanism="LOGIN",result="bad-credentials"\} 1\n/)
+      assert.match(
+        text,
+        /haraka_auth_attempts_total\{protocol="imap",mechanism="SCRAM-SHA-256",result="too-many-attempts"\} 1\n/,
+      )
+      assert.match(text, /haraka_bans_total\{scope="ip",origin="auto"\} 1\n/)
+      assert.match(text, /haraka_bans_total\{scope="account",origin="auto"\} 1\n/)
+      assert.match(text, /haraka_ban_hits_total\{scope="ip"\} 1\n/)
+      assert.match(text, /haraka_bans_lifted_total\{scope="ip"\} 1\n/)
+      assert.doesNotMatch(text, /S1|192\.0\.2/)
+    } finally {
+      stop()
+    }
+  })
+
   it('a STARTTLS handshake through the server reaches the registry', async () => {
     const s = await start(
       {

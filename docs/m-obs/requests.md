@@ -4,3 +4,4 @@
 | --- | --- | --- |
 | R1 | parent (`CHANGELOG.md`) | `fix(wire): close a session whose STARTTLS the peer cut short` |
 | R2 | parent (`CHANGELOG.md`) | `feat(metrics): TLS handshakes, refused connections, backpressure pauses` |
+| R3 | parent (`CHANGELOG.md`) | `feat(metrics): auth attempts by result, bans and ban hits` |
