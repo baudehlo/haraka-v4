@@ -30,7 +30,7 @@ export const emlName = (subject: string | null | undefined): string =>
  * The menu of a conversation row. It acts on what the toolbar acts on (`model.targets()`): the selection when the
  * row is in it, else this row, which the caller makes the cursor first.
  */
-export function rowMenu(ctx: AppContext, row: Row): MenuEntry[] {
+export function rowMenu(ctx: AppContext, row: Row, showSource: () => void): MenuEntry[] {
   const { model, navigate } = ctx
   const s = model.state
   const targets = model.targets()
@@ -111,6 +111,7 @@ export function rowMenu(ctx: AppContext, row: Row): MenuEntry[] {
         icon: 'search',
         run: () => navigate(formatRoute({ kind: 'mail', mailboxId: null, search: `from:${from.email}`, thread: null })),
       },
+    single && { label: 'Show source', run: showSource },
     single && {
       label: 'Download as .eml file',
       run: () => act(saveBlob(model, email.blobId, emlName(email.subject), 'message/rfc822')),

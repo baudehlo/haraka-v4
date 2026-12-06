@@ -5,10 +5,11 @@ import { formatRoute } from '../src/routes.ts'
 import { errorText, PAGE, type Row, type Sort, type Tab } from '../src/state/mail.ts'
 import { useApp, useStore } from './hooks.ts'
 import { Icon } from './icons.tsx'
-import { rowMenu } from './mail-menus.tsx'
+import { emlName, rowMenu } from './mail-menus.tsx'
 import { contextMenu } from './menu.tsx'
 import { dropdown } from './shell.tsx'
 import { DRAG_TYPE } from './sidebar.tsx'
+import { useSource } from './source.tsx'
 
 export const ROW_HEIGHT = 64
 const OVERSCAN = 8
@@ -20,6 +21,7 @@ const OVERSCAN = 8
 export function MessageList(): JSX.Element {
   const ctx = useApp()
   const { model, navigate, editDraft } = ctx
+  const { showSource, sourceDialog } = useSource()
   const total = useStore(model.store, (s) => s.list.total)
   const loaded = useStore(model.store, (s) => s.list.loaded)
   const key = useStore(model.store, (s) => s.list.key)
@@ -128,7 +130,7 @@ export function MessageList(): JSX.Element {
             model.clearSelection()
             model.setCursor(id)
           }
-          return rowMenu(ctx, row)
+          return rowMenu(ctx, row, () => showSource(row.email.blobId, emlName(row.email.subject)))
         })}
         onKeyDown={(e) => {
           if (e.key === ' ') {
@@ -298,6 +300,7 @@ export function MessageList(): JSX.Element {
           {first.toLocaleString()}–{last.toLocaleString()} of {total.toLocaleString()}
         </div>
       ) : null}
+      {sourceDialog}
     </section>
   )
 }

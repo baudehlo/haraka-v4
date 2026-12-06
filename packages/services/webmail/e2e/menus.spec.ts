@@ -6,6 +6,24 @@ test.beforeEach(async ({ request }) => reset(request))
 const menu = (page: Page) => page.getByRole('menu').first()
 const item = (page: Page, name: string) => page.getByRole('menuitem', { name, exact: true })
 
+test('row menu shows the source of the right-clicked message', async ({ page }) => {
+  await login(page)
+  const subject = await rows(page).nth(2).locator('.subject').textContent()
+  expect(subject).not.toBeNull()
+  await page.getByRole('button', { name: 'Show the reading pane' }).click()
+  await rows(page).nth(0).click()
+  await rows(page).nth(2).click({ button: 'right' })
+  await item(page, 'Show source').click()
+  const dialog = page.getByRole('dialog', { name: 'Message source' })
+  await expect(dialog.locator('.source-view')).toContainText(`Subject: ${subject}`)
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(dialog).toHaveCount(0)
+
+  for (const i of [0, 1]) await rows(page).nth(i).getByRole('button', { name: 'Select' }).click()
+  await rows(page).nth(1).click({ button: 'right' })
+  await expect(item(page, 'Show source')).toHaveCount(0)
+})
+
 test('row menu: right-click selects the row and acts on it; on a selected row it acts on the selection', async ({
   page,
   request,
