@@ -2,6 +2,9 @@
 
 Branch `m-obs` on main a345df8d. All items of the brief are done; CHANGELOG lines are in `requests.md`.
 
+`npm run ci` on HEAD: licences, lint, format, typecheck, coverage (6304 tests, 6303 pass, 1 pre-existing skip; every
+package at or above 95 %, the 100 % list all green, `@haraka/otel` 99.7 / 97.3 / 96.9), build: ok.
+
 ## Metrics (part 1: a7204024, before this session)
 
 Hook time, message size, spool, queue depth, Node gauges. `npm run typecheck` failed on that commit (an untyped
