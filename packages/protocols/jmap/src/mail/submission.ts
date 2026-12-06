@@ -118,16 +118,25 @@ const params = (p: Record<string, string | null> | null) =>
     string | true
   >
 
+/**
+ * The message without the header fields `name` matches, continuation lines included. Fields end at LF, so a CRLF
+ * stays whole.
+ */
+function withoutFields(message: Uint8Array, name: RegExp): string {
+  const text = Buffer.from(message).toString('latin1')
+  const blank = text.search(/\r?\n\r?\n/)
+  const headEnd = blank < 0 ? text.length : text.indexOf('\n', blank) + 1
+  const fields: string[] = []
+  for (const line of text.slice(0, headEnd).split(/(?<=\n)/)) {
+    if (/^[ \t]/.test(line) && fields.length) fields[fields.length - 1] += line
+    else fields.push(line)
+  }
+  return fields.filter((f) => !name.test(f)).join('') + text.slice(headEnd)
+}
+
 /** RFC 8621 §7.5: Bcc is never sent; every other byte goes as stored. */
 export function withoutBcc(message: Uint8Array): Uint8Array {
-  const text = Buffer.from(message).toString('latin1')
-  const end = text.search(/\r?\n\r?\n/)
-  const head = end < 0 ? text : text.slice(0, end)
-  const kept = head
-    .split(/(?=\r?\n(?![ \t]))/)
-    .filter((field, i) => !/^bcc[ \t]*:/i.test(i === 0 ? field : field.replace(/^\r?\n/, '')))
-  const out = kept.join('').replace(/^\r?\n/, '')
-  return new Uint8Array(Buffer.from(out + (end < 0 ? '' : text.slice(end)), 'latin1'))
+  return new Uint8Array(Buffer.from(withoutFields(message, /^bcc[ \t]*:/i), 'latin1'))
 }
 
 /**
@@ -135,14 +144,7 @@ export function withoutBcc(message: Uint8Array): Uint8Array {
  * wrote is replaced, so the header always names the authenticated user.
  */
 export function withSender(message: Uint8Array, sender: string): Uint8Array {
-  const text = Buffer.from(message).toString('latin1')
-  const end = text.search(/\r?\n\r?\n/)
-  const head = end < 0 ? text : text.slice(0, end)
-  const kept = head
-    .split(/(?=\r?\n(?![ \t]))/)
-    .filter((field, i) => !/^sender[ \t]*:/i.test(i === 0 ? field : field.replace(/^\r?\n/, '')))
-  const out = `Sender: ${sender}\r\n${kept.join('').replace(/^\r?\n/, '')}`
-  return new Uint8Array(Buffer.from(out + (end < 0 ? '' : text.slice(end)), 'latin1'))
+  return new Uint8Array(Buffer.from(`Sender: ${sender}\r\n${withoutFields(message, /^sender[ \t]*:/i)}`, 'latin1'))
 }
 
 /** Hands one message to the outbound queue as the authenticated user; returns its trace id. */

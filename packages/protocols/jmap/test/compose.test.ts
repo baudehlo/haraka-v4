@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
+import { fold } from '../src/mail/compose.ts'
 import { ALICE, type Harness, harness, type Json, message, only } from './support.ts'
 
 const A = ALICE.accountId
@@ -508,5 +509,19 @@ describe('Email/set create (RFC 8621 §4.6)', () => {
     assert.equal(got.subject, `${word} end`)
     assert.equal(got.attachments[0].name, "naïve's (1)*.txt")
     assert.equal(got.attachments[0].size, 0)
+  })
+})
+
+describe('fold', () => {
+  it('never writes a line of only white space (RFC 5322 §3.2.2), which would end the header block', () => {
+    for (const line of [
+      `Subject: ${'a'.repeat(70)}${' '.repeat(10)}`,
+      `To: ${'b'.repeat(74)}${' '.repeat(82)}c`,
+      `X: ${' '.repeat(200)}`,
+    ]) {
+      const lines = fold(line).split('\r\n')
+      assert.equal(lines.join(''), line)
+      for (const l of lines) assert.match(l, /[^ \t]/, JSON.stringify(lines))
+    }
   })
 })
