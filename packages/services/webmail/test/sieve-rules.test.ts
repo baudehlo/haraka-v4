@@ -103,6 +103,37 @@ test('the generated Sieve does what the rules say', async () => {
   assert.equal(quote('a"b\\c'), '"a\\"b\\\\c"')
 })
 
+test('custom headers round-trip and match header values', async () => {
+  const rule: Rule = {
+    ...emptyRule('Spam'),
+    conditions: [
+      { kind: 'header', field: 'custom', name: 'X-Haraka-Rspamd', op: 'contains', value: 'spam' },
+      { kind: 'header', field: 'custom', name: 'X-Haraka-Karma', op: 'is', value: 'bad' },
+    ],
+    actions: [{ kind: 'discard' }],
+  }
+  const script = generate([rule])
+  assert.match(script, /header :contains "X-Haraka-Rspamd" "spam"/)
+  assert.match(script, /header :is "X-Haraka-Karma" "bad"/)
+  assert.deepEqual(parse(script), [rule])
+  assert.deepEqual(await actions(script, message('x-haraka-rspamd: probable spam', 'X-Haraka-Karma: bad', '', '')), [
+    'discard',
+  ])
+  assert.deepEqual(await actions(script, message('X-Haraka-Rspamd: probable spam', '', '')), ['keep[]'])
+  assert.deepEqual(await actions(script, message('X-Haraka-Rspamd: ham', 'X-Haraka-Karma: bad', '', '')), ['keep[]'])
+  assert.deepEqual(await actions(script, message('X-Haraka-Rspamd: spam', 'X-Haraka-Karma: badly', '', '')), ['keep[]'])
+})
+
+test('custom header names must be valid RFC 5322 field names', () => {
+  for (const name of ['', 'X Bad', 'X:Bad', 'X-Bad\nInjected', 'X-ü']) {
+    const rule: Rule = {
+      ...emptyRule(),
+      conditions: [{ kind: 'header', field: 'custom', name, op: 'is', value: 'x' }],
+    }
+    assert.equal(parse(generate([rule])), null, name)
+  }
+})
+
 test('flags without a move apply to the keep', async () => {
   const script = generate([{ ...emptyRule('Mark'), conditions: [], actions: [{ kind: 'read' }], stop: true }])
   assert.deepEqual(await actions(script, message('From: x@y.example', '', '')), ['keep[\\Seen]'])
