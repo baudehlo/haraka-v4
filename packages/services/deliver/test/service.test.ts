@@ -102,7 +102,7 @@ describe('createDeliverService: resolve', () => {
     assert.equal(e.traceId, `trace-${e.queue.slice(1)}`)
     assert.equal(e.durationMs, 0)
     assert.equal(e.queuedMs, 4000)
-    const outcomes = [...(ends[0]?.outcomes as Map<string, RecipientOutcome>).entries()]
+    const outcomes = [...(ends[0] as { outcomes: Map<string, RecipientOutcome> }).outcomes.entries()]
     assert.deepEqual(
       outcomes.map(([k, o]) => [k, o.outcome]),
       [

@@ -40,6 +40,11 @@ ports under the same names. This page lists what changes. The per-feature table,
 
 ## Behaviour changes
 
+**Observability is built in.** v3 had no metrics or tracing. v4 serves Prometheus text at `/api/v1/metrics` (every
+metric is listed in docs/METRICS.md) and, when `config/services` lists `@haraka/otel`, exports OpenTelemetry traces
+of each session, transaction, hook and delivery over OTLP (`OTEL_EXPORTER_OTLP_ENDPOINT`). With that service on,
+text log lines end in `trace_id=<32 hex>`, the session's trace id; v3 log parsers keep working as it is off by default.
+
 **A plugin crash answers 4xx** (00 §9.1). In v3 a hook that threw synchronously continued as if it had called
 `next()`, and an async rejection killed the worker. In v4 both answer 451 (421 at connect), are logged at crit and
 counted in metrics. An `init_master`/`init_child` crash stops the boot with the plugin named. For an advisory plugin,

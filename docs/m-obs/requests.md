@@ -12,3 +12,4 @@
 | R8 | parent (`CHANGELOG.md`) | `feat(metrics): JMAP and DAV request sessions and command latency` |
 | R9 | parent (`CHANGELOG.md`) | `feat(metrics): store RPC calls by method and result` |
 | R10 | parent (`CHANGELOG.md`) | `feat(metrics): HTTP requests by mount and status, certificate expiry` |
+| R11 | parent (`CHANGELOG.md`) | `feat(otel): opt-in OpenTelemetry traces of sessions, hooks and deliveries` |

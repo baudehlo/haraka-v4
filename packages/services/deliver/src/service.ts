@@ -87,7 +87,12 @@ export interface DeliverServiceOptions {
 
 /** `diagnostics_channel` names the delivery step publishes; `tools/log-ids` marks deliveries from them. */
 export interface DeliverChannels {
-  'haraka:delivery:start': { readonly queue: QueueId }
+  'haraka:delivery:start': {
+    readonly queue: QueueId
+    readonly traceId: QueueItem['traceId']
+    /** The transaction the message came from; the trace continues it. */
+    readonly txn: QueueItem['origin']['txn']
+  }
   'haraka:delivery:end': {
     readonly queue: QueueId
     readonly traceId: QueueItem['traceId']
@@ -399,7 +404,8 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
     async deliver(item, body, signal) {
       const log = opts.log.child({ ...deliveryLogContext(item), origin: 'deliver' })
       const startedAt = now()
-      if (startChannel.hasSubscribers) startChannel.publish({ queue: item.id })
+      if (startChannel.hasSubscribers)
+        startChannel.publish({ queue: item.id, traceId: item.traceId, txn: item.origin.txn })
       const chunks = await readAll(body, signal)
       const size = chunks.reduce((n, c) => n + c.byteLength, 0)
       let builtIndex: ReturnType<typeof indexOf> | undefined

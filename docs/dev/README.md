@@ -25,6 +25,7 @@ directories; the directories group packages and do not change their names (decis
 | `packages/protocols/` | wire, smtp, imap, pop3, managesieve, sieve, jmap, dav, mcp                                                                              |
 | `packages/storage/`   | store, store-sqlite, store-postgres, blob-fs, blob-pack, blob-s3, search-fts5, search-postgres, notify, groupware, message-index, queue |
 | `packages/services/`  | auth, deliver, outbound, autoconfig, onboard, webmail, admin-ui                                                                         |
+| `packages/observability/` | otel (OpenTelemetry traces, opt-in through `config/services`)                                                                       |
 | `plugins/`            | mailauth, rspamd, clamav, ban, external, plugin-bundled                                                                                 |
 
 Root tooling: `tools/` (gates), `bench/`, `conformance/`, `test/`, `examples/`, `docs/`.

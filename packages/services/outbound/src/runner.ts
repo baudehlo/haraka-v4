@@ -110,6 +110,8 @@ export interface OutboundChannels {
     readonly attempt: number
     readonly destination: Destination
     readonly traceId: QueueItem['traceId']
+    /** The transaction the message came from; the trace continues it. */
+    readonly txn: QueueItem['origin']['txn']
   }
   'haraka:delivery:end': {
     readonly queue: QueueItem['id']
@@ -288,6 +290,7 @@ export class OutboundRunner {
         attempt: attempt.attempt,
         destination: item.destination,
         traceId: item.traceId,
+        txn: item.origin.txn,
       })
     }
     // AbortSignal.timeout() would keep its timer and signals alive for 0.9 × lease (9 minutes by default) after the

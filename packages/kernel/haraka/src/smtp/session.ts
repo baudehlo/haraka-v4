@@ -202,8 +202,9 @@ export class SessionDriver implements CompatHost {
   /** The connection's logger with origin `smtp`, built on first use and again after a transaction rebind. */
   #logger: Logger | undefined
 
+  /** Bound to the trace id too, so a session line joins its OTel trace (text sinks print it while tracing is on). */
   get #log(): Logger {
-    this.#logger ??= this.#conn.log.child({ origin: 'smtp' })
+    this.#logger ??= this.#conn.log.child({ origin: 'smtp', trace_id: this.session.traceId })
     return this.#logger
   }
 
