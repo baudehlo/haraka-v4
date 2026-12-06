@@ -2,7 +2,7 @@ import diagnostics_channel from 'node:diagnostics_channel'
 import type { QueueStats } from '@haraka/queue'
 import type { AuthChannels } from '@haraka/auth'
 import type { BanChannels } from '@haraka/ban'
-import type { DkimSignChannels } from '@haraka/outbound'
+import type { DkimSignChannels, OutboundChannels } from '@haraka/outbound'
 import type {
   Counter,
   DecidedBy,
@@ -14,6 +14,7 @@ import type {
   Metrics,
   Reply,
 } from '@haraka/core'
+import type { DeliverChannels } from '@haraka/deliver'
 import type { WireChannels } from '@haraka/wire'
 import { openSpoolBytes } from './smtp/spool.ts'
 import { collectProcessMetrics } from './process-metrics.ts'
@@ -281,6 +282,7 @@ const AUTH_CHECK_RESULT: Readonly<Record<string, string>> = {
 
 const HOOK_BUCKETS = [0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]
 const SIZE_BUCKETS = [1e3, 1e4, 1e5, 1e6, 5e6, 1e7, 25e6, 5e7, 1e8]
+const DELIVERY_BUCKETS = [1, 5, 10, 30, 60, 300, 600, 1800, 3600, 21_600, 86_400, 604_800]
 
 /**
  * Subscribes the server metrics to the diagnostics channels (00 §3.2.9); nothing is built when nobody subscribes.
@@ -364,6 +366,31 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
   const dkimAdded = registry.counter('dkim_signatures_added_total', 'DKIM signatures written, by algorithm', [
     'algorithm',
   ])
+  const attempts = registry.counter(
+    'delivery_attempts_total',
+    'Outbound attempts and local deliveries by outcome and provider group',
+    ['step', 'result', 'provider'],
+  )
+  const recipients = registry.counter(
+    'delivery_recipients_total',
+    'Recipients by the final outcome of their attempt or delivery',
+    ['step', 'result', 'provider'],
+  )
+  const activeDeliveries = registry.gauge('delivery_active', 'Outbound attempts and local deliveries in flight', [
+    'step',
+  ])
+  const attemptTime = registry.histogram(
+    'delivery_attempt_duration_seconds',
+    'Time of one outbound attempt or local delivery',
+    DEFAULT_BUCKETS,
+    ['step'],
+  )
+  const latency = registry.histogram(
+    'delivery_latency_seconds',
+    "Queued to delivered: the item's age when a recipient was delivered (queue time and every retry)",
+    DELIVERY_BUCKETS,
+    ['provider'],
+  )
 
   // the SMTP session publishes a decision again once it has the reply (00 §3.2.14): counted once, with the code
   const replied = new WeakSet<DecidedBy>()
@@ -469,6 +496,30 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
           signatures.inc({ result: 'pass' }, pass)
           signatures.inc({ result: 'fail' }, fail)
         }
+      },
+    ],
+    ['haraka:delivery:start', (m) => activeDeliveries.inc({ step: 'attempt' in (m as object) ? 'outbound' : 'local' })],
+    [
+      'haraka:delivery:end',
+      (m) => {
+        const message = m as OutboundChannels['haraka:delivery:end'] | DeliverChannels['haraka:delivery:end']
+        const step = 'outcomes' in message ? 'local' : 'outbound'
+        activeDeliveries.dec({ step })
+        const counts: Record<string, number> = {}
+        if ('outcomes' in message)
+          for (const o of message.outcomes.values()) counts[o.outcome] = (counts[o.outcome] ?? 0) + 1
+        else for (const [outcome, n] of Object.entries(message.results)) if (n > 0) counts[outcome] = n
+        const provider = 'outcomes' in message ? 'local' : message.provider
+        let any = false
+        for (const [result, n] of Object.entries(counts)) {
+          if (n === 0) continue
+          any = true
+          attempts.inc({ step, result, provider })
+          recipients.inc({ step, result, provider }, n)
+          if (result === 'delivered' || result === 'stored')
+            latency.observe(Math.max(0, message.queuedMs) / 1000, { provider })
+        }
+        if (any) attemptTime.observe(Math.max(0, message.durationMs) / 1000, { step })
       },
     ],
     [

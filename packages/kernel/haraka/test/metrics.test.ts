@@ -244,6 +244,73 @@ describe('metrics through the server', () => {
     }
   })
 
+  it('counts delivery attempts and recipients by outcome and provider, with latency', async () => {
+    const registry = new Registry()
+    const stop = subscribeMetrics(registry)
+    try {
+      const end = diagnostics_channel.channel('haraka:delivery:end')
+      const start = diagnostics_channel.channel('haraka:delivery:start')
+      start.publish({ queue: 'Q1', attempt: 1, destination: { domain: 'gmail.com' }, traceId: 'T1' })
+      start.publish({ queue: 'Q9' })
+      const mid = renderSnapshot(registry.snapshot())
+      assert.match(mid, /haraka_delivery_active\{step="outbound"\} 1\n/)
+      assert.match(mid, /haraka_delivery_active\{step="local"\} 1\n/)
+      start.publish({ queue: 'Q2', attempt: 2, destination: { domain: 'other.test' }, traceId: 'T2' })
+      end.publish({
+        queue: 'Q1',
+        attempt: 1,
+        traceId: 'T1',
+        provider: 'google',
+        durationMs: 1500,
+        queuedMs: 90_000,
+        results: { delivered: 2, bounced: 1, deferred: 0, delayed: 0 },
+      })
+      end.publish({
+        queue: 'Q2',
+        attempt: 2,
+        traceId: 'T2',
+        provider: 'other',
+        durationMs: 500,
+        queuedMs: 3_600_000,
+        results: { delivered: 0, bounced: 0, deferred: 1, delayed: 0 },
+      })
+      end.publish({
+        queue: 'Q9',
+        traceId: 'T9',
+        durationMs: 20,
+        queuedMs: 5000,
+        outcomes: new Map([
+          ['a@x', { outcome: 'stored' }],
+          [
+            'b@x',
+            { outcome: 'rejected', reply: { code: 550, lines: ['no'] }, dsn: { action: 'failed', status: '5.1.1' } },
+          ],
+        ]),
+      })
+      const text = renderSnapshot(registry.snapshot())
+      assert.match(text, /haraka_delivery_attempts_total\{step="outbound",result="delivered",provider="google"\} 1\n/)
+      assert.match(text, /haraka_delivery_attempts_total\{step="outbound",result="bounced",provider="google"\} 1\n/)
+      assert.match(text, /haraka_delivery_attempts_total\{step="outbound",result="deferred",provider="other"\} 1\n/)
+      assert.match(text, /haraka_delivery_recipients_total\{step="outbound",result="delivered",provider="google"\} 2\n/)
+      assert.match(text, /haraka_delivery_recipients_total\{step="outbound",result="bounced",provider="google"\} 1\n/)
+      assert.match(text, /haraka_delivery_recipients_total\{step="outbound",result="deferred",provider="other"\} 1\n/)
+      assert.match(text, /haraka_delivery_attempts_total\{step="local",result="stored",provider="local"\} 1\n/)
+      assert.match(text, /haraka_delivery_recipients_total\{step="local",result="rejected",provider="local"\} 1\n/)
+      assert.match(text, /haraka_delivery_active\{step="outbound"\} 0\n/)
+      assert.match(text, /haraka_delivery_active\{step="local"\} 0\n/)
+      assert.match(text, /haraka_delivery_attempt_duration_seconds_sum\{step="outbound"\} 2\n/)
+      assert.match(text, /haraka_delivery_attempt_duration_seconds_count\{step="local"\} 1\n/)
+      // queued-to-delivered time: delivered recipients only, by provider
+      assert.match(text, /haraka_delivery_latency_seconds_count\{provider="google"\} 1\n/)
+      assert.match(text, /haraka_delivery_latency_seconds_sum\{provider="google"\} 90\n/)
+      assert.match(text, /haraka_delivery_latency_seconds_count\{provider="local"\} 1\n/)
+      assert.doesNotMatch(text, /haraka_delivery_latency_seconds_count\{provider="other"\}/)
+      assert.doesNotMatch(text, /gmail|Q1|T1/)
+    } finally {
+      stop()
+    }
+  })
+
   it('a STARTTLS handshake through the server reaches the registry', async () => {
     const s = await start(
       {

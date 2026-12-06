@@ -45,6 +45,21 @@ Read from the kernel's `haraka:check` channel, so a check skipped by its `when` 
 | `haraka_dkim_signing_total` | counter | `result` | Messages leaving through `queue_outbound`: `signed`, or `no-key` for the sender domain. |
 | `haraka_dkim_signatures_added_total` | counter | `algorithm` | DKIM signatures the `dkim_sign` plugin wrote: `rsa-sha256`, `ed25519-sha256`. |
 
+## Delivery
+
+Outbound attempts (`step="outbound"`, from the runner) and the local delivery step (`step="local"`) publish one end
+event each; an attempt with mixed outcomes counts under each. `provider` is the destination's provider group
+(`google`, `microsoft`, `yahoo`, `apple`, `amazon`, `mimecast`, `proofpoint`, … named from the exchange host, else the
+consumer domain; `other`; `local` for the store): never a domain.
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `haraka_delivery_attempts_total` | counter | `step`, `result`, `provider` | Attempts by final outcome: `delivered`, `deferred`, `bounced`, `delayed` (outbound); `stored`, `forwarded`, `rejected`, `deferred`, `discarded` (local). |
+| `haraka_delivery_recipients_total` | counter | `step`, `result`, `provider` | Recipients by that outcome. |
+| `haraka_delivery_active` | gauge | `step` | Attempts and deliveries in flight. |
+| `haraka_delivery_attempt_duration_seconds` | histogram | `step` | Time of one attempt (connection, TLS, the SMTP session). |
+| `haraka_delivery_latency_seconds` | histogram | `provider` | Queued to delivered: the item's age when a recipient was delivered, retries included. |
+
 ## Queue
 
 | Metric | Type | Labels | Meaning |

@@ -6,3 +6,4 @@
 | R2 | parent (`CHANGELOG.md`) | `feat(metrics): TLS handshakes, refused connections, backpressure pauses` |
 | R3 | parent (`CHANGELOG.md`) | `feat(metrics): auth attempts by result, bans and ban hits` |
 | R4 | parent (`CHANGELOG.md`) | `feat(metrics): SPF, DKIM, DMARC, ARC results and DKIM signing` |
+| R5 | parent (`CHANGELOG.md`) | `feat(metrics): delivery attempts by outcome and provider, latency` |
