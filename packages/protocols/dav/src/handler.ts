@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { hasAnyRight, hasRights } from '@haraka/core'
+import { hasAnyRight, hasRights, publishDiagnostic } from '@haraka/core'
 import type { AccountId, Cancellable, Logger, PrincipalId, SessionId, TenantId } from '@haraka/core'
 import {
   type CollectionKind,
@@ -469,6 +469,9 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     const { principal } = auth
     const session = `dav-${randomBytes(6).toString('hex')}` as SessionId
     const log = opts.log.child({ conn_id: session, origin: 'dav', account: principal.account })
+    const started = performance.now()
+    // an authenticated request is one DAV session for metrics (sessions_total, session_duration_seconds)
+    publishDiagnostic('haraka:session:start', { session, protocol: 'dav' })
     const url = new URL(request.url)
     const path = parseDavPath(url.pathname)
     let acting: Promise<Actor> | undefined
@@ -516,7 +519,6 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       sharing: opts.sharing(),
       directoryPrincipal: async (id) => (await opts.directoryPrincipal?.(id, signal)) ?? null,
     }
-    const started = performance.now()
     let response: Response
     try {
       const method = methods[request.method]
@@ -538,7 +540,17 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     } catch (err) {
       response = await failure(req, path, err)
     }
-    log.protocol(`${request.method} ${url.pathname} ${response.status} ${Math.round(performance.now() - started)}ms`)
+    const durationMs = performance.now() - started
+    log.protocol(`${request.method} ${url.pathname} ${response.status} ${Math.round(durationMs)}ms`)
+    publishDiagnostic('haraka:command', {
+      protocol: 'dav',
+      command: request.method,
+      status: String(response.status),
+      durationMs,
+      session,
+      txn: null,
+    })
+    publishDiagnostic('haraka:session:end', { session, protocol: 'dav', durationMs })
     return response
   }
 

@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { AccountId, Cancellable, Logger, SessionId } from '@haraka/core'
+import { publishDiagnostic } from '@haraka/core'
 import { addressList } from '@haraka/core/public-net'
 import type { QueueStore } from '@haraka/queue'
 import {
@@ -1020,6 +1021,10 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
     const principal = await opts.authenticate(request, signal, client)
     const log = requestLog(principal)
+    const session = log.context.conn_id as SessionId | undefined
+    const started = performance.now()
+    // an authenticated request is one JMAP session for metrics (sessions_total, session_duration_seconds)
+    if (principal && session) publishDiagnostic('haraka:session:start', { session, protocol: 'jmap' })
     try {
       if (!principal) return unauthorized()
       const path = url.pathname
@@ -1046,6 +1051,13 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       if (signal?.aborted) log.debug(`${request.method} ${url.pathname} aborted`)
       else log.error(`${request.method} ${url.pathname} failed`, err as Error)
       return problem(500, 'about:blank', 'internal error')
+    } finally {
+      if (principal && session)
+        publishDiagnostic('haraka:session:end', {
+          session,
+          protocol: 'jmap',
+          durationMs: performance.now() - started,
+        })
     }
   }
 
