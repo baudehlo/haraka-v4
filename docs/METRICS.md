@@ -60,6 +60,16 @@ consumer domain; `other`; `local` for the store): never a domain.
 | `haraka_delivery_attempt_duration_seconds` | histogram | `step` | Time of one attempt (connection, TLS, the SMTP session). |
 | `haraka_delivery_latency_seconds` | histogram | `provider` | Queued to delivered: the item's age when a recipient was delivered, retries included. |
 
+## DNS
+
+The default DNS service (`systemResolver`, `node:dns` with the system resolvers); a lookup its caller aborted is not
+counted. `error` carries the code (`DNS_ETIMEOUT`, `DNS_ESERVFAIL`, `DNS_UNSUPPORTED`, …).
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `haraka_dns_lookups_total` | counter | `type`, `result` | Lookups by record type (`MX`, `A`, `AAAA`, `TXT`, `PTR`, `CNAME`, `NS`, `SRV`, `SOA`, `TLSA`) and result: `ok`, `nxdomain`, `nodata`, `error`. |
+| `haraka_dns_lookup_duration_seconds` | histogram | `type` | Lookup time. |
+
 ## Queue
 
 | Metric | Type | Labels | Meaning |

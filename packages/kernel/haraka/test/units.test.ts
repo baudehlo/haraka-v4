@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import diagnostics_channel from 'node:diagnostics_channel'
 import dgram from 'node:dgram'
 import { EventEmitter } from 'node:events'
 import { Resolver } from 'node:dns/promises'
@@ -424,43 +425,68 @@ describe('metrics, dns, notes, routes, config helpers', () => {
       resolveSoa: async () => ({ nsname: 'ns' }),
       cancel: () => undefined,
     }
+    const lookups: Record<string, unknown>[] = []
+    const onLookup = (m: unknown) => void lookups.push(m as Record<string, unknown>)
+    diagnostics_channel.subscribe('haraka:dns:lookup', onLookup)
     const dns = systemResolver(seam as never)
-    assert.deepEqual((await dns.resolve('x', 'A')).records, ['192.0.2.1'])
-    assert.deepEqual((await dns.resolve('x', 'AAAA')).records, ['::1'])
-    assert.equal((await dns.resolve('x', 'MX')).records.length, 1)
-    assert.deepEqual((await dns.resolve('x', 'TXT')).records, ['ab'])
-    assert.equal((await dns.resolve('x', 'PTR')).nxdomain, true)
-    assert.deepEqual((await dns.resolve('x', 'CNAME')).records, [])
-    await assert.rejects(dns.resolve('x', 'NS'), (e: { temporary: boolean }) => e.temporary)
-    await assert.rejects(
-      dns.resolve('x', 'SRV'),
-      (e: { code: string; temporary: boolean }) => e.code === 'DNS_EWEIRD' && !e.temporary,
+    try {
+      assert.deepEqual((await dns.resolve('x', 'A')).records, ['192.0.2.1'])
+      assert.deepEqual((await dns.resolve('x', 'AAAA')).records, ['::1'])
+      assert.equal((await dns.resolve('x', 'MX')).records.length, 1)
+      assert.deepEqual((await dns.resolve('x', 'TXT')).records, ['ab'])
+      assert.equal((await dns.resolve('x', 'PTR')).nxdomain, true)
+      assert.deepEqual((await dns.resolve('x', 'CNAME')).records, [])
+      await assert.rejects(dns.resolve('x', 'NS'), (e: { temporary: boolean }) => e.temporary)
+      await assert.rejects(
+        dns.resolve('x', 'SRV'),
+        (e: { code: string; temporary: boolean }) => e.code === 'DNS_EWEIRD' && !e.temporary,
+      )
+      assert.equal((await dns.resolve('x', 'SOA')).records.length, 1)
+      await assert.rejects(dns.resolve('x', 'TLSA'), /DNSSEC/)
+      const ac = new AbortController()
+      ac.abort()
+      await assert.rejects(dns.resolve('x', 'A', ac.signal))
+      const slow = systemResolver(
+        Object.assign({}, seam, {
+          resolve4: () =>
+            new Promise((_r, rej) => setTimeout(() => rej(Object.assign(new Error('c'), { code: 'ECANCELLED' })), 20)),
+        }) as never,
+      )
+      const mid = new AbortController()
+      const pending = slow.resolve('x', 'A', mid.signal)
+      mid.abort()
+      await assert.rejects(pending, { name: 'AbortError' })
+      const live = new AbortController()
+      assert.equal((await dns.resolve('x', 'A', live.signal)).authenticated, false)
+      const plain = systemResolver(
+        Object.assign({}, seam, {
+          resolve4: async () => {
+            throw new Error('x')
+          },
+        }) as never,
+      )
+      await assert.rejects(plain.resolve('x', 'A'), /DNS_FAILED|A x/)
+    } finally {
+      diagnostics_channel.unsubscribe('haraka:dns:lookup', onLookup)
+    }
+    assert.deepEqual(
+      lookups.map((l) => [l.type, l.result, l.error, (l.durationMs as number) >= 0]),
+      [
+        ['A', 'ok', undefined, true],
+        ['AAAA', 'ok', undefined, true],
+        ['MX', 'ok', undefined, true],
+        ['TXT', 'ok', undefined, true],
+        ['PTR', 'nxdomain', undefined, true],
+        ['CNAME', 'nodata', undefined, true],
+        ['NS', 'error', 'DNS_ETIMEOUT', true],
+        ['SRV', 'error', 'DNS_EWEIRD', true],
+        ['SOA', 'ok', undefined, true],
+        ['TLSA', 'error', 'DNS_UNSUPPORTED', true],
+        // the aborted lookup and the one its caller cut short publish nothing
+        ['A', 'ok', undefined, true],
+        ['A', 'error', 'DNS_FAILED', true],
+      ],
     )
-    assert.equal((await dns.resolve('x', 'SOA')).records.length, 1)
-    await assert.rejects(dns.resolve('x', 'TLSA'), /DNSSEC/)
-    const ac = new AbortController()
-    ac.abort()
-    await assert.rejects(dns.resolve('x', 'A', ac.signal))
-    const slow = systemResolver(
-      Object.assign({}, seam, {
-        resolve4: () =>
-          new Promise((_r, rej) => setTimeout(() => rej(Object.assign(new Error('c'), { code: 'ECANCELLED' })), 20)),
-      }) as never,
-    )
-    const mid = new AbortController()
-    const pending = slow.resolve('x', 'A', mid.signal)
-    mid.abort()
-    await assert.rejects(pending, { name: 'AbortError' })
-    const live = new AbortController()
-    assert.equal((await dns.resolve('x', 'A', live.signal)).authenticated, false)
-    const plain = systemResolver(
-      Object.assign({}, seam, {
-        resolve4: async () => {
-          throw new Error('x')
-        },
-      }) as never,
-    )
-    await assert.rejects(plain.resolve('x', 'A'), /DNS_FAILED|A x/)
   })
 
   it('an aborted lookup leaves the other queries of the shared resolver running', async () => {

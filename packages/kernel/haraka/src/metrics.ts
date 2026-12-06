@@ -16,6 +16,7 @@ import type {
 } from '@haraka/core'
 import type { DeliverChannels } from '@haraka/deliver'
 import type { WireChannels } from '@haraka/wire'
+import type { DnsChannels } from './dns.ts'
 import { openSpoolBytes } from './smtp/spool.ts'
 import { collectProcessMetrics } from './process-metrics.ts'
 
@@ -282,6 +283,7 @@ const AUTH_CHECK_RESULT: Readonly<Record<string, string>> = {
 
 const HOOK_BUCKETS = [0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]
 const SIZE_BUCKETS = [1e3, 1e4, 1e5, 1e6, 5e6, 1e7, 25e6, 5e7, 1e8]
+const DNS_BUCKETS = [0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]
 const DELIVERY_BUCKETS = [1, 5, 10, 30, 60, 300, 600, 1800, 3600, 21_600, 86_400, 604_800]
 
 /**
@@ -385,6 +387,10 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
     DEFAULT_BUCKETS,
     ['step'],
   )
+  const dnsLookups = registry.counter('dns_lookups_total', 'DNS lookups by record type and result', ['type', 'result'])
+  const dnsTime = registry.histogram('dns_lookup_duration_seconds', 'DNS lookup time, by record type', DNS_BUCKETS, [
+    'type',
+  ])
   const latency = registry.histogram(
     'delivery_latency_seconds',
     "Queued to delivered: the item's age when a recipient was delivered (queue time and every retry)",
@@ -402,6 +408,14 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
       code: String(reply?.code ?? ''),
     })
   const handlers: [string, (m: unknown) => void][] = [
+    [
+      'haraka:dns:lookup',
+      (m) => {
+        const { type, result, durationMs } = m as DnsChannels['haraka:dns:lookup']
+        dnsLookups.inc({ type, result })
+        dnsTime.observe(durationMs / 1000, { type })
+      },
+    ],
     [
       'haraka:session:start',
       (m) => {

@@ -311,6 +311,27 @@ describe('metrics through the server', () => {
     }
   })
 
+  it('counts DNS lookups by type and result with their time', async () => {
+    const registry = new Registry()
+    const stop = subscribeMetrics(registry)
+    try {
+      const lookup = diagnostics_channel.channel('haraka:dns:lookup')
+      lookup.publish({ type: 'MX', result: 'ok', durationMs: 25 })
+      lookup.publish({ type: 'MX', result: 'ok', durationMs: 5 })
+      lookup.publish({ type: 'TXT', result: 'nxdomain', durationMs: 12 })
+      lookup.publish({ type: 'PTR', result: 'temperror', durationMs: 1 })
+      lookup.publish({ type: 'TLSA', result: 'error', error: 'DNS_UNSUPPORTED', durationMs: 0 })
+      const text = renderSnapshot(registry.snapshot())
+      assert.match(text, /haraka_dns_lookups_total\{type="MX",result="ok"\} 2\n/)
+      assert.match(text, /haraka_dns_lookups_total\{type="TXT",result="nxdomain"\} 1\n/)
+      assert.match(text, /haraka_dns_lookups_total\{type="TLSA",result="error"\} 1\n/)
+      assert.match(text, /haraka_dns_lookup_duration_seconds_count\{type="MX"\} 2\n/)
+      assert.match(text, /haraka_dns_lookup_duration_seconds_sum\{type="MX"\} 0\.03\d*\n/)
+    } finally {
+      stop()
+    }
+  })
+
   it('a STARTTLS handshake through the server reaches the registry', async () => {
     const s = await start(
       {
