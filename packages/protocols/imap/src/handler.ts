@@ -1,4 +1,4 @@
-import type { HookKernel } from '@haraka/core'
+import { type HookKernel, publishDiagnostic } from '@haraka/core'
 import type { DirectoryBackend, SaslService } from '@haraka/auth'
 import type { BanService } from '@haraka/ban'
 import type { SharingService, StoreService } from '@haraka/store'
@@ -47,6 +47,7 @@ export function createImapHandler(opts: ImapHandlerOptions): ImapHandler {
   const sharing = opts.sharing ?? soloSharing(opts.store)
   const engines = new WeakMap<ConnectionInfo, { engine: BindableImapEngine; settings: ImapSettings }>()
   const sessions = new Map<DriverConnection<ImapEngineInput>, ImapSession>()
+  const openedAt = new WeakMap<DriverConnection<ImapEngineInput>, number>()
   const live = new Set<ImapSession>()
   return {
     sessions: live,
@@ -88,6 +89,8 @@ export function createImapHandler(opts: ImapHandlerOptions): ImapHandler {
       })
       sessions.set(conn, session)
       live.add(session)
+      openedAt.set(conn, performance.now())
+      publishDiagnostic('haraka:session:start', { session: conn.id, protocol: 'imap' })
       return session.open()
     },
     onEvent(event, conn) {
@@ -96,6 +99,11 @@ export function createImapHandler(opts: ImapHandlerOptions): ImapHandler {
     async onClose(conn) {
       const session = sessions.get(conn)
       sessions.delete(conn)
+      publishDiagnostic('haraka:session:end', {
+        session: conn.id,
+        protocol: 'imap',
+        durationMs: Math.max(0, performance.now() - (openedAt.get(conn) ?? performance.now())),
+      })
       if (!session) return
       live.delete(session)
       await session.close()

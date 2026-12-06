@@ -284,6 +284,7 @@ const AUTH_CHECK_RESULT: Readonly<Record<string, string>> = {
 const HOOK_BUCKETS = [0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]
 const SIZE_BUCKETS = [1e3, 1e4, 1e5, 1e6, 5e6, 1e7, 25e6, 5e7, 1e8]
 const DNS_BUCKETS = [0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]
+const COMMAND_BUCKETS = [0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30]
 const DELIVERY_BUCKETS = [1, 5, 10, 30, 60, 300, 600, 1800, 3600, 21_600, 86_400, 604_800]
 
 /**
@@ -387,6 +388,17 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
     DEFAULT_BUCKETS,
     ['step'],
   )
+  const commands = registry.counter('commands_total', 'Commands answered, by protocol, command and status', [
+    'protocol',
+    'command',
+    'status',
+  ])
+  const commandTime = registry.histogram(
+    'command_duration_seconds',
+    'Time of one command (an IMAP command, a POP3 command, a JMAP method call, a DAV request)',
+    COMMAND_BUCKETS,
+    ['protocol', 'command'],
+  )
   const dnsLookups = registry.counter('dns_lookups_total', 'DNS lookups by record type and result', ['type', 'result'])
   const dnsTime = registry.histogram('dns_lookup_duration_seconds', 'DNS lookup time, by record type', DNS_BUCKETS, [
     'type',
@@ -408,6 +420,14 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
       code: String(reply?.code ?? ''),
     })
   const handlers: [string, (m: unknown) => void][] = [
+    [
+      'haraka:command',
+      (m) => {
+        const { protocol, command, status, durationMs } = m as DiagnosticChannels['haraka:command']
+        commands.inc({ protocol, command, status })
+        commandTime.observe(durationMs / 1000, { protocol, command })
+      },
+    ],
     [
       'haraka:dns:lookup',
       (m) => {
@@ -477,7 +497,7 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
     [
       'haraka:listener:refused',
       (m) => {
-        const { protocol, reason } = m as WireChannels['haraka:listener:refused']
+        const { protocol, reason } = m as DiagnosticChannels['haraka:listener:refused']
         refused.inc({ protocol, reason })
       },
     ],

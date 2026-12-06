@@ -15,7 +15,7 @@ histogram buckets per label set at scrape, except a gauge declared `merge: max` 
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
-| `haraka_sessions_total` | counter | `protocol` | Sessions opened (`smtp`, `lmtp`, `imap`, `pop3`, `managesieve`, `http`). |
+| `haraka_sessions_total` | counter | `protocol` | Sessions opened (`smtp`, `lmtp`, `imap`, `pop3`, `managesieve`; `jmap` and `dav` count an authenticated request as a session). |
 | `haraka_sessions_active` | gauge | `protocol` | Sessions open now. |
 | `haraka_session_duration_seconds` | histogram | `protocol` | Session length, observed at the end. |
 | `haraka_transactions_total` | counter | `outcome` | SMTP transactions by outcome: `queued`, `rejected`, `tempfailed`, `reset`, `aborted`. |
@@ -23,6 +23,8 @@ histogram buckets per label set at scrape, except a gauge declared `merge: max` 
 | `haraka_hook_duration_seconds` | histogram | `plugin`, `hook` | Time of one hook call; a promise's time is its total. |
 | `haraka_message_size_bytes` | histogram | `outcome` | Message size at the end of DATA, by the transaction's outcome. |
 | `haraka_spool_pauses_total` | counter | | Times an SMTP session stopped reading while its spool caught up. |
+| `haraka_commands_total` | counter | `protocol`, `command`, `status` | IMAP commands (`OK`, `NO`, `BAD`, `-` when a handler answered by itself), POP3 commands (`ok`, `err`, `challenge`, `none`), ManageSieve commands (`ok`, `no`, `bye`), JMAP method calls (`ok`, `error`) and DAV requests (the HTTP status). |
+| `haraka_command_duration_seconds` | histogram | `protocol`, `command` | Time of one command or request. |
 
 ## Authentication and bans
 

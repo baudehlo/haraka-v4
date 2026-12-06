@@ -5,7 +5,16 @@ import type { Writable } from 'node:stream'
 import tls from 'node:tls'
 import zlib from 'node:zlib'
 import { AbortError } from '@haraka/core'
-import type { CertStore, ListenerInfo, LogContext, Logger, Protocol, ProxyInfo, SessionId, TlsInfo } from '@haraka/core'
+import type {
+  CertStore,
+  DiagnosticChannels,
+  ListenerInfo,
+  LogContext,
+  Logger,
+  ProxyInfo,
+  SessionId,
+  TlsInfo,
+} from '@haraka/core'
 import type {
   ConnectTarget,
   DriverConnection,
@@ -772,8 +781,6 @@ export interface WireChannels {
     readonly error: string
     readonly durationMs: number
   }
-  /** A connection a listener cap refused: `max_connections` or `max_connections_per_ip`. */
-  'haraka:listener:refused': { readonly protocol: Protocol; readonly reason: string }
   /**
    * The driver paused a socket under backpressure (an engine's own `pause-reading` is not here): `buffer` (unparsed
    * input over the read mark), `write` (output queued over the write mark) or `inflate` (COMPRESS=DEFLATE input).
@@ -1061,7 +1068,11 @@ export function createWireDriver(driverOpts: WireDriverOptions = {}): WireDriver
       /** Over a cap: the protocol's refusal in plaintext (implicit TLS has no plaintext), then close. */
       const refuse = (socket: net.Socket, why: string, reason: string) => {
         log.info(`refused ${normaliseIp(socket.remoteAddress)}: ${why}`)
-        if (refusedChannel.hasSubscribers) refusedChannel.publish({ protocol: options.listener.protocol, reason })
+        if (refusedChannel.hasSubscribers)
+          refusedChannel.publish({
+            protocol: options.listener.protocol,
+            reason,
+          } satisfies DiagnosticChannels['haraka:listener:refused'])
         if (options.tls.mode === 'implicit' || !handler.refuse) {
           socket.destroy()
           return

@@ -332,6 +332,36 @@ describe('metrics through the server', () => {
     }
   })
 
+  it('counts commands of every protocol by status with their time', async () => {
+    const registry = new Registry()
+    const stop = subscribeMetrics(registry)
+    try {
+      const command = diagnostics_channel.channel('haraka:command')
+      command.publish({ protocol: 'imap', command: 'FETCH', status: 'OK', durationMs: 4, session: 'S1', txn: null })
+      command.publish({ protocol: 'imap', command: 'FETCH', status: 'OK', durationMs: 6, session: 'S1', txn: null })
+      command.publish({ protocol: 'pop3', command: 'RETR', status: 'ok', durationMs: 20, session: 'S2', txn: null })
+      command.publish({
+        protocol: 'jmap',
+        command: 'Email/query',
+        status: 'ok',
+        durationMs: 12,
+        session: 'S3',
+        txn: null,
+      })
+      command.publish({ protocol: 'dav', command: 'PROPFIND', status: '207', durationMs: 30, session: 'S4', txn: null })
+      const text = renderSnapshot(registry.snapshot())
+      assert.match(text, /haraka_commands_total\{protocol="imap",command="FETCH",status="OK"\} 2\n/)
+      assert.match(text, /haraka_commands_total\{protocol="pop3",command="RETR",status="ok"\} 1\n/)
+      assert.match(text, /haraka_commands_total\{protocol="jmap",command="Email\/query",status="ok"\} 1\n/)
+      assert.match(text, /haraka_commands_total\{protocol="dav",command="PROPFIND",status="207"\} 1\n/)
+      assert.match(text, /haraka_command_duration_seconds_count\{protocol="imap",command="FETCH"\} 2\n/)
+      assert.match(text, /haraka_command_duration_seconds_sum\{protocol="imap",command="FETCH"\} 0\.01\d*\n/)
+      assert.doesNotMatch(text, /S1|S2/)
+    } finally {
+      stop()
+    }
+  })
+
   it('a STARTTLS handshake through the server reaches the registry', async () => {
     const s = await start(
       {

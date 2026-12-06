@@ -8,6 +8,9 @@ export interface DiagnosticIds {
   readonly txn: TransactionId | null
 }
 
+/** The protocols sessions and commands are counted for: the line protocols, HTTP, and the HTTP-based JMAP and DAV. */
+export type SessionProtocol = Protocol | 'jmap' | 'dav'
+
 /**
  * `node:diagnostics_channel` names and their message types (00 §3.2.9). Metrics and OTel subscribe; nothing is built
  * when nobody subscribes. Other packages export their own channel maps, composed like hook maps.
@@ -15,11 +18,15 @@ export interface DiagnosticIds {
 export interface DiagnosticChannels {
   'haraka:session:start': {
     readonly session: SessionId
-    readonly protocol: Protocol
+    readonly protocol: SessionProtocol
     /** The SMTP session's trace id (the W3C one OTel continues); the other protocols' ids are their own. */
     readonly traceId?: TraceId
   }
-  'haraka:session:end': { readonly session: SessionId; readonly protocol: Protocol; readonly durationMs: number }
+  'haraka:session:end': {
+    readonly session: SessionId
+    readonly protocol: SessionProtocol
+    readonly durationMs: number
+  }
   'haraka:transaction:start': { readonly session: SessionId; readonly txn: TransactionId }
   'haraka:transaction:end': {
     readonly txn: TransactionId
@@ -32,6 +39,8 @@ export interface DiagnosticChannels {
     readonly durationMs: number
     readonly async: boolean
   } & DiagnosticIds
+  /** A listener cap or a ban refused a connection before the greeting: the cap's name, or `banned`. */
+  'haraka:listener:refused': { readonly protocol: Protocol; readonly reason: string }
   /** A check's findings once known, or `skip` with why it did not run (its `when`, a missing need). */
   'haraka:check': {
     readonly plugin: PluginName
@@ -43,7 +52,7 @@ export interface DiagnosticChannels {
   'haraka:plugin:error': { readonly hook: string; readonly plugin: PluginName; readonly error: unknown } & DiagnosticIds
   /** One command of a line protocol (IMAP, POP3) or one JMAP method call, once answered. */
   'haraka:command': {
-    readonly protocol: Protocol | 'jmap'
+    readonly protocol: SessionProtocol
     readonly command: string
     /** The tagged response's status (`OK`, `NO`, `BAD`), `error` for a failed JMAP method. */
     readonly status: string
