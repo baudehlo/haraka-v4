@@ -53,7 +53,8 @@ describe('runner: delivery end to end', () => {
     }
     const byQueue = new Map(ends.map((e) => [e.queue, e]))
     const summary = (domain: string) => {
-      const e = byQueue.get(starts[of(domain)]?.queue as string) as OutboundChannels['haraka:delivery:end']
+      const s = starts[of(domain)] as OutboundChannels['haraka:delivery:start']
+      const e = byQueue.get(s.queue) as OutboundChannels['haraka:delivery:end']
       return [e.attempt, e.provider, e.results, e.durationMs >= 0, e.queuedMs >= 0]
     }
     assert.deepEqual(summary('example.test'), [
