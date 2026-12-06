@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- `fix(webmail): compose recipients fill the row`
+- `feat(autoconfig): sign the Apple profile (CMS)`
 - fix(mailauth): skip checks on relaying sessions
 - fix(dav): expand recurrences beyond index window
 - fix(webmail): compose recipients fill the row
