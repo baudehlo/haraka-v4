@@ -8,6 +8,13 @@ export type RuleField = 'from' | 'to' | 'subject'
 
 export type Condition =
   | { readonly kind: 'header'; readonly field: RuleField; readonly op: 'contains' | 'is'; readonly value: string }
+  | {
+      readonly kind: 'header'
+      readonly field: 'custom'
+      readonly name: string
+      readonly op: 'contains' | 'is'
+      readonly value: string
+    }
   | { readonly kind: 'attachment' }
   | { readonly kind: 'size'; readonly op: 'over' | 'under'; readonly kb: number }
 
@@ -39,9 +46,11 @@ const HEADERS: Readonly<Record<RuleField, string>> = { from: '"from"', to: '["to
 function test(c: Condition): string {
   switch (c.kind) {
     case 'header':
-      return c.field === 'subject'
-        ? `header :${c.op} ${HEADERS.subject} ${quote(c.value)}`
-        : `address :${c.op} ${HEADERS[c.field]} ${quote(c.value)}`
+      return c.field === 'custom'
+        ? `header :${c.op} ${quote(c.name)} ${quote(c.value)}`
+        : c.field === 'subject'
+          ? `header :${c.op} ${HEADERS.subject} ${quote(c.value)}`
+          : `address :${c.op} ${HEADERS[c.field]} ${quote(c.value)}`
     case 'attachment':
       // RFC 5173 :raw keeps the MIME headers of the parts, where attachments announce themselves
       return 'body :raw :contains "Content-Disposition: attachment"'
@@ -112,7 +121,10 @@ function validRule(v: unknown): v is Rule {
     Array.isArray(r.actions) &&
     r.conditions.every((c: Record<string, unknown>) =>
       c.kind === 'header'
-        ? FIELDS.has(c.field as string) && (c.op === 'contains' || c.op === 'is') && typeof c.value === 'string'
+        ? (FIELDS.has(c.field as string) ||
+            (c.field === 'custom' && typeof c.name === 'string' && /^[!-9;-~]+$/.test(c.name))) &&
+          (c.op === 'contains' || c.op === 'is') &&
+          typeof c.value === 'string'
         : c.kind === 'attachment' ||
           (c.kind === 'size' && (c.op === 'over' || c.op === 'under') && typeof c.kb === 'number'),
     ) &&

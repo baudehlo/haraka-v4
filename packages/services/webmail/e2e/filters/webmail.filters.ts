@@ -45,7 +45,7 @@ async function smtp(subject: string): Promise<void> {
   await send('DATA')
   expect(
     await send(
-      `From: Carol <carol@example.org>\r\nTo: alice@suite.test\r\nSubject: ${subject}\r\n\r\nPlease pay.\r\n.`,
+      `From: Carol <carol@example.org>\r\nTo: alice@suite.test\r\nSubject: ${subject}\r\nX-Haraka-Karma: trusted\r\n\r\nPlease pay.\r\n.`,
     ),
   ).toMatch(/^250 /)
   await send('QUIT')
@@ -62,6 +62,13 @@ test('a rule made in the filter editor files the next message', async ({ page })
   await rule.getByLabel('Rule name', { exact: true }).fill('Invoices')
   await rule.getByLabel('Condition', { exact: true }).selectOption('subject')
   await rule.getByLabel('Value', { exact: true }).fill('invoice')
+  await rule.getByRole('button', { name: 'Add condition' }).click()
+  await rule.getByLabel('Condition', { exact: true }).nth(1).selectOption('custom')
+  const header = rule.getByLabel('Header name', { exact: true })
+  await header.fill('X:invalid')
+  expect(await header.evaluate((input: HTMLInputElement) => input.validity.valid)).toBe(false)
+  await header.fill('X-Haraka-Karma')
+  await rule.getByLabel('Value', { exact: true }).nth(1).fill('trusted')
   await rule.getByLabel('Folder', { exact: true }).selectOption('Archive')
   await rule.getByRole('button', { name: 'Add action' }).click()
   await rule.getByLabel('Action', { exact: true }).nth(1).selectOption('read')
@@ -69,6 +76,9 @@ test('a rule made in the filter editor files the next message', async ({ page })
   await expect(page.getByRole('status').filter({ hasText: 'Saving: done' })).toBeVisible()
   await expect(page.getByRole('table', { name: 'Filter scripts' })).toContainText('webmail-filters')
   await expect(page.getByRole('table', { name: 'Filter scripts' })).toContainText('Active')
+  await page.reload()
+  await expect(page.getByLabel('Header name', { exact: true })).toHaveValue('X-Haraka-Karma')
+  await expect(page.getByLabel('Value', { exact: true }).nth(1)).toHaveValue('trusted')
 
   await smtp('Invoice 42 for November')
   await page.goto('/webmail/#/')
@@ -117,7 +127,7 @@ test('the saved rules open again in the editor; edits to the Sieve open the raw 
   await page.goto('/webmail/#/settings/filters')
   const rule = page.getByRole('group', { name: 'Rule 2' })
   await expect(rule.getByLabel('Rule name', { exact: true })).toHaveValue('Invoices')
-  await expect(rule.getByLabel('Value', { exact: true })).toHaveValue('invoice')
+  await expect(rule.getByLabel('Value', { exact: true }).first()).toHaveValue('invoice')
   await page.getByRole('button', { name: 'Edit as Sieve' }).click()
   const raw = page.getByRole('form', { name: 'Sieve script' })
   await expect(raw.getByLabel('Sieve source')).toHaveValue(/fileinto :create :flags "\\\\Seen" "Archive";/)

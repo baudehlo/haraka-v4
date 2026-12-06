@@ -5,6 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ### Unreleased
 
 - feat(webmail): show message source
+- feat(webmail): filter by custom headers
 - fix(jmap): keep one header block for empty Cc/Bcc
 - fix(webmail): remake a deleted Sent or Drafts folder
 - fix(webmail): report a sent message not filed in Sent
