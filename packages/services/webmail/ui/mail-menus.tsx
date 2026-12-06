@@ -112,7 +112,7 @@ export function rowMenu(ctx: AppContext, row: Row): MenuEntry[] {
         run: () => navigate(formatRoute({ kind: 'mail', mailboxId: null, search: `from:${from.email}`, thread: null })),
       },
     single && {
-      label: 'Download original',
+      label: 'Download as .eml file',
       run: () => act(saveBlob(model, email.blobId, emlName(email.subject), 'message/rfc822')),
     },
   ]

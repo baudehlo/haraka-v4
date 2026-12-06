@@ -60,7 +60,7 @@ test('row menu by keyboard: Shift+F10 and the context-menu key, arrows, a submen
   await expect(menu(page)).toBeVisible()
   await expect(item(page, 'Open')).toBeFocused()
   await page.keyboard.press('ArrowUp')
-  await expect(item(page, 'Download original')).toBeFocused()
+  await expect(item(page, 'Download as .eml file')).toBeFocused()
   // app shortcuts do not run underneath an open menu
   await page.keyboard.press('e')
   await expect(page.getByRole('status')).toHaveCount(0)

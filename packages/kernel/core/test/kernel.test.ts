@@ -350,6 +350,31 @@ describe('on_error', () => {
     assert.equal((published[0] as { plugin: string }).plugin, 'r')
   })
 
+  it('a published crash carries the session and transaction ids, null outside them', async () => {
+    const published: { hook: string; session: unknown; txn: unknown }[] = []
+    const crash = () => Promise.reject(new Error('down'))
+    const { kernel, session, txn } = setup([
+      definePlugin({ name: 'r', hooks: { init_master: crash, helo: crash, rcpt: crash } }),
+    ])
+    const listener = (m: unknown) => void published.push(m as (typeof published)[number])
+    diagnostics_channel.subscribe('haraka:plugin:error', listener)
+    try {
+      await kernel.lifecycle('init_master', server)
+      await kernel.decide('helo', session, 'h')
+      await kernel.decide('rcpt', txn, 'a', 'b', 'c')
+    } finally {
+      diagnostics_channel.unsubscribe('haraka:plugin:error', listener)
+    }
+    assert.deepEqual(
+      published.map((p) => [p.hook, p.session, p.txn]),
+      [
+        ['init_master', null, null],
+        ['helo', session.id, null],
+        ['rcpt', session.id, txn.id],
+      ],
+    )
+  })
+
   it('the phase deadline aborts the signal and tempfails', async () => {
     let reason: unknown
     const { kernel, txn } = setup([

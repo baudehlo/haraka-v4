@@ -241,8 +241,8 @@ export class Kernel<H extends HookMapShape<H>> implements HookKernel<H> {
         hook,
         plugin: entry.name,
         error,
-        session: view.session?.id ?? null,
-        txn: view.txn?.id ?? null,
+        session: view.session ? view.session.id : null,
+        txn: view.txn ? view.txn.id : null,
       })
   }
 

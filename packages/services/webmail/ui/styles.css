@@ -2017,6 +2017,21 @@ time,
   max-height: 90vh;
 }
 
+.source-view {
+  max-height: 65vh;
+  overflow: auto;
+  padding: 12px;
+  background: var(--bg2);
+  border-radius: var(--r-md);
+  font:
+    12px / 1.5 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .dialog h2 {
   margin: 0 0 14px;
 }
