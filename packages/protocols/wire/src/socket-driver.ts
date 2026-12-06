@@ -736,8 +736,11 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
         this.#transport({ type: 'tls-established', tls: info })
       },
       (err: Error) => {
-        this.#attach(raw)
         fail(err)
+        // A handshake that failed because the peer closed (TLS 1.3: its FIN can arrive with its Finished) leaves a
+        // socket whose close event already fired: listening for it again would keep the session open for ever.
+        if (raw.destroyed) this.#onClose()
+        else this.#attach(raw)
       },
     )
   }

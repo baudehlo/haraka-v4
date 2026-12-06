@@ -337,6 +337,29 @@ describe('wire driver: TLS', () => {
     await listener.drain(100)
   })
 
+  it('a peer that leaves as its handshake ends still closes the session, so a drain completes', async () => {
+    const h = lineHandler()
+    const { listener, port } = await listen(h, driverOptions({}, 'starttls'))
+    const c = await Client.connect(port)
+    c.send('STARTTLS\r\n')
+    await c.until('GO\r\n')
+    const secure = tls.connect({ socket: c.socket, servername: 'localhost', ca: [cert], rejectUnauthorized: false })
+    // TLS 1.3: the client finishes first; a server that reads the FIN with the client's Finished sees a failed handshake
+    await new Promise((resolve, reject) => {
+      secure.once('secureConnect', resolve)
+      secure.once('error', reject)
+    })
+    secure.destroy()
+    const drained = await Promise.race([
+      listener.drain(2000).then(() => true),
+      new Promise<false>((resolve) => setTimeout(() => resolve(false), 3000)),
+    ])
+    assert.equal(drained, true, 'drain hung on the session whose socket closed during the handshake')
+    assert.equal(listener.connections, 0)
+    assert.equal(h.closed.length, 1)
+    assert.ok(h.events.some((e) => 'transport' in e && e.transport === 'eof'))
+  })
+
   it('fails STARTTLS without a default certificate', async () => {
     const h = lineHandler()
     const store = { name: 'empty', lookup: async () => null }
