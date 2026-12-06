@@ -1216,4 +1216,41 @@ describe('scopes and plans', () => {
       ],
     )
   })
+
+  it('a check that throws or rejects is timed like any hook call; its findings are never published', async () => {
+    const hooksSeen: { plugin: string; hook: string; async: boolean }[] = []
+    const checks: Record<string, unknown>[] = []
+    const onHook = (m: unknown) => void hooksSeen.push(m as (typeof hooksSeen)[number])
+    const onCheck = (m: unknown) => void checks.push(m as Record<string, unknown>)
+    diagnostics_channel.subscribe('haraka:hook', onHook)
+    diagnostics_channel.subscribe('haraka:check', onCheck)
+    const { kernel, txn } = setup([
+      defineCheck({
+        name: 'throws',
+        phase: 'mail',
+        needs: [],
+        run: () => {
+          throw new Error('sync')
+        },
+      }),
+      defineCheck({ name: 'rejects', phase: 'mail', needs: [], run: () => Promise.reject(new Error('async')) }),
+      defineCheck({ name: 'array', phase: 'mail', needs: [], run: () => [1, 2] as never }),
+    ])
+    try {
+      await kernel.decide('mail', txn, 'f')
+    } finally {
+      diagnostics_channel.unsubscribe('haraka:hook', onHook)
+      diagnostics_channel.unsubscribe('haraka:check', onCheck)
+    }
+    assert.deepEqual(
+      hooksSeen.map((h) => [h.plugin, h.async]),
+      [
+        ['throws', false],
+        ['array', false],
+        ['rejects', true],
+      ],
+    )
+    // an array is not findings: the walk reports it as invalid, nothing is published for it
+    assert.deepEqual(checks, [])
+  })
 })

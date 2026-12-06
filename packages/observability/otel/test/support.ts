@@ -15,7 +15,7 @@ export interface Finished {
 }
 
 /** A tracer over an in-memory exporter: `spans()` reads what ended, in the order it ended. */
-export function harness() {
+export function harness(opts: { keep?: number } = {}) {
   const exporter = new InMemorySpanExporter()
   const provider = new TracerProvider({
     resource: resourceFromAttributes({ 'service.name': 'haraka-test' }),
@@ -27,7 +27,7 @@ export function harness() {
     { sinks: [{ format: 'json', write: (r) => void records.push(r) }], level: 'info' },
     { scope: 'worker:0' },
   )
-  const stop = subscribeTraces({ tracer: provider.getTracer('test'), log, me: 'mx.test' })
+  const stop = subscribeTraces({ tracer: provider.getTracer('test'), log, me: 'mx.test', ...opts })
   return {
     log,
     records,

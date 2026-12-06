@@ -205,4 +205,71 @@ describe('spans from the diagnostics channels', () => {
     await new Promise((r) => setImmediate(r))
     assert.equal(h.spans().length, 4)
   })
+
+  it('the edges: an unknown parent, a crashed plugin with a text error, a skipped check, a failed transaction, a past keep limit', async () => {
+    h = harness({ keep: 2 })
+    assert.equal(traceIdOf('A6E7B8C9-1234-4ABC-9DEF-0123456789AB'), SESSION_HEX)
+    publish('haraka:transaction:end', { txn: 'NOWHERE.1', outcome: 'queued' })
+    publish('haraka:delivery:end', { queue: 'NOWHERE', durationMs: 1, queuedMs: 1, results: {} })
+    publish('haraka:hook', { hook: 'helo', plugin: 'p', durationMs: 1, async: false, session: 'UNKNOWN', txn: null })
+    publish('haraka:plugin:error', { hook: 'helo', plugin: 'p', error: 'just a string', session: 'UNKNOWN', txn: null })
+    publish('haraka:check', { plugin: 'dkim', hook: 'data_post', skip: 'needs body', session: null, txn: null })
+    publish('haraka:session:start', { session: 'A', protocol: 'imap' })
+    publish('haraka:transaction:start', { session: 'A', txn: 'A.1' })
+    publish('haraka:check', {
+      plugin: 'dkim',
+      hook: 'data_post',
+      findings: { n: 5, b: true, long: 'x'.repeat(300) },
+      session: 'A',
+      txn: 'A.1',
+    })
+    publish('haraka:transaction:end', { txn: 'A.1', outcome: 'tempfailed' })
+    publish('haraka:delivery:start', { queue: 'A.1.1', traceId: traceIdOf('A'), txn: 'A.1' })
+    publish('haraka:delivery:end', {
+      queue: 'A.1.1',
+      durationMs: 1,
+      queuedMs: 1,
+      outcomes: new Map([
+        ['a', { outcome: 'stored' }],
+        ['b', { outcome: 'stored' }],
+        ['c', { outcome: 'rejected' }],
+      ]),
+    })
+    publish('haraka:session:start', { session: 'B', protocol: 'imap' })
+    publish('haraka:session:start', { session: 'C', protocol: 'imap' })
+    publish('haraka:session:end', { session: 'A', protocol: 'imap', durationMs: 1 })
+    const spans = h.spans()
+    assert.deepEqual(
+      spans.map((s) => [s.name, s.status]),
+      [
+        ['helo', 0],
+        ['transaction', 2],
+        ['local delivery', 2],
+        ['session', 0],
+      ],
+    )
+    const delivery = cast(spans.find((s) => s.name === 'local delivery'))
+    assert.equal(delivery.attributes['haraka.recipients.stored'], 2)
+    assert.equal(delivery.attributes['haraka.recipients.rejected'], 1)
+    const txn = cast(spans.find((s) => s.name === 'transaction'))
+    assert.equal(txn.attributes['haraka.txn.outcome'], 'tempfailed')
+    assert.deepEqual(txn.events, [
+      {
+        name: 'check',
+        attributes: {
+          'haraka.plugin': 'dkim',
+          'haraka.hook.name': 'data_post',
+          'haraka.finding.n': 5,
+          'haraka.finding.b': true,
+          'haraka.finding.long': 'x'.repeat(256),
+        },
+      },
+    ])
+    // the keep limit: A was dropped for B and C, so its end is recorded as a span of its own
+    h.stop()
+    assert.deepEqual(
+      h.spans().map((s) => s.name),
+      ['helo', 'transaction', 'local delivery', 'session', 'imap session', 'imap session'],
+    )
+  })
 })

@@ -10,6 +10,7 @@ import {
   type RecordedDecision,
   type Tempfail,
 } from '../decision.ts'
+import type { DiagnosticIds } from '../diagnostics.ts'
 import { AbortError, PluginError, type PluginFailure } from '../errors.ts'
 import type { HookKind } from '../hooks.ts'
 import type { PluginName } from '../ids.ts'
@@ -182,14 +183,12 @@ export abstract class Phase<O = unknown> implements ContextPhase {
   }
 
   hookTimed(entry: Entry, durationMs: number, async: boolean): void {
-    hookChannel.publish({
-      hook: this.hook,
-      plugin: entry.name,
-      durationMs,
-      async,
-      session: this.view.session?.id ?? null,
-      txn: this.view.txn?.id ?? null,
-    })
+    hookChannel.publish({ hook: this.hook, plugin: entry.name, durationMs, async, ...this.ids() })
+  }
+
+  /** The session and transaction a message names; null outside a session (connect_init, init_master). */
+  protected ids(): DiagnosticIds {
+    return { session: this.view.session?.id ?? null, txn: this.view.txn?.id ?? null }
   }
 
   wait(
@@ -483,7 +482,8 @@ export class DecidePhase extends Phase<DecidedOutcome & { readonly findings: Fin
       if (value === undefined) return this.checkSkipped(entry, `needs ${key}`)
       input[name] = value
     }
-    const t0 = this.timed ? performance.now() : 0
+    const timed = this.timed
+    const t0 = timed ? performance.now() : 0
     try {
       const r = (entry.fn as (c: unknown, i: unknown) => unknown)(ctx, input)
       if (!isThenable(r)) {
@@ -491,13 +491,11 @@ export class DecidePhase extends Phase<DecidedOutcome & { readonly findings: Fin
         return { state: 'done', findings: r }
       }
       // The walk may end before it reaches this check; its findings are published all the same, its rejection dropped.
-      const settled = () => {
-        if (this.timed) this.hookTimed(entry, performance.now() - t0, true)
-      }
-      r.then((v) => this.checkDone(entry, v, t0, true), settled)
+      const settled = timed ? () => this.hookTimed(entry, performance.now() - t0, true) : undefined
+      r.then((v) => this.checkDone(entry, v, t0, true), settled ?? (() => undefined))
       return { state: 'pending', promise: r }
     } catch (error) {
-      if (this.timed) this.hookTimed(entry, performance.now() - t0, false)
+      if (timed) this.hookTimed(entry, performance.now() - t0, false)
       return { state: 'crash', failure: 'throw', error }
     }
   }
@@ -510,21 +508,13 @@ export class DecidePhase extends Phase<DecidedOutcome & { readonly findings: Fin
       plugin: entry.name,
       hook: this.hook,
       findings: v as Readonly<Record<string, unknown>>,
-      session: this.view.session?.id ?? null,
-      txn: this.view.txn?.id ?? null,
+      ...this.ids(),
     })
   }
 
   checkSkipped(entry: Entry, skip: string): CheckState {
     this.view.results?.add(entry.name, { skip })
-    if (checkChannel.hasSubscribers)
-      checkChannel.publish({
-        plugin: entry.name,
-        hook: this.hook,
-        skip,
-        session: this.view.session?.id ?? null,
-        txn: this.view.txn?.id ?? null,
-      })
+    if (checkChannel.hasSubscribers) checkChannel.publish({ plugin: entry.name, hook: this.hook, skip, ...this.ids() })
     return { state: 'skip' }
   }
 

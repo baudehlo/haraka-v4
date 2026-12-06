@@ -64,6 +64,8 @@ export interface TracingOptions {
   readonly log: Logger
   /** The server's name (`config/me`): an attribute of every session span. */
   readonly me?: string
+  /** Sessions, transactions and deliveries kept for their children; past it the oldest is dropped (default 10 000). */
+  readonly keep?: number
 }
 
 /**
@@ -74,6 +76,7 @@ export interface TracingOptions {
  */
 export function subscribeTraces(options: TracingOptions): () => void {
   const { tracer } = options
+  const limit = options.keep ?? LIMIT
   const sessions = new Map<SessionId, Span>()
   const txns = new Map<TransactionId, Span>()
   const deliveries = new Map<string, Span>()
@@ -89,12 +92,12 @@ export function subscribeTraces(options: TracingOptions): () => void {
     name: string,
     attributes: Attributes,
     parent: Context,
-    durationMs?: number,
+    durationMs = 0,
     kind = SpanKind.INTERNAL,
     status: SpanStatusCode = SpanStatusCode.UNSET,
   ): Span => {
     const end = Date.now()
-    const span = tracer.startSpan(name, { startTime: end - (durationMs ?? 0), attributes, kind }, parent)
+    const span = tracer.startSpan(name, { startTime: end - durationMs, attributes, kind }, parent)
     if (status !== SpanStatusCode.UNSET) span.setStatus({ code: status })
     span.end(end)
     return span
@@ -106,7 +109,7 @@ export function subscribeTraces(options: TracingOptions): () => void {
   }
   const keep = <K, V>(map: Map<K, V>, key: K, value: V) => {
     map.set(key, value)
-    if (map.size > LIMIT) map.delete(map.keys().next().value as K)
+    if (map.size > limit) map.delete(map.keys().next().value as K)
   }
 
   const handlers: [string, (m: unknown) => void][] = [
