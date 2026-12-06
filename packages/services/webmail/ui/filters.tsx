@@ -276,6 +276,7 @@ const CONDITIONS: readonly [string, string][] = [
   ['from', 'From'],
   ['to', 'To or Cc'],
   ['subject', 'Subject'],
+  ['custom', 'Other header'],
   ['attachment', 'Has an attachment'],
   ['size', 'Size'],
 ]
@@ -283,6 +284,14 @@ const CONDITIONS: readonly [string, string][] = [
 function conditionOf(kind: string, old: Condition): Condition {
   if (kind === 'attachment') return { kind: 'attachment' }
   if (kind === 'size') return { kind: 'size', op: 'over', kb: old.kind === 'size' ? old.kb : 1024 }
+  if (kind === 'custom')
+    return {
+      kind: 'header',
+      field: 'custom',
+      name: old.kind === 'header' && old.field === 'custom' ? old.name : '',
+      op: old.kind === 'header' ? old.op : 'contains',
+      value: old.kind === 'header' ? old.value : '',
+    }
   return {
     kind: 'header',
     field: kind as 'from',
@@ -363,6 +372,16 @@ function RuleCard({
           </select>
           {c.kind === 'header' ? (
             <>
+              {c.field === 'custom' ? (
+                <input
+                  aria-label="Header name"
+                  placeholder="Header name"
+                  required
+                  pattern="[&#92;x21-&#92;x39&#92;x3b-&#92;x7e]+"
+                  value={c.name}
+                  onInput={(e) => setCondition(i, { ...c, name: value(e) })}
+                />
+              ) : null}
               <select
                 aria-label="Comparison"
                 value={c.op}
