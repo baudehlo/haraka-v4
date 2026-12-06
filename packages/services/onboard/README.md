@@ -21,6 +21,8 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
 - `/api/v1/onboard` behind `@haraka/auth` web sessions (CSRF, roles, tenant scoping): `domains/:domain/records`,
   `domains/:domain/doctor`, `domains/:domain/dkim` (list, generate, activate, delete), `certificates` (list, order),
   `certificates/orders/:id`.
+- The ACME certificate store lists its certificates (`certStore.list()`), so the metrics report days to expiry per
+  certificate (docs/METRICS.md).
 
 ## Public API
 

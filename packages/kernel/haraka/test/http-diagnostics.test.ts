@@ -12,7 +12,9 @@ const get = (port: number, path: string, headers: Record<string, string> = {}) =
   new Promise<{ status: number; body: string }>((resolve) => {
     http.get({ port, host: '127.0.0.1', path, headers, agent: false }, (res) => {
       let body = ''
-      res.on('data', (d: Buffer) => void (body += d.toString()))
+      res.on('data', (d: Buffer) => {
+        body += d.toString()
+      })
       res.on('end', () => resolve({ status: res.statusCode ?? 0, body }))
     })
   })

@@ -41,6 +41,8 @@ STARTTLS) and `imaps` (993, implicit TLS); sockets come from `@haraka/wire`.
   `/shared/imapsieve/*` metadata is read-only to clients; sharees cannot set `/private/imapsieve/*` or trigger the
   owner's private scripts on shared mailboxes.
 - Every log line carries `conn_id`; commands rebind it to `cmd_id = <session>.<n>`.
+- Publishes each session and each command with its status and time on `haraka:session:*` and `haraka:command`, and a
+  connection refused by the per-IP cap or a ban on `haraka:listener:refused` (docs/METRICS.md).
 
 ## Public API
 

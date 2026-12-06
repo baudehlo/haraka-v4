@@ -35,8 +35,9 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 - DKIM signing: the native `dkim_sign` plugin on `queue_outbound` signs for the From domain (else the envelope
   sender's) with every key of that domain: RSA-SHA256 and Ed25519-SHA256, simple/relaxed, oversigning, `x=`; keys from
   `dkimKeyStoreRef` or `config/dkim/<domain>/<selector>.pem`.
-- Log lines of a delivery carry `queue_id`, `trace_id`, the original `txn_id` and `tenant`;
-  `haraka:delivery:start`/`end` diagnostics channels.
+- Log lines of a delivery carry `queue_id`, `trace_id`, the original `txn_id` and `tenant`; `haraka:delivery:start`/`end`
+  diagnostics channels mark each attempt, the end one with the recipients by outcome, the destination's provider group
+  (`providerOf`), the attempt's time and the item's age (docs/METRICS.md).
 
 ## Public API
 

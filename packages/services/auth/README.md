@@ -57,6 +57,8 @@ read-only LDAP), web sessions, passkeys and the directory admin API. The `auth` 
 - Bootstrap: on first start with an empty directory, creates the `[bootstrap]` operator and imports an accounts file.
   Workers (`smtp.ini nodes > 0`) and cluster nodes starting together: the first to create a principal seeds it.
 - Directory CLI.
+- Every credential check publishes `haraka:auth` (protocol, mechanism, `ok` or the failure reason; never the user)
+  for the metrics (docs/METRICS.md).
 
 ## Public API
 

@@ -26,6 +26,8 @@ and the outbound SMTP client run their engine through it in the server process.
   fires on disconnect, drain or shutdown.
 - Optional protocol byte logging at level `protocol`.
 - Exposes TLS details to sessions, including the RFC 9266 `tls-exporter` channel binding for SCRAM-PLUS.
+- Diagnostics for the metrics (docs/METRICS.md): `haraka:tls:handshake` (version and key-exchange group) and
+  `haraka:tls:handshake:failed`, `haraka:listener:refused` (a listener cap), `haraka:connection:pause` (backpressure).
 
 ## Public API
 

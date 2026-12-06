@@ -20,6 +20,8 @@ The POP3 server: a sans-IO engine, the session over `@haraka/store` and the `pop
 - Optional exclusive lock per account (`-ERR [IN-USE]`); per-IP session limit; a banned IP gets `-ERR [SYS/TEMP]` at
   connect.
 - Every log line carries `conn_id`; commands rebind `cmd_id`.
+- Publishes each session and each command with its status and time on `haraka:session:*` and `haraka:command`, and a
+  connection refused by the per-IP cap or a ban on `haraka:listener:refused` (docs/METRICS.md).
 
 ## Public API
 

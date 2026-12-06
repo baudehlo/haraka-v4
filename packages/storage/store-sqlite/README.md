@@ -29,6 +29,8 @@ socket.
   `<pack.dir>/shard-<i>/`, `client.blobs` exposes a sharded `BlobStore` routed by account, and `AccountDriver.appendRaw`
   writes the blob, builds `MessageIndex`, and appends in one binary RPC and group-commit round. No worker_threads.
 - `verify` runs SQLite `integrity_check` and `foreign_key_check`.
+- Each request to a store process publishes `haraka:store:rpc` (the method, `ok`, `error` or `unavailable`, and its
+  time) for the metrics (docs/METRICS.md).
 
 ## Public API
 

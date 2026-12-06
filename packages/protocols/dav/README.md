@@ -32,6 +32,8 @@ store it reads.
   principals are readable through the directory.
 - Authentication through `@haraka/auth`'s web verifier (Basic with app passwords, Bearer, the webmail cookie), else
   Basic against the directory. Basic over plain HTTP is refused unless `allow_insecure`.
+- Metrics (docs/METRICS.md): an authenticated request counts as a `dav` session (`haraka:session:*`) and as a
+  command (`haraka:command`, the HTTP method and status).
 
 ## Public API
 

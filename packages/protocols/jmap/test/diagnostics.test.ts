@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import diagnostics_channel from 'node:diagnostics_channel'
 import { after, before, it } from 'node:test'
-import { type Harness, harness, USING } from './support.ts'
+import { type Harness, harness } from './support.ts'
 
 let h: Harness
 before(async () => {
