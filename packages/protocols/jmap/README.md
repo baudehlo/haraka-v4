@@ -41,6 +41,8 @@ process; the webmail is its main client.
   MDN/send checks its identity the same way at send time); per-user \Seen, calendar colours, event alerts and keywords; push
   (EventSource, WebSocket, Web Push, CalendarAlert) of shared accounts to every user who sees them; the company
   directory as a read-only `directory` address book (SH34, `store.ini [sharing] directory_book`).
+- Metrics (docs/METRICS.md): an authenticated HTTP request counts as a `jmap` session (`haraka:session:*`) and each
+  method call as a command (`haraka:command`, `ok` or `error`).
 
 ## Public API
 

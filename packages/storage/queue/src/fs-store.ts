@@ -6,7 +6,8 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { type Cancellable, type Clock, createLogger, HarakaError, type Logger, type QueueId } from '@haraka/core'
-import type { Destination, EnqueueRequest, QueueItem, QueueRecipient } from './item.ts'
+import type { Destination, EnqueueRequest, QueueItem, QueueRecipient, TrafficClass } from './item.ts'
+import type { QueueState } from './store.ts'
 import type { AttemptEnd } from './outbound.ts'
 import {
   CorruptFileError,
@@ -1573,14 +1574,21 @@ export class FsQueueStore implements QueueStore {
     await this.#ready(signal)
     await this.#scan(true)
     const byClass = new Map<string, number>()
+    const byClassState = new Map<string, { class: TrafficClass; state: QueueState; count: number }>()
     let bytes = 0
     let oldest: number | null = null
     for (const e of this.#entries.values()) {
-      byClass.set(e.item.destination.class, (byClass.get(e.item.destination.class) ?? 0) + 1)
+      const cls = e.item.destination.class
+      byClass.set(cls, (byClass.get(cls) ?? 0) + 1)
+      const state = this.#stateOf(e, this.#clock.now())
+      const k = `${cls}\0${state}`
+      const row = byClassState.get(k) ?? { class: cls, state, count: 0 }
+      row.count++
+      byClassState.set(k, row)
       bytes += e.item.size
       oldest = oldest === null ? e.item.queuedAt : Math.min(oldest, e.item.queuedAt)
     }
-    return { items: this.#entries.size, bytes, byClass, oldest }
+    return { items: this.#entries.size, bytes, byClass, oldest, byClassState: [...byClassState.values()] }
   }
 
   onReady(listener: (destination: Destination) => void): () => void {

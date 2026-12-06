@@ -1,4 +1,4 @@
-import { type Cancellable, HarakaError, type Logger } from '@haraka/core'
+import { type Cancellable, HarakaError, type Logger, publishDiagnostic, type SessionId } from '@haraka/core'
 import { type Args, isObject } from './args.ts'
 import { MethodError, RequestError } from './errors.ts'
 import type { CoreLimits, Invocation, JmapPrincipal, JmapRequest, JmapResponse } from './protocol.ts'
@@ -180,6 +180,7 @@ export async function dispatch(request: JmapRequest, opts: DispatchOptions): Pro
   const responses: Invocation[] = []
   const createdIds = new Map(Object.entries(request.createdIds ?? {}))
   const using = new Set(request.using)
+  const session = (opts.log.context.conn_id as SessionId | undefined) ?? null
 
   const run = async (name: string, args: Args, callId: string): Promise<Record<string, unknown>> => {
     const spec = opts.methods.get(name)
@@ -215,10 +216,27 @@ export async function dispatch(request: JmapRequest, opts: DispatchOptions): Pro
   for (const [name, rawArgs, callId] of request.methodCalls) {
     opts.signal?.throwIfAborted()
     pendingExtra = []
+    const started = performance.now()
     try {
       const result = await run(name, resolveReferences(rawArgs, responses), callId)
       responses.push([name, result, callId], ...pendingExtra)
+      publishDiagnostic('haraka:command', {
+        protocol: 'jmap',
+        command: name,
+        status: 'ok',
+        durationMs: performance.now() - started,
+        session,
+        txn: null,
+      })
     } catch (err) {
+      publishDiagnostic('haraka:command', {
+        protocol: 'jmap',
+        command: name,
+        status: 'error',
+        durationMs: performance.now() - started,
+        session,
+        txn: null,
+      })
       const e = failure(err)
       // a client that went away (navigation, push reconnect) aborts its request: not a server fault
       if (e.type === 'serverFail') {

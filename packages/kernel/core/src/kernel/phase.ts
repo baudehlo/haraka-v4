@@ -10,6 +10,7 @@ import {
   type RecordedDecision,
   type Tempfail,
 } from '../decision.ts'
+import type { DiagnosticIds } from '../diagnostics.ts'
 import { AbortError, PluginError, type PluginFailure } from '../errors.ts'
 import type { HookKind } from '../hooks.ts'
 import type { PluginName } from '../ids.ts'
@@ -66,6 +67,7 @@ function call(fn: Entry['fn'], ctx: unknown, args: readonly unknown[]): unknown 
 
 const hookChannel = diagnostics_channel.channel('haraka:hook')
 const decisionChannel = diagnostics_channel.channel('haraka:decision')
+const checkChannel = diagnostics_channel.channel('haraka:check')
 
 function allowed(decision: Decision, permitted: readonly Action[] | undefined): boolean {
   if (permitted !== undefined && !permitted.includes(decision.action)) return false
@@ -171,29 +173,43 @@ export abstract class Phase<O = unknown> implements ContextPhase {
     } catch (err) {
       return this.crash(entry, 'throw', err)
     }
-    if (timed) {
-      hookChannel.publish({
-        hook: this.hook,
-        plugin: entry.name,
-        durationMs: performance.now() - t0,
-        async: isThenable(r),
-      })
+    if (isThenable(r)) {
+      // the promise's own time: a hook that times out or outlives the phase publishes nothing
+      const settled = timed ? () => this.hookTimed(entry, performance.now() - t0, true) : undefined
+      return this.wait(r, entry, (v) => step(entry, v), settled)
     }
-    if (isThenable(r)) return this.wait(r, entry, (v) => step(entry, v))
+    if (timed) this.hookTimed(entry, performance.now() - t0, false)
     return step(entry, r)
   }
 
-  wait(p: PromiseLike<unknown>, entry: Entry | null, then: (v: unknown) => Step<O>): typeof ASYNC {
+  hookTimed(entry: Entry, durationMs: number, async: boolean): void {
+    hookChannel.publish({ hook: this.hook, plugin: entry.name, durationMs, async, ...this.ids() })
+  }
+
+  /** The session and transaction a message names; null outside a session (connect_init, init_master). */
+  protected ids(): DiagnosticIds {
+    return { session: this.view.session?.id ?? null, txn: this.view.txn?.id ?? null }
+  }
+
+  wait(
+    p: PromiseLike<unknown>,
+    entry: Entry | null,
+    then: (v: unknown) => Step<O>,
+    settled?: () => void,
+  ): typeof ASYNC {
     const token = ++this.token
     this.pending = entry
     if (this.deadline === 0) this.host.track(this, true)
     this.arm(entry)
     p.then(
       (v) => {
-        if (token === this.token && !this.done) this.proceed(then(v))
+        if (token !== this.token || this.done) return
+        settled?.()
+        this.proceed(then(v))
       },
       (err: unknown) => {
         if (token !== this.token || this.done) return
+        settled?.()
         // A null entry is a deny chain, which never rejects.
         this.proceed(this.crash(entry as Entry, 'reject', err))
       },
@@ -276,7 +292,12 @@ export abstract class Phase<O = unknown> implements ContextPhase {
       ...extra,
       at: Date.now(),
     }
-    if (decisionChannel.hasSubscribers) decisionChannel.publish({ decidedBy: by })
+    if (decisionChannel.hasSubscribers)
+      decisionChannel.publish({
+        decidedBy: by,
+        session: this.view.session?.id ?? null,
+        txn: this.view.txn?.id ?? null,
+      })
     return by
   }
 
@@ -454,28 +475,47 @@ export class DecidePhase extends Phase<DecidedOutcome & { readonly findings: Fin
   startCheck(entry: Entry): CheckState {
     const ctx = this.ctx(entry)
     const skip = this.skipReason(entry, ctx)
-    if (skip !== null) {
-      this.view.results?.add(entry.name, { skip })
-      return { state: 'skip' }
-    }
+    if (skip !== null) return this.checkSkipped(entry, skip)
     const input: Record<string, unknown> = {}
     for (const [key, name, resolve] of entry.needs) {
       const value = resolve(this.view)
-      if (value === undefined) {
-        this.view.results?.add(entry.name, { skip: `needs ${key}` })
-        return { state: 'skip' }
-      }
+      if (value === undefined) return this.checkSkipped(entry, `needs ${key}`)
       input[name] = value
     }
+    const timed = this.timed
+    const t0 = timed ? performance.now() : 0
     try {
       const r = (entry.fn as (c: unknown, i: unknown) => unknown)(ctx, input)
-      if (!isThenable(r)) return { state: 'done', findings: r }
-      // The walk may end before it reaches this check; its rejection is then dropped here.
-      r.then(undefined, () => undefined)
+      if (!isThenable(r)) {
+        this.checkDone(entry, r, t0, false)
+        return { state: 'done', findings: r }
+      }
+      // The walk may end before it reaches this check; its findings are published all the same, its rejection dropped.
+      const settled = timed ? () => this.hookTimed(entry, performance.now() - t0, true) : undefined
+      r.then((v) => this.checkDone(entry, v, t0, true), settled ?? (() => undefined))
       return { state: 'pending', promise: r }
     } catch (error) {
+      if (timed) this.hookTimed(entry, performance.now() - t0, false)
       return { state: 'crash', failure: 'throw', error }
     }
+  }
+
+  /** A finished check: its time on `haraka:hook`, its findings on `haraka:check` (a crash is `haraka:plugin:error`). */
+  checkDone(entry: Entry, v: unknown, t0: number, async: boolean): void {
+    if (this.timed) this.hookTimed(entry, performance.now() - t0, async)
+    if (!checkChannel.hasSubscribers || typeof v !== 'object' || v === null || Array.isArray(v)) return
+    checkChannel.publish({
+      plugin: entry.name,
+      hook: this.hook,
+      findings: v as Readonly<Record<string, unknown>>,
+      ...this.ids(),
+    })
+  }
+
+  checkSkipped(entry: Entry, skip: string): CheckState {
+    this.view.results?.add(entry.name, { skip })
+    if (checkChannel.hasSubscribers) checkChannel.publish({ plugin: entry.name, hook: this.hook, skip, ...this.ids() })
+    return { state: 'skip' }
   }
 
   skipReason(entry: Entry, ctx: HookContext): string | null {

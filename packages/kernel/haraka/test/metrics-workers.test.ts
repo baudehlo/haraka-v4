@@ -43,6 +43,8 @@ describe('multi-worker metrics aggregation', () => {
     b.histogram('session_duration_seconds', 'Duration', [0.1, 1], ['listener']).observe(2.0, { listener: 'sub' })
 
     b.counter('only_b_total', 'Only worker B').inc()
+    a.gauge('queue_oldest_queued_seconds', 'Oldest item', [], { merge: 'max' }).set(3)
+    b.gauge('queue_oldest_queued_seconds', 'Oldest item', [], { merge: 'max' }).set(40)
 
     const merged = mergeSnapshots([a.snapshot(), b.snapshot()])
     const text = renderSnapshot(merged)
@@ -58,6 +60,8 @@ describe('multi-worker metrics aggregation', () => {
     assert.match(text, /haraka_session_duration_seconds_count\{listener="mx"\} 2\n/)
     assert.match(text, /haraka_session_duration_seconds_count\{listener="sub"\} 1\n/)
     assert.match(text, /haraka_only_b_total 1\n/)
+    // a gauge read per process whose merged value is the largest, not the sum
+    assert.match(text, /haraka_queue_oldest_queued_seconds 40\n/)
   })
 
   it('worker bridge handles collect, scrape, timeout fallback and close', async () => {
@@ -77,9 +81,11 @@ describe('multi-worker metrics aggregation', () => {
 
     const bridge = createWorkerMetricsBridge(reg, channel, 40)
 
-    // Responds to METRICS_COLLECT
+    // Responds to METRICS_COLLECT (after the collectors ran)
     emit('ignored')
     emit({ type: METRICS_COLLECT, id: 'c1' })
+    assert.equal(sent.length, 0)
+    await new Promise((r) => setImmediate(r))
     const snapMsg = sent.pop() as { type: string; id: string; snapshot: unknown[] }
     assert.equal(snapMsg.type, METRICS_SNAPSHOT)
     assert.equal(snapMsg.id, 'c1')

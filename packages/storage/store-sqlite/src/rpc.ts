@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import diagnostics_channel from 'node:diagnostics_channel'
 import fs from 'node:fs'
 import net from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -496,6 +497,32 @@ interface Pending {
   readonly reject: (err: StoreError) => void
 }
 
+/** `node:diagnostics_channel` names and messages of the store RPC (core `DiagnosticChannels` style). */
+export interface StoreRpcChannels {
+  /**
+   * One request answered by a store process (every page of a paged read is one): `ok`, `error` when the store
+   * process answered with an error, or `unavailable` when the process went away before it answered.
+   */
+  'haraka:store:rpc': {
+    readonly method: string
+    readonly durationMs: number
+    readonly result: 'ok' | 'error' | 'unavailable'
+    readonly error?: string
+  }
+}
+
+const rpcChannel = diagnostics_channel.channel('haraka:store:rpc')
+
+const rpcDone = (
+  method: string,
+  started: number,
+  result: StoreRpcChannels['haraka:store:rpc']['result'],
+  error?: string,
+) => {
+  if (rpcChannel.hasSubscribers)
+    rpcChannel.publish({ method, durationMs: performance.now() - started, result, ...(error && { error }) })
+}
+
 /** One multiplexed connection to one store process; reconnects on the next call after the process restarted. */
 class Connection {
   readonly path: string
@@ -569,10 +596,27 @@ class Connection {
     id = ++this.#next,
     bin?: Uint8Array | null,
   ): Promise<ReplyFrame> {
-    await this.#ready()
+    const started = rpcChannel.hasSubscribers ? performance.now() : 0
+    try {
+      await this.#ready()
+    } catch (err) {
+      // a store process that does not come back within the connect timeout
+      if (started) rpcDone(m, started, 'unavailable', (err as StoreError).code)
+      throw err
+    }
     const write = this.#write as (frame: Buffer) => void
     return new Promise<ReplyFrame>((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject })
+      this.#pending.set(id, {
+        resolve: (r) => {
+          if (started)
+            rpcDone(m, started, 'err' in r.reply ? 'error' : 'ok', 'err' in r.reply ? r.reply.err.code : undefined)
+          resolve(r)
+        },
+        reject: (err) => {
+          if (started) rpcDone(m, started, 'unavailable', err.code)
+          reject(err)
+        },
+      })
       write(encodeFrame(encode({ id, a, m, p } satisfies Request), bin))
     })
   }

@@ -132,7 +132,10 @@ export function createWorkerMetricsBridge(
     if (typeof msg !== 'object' || msg === null) return
     const m = msg as { type?: string; id?: string; text?: string }
     if (m.type === METRICS_COLLECT && typeof m.id === 'string') {
-      channel.send({ type: METRICS_SNAPSHOT, id: m.id, snapshot: registry.snapshot() })
+      registry
+        .collect()
+        .then((snapshot) => channel.send({ type: METRICS_SNAPSHOT, id: m.id, snapshot }))
+        .catch(() => channel.send({ type: METRICS_SNAPSHOT, id: m.id, snapshot: registry.snapshot() }))
     } else if (m.type === METRICS_REPLY && typeof m.id === 'string' && typeof m.text === 'string') {
       const p = pending.get(m.id)
       if (!p) return
@@ -148,7 +151,7 @@ export function createWorkerMetricsBridge(
       return new Promise<string>((resolve) => {
         const timer = setTimeout(() => {
           pending.delete(id)
-          resolve(registry.render())
+          void registry.render().then(resolve)
         }, timeoutMs)
         timer.unref()
         pending.set(id, { resolve, timer })
@@ -159,7 +162,7 @@ export function createWorkerMetricsBridge(
       channel.off('message', onMessage)
       for (const [, p] of pending) {
         clearTimeout(p.timer)
-        p.resolve(registry.render())
+        void registry.render().then(p.resolve)
       }
       pending.clear()
     },

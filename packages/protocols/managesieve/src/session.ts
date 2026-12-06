@@ -1,4 +1,4 @@
-import type { AccountId, AuthIdentity, Logger, TlsInfo } from '@haraka/core'
+import { type AccountId, type AuthIdentity, type Logger, publishDiagnostic, type TlsInfo } from '@haraka/core'
 import type { AuthFailureReason, MechanismName, SaslContext, SaslExchange, SaslService } from '@haraka/auth'
 import { checkName, compile, ScriptError, type ScriptStore } from '@haraka/sieve'
 import type { DriverConnection, ProtocolHandler } from '@haraka/wire'
@@ -149,6 +149,7 @@ export class ManageSieveSession {
   }
 
   open(): void {
+    publishDiagnostic('haraka:session:start', { session: this.#conn.id, protocol: 'managesieve' })
     this.#respond(ok(undefined, undefined, this.#capabilities()))
   }
 
@@ -175,10 +176,21 @@ export class ManageSieveSession {
 
   async onEvent(ev: ManageSieveEvent): Promise<void> {
     switch (ev.type) {
-      case 'command':
+      case 'command': {
         this.#busy = true
         this.#commands++
-        return this.#finish(await this.#command(ev.command))
+        const started = performance.now()
+        const response = await this.#command(ev.command)
+        publishDiagnostic('haraka:command', {
+          protocol: 'managesieve',
+          command: ev.command.name,
+          status: response.status.toLowerCase(),
+          durationMs: performance.now() - started,
+          session: this.#conn.id,
+          txn: null,
+        })
+        return this.#finish(response)
+      }
       case 'auth-response':
         return this.#finish(await this.#authResponse(ev.args))
       case 'protocol-error':
@@ -210,6 +222,11 @@ export class ManageSieveSession {
   #close(error?: Error): void {
     if (this.#closed) return
     this.#closed = true
+    publishDiagnostic('haraka:session:end', {
+      session: this.#conn.id,
+      protocol: 'managesieve',
+      durationMs: Date.now() - this.#started,
+    })
     this.#exchange?.exchange.abort()
     this.#exchange = null
     const who = this.#identity ? JSON.stringify(this.#identity.username) : '-'

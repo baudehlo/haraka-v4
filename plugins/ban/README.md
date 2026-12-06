@@ -72,7 +72,7 @@ node --test 'plugins/ban/test/**/*.test.ts'   # redis-kv.test.ts starts and remo
 - `list()` is best-effort: two processes banning at once can drop an entry from the index (the ban still holds); the
   index keeps at most 10,000 entries. The `ranges` key has the same race, and there it decides the ban.
 - A failure recorded while the IP is already banned still counts toward the next, doubled ban.
-- No metrics; a KV outage logs one warning per lookup.
+- `haraka:ban` diagnostics: each ban, lock, lift and refusal by scope (`ip`, `range`, `account`) and origin (`auto`, `manual`), for the metrics (docs/METRICS.md); a KV outage logs one warning per lookup.
 - One Redis endpoint: no Cluster, Sentinel or TLS.
 
 Details: [docs/s-auth/ban.md](../../docs/s-auth/ban.md).

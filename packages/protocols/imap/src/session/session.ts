@@ -12,6 +12,7 @@ import type {
   Uid,
 } from '@haraka/core'
 import { changeRights, hasAnyRight, imapRights, SUPPORTED_RIGHTS } from '@haraka/core'
+import { publishDiagnostic } from '@haraka/core'
 import type { DirectoryBackend, SaslContext, SaslExchange, SaslService } from '@haraka/auth'
 import type { BanService } from '@haraka/ban'
 import {
@@ -450,6 +451,7 @@ export class ImapSession {
     if (ImapShared.count(this.#deps.shared.perIp, ip, 1) > this.#s.sessionsPerIp) {
       ImapShared.count(this.#deps.shared.perIp, ip, -1)
       this.#log.notice(`too many connections from ${ip}`)
+      publishDiagnostic('haraka:listener:refused', { protocol: 'imap', reason: 'max_connections_per_ip' })
       this.#send([{ type: 'status', status: 'BYE', code: { code: 'UNAVAILABLE' }, text: 'Too many connections' }])
       this.#conn.submit({ type: 'logout' })
       this.#closed = true
@@ -464,6 +466,7 @@ export class ImapSession {
     const verdict = await this.#deps.ban?.isBanned(this.#conn.info.remote.ip, this.#conn.signal)
     if (verdict?.banned) {
       this.#log.notice(`refused banned ${this.#conn.info.remote.ip}${verdict.reason ? `: ${verdict.reason}` : ''}`)
+      publishDiagnostic('haraka:listener:refused', { protocol: 'imap', reason: 'banned' })
       this.#send([
         { type: 'status', status: 'BYE', code: { code: 'UNAVAILABLE' }, text: 'Too many failures; try again later' },
       ])
@@ -717,7 +720,16 @@ export class ImapSession {
         if (reply.after) this.#conn.submit(reply.after)
       }
       const status = last?.type === 'tagged' ? last.status : '-'
-      this.#log.info(`${cmd.name} tag=${cmd.tag} ${status} ms=${(performance.now() - started).toFixed(1)}`)
+      const durationMs = performance.now() - started
+      this.#log.info(`${cmd.name} tag=${cmd.tag} ${status} ms=${durationMs.toFixed(1)}`)
+      publishDiagnostic('haraka:command', {
+        protocol: 'imap',
+        command: cmd.name,
+        status,
+        durationMs,
+        session: this.#conn.id,
+        txn: null,
+      })
     }
     this.#busy = false
     if (this.#expired) return this.#expire()

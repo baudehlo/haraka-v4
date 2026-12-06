@@ -15,6 +15,9 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
   451 4.3.0 (421 4.3.0 and a disconnect where the hook closes), logged at crit, counted in `plugin_errors_total`, and
   published on the `haraka:plugin:error` diagnostics channel. `continue` logs and moves on.
 - Records `decidedBy` (plugin, hook, kind, scope, reason, rule, findings) on every decision.
+- Publishes `haraka:hook` timings, `haraka:decision`, `haraka:plugin:error` and, for checks, `haraka:check` (the findings,
+  or why the check was skipped); `DiagnosticChannels` types the messages and `publishDiagnostic(name, message)` is the
+  publisher every package shares (docs/METRICS.md).
 - Resolves check `needs` from the session and transaction (`remote.ip`, `helo`, `tls`, `auth`, `envelope.mailFrom`,
   `envelope.rcpts`, `headers`, `body`); a missing need skips the check.
 - Runs the deny chain once per refusal (SMTP `deny`); an `accept` from it resumes the chain.

@@ -226,6 +226,7 @@ export function memoryQueue(): QueueStore & { items: Map<string, { item: QueueIt
       bytes: [...items.values()].reduce((a, b) => a + b.body.length, 0),
       byClass: new Map([['local', items.size]]),
       oldest: null,
+      byClassState: items.size ? [{ class: 'local', state: 'ready', count: items.size }] : [],
     }),
     onReady(l) {
       listeners.add(l)

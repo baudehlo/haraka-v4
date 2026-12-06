@@ -72,6 +72,11 @@ describe('AcmeManager', () => {
     assert.equal(creds.notAfter, Date.parse(leaf.validTo))
     assert.equal(await m.certStore.lookup('other.example'), null)
     assert.equal(await m.certStore.lookup(null), null)
+    const listed = (await m.certStore.list?.()) ?? []
+    assert.deepEqual(
+      listed.map((c) => [c.names, c.notAfter === creds.notAfter]),
+      [[creds.names, true]],
+    )
 
     const [cert] = await m.certificates()
     assert.deepEqual(cert, {

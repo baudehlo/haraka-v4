@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import diagnostics_channel from 'node:diagnostics_channel'
 import { describe, it } from 'node:test'
 import type { AccountId, QueueId } from '@haraka/core'
 import { StoreError, type StoreService } from '@haraka/store'
@@ -85,6 +86,32 @@ const outcome = (m: ReadonlyMap<string, RecipientOutcome>, k: string) => m.get(k
 const code = (o: RecipientOutcome) => ('reply' in o ? `${o.reply.code} ${o.reply.enhanced}` : o.outcome)
 
 describe('createDeliverService: resolve', () => {
+  it('publishes the delivery end with each outcome, the trace id and the timings', async () => {
+    const s = setup()
+    const ends: Record<string, unknown>[] = []
+    const onEnd = (m: unknown) => void ends.push(m as Record<string, unknown>)
+    diagnostics_channel.subscribe('haraka:delivery:end', onEnd)
+    try {
+      await deliver(s, ['alice@example.com', 'dave@example.com'])
+    } finally {
+      diagnostics_channel.unsubscribe('haraka:delivery:end', onEnd)
+    }
+    assert.equal(ends.length, 1)
+    const e = ends[0] as { queue: string; traceId: string; durationMs: number; queuedMs: number }
+    assert.match(e.queue, /^Q\d+$/)
+    assert.equal(e.traceId, `trace-${e.queue.slice(1)}`)
+    assert.equal(e.durationMs, 0)
+    assert.equal(e.queuedMs, 4000)
+    const outcomes = [...(ends[0] as { outcomes: Map<string, RecipientOutcome> }).outcomes.entries()]
+    assert.deepEqual(
+      outcomes.map(([k, o]) => [k, o.outcome]),
+      [
+        ['alice@example.com', 'stored'],
+        ['dave@example.com', 'rejected'],
+      ],
+    )
+  })
+
   it('stores a principal in INBOX with the bytes as received', async () => {
     const s = setup()
     const out = await deliver(s, ['alice@example.com'])

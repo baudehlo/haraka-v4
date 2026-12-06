@@ -149,6 +149,36 @@
   "@nodable/entities": [
     "MIT"
   ],
+  "@opentelemetry/api": [
+    "Apache-2.0"
+  ],
+  "@opentelemetry/core": [
+    "Apache-2.0"
+  ],
+  "@opentelemetry/exporter-trace-otlp-http": [
+    "Apache-2.0"
+  ],
+  "@opentelemetry/otlp-exporter-base": [
+    "Apache-2.0"
+  ],
+  "@opentelemetry/otlp-transformer": [
+    "Apache-2.0"
+  ],
+  "@opentelemetry/resources": [
+    "Apache-2.0"
+  ],
+  "@opentelemetry/sdk-logs": [
+    "Apache-2.0"
+  ],
+  "@opentelemetry/sdk-metrics": [
+    "Apache-2.0"
+  ],
+  "@opentelemetry/sdk-trace": [
+    "Apache-2.0"
+  ],
+  "@opentelemetry/semantic-conventions": [
+    "Apache-2.0"
+  ],
   "@peculiar/asn1-schema": [
     "MIT"
   ],

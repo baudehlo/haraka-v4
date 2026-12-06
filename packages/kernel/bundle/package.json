@@ -20,6 +20,7 @@
     "@haraka/mailauth": "*",
     "@haraka/mcp": "*",
     "@haraka/onboard": "*",
+    "@haraka/otel": "*",
     "@haraka/pop3": "*",
     "haraka": "*"
   },

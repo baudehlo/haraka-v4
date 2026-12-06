@@ -18,6 +18,8 @@ listener, default `127.0.0.1:4190` with STARTTLS.
   BADNAME); compile errors are `NO "line N: …"`; any other failure is `NO (TRYLATER)`.
 - Provides `sieveScriptStoreRef` over the mail store's METADATA when no other service has.
 - `drain()` sends `BYE (TRYLATER)`; every line is logged with the connection ID.
+- Publishes each session and each command with its status and time on `haraka:session:*` and `haraka:command`
+  (docs/METRICS.md).
 
 ## Public API
 

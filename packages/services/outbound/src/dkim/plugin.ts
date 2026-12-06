@@ -1,6 +1,14 @@
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { type Cancellable, createServiceRef, definePluginFor, type MessageBody } from '@haraka/core'
+import diagnostics_channel from 'node:diagnostics_channel'
+import {
+  type Cancellable,
+  createServiceRef,
+  definePluginFor,
+  type MessageBody,
+  type SessionId,
+  type TransactionId,
+} from '@haraka/core'
 import { type Infer, schema } from '@haraka/config'
 import type { SmtpHooks } from '@haraka/smtp'
 import { BodyHasher, DEFAULT_OVERSIGNED, DEFAULT_SIGNED_HEADERS, type DkimKey, dkimKey, signHeaders } from './sign.ts'
@@ -43,6 +51,19 @@ export function fileKeyStore(dir: string, ttlMs = 60_000): DkimKeyStore {
   }
 }
 
+/** `node:diagnostics_channel` names and messages of DKIM signing (core `DiagnosticChannels` style). */
+export interface DkimSignChannels {
+  /** A message on `queue_outbound`: `signed`, with each signature's algorithm, or `no-key` for its sender domain. */
+  'haraka:dkim:sign': {
+    readonly session: SessionId | null
+    readonly txn: TransactionId | null
+    readonly result: 'signed' | 'no-key'
+    readonly algorithms: readonly string[]
+  }
+}
+
+const signChannel = diagnostics_channel.channel('haraka:dkim:sign')
+
 export const dkimSignConfigShape = {
   main: {
     /** `header/body` canonicalization (RFC 6376 §3.4). */
@@ -78,6 +99,10 @@ export interface DkimSignOptions {
   readonly configDir?: string
 }
 
+const publish = (message: DkimSignChannels['haraka:dkim:sign']) => {
+  if (signChannel.hasSubscribers) signChannel.publish(message)
+}
+
 /**
  * Native DKIM signing (06 M11) on `queue_outbound`, so it runs on relayed mail just before it is queued, as v3's
  * `dkim_sign` did. It signs for the From domain (DMARC alignment), else the envelope sender's, once per key of that
@@ -102,6 +127,7 @@ export function dkimSignPlugin(opts: DkimSignOptions = {}) {
         }
         if (keys.length === 0) {
           ctx.results.add({ skip: 'no key for the sender domain' })
+          publish({ session: txn.session, txn: txn.id, result: 'no-key', algorithms: [] })
           return
         }
         const [hc, bc] = ctx.config.main.canonicalization.split('/') as [Canon, Canon]
@@ -123,6 +149,7 @@ export function dkimSignPlugin(opts: DkimSignOptions = {}) {
         // the first key's signature ends up on top, where receivers look first
         for (const v of values.reverse()) txn.headers.prepend('DKIM-Signature', v.trimStart())
         ctx.results.add({ pass: keys.map((k) => `${k.selector}._domainkey.${k.domain} ${k.algorithm}`) })
+        publish({ session: txn.session, txn: txn.id, result: 'signed', algorithms: keys.map((k) => k.algorithm) })
       },
     },
   })

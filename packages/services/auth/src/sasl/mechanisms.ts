@@ -95,7 +95,7 @@ export function scramMechanism(auth: Authenticator, options: ScramOptions, plus 
         if (cbType !== null && !binding) return fail('malformed', 'unsupported-channel-binding-type')
         const controls = auth.refuseControls(ctx, name, first.username, first.gs2.authzid)
         if (controls) return fromResult(controls, utf8('e=invalid-username-encoding'))
-        const refused = await auth.throttled(ctx, first.username, signal())
+        const refused = await auth.throttled(ctx, first.username, signal(), name)
         if (refused) return fromResult(refused)
         const found = await auth.scram(first.username, signal())
         const secrets =

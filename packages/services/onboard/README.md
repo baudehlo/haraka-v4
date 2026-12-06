@@ -25,6 +25,8 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
   (`Authorization: Bearer <http.ini [admin] token or admin.token>`, an operator, as on `/api/v1`):
   `domains/:domain/records`, `domains/:domain/doctor`, `domains/:domain/dkim` (list, generate, activate, delete),
   `certificates` (list, order), `certificates/orders/:id`.
+- The ACME certificate store lists its certificates (`certStore.list()`), so the metrics report days to expiry per
+  certificate (docs/METRICS.md).
 
 ## Public API
 

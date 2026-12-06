@@ -3,6 +3,7 @@ import { generateKeyPairSync, type KeyObject } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import diagnostics_channel from 'node:diagnostics_channel'
 import { after, describe, it } from 'node:test'
 import { type HookTable, type MessageBody, transactionContext } from '@haraka/core'
 import type { SmtpHooks } from '@haraka/smtp'
@@ -197,6 +198,34 @@ describe('dkim_sign plugin (queue_outbound)', () => {
     assert.deepEqual(txn.results.get('dkim_sign')?.skip, ['no key for the sender domain'])
     const empty = k.transaction(k.session())
     await k.kernel.provide('queue_outbound', empty)
+  })
+
+  it('publishes what it signed, or that it had no key, under the transaction', async () => {
+    const seen: Record<string, unknown>[] = []
+    const collect = (m: unknown) => void seen.push(m as Record<string, unknown>)
+    diagnostics_channel.subscribe('haraka:dkim:sign', collect)
+    const ids: { session: string; txn: string }[] = []
+    try {
+      const k = kit(dkimSignPlugin({ store: memoryKeyStore([rsaKey, edKey]) }))
+      const messages = [
+        [MESSAGE, 'bounce@example.test'],
+        [MESSAGE.replace('example.test', 'nokey.test'), 'x@nokey.test'],
+      ] as const
+      for (const [message, from] of messages) {
+        const session = k.session({ relaying: true })
+        const txn = k.transaction(session)
+        ids.push({ session: session.id, txn: txn.id })
+        const body = messageBody(message)
+        Object.assign(txn, { body, headers: body.headers, mailFrom: envelopeAddress(from) })
+        await k.kernel.provide('queue_outbound', txn)
+      }
+    } finally {
+      diagnostics_channel.unsubscribe('haraka:dkim:sign', collect)
+    }
+    assert.deepEqual(seen, [
+      { session: ids[0]?.session, txn: ids[0]?.txn, result: 'signed', algorithms: ['rsa-sha256', 'ed25519-sha256'] },
+      { session: ids[1]?.session, txn: ids[1]?.txn, result: 'no-key', algorithms: [] },
+    ])
   })
 
   it('reads keys from the key store service, or from files', async () => {

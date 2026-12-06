@@ -6,6 +6,7 @@ import type {
   QueueFilter,
   QueueItem,
   QueueRecipient,
+  QueueState,
   QueueStats,
   QueueStore,
   TrafficClass,
@@ -216,12 +217,18 @@ export function memoryQueue(opts: { now?: () => number } = {}): MemoryQueue {
       const byClass = new Map<TrafficClass, number>()
       let bytes = 0
       let oldest: number | null = null
-      for (const { item } of entries.values()) {
+      const byClassState = new Map<string, { class: TrafficClass; state: QueueState; count: number }>()
+      for (const { item, lease } of entries.values()) {
         byClass.set(item.destination.class, (byClass.get(item.destination.class) ?? 0) + 1)
         bytes += item.size
         oldest = oldest === null ? item.queuedAt : Math.min(oldest, item.queuedAt)
+        const state: QueueState = lease ? 'leased' : item.nextAttemptAt > Date.now() ? 'deferred' : 'ready'
+        const k = `${item.destination.class}\0${state}`
+        const row = byClassState.get(k) ?? { class: item.destination.class, state, count: 0 }
+        row.count++
+        byClassState.set(k, row)
       }
-      return { items: entries.size, bytes, byClass, oldest }
+      return { items: entries.size, bytes, byClass, oldest, byClassState: [...byClassState.values()] }
     },
     onReady(listener) {
       listeners.add(listener)

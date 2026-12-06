@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash, createHmac } from 'node:crypto'
+import diagnostics_channel from 'node:diagnostics_channel'
 import { after, before, describe, test } from 'node:test'
 import {
   certificateLogin,
@@ -702,5 +703,53 @@ describe('control characters (RFC 4013 §2.3)', () => {
     }
     assert.deepEqual(new Set(failures.map((e) => `${e.username}|${e.reason}`)), new Set(['|malformed']))
     assert.equal(failures.length, exchanges.length + 2)
+  })
+})
+
+describe('haraka:auth (metrics)', () => {
+  test('every credential check publishes its protocol, mechanism and result, never the user', async () => {
+    const seen: Record<string, unknown>[] = []
+    const collect = (m: unknown) => void seen.push(m as Record<string, unknown>)
+    diagnostics_channel.subscribe('haraka:auth', collect)
+    try {
+      const { auth, blocked } = authenticator(f.dir)
+      const plain = plainMechanism(auth)
+      await drive(plain.start(ctx()), '\0alice\0pencil')
+      await drive(plain.start(ctx()), '\0alice\0wrong')
+      await drive(plain.start(ctx()), '\0nobody\0x')
+      await drive(plain.start(ctx()), 'alice\0alice')
+      blocked.add('192.0.2.1')
+      await drive(plain.start(ctx()), '\0alice\0pencil')
+      blocked.clear()
+      const scram = scramMechanism(auth, { serverSecret: secret }).start(ctx())
+      blocked.add('alice')
+      await scram.step(new TextEncoder().encode(scramClient('alice', 'pencil').first))
+      blocked.clear()
+      const down = Object.create(f.dir) as DirectoryBackend
+      down.lookup = async () => {
+        throw new Error('ldap down')
+      }
+      const { auth: failing } = authenticator(f.dir, { directory: down })
+      await drive(plainMechanism(failing).start(ctx({ protocol: 'smtp' })), '\0alice\0pencil')
+      const gone = Object.create(f.dir) as DirectoryBackend
+      gone.lookup = async () => {
+        throw Object.assign(new Error('aborted'), { name: 'AbortError' })
+      }
+      const { auth: aborted } = authenticator(f.dir, { directory: gone })
+      await drive(loginMechanism(aborted).start(ctx()), null, ['alice', 'pencil'])
+    } finally {
+      diagnostics_channel.unsubscribe('haraka:auth', collect)
+    }
+    assert.deepEqual(seen, [
+      { session: 'S1', protocol: 'imap', mechanism: 'PLAIN', result: 'ok' },
+      { session: 'S1', protocol: 'imap', mechanism: 'PLAIN', result: 'bad-credentials' },
+      { session: 'S1', protocol: 'imap', mechanism: 'PLAIN', result: 'unknown-user' },
+      { session: 'S1', protocol: 'imap', mechanism: 'PLAIN', result: 'malformed' },
+      { session: 'S1', protocol: 'imap', mechanism: 'PLAIN', result: 'too-many-attempts' },
+      { session: 'S1', protocol: 'imap', mechanism: 'SCRAM-SHA-256', result: 'too-many-attempts' },
+      { session: 'S1', protocol: 'smtp', mechanism: 'PLAIN', result: 'temporary' },
+      { session: 'S1', protocol: 'imap', mechanism: 'LOGIN', result: 'aborted' },
+    ])
+    assert.ok(!JSON.stringify(seen).includes('alice'))
   })
 })

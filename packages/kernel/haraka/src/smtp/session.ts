@@ -129,6 +129,10 @@ const channels = {
   txnStart: diagnostics_channel.channel('haraka:transaction:start'),
   txnEnd: diagnostics_channel.channel('haraka:transaction:end'),
   decision: diagnostics_channel.channel('haraka:decision'),
+  /** `{ session, txn, bytes, outcome }`: a message's size once its data is in. */
+  message: diagnostics_channel.channel('haraka:message'),
+  /** `{ session }`: the session stopped reading while its spool caught up. */
+  spoolPause: diagnostics_channel.channel('haraka:spool:pause'),
 }
 
 const r = (code: number, enhanced: Reply['enhanced'] | undefined, ...lines: string[]): Reply =>
@@ -198,8 +202,9 @@ export class SessionDriver implements CompatHost {
   /** The connection's logger with origin `smtp`, built on first use and again after a transaction rebind. */
   #logger: Logger | undefined
 
+  /** Bound to the trace id too, so a session line joins its OTel trace (text sinks print it while tracing is on). */
   get #log(): Logger {
-    this.#logger ??= this.#conn.log.child({ origin: 'smtp' })
+    this.#logger ??= this.#conn.log.child({ origin: 'smtp', trace_id: this.session.traceId })
     return this.#logger
   }
 
@@ -240,7 +245,8 @@ export class SessionDriver implements CompatHost {
     if (decision === undefined || decidedBy === null) return
     const rec = reply === null ? { decision, decidedBy } : { decision, decidedBy, reply }
     ;(this.session.transaction?.decisions ?? this.session.decisions).push(rec)
-    channels.decision.publish(reply === null ? { decidedBy } : { decidedBy, reply })
+    const ids = { session: this.session.id, txn: this.session.transaction?.id ?? null }
+    channels.decision.publish(reply === null ? { decidedBy, ...ids } : { decidedBy, reply, ...ids })
     if (decision.action === 'reject' || decision.action === 'tempfail') {
       this.#log.info(`${hook} ${decision.action} by ${decidedBy.plugin}: ${reply?.code ?? ''}`)
     }
@@ -257,7 +263,7 @@ export class SessionDriver implements CompatHost {
   async open(): Promise<void> {
     const { kernel } = this.#rt
     const s = this.session
-    channels.sessionStart.publish({ session: s.id })
+    channels.sessionStart.publish({ session: s.id, traceId: s.traceId, protocol: s.protocol })
     if (this.#conn.log.isLevelEnabled('notice'))
       this.#log.notice(
         `connect ip=${s.remote.ip} port=${s.remote.port} local_ip=${s.local.ip} local_port=${s.local.port}`,
@@ -335,7 +341,11 @@ export class SessionDriver implements CompatHost {
         `disconnect ip=${s.remote.ip} rdns=${s.remote.host ?? ''} helo=${s.state.hello.host ?? ''} relay=${s.relaying ? 'Y' : 'N'} early=${s.state.earlyTalker ? 'Y' : 'N'} txns=${s.transactionCount} rcpts=${s.state.rcptCount.accept}/${s.state.rcptCount.tempfail}/${s.state.rcptCount.reject} msgs=${s.state.msgCount.accept}/${s.state.msgCount.tempfail}/${s.state.msgCount.reject} errors=${s.errors} time=${((Date.now() - s.startedAt) / 1000).toFixed(3)}`,
       )
     if (channels.sessionEnd.hasSubscribers)
-      channels.sessionEnd.publish({ session: s.id, durationMs: Date.now() - s.startedAt })
+      channels.sessionEnd.publish({
+        session: s.id,
+        durationMs: Date.now() - s.startedAt,
+        protocol: s.protocol,
+      })
   }
 
   // --- events
@@ -703,6 +713,7 @@ export class SessionDriver implements CompatHost {
     // the disk is slower than the client: stop reading until the spool has written half its window
     this.#paused = true
     this.#conn.submit({ type: 'pause-reading' })
+    if (channels.spoolPause.hasSubscribers) channels.spoolPause.publish({ session: this.session.id })
     void body.drained(SPOOL_WINDOW / 2).then(() => {
       this.#paused = false
       this.#conn.submit({ type: 'resume-reading' })
@@ -845,10 +856,18 @@ export class SessionDriver implements CompatHost {
     const key = outcome === 'queued' ? 'accept' : outcome === 'tempfailed' ? 'tempfail' : 'reject'
     s.state.msgCount[key]++
     const txn = s.transaction
-    if (txn && this.#conn.log.isLevelEnabled('notice')) {
-      this.#log.notice(
-        `message mid=${txn.headers.first('Message-ID') ?? ''} size=${(txn.body as MessageBody).size} rcpts=${txn.legacy.rcpt_count.accept}/${txn.legacy.rcpt_count.tempfail}/${txn.legacy.rcpt_count.reject} from=${(txn.mailFrom as Address).format()} ${outcome}`,
-      )
+    if (txn) {
+      if (this.#conn.log.isLevelEnabled('notice'))
+        this.#log.notice(
+          `message mid=${txn.headers.first('Message-ID') ?? ''} size=${(txn.body as MessageBody).size} rcpts=${txn.legacy.rcpt_count.accept}/${txn.legacy.rcpt_count.tempfail}/${txn.legacy.rcpt_count.reject} from=${(txn.mailFrom as Address).format()} ${outcome}`,
+        )
+      if (channels.message.hasSubscribers)
+        channels.message.publish({
+          session: s.id,
+          txn: txn.id,
+          bytes: (txn.body as MessageBody).size,
+          outcome,
+        })
     }
     this.#endTransaction(outcome)
     return Promise.resolve(this.#rt.kernel.lifecycle('reset_transaction', s)).then(() => undefined)

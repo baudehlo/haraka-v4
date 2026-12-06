@@ -41,7 +41,7 @@ the server process and, when configured, an LMTP listener for an external MTA.
   nothing queued.
 - LMTP-out (`createLmtpStoreTransport`): an `OutboundTransport` handing mail to an external store over LMTP.
 - Log lines carry `queue_id`, `trace_id`, `txn_id`, `tenant` and `account`; `haraka:delivery:start`/`end` diagnostics
-  channels mark each delivery.
+  channels mark each delivery, the end one with every recipient's outcome and the timings (docs/METRICS.md).
 
 ## Public API
 

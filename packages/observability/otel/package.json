@@ -1,0 +1,28 @@
+{
+  "name": "@haraka/otel",
+  "version": "4.0.0-dev.0",
+  "private": true,
+  "description": "OpenTelemetry traces of sessions, transactions, hooks, commands and deliveries, exported over OTLP",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.22"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "dist"
+  ],
+  "dependencies": {
+    "@haraka/config": "*",
+    "@haraka/core": "*",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/core": "^3.1.2",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.302.0",
+    "@opentelemetry/resources": "^3.1.2",
+    "@opentelemetry/sdk-trace": "^3.1.2",
+    "haraka": "*"
+  }
+}

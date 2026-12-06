@@ -28,6 +28,7 @@ import type {
 } from '@haraka/queue'
 import { readHeaderBlock, tlsRequiredNo } from './headers.ts'
 import { classify, type ClassRule, defaultClassRules, planRetry } from './classify.ts'
+import { providerOf } from './providers.ts'
 import { isLocal, localReply } from './client.ts'
 import type { DsnAction } from './dsn.ts'
 import { type DsnSubject, notifies, queueDsn } from './dsn-queue.ts'
@@ -99,14 +100,31 @@ interface Ended {
   readonly discarded?: boolean
 }
 
+/** What one attempt did to its recipients, by final outcome (WP0 `AttemptEnd`). */
+export type AttemptResults = Readonly<Record<'delivered' | 'bounced' | 'deferred' | 'delayed', number>>
+
 /** `node:diagnostics_channel` messages of outbound delivery (core `DiagnosticChannels` style; tools/log-ids marks). */
 export interface OutboundChannels {
   'haraka:delivery:start': {
     readonly queue: QueueItem['id']
     readonly attempt: number
     readonly destination: Destination
+    readonly traceId: QueueItem['traceId']
+    /** The transaction the message came from; the trace continues it. */
+    readonly txn: QueueItem['origin']['txn']
   }
-  'haraka:delivery:end': { readonly queue: QueueItem['id']; readonly attempt: number }
+  'haraka:delivery:end': {
+    readonly queue: QueueItem['id']
+    readonly attempt: number
+    readonly traceId: QueueItem['traceId']
+    /** The destination's provider group (`providers.ts`). */
+    readonly provider: string
+    /** This attempt's own time. */
+    readonly durationMs: number
+    /** The item's age at the end of the attempt: queue time plus every retry so far. */
+    readonly queuedMs: number
+    readonly results: AttemptResults
+  }
 }
 
 const startChannel = diagnostics_channel.channel('haraka:delivery:start')
@@ -136,6 +154,11 @@ export class OutboundRunner {
   readonly #kicking = new Map<string, boolean>()
   readonly #crashes = new Map<string, number>()
   readonly #inflight = new Set<Promise<void>>()
+  /** Each attempt's outcomes by recipient and the host it reached, until its end is published. */
+  readonly #tallies = new WeakMap<
+    DeliveryAttempt,
+    { results: Record<keyof AttemptResults, number>; mx: string | null }
+  >()
   readonly #abort = new AbortController()
   #total = 0
   #running = false
@@ -260,8 +283,15 @@ export class OutboundRunner {
       origin: 'outbound',
     })
     this.counts.attempts++
+    this.#tallies.set(attempt, { results: { delivered: 0, bounced: 0, deferred: 0, delayed: 0 }, mx: null })
     if (startChannel.hasSubscribers) {
-      startChannel.publish({ queue: item.id, attempt: attempt.attempt, destination: item.destination })
+      startChannel.publish({
+        queue: item.id,
+        attempt: attempt.attempt,
+        destination: item.destination,
+        traceId: item.traceId,
+        txn: item.origin.txn,
+      })
     }
     // AbortSignal.timeout() would keep its timer and signals alive for 0.9 × lease (9 minutes by default) after the
     // attempt ends: at a few hundred attempts a second, tens of MB per process.
@@ -280,7 +310,17 @@ export class OutboundRunner {
     } finally {
       clearTimeout(timer)
     }
-    if (endChannel.hasSubscribers) endChannel.publish({ queue: item.id, attempt: attempt.attempt })
+    const tally = this.#tallies.get(attempt) as { results: AttemptResults; mx: string | null }
+    if (endChannel.hasSubscribers)
+      endChannel.publish({
+        queue: item.id,
+        attempt: attempt.attempt,
+        traceId: item.traceId,
+        provider: providerOf(item.destination.domain, tally.mx),
+        durationMs: this.#now - attempt.startedAt,
+        queuedMs: this.#now - item.queuedAt,
+        results: tally.results,
+      })
   }
 
   async #crashed(lease: Lease, attempt: DeliveryAttempt, log: Logger, err: unknown): Promise<void> {
@@ -315,8 +355,19 @@ export class OutboundRunner {
     }
   }
 
-  #terminal(_attempt: DeliveryAttempt, event: 'delivered' | 'bounced' | 'deferred' | 'delayed', n: number): void {
+  #terminal(
+    attempt: DeliveryAttempt,
+    event: keyof AttemptResults,
+    n: number,
+    mx: string | null = null,
+    recipients = n,
+  ): void {
     if (n > 0) this.counts[event]++
+    const tally = this.#tallies.get(attempt)
+    if (tally) {
+      tally.results[event] += recipients
+      if (mx) tally.mx = mx
+    }
   }
 
   async #run(lease: Lease, attempt: DeliveryAttempt, log: Logger, signal: AbortSignal): Promise<void> {
@@ -476,7 +527,7 @@ export class OutboundRunner {
   async #delay(lease: Lease, attempt: DeliveryAttempt, ms: number, rcpts: readonly QueueRecipient[], log: Logger) {
     await this.#o.store.defer(lease, this.#now + ms, lease.item.rcpts)
     log.info(`delayed ${Math.round(ms / 1000)}s by send_email`)
-    this.#terminal(attempt, 'delayed', 1)
+    this.#terminal(attempt, 'delayed', 1, null, rcpts.length)
     this.#o.kernel.observe('delayed', attempt, { retryAfterMs: ms, rcpts })
   }
 
@@ -585,17 +636,18 @@ export class OutboundRunner {
     else await this.#o.store.complete(lease, rcpts)
 
     const k = this.#o.kernel
+    const mx = report?.host ?? null
     if (delivered.length) {
-      this.#terminal(attempt, 'delivered', delivered.length)
+      this.#terminal(attempt, 'delivered', delivered.length, mx)
       log.info(`delivered ${delivered.length} recipient(s)${report ? ` to ${report.host}[${report.ip}]` : ''}`)
       k.observe('delivered', attempt, report ?? pluginReport(delivered, now - item.queuedAt))
     }
     if (real.length) {
-      this.#terminal(attempt, 'bounced', real.length)
+      this.#terminal(attempt, 'bounced', real.length, mx)
       log.info(`bounced ${real.length} recipient(s): ${(real[0] as Ended).reply.lines[0]}`)
     }
     if (deferInfo && deferred.length) {
-      this.#terminal(attempt, 'deferred', deferred.length)
+      this.#terminal(attempt, 'deferred', deferred.length, mx)
       log.info(
         `deferred ${deferred.length} recipient(s) for ${Math.round(deferInfo.delayMs / 1000)}s: ${deferInfo.error}`,
       )

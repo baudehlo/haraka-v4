@@ -214,6 +214,9 @@ export function createAcmeManager(o: AcmeManagerOptions): AcmeManager {
       watchers.add(onChange)
       signal?.addEventListener('abort', () => watchers.delete(onChange), { once: true })
     },
+    async list() {
+      return [...certs.values()].map((c) => ({ names: [...c.names], notAfter: c.notAfter }))
+    },
   }
 
   const checkRenewals = (): void => {

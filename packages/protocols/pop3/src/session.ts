@@ -1,6 +1,16 @@
 import type { BanService } from '@haraka/ban'
 import os from 'node:os'
-import type { AuthIdentity, AccountId, BlobId, CommandId, LogContext, MailboxId, TlsInfo, Uid } from '@haraka/core'
+import {
+  type AuthIdentity,
+  type AccountId,
+  type BlobId,
+  type CommandId,
+  type LogContext,
+  type MailboxId,
+  publishDiagnostic,
+  type TlsInfo,
+  type Uid,
+} from '@haraka/core'
 import type { AuthFailureReason, AuthResult, SaslContext, SaslExchange, SaslService, SaslStep } from '@haraka/auth'
 import { type AccountStore, type ChangeOrigin, type StoreService, StoreError, uidSet } from '@haraka/store'
 import type { DriverConnection } from '@haraka/wire'
@@ -118,6 +128,7 @@ export class Pop3Session {
     const verdict = await this.#opts.ban?.isBanned(this.#conn.info.remote.ip, this.#conn.signal)
     if (verdict?.banned) {
       this.#conn.log.notice(`refused banned ${this.#conn.info.remote.ip}${verdict.reason ? `: ${verdict.reason}` : ''}`)
+      publishDiagnostic('haraka:listener:refused', { protocol: 'pop3', reason: 'banned' })
       this.#conn.submit(closeWith({ ok: false, code: 'SYS/TEMP', text: 'Too many failures; try again later' }))
       return
     }
@@ -131,16 +142,21 @@ export class Pop3Session {
 
   async #answer(ev: Pop3Event): Promise<Answer> {
     switch (ev.type) {
-      case 'command':
+      case 'command': {
         this.#next(describe(ev.command))
-        try {
-          return await this.#command(ev.command)
-        } catch (error) {
-          return this.#failed(error)
-        }
-      case 'invalid':
+        const started = performance.now()
+        const answer = await this.#command(ev.command).catch((error: unknown) => this.#failed(error))
+        this.#answered(ev.command.name, answer, started)
+        return answer
+      }
+      case 'invalid': {
         this.#next(ev.error.keyword || '(empty line)')
-        return this.#badCommand(ev.error.kind === 'unknown-command' ? 'Unknown command' : `Syntax: ${ev.error.message}`)
+        const answer = this.#badCommand(
+          ev.error.kind === 'unknown-command' ? 'Unknown command' : `Syntax: ${ev.error.message}`,
+        )
+        this.#answered(ev.error.keyword || '-', answer, performance.now())
+        return answer
+      }
       case 'line-too-long':
         if (this.#exchange) return this.#authFailed('malformed', 'Authentication response too long')
         this.#next('(line too long)')
@@ -175,6 +191,28 @@ export class Pop3Session {
       this.#conn.log.info(`disconnected without QUIT; ${drop.deleted.size} deletions discarded`)
     if (this.#opts.config.main.exclusive) this.#opts.shared.accounts.delete(drop.account)
     await drop.store?.close()
+  }
+
+  /** One POP3 command answered: `ok`, `err` (a `-ERR`), `challenge` (SASL), or `none` (nothing went back). */
+  #answered(command: string, answer: Answer, started: number): void {
+    const status =
+      answer === null
+        ? 'none'
+        : answer.type === 'challenge'
+          ? 'challenge'
+          : answer.type === 'starttls' || answer.type === 'authenticated'
+            ? 'ok'
+            : answer.reply.ok
+              ? 'ok'
+              : 'err'
+    publishDiagnostic('haraka:command', {
+      protocol: 'pop3',
+      command,
+      status,
+      durationMs: performance.now() - started,
+      session: this.#conn.id,
+      txn: null,
+    })
   }
 
   #next(logged: string): void {

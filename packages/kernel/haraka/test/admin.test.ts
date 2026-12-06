@@ -152,7 +152,7 @@ describe('HTTP listener and the admin API core (/api/v1)', () => {
     assert.equal((await get(`/api/v1/queue/${item?.id}`, { method: 'DELETE' })).status, 404)
     assert.equal((await get(`/api/v1/queue/${item?.id}`)).status, 404)
     const metrics = await (await get('/api/v1/metrics')).text()
-    assert.match(metrics, /haraka_sessions_total \d+/)
+    assert.match(metrics, /haraka_sessions_total\{protocol="smtp"\} \d+/)
     assert.match(metrics, /haraka_transactions_total\{outcome="queued"\} \d+/)
   })
 

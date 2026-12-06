@@ -3,7 +3,7 @@ import http from 'node:http'
 import https from 'node:https'
 import tls from 'node:tls'
 import { type Duplex, Readable } from 'node:stream'
-import type { CertStore, Logger, SessionId } from '@haraka/core'
+import { type CertStore, type Logger, publishDiagnostic, type SessionId } from '@haraka/core'
 import { addressKey, listenTcp, normaliseIp } from '@haraka/wire'
 import { clientAddress, isTrustedProxy, type ProxyTrust } from './client-address.ts'
 import type { HttpClient, HttpMount } from './service.ts'
@@ -216,16 +216,23 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
     const client = clientAddress(socket.remoteAddress ?? '', secure, req.headersDistinct, opts.proxies ?? null)
     res.once('close', () => {
       controller.abort()
+      publishDiagnostic('haraka:http:request', {
+        mount: mount?.prefix ?? '',
+        method: req.method ?? '',
+        status: res.writableFinished ? String(res.statusCode) : 'aborted',
+        durationMs: performance.now() - started,
+      })
       if (!opts.accessLog) return
       const user = basicUser(req.headers.authorization)
       connLog(req.socket).info(
         `${req.method} ${(req.url ?? '').split('?')[0]} ${res.writableFinished ? res.statusCode : 'aborted'} ms=${(performance.now() - started).toFixed(1)}${user === null ? '' : ` user=${JSON.stringify(user)}`} ip=${client.ip}`,
       )
     })
+    let mount: HttpMount | undefined
     const run = async () => {
       const url = parseRequestUrl(req.url, req.headers.host, client.secure)
       if (url === null) return sendResponse(res, text(400, 'bad request\n'))
-      const mount = matchMount(opts.mounts(), url.pathname)
+      mount = matchMount(opts.mounts(), url.pathname)
       if (mount === undefined) return sendResponse(res, text(404, 'not found\n'))
       const maxBody = mount.maxBodyBytes ?? DEFAULT_MAX_BODY
       if (Number(req.headers['content-length'] ?? 0) > maxBody) {
@@ -275,6 +282,7 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
       const n = (perAddress.get(key) ?? 0) + 1
       if (n > max) {
         log.info(`refused ${normaliseIp(socket.remoteAddress)}: ${n - 1} connections from ${key} (max ${max})`)
+        publishDiagnostic('haraka:listener:refused', { protocol: 'http', reason: 'max_connections_per_ip' })
         socket.destroy()
         return
       }

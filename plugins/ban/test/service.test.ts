@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import diagnostics_channel from 'node:diagnostics_channel'
 import { describe, test } from 'node:test'
 import type { AuthThrottle } from '@haraka/auth'
 import { HarakaError, type KeyValueStore } from '@haraka/core'
@@ -330,4 +331,40 @@ test('formatDuration', () => {
   assert.equal(formatDuration(2 * 86_400_000), '2d')
   assert.equal(formatDuration(1500), '1500ms')
   assert.equal(formatDuration(0), '0ms')
+})
+
+describe('haraka:ban (metrics)', () => {
+  test('a ban, a lock, a lift and a refusal publish their scope and origin, never the address', async () => {
+    const seen: Record<string, unknown>[] = []
+    const collect = (m: unknown) => void seen.push(m as Record<string, unknown>)
+    diagnostics_channel.subscribe('haraka:ban', collect)
+    const { ban, fail } = setup({ ip_threshold: 5, account_threshold: 2, allowlist: [] })
+    try {
+      await fail('192.0.2.1', '', 5)
+      await fail('198.51.100.1', 'carol', 2)
+      await ban.ban('10.0.0.0/8', 60_000, 'operator')
+      await ban.ban('203.0.113.5', 60_000, 'operator')
+      assert.equal((await ban.isBanned('192.0.2.1')).banned, true)
+      // the IP is not banned, the account is locked: a hit on the account only
+      assert.equal((await ban.check('198.51.100.9', 'carol')).blocked, true)
+      assert.equal((await ban.check('203.0.113.5', 'dave')).blocked, true)
+      await ban.unban('192.0.2.1')
+      await ban.unban('10.0.0.0/8')
+      await ban.unlock('carol')
+    } finally {
+      diagnostics_channel.unsubscribe('haraka:ban', collect)
+    }
+    assert.deepEqual(seen, [
+      { event: 'banned', scope: 'ip', origin: 'auto' },
+      { event: 'banned', scope: 'account', origin: 'auto' },
+      { event: 'banned', scope: 'range', origin: 'manual' },
+      { event: 'banned', scope: 'ip', origin: 'manual' },
+      { event: 'hit', scope: 'ip' },
+      { event: 'hit', scope: 'account' },
+      { event: 'hit', scope: 'ip' },
+      { event: 'lifted', scope: 'ip' },
+      { event: 'lifted', scope: 'range' },
+      { event: 'lifted', scope: 'account' },
+    ])
+  })
 })

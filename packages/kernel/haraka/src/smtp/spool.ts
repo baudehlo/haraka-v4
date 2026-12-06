@@ -3,6 +3,10 @@ import type { FileHandle } from 'node:fs/promises'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 
+/** Plaintext bytes every open spool of this process holds on disk; the `haraka_spool_bytes` gauge reads it. */
+let openBytes = 0
+export const openSpoolBytes = (): number => openBytes
+
 /** Plaintext bytes per frame; each frame is sealed on its own so readers can start anywhere. */
 export const FRAME = 64 * 1024
 const TAG = 16
@@ -80,6 +84,7 @@ export class Spool {
       if (this.#partialLen === FRAME) this.#seal()
     }
     this.#size += chunk.length
+    openBytes += chunk.length
     this.#pump()
   }
 
@@ -110,6 +115,7 @@ export class Spool {
   async close(): Promise<void> {
     if (this.#closed) return
     this.#closed = true
+    openBytes -= this.#size
     await this.#writing
     this.#queued.clear()
     this.#release()
