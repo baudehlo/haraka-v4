@@ -72,6 +72,16 @@ counted. `error` carries the code (`DNS_ETIMEOUT`, `DNS_ESERVFAIL`, `DNS_UNSUPPO
 | `haraka_dns_lookups_total` | counter | `type`, `result` | Lookups by record type (`MX`, `A`, `AAAA`, `TXT`, `PTR`, `CNAME`, `NS`, `SRV`, `SOA`, `TLSA`) and result: `ok`, `nxdomain`, `nodata`, `error`. |
 | `haraka_dns_lookup_duration_seconds` | histogram | `type` | Lookup time. |
 
+## Store
+
+The SQLite store's client (`store-sqlite`) publishes every request to a store process; a paged read counts one
+request per page.
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `haraka_store_rpc_total` | counter | `method`, `result` | Requests by driver method (`appendRaw`, `mailboxes`, `query`, `gw.put`, `blob.get`, …): `ok`, `error` (the store answered with an error code), or `unavailable` (the process went away or did not come back). |
+| `haraka_store_rpc_duration_seconds` | histogram | `method` | Request time, the store process's work included. |
+
 ## Queue
 
 | Metric | Type | Labels | Meaning |

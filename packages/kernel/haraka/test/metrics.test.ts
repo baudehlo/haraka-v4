@@ -362,6 +362,26 @@ describe('metrics through the server', () => {
     }
   })
 
+  it('counts store RPC calls by method and result with their time', async () => {
+    const registry = new Registry()
+    const stop = subscribeMetrics(registry)
+    try {
+      const rpc = diagnostics_channel.channel('haraka:store:rpc')
+      rpc.publish({ method: 'appendRaw', result: 'ok', durationMs: 8 })
+      rpc.publish({ method: 'appendRaw', result: 'ok', durationMs: 4 })
+      rpc.publish({ method: 'status', result: 'error', error: 'STORE_NO_MAILBOX', durationMs: 1 })
+      rpc.publish({ method: 'mailboxes', result: 'unavailable', error: 'STORE_UNAVAILABLE', durationMs: 50 })
+      const text = renderSnapshot(registry.snapshot())
+      assert.match(text, /haraka_store_rpc_total\{method="appendRaw",result="ok"\} 2\n/)
+      assert.match(text, /haraka_store_rpc_total\{method="status",result="error"\} 1\n/)
+      assert.match(text, /haraka_store_rpc_total\{method="mailboxes",result="unavailable"\} 1\n/)
+      assert.match(text, /haraka_store_rpc_duration_seconds_count\{method="appendRaw"\} 2\n/)
+      assert.match(text, /haraka_store_rpc_duration_seconds_sum\{method="appendRaw"\} 0\.012\n/)
+    } finally {
+      stop()
+    }
+  })
+
   it('a STARTTLS handshake through the server reaches the registry', async () => {
     const s = await start(
       {

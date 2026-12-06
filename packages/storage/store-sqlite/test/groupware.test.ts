@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import diagnostics_channel from 'node:diagnostics_channel'
 import { it } from 'node:test'
 import type { AccountId } from '@haraka/core'
 import { GroupwareError, UidConflictError } from '@haraka/groupware'
@@ -76,6 +77,49 @@ it('sqlite groupware: over the RPC, accounts and deleteAccount; a dead store pro
     await assert.rejects(client.groupware.open('a' as AccountId, null), code('GW_UNAVAILABLE'))
     await client.close()
   } finally {
+    await killHard(child)
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+it('store RPC: each request publishes its method, time and result; a store process that died publishes unavailable', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'h4g-rpc-'))
+  const socket = path.join(root, 'store.sock')
+  const child = fork(PROCESS, ['--dir', path.join(root, 'meta'), '--socket', socket], {
+    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+    env: withoutCoverage(process.env),
+  })
+  const seen: Record<string, unknown>[] = []
+  const onRpc = (m: unknown) => void seen.push(m as Record<string, unknown>)
+  diagnostics_channel.subscribe('haraka:store:rpc', onRpc)
+  try {
+    await bounded(once(child, 'message'), 'the store process ready message')
+    const client = createStoreClient({ sockets: [socket], capabilities: SQLITE_CAPABILITIES, connectTimeoutMs: 50 })
+    await client.createAccount('a' as AccountId, { mailboxes: [] })
+    const account = await client.open('a' as AccountId)
+    await account.createMailbox('Test', {})
+    // an unknown mailbox id: the store process answers with an error
+    await assert.rejects(account.status('missing' as never), (err: unknown) => err instanceof StoreError)
+    assert.deepEqual(
+      seen.map((s) => [s.method, s.result, (s.durationMs as number) >= 0]),
+      [
+        ['createAccount', 'ok', true],
+        ['open', 'ok', true],
+        ['createMailbox', 'ok', true],
+        ['status', 'error', true],
+      ],
+    )
+    assert.equal(typeof seen[3]?.error, 'string')
+    seen.length = 0
+    await killHard(child)
+    await assert.rejects(account.mailboxes(), (err: unknown) => err instanceof StoreError)
+    assert.deepEqual(
+      seen.map((s) => [s.method, s.result, s.error]),
+      [['mailboxes', 'unavailable', 'STORE_UNAVAILABLE']],
+    )
+    await client.close()
+  } finally {
+    diagnostics_channel.unsubscribe('haraka:store:rpc', onRpc)
     await killHard(child)
     fs.rmSync(root, { recursive: true, force: true })
   }

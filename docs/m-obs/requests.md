@@ -10,3 +10,4 @@
 | R6 | parent (`CHANGELOG.md`) | `feat(metrics): DNS lookups by type and result` |
 | R7 | parent (`CHANGELOG.md`) | `feat(metrics): IMAP, POP3, ManageSieve sessions and command latency` |
 | R8 | parent (`CHANGELOG.md`) | `feat(metrics): JMAP and DAV request sessions and command latency` |
+| R9 | parent (`CHANGELOG.md`) | `feat(metrics): store RPC calls by method and result` |

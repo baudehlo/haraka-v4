@@ -399,6 +399,16 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
     COMMAND_BUCKETS,
     ['protocol', 'command'],
   )
+  const storeCalls = registry.counter('store_rpc_total', 'Store process requests by method and result', [
+    'method',
+    'result',
+  ])
+  const storeTime = registry.histogram(
+    'store_rpc_duration_seconds',
+    'Store process request time, by method',
+    HOOK_BUCKETS,
+    ['method'],
+  )
   const dnsLookups = registry.counter('dns_lookups_total', 'DNS lookups by record type and result', ['type', 'result'])
   const dnsTime = registry.histogram('dns_lookup_duration_seconds', 'DNS lookup time, by record type', DNS_BUCKETS, [
     'type',
@@ -420,6 +430,14 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
       code: String(reply?.code ?? ''),
     })
   const handlers: [string, (m: unknown) => void][] = [
+    [
+      'haraka:store:rpc',
+      (m) => {
+        const { method, result, durationMs } = m as { method: string; result: string; durationMs: number }
+        storeCalls.inc({ method, result })
+        storeTime.observe(durationMs / 1000, { method })
+      },
+    ],
     [
       'haraka:command',
       (m) => {
