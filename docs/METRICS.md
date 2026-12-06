@@ -91,6 +91,17 @@ request per page.
 | `haraka_store_rpc_total` | counter | `method`, `result` | Requests by driver method (`appendRaw`, `mailboxes`, `query`, `gw.put`, `blob.get`, …): `ok`, `error` (the store answered with an error code), or `unavailable` (the process went away or did not come back). |
 | `haraka_store_rpc_duration_seconds` | histogram | `method` | Request time, the store process's work included. |
 
+## Failures
+
+Registered where the failure is handled, not through a channel.
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `haraka_plugin_errors_total` | counter | `plugin`, `hook`, `failure` | A plugin that threw, rejected, timed out or returned something invalid (`throw`, `reject`, `timeout`, `invalid-return`); each costs the session a 451 unless `on_error=continue`. |
+| `haraka_unhandled_rejections_total` | counter | | Promises rejected with no handler: logged at crit, the process goes on (N15). |
+| `haraka_outbound_errors_total` | counter | `step` | Outbound scheduler failures (`fill`, `attempt`). |
+| `haraka_local_delivery_errors_total` | counter | `step` | Local delivery loop failures. |
+
 ## Queue
 
 | Metric | Type | Labels | Meaning |
@@ -107,9 +118,9 @@ request per page.
 | `haraka_tls_handshakes_total` | counter | `side`, `version`, `group` | Handshakes completed, inbound and outbound, by protocol version and key-exchange group (`X25519MLKEM768` on OpenSSL 3.5+). |
 | `haraka_tls_handshake_failures_total` | counter | `side`, `error` | Handshakes that failed: the error code, `timeout`, or `closed` (the peer left first). |
 | `haraka_tls_handshake_duration_seconds` | histogram | `side` | Handshake time. |
-| `haraka_listener_refused_total` | counter | `protocol`, `reason` | Connections a listener cap refused before the greeting (`max_connections`, `max_connections_per_ip`). |
+| `haraka_listener_refused_total` | counter | `protocol`, `reason` | Connections refused before the greeting: a listener cap (`max_connections`, `max_connections_per_ip`; SMTP, IMAP, POP3 and the HTTP listener) or a ban (`banned`). |
 | `haraka_connection_pauses_total` | counter | `side`, `reason` | Times the wire driver paused a socket under backpressure: `buffer` (unparsed input), `write` (queued output), `inflate` (compressed input). |
-| `haraka_certificate_expiry_days` | gauge | `store`, `name` | Days until a certificate expires: the store serving it (`tls.ini`, `acme`) and its first name. Alert on a low value; ACME renews by itself at `renew_before_days`. |
+| `haraka_certificate_expiry_days` | gauge | `store`, `name` | Days until a certificate expires: the store serving it (`tls.ini`, `acme`) and its first name. Alert on a low value; ACME renews by itself `renew_before_days` (onboard.ini, 30) ahead. |
 
 ## Node process
 
