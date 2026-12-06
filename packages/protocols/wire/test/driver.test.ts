@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import diagnostics_channel from 'node:diagnostics_channel'
 import net from 'node:net'
 import tls from 'node:tls'
 import v8 from 'node:v8'
@@ -24,6 +25,14 @@ import { SocketConnection } from '../src/socket-driver.ts'
 import { captureLog, cert, certStore, key, Client, driverOptions, type LineEvent, LineEngine, tick } from './support.ts'
 
 type Conn = DriverConnection<string>
+
+/** Collects what a diagnostics channel publishes until `stop()`. */
+const channel = <T>(name: string) => {
+  const seen: T[] = []
+  const fn = (m: unknown) => void seen.push(m as T)
+  diagnostics_channel.subscribe(name, fn)
+  return { seen, stop: () => diagnostics_channel.unsubscribe(name, fn) }
+}
 
 const reason = (conn: Conn | undefined) => (conn?.signal.reason as { code?: string } | undefined)?.code
 
@@ -185,6 +194,7 @@ describe('wire driver: plain TCP', () => {
         conn.submit(`echo ${ev.line}`)
       },
     })
+    const pauses = channel<Record<string, unknown>>('haraka:connection:pause')
     const { listener, port } = await listen(
       h,
       driverOptions({ backpressure: { readHighWaterMark: 4, writeHighWaterMark: 1 << 20, corkPerTurn: false } }),
@@ -208,6 +218,11 @@ describe('wire driver: plain TCP', () => {
     assert.match(c.data, /echo held one\r\necho held two\r\necho later/)
     c.socket.destroy()
     await listener.drain(100)
+    assert.deepEqual(
+      pauses.seen.map((p) => [p.side, p.reason]),
+      [['inbound', 'buffer']],
+    )
+    pauses.stop()
   })
 
   it('streams write-stream sources with later writes queued behind', async () => {
@@ -257,11 +272,17 @@ describe('wire driver: plain TCP', () => {
       timeouts: { idleMs: 5000, writeStallMs: 300 },
     })
     const { listener, port, lines } = await listen(h, opts)
+    const pauses = channel<Record<string, unknown>>('haraka:connection:pause')
     const c = await Client.connect(port)
     await c.until('HELLO')
     c.socket.pause()
     c.send('BIG 4000000\r\n')
     await waitFor(() => lines.some((l) => l.includes('write stalled')), 'the write stall')
+    // one pause per reason per connection, however many writes went over the mark
+    assert.deepEqual(
+      pauses.seen.map((p) => [p.side, p.reason]),
+      [['inbound', 'write']],
+    )
     c.socket.destroy()
     const c2 = await Client.connect(port)
     c2.send('BIG 200000\r\n')
@@ -269,6 +290,7 @@ describe('wire driver: plain TCP', () => {
     await waitFor(() => h.events.some((e) => 'transport' in e && e.transport === 'drained'), 'a drained event')
     c2.socket.destroy()
     await listener.drain(100)
+    pauses.stop()
   })
 
   it('drains: stops accepting, aborts sessions after the deadline', async () => {
@@ -310,6 +332,7 @@ describe('wire driver: plain TCP', () => {
 describe('wire driver: TLS', () => {
   it('upgrades on STARTTLS after the reply is flushed', async () => {
     const h = lineHandler()
+    const handshakes = channel<Record<string, unknown>>('haraka:tls:handshake')
     const { listener, port } = await listen(h, driverOptions({}, 'starttls'))
     const c = await Client.connect(port)
     c.send('STARTTLS\r\n')
@@ -320,12 +343,20 @@ describe('wire driver: TLS', () => {
     c.send('after\r\n')
     await c.until('echo after')
     assert.ok(h.events.some((e) => 'transport' in e && e.transport === 'tls-established'))
+    // the handshake event carries the version and the key-exchange group
+    assert.equal(handshakes.seen.length, 1)
+    assert.equal(handshakes.seen[0]?.side, 'inbound')
+    assert.match(String(handshakes.seen[0]?.version), /^TLSv1\.\d/)
+    assert.equal(typeof handshakes.seen[0]?.group, 'string')
+    assert.ok((handshakes.seen[0]?.durationMs as number) >= 0)
+    handshakes.stop()
     secure.destroy()
     await listener.drain(100)
   })
 
   it('reports a failed handshake', async () => {
     const h = lineHandler()
+    const failures = channel<Record<string, unknown>>('haraka:tls:handshake:failed')
     const { listener, port } = await listen(h, driverOptions({}, 'starttls'))
     const c = await Client.connect(port)
     c.send('STARTTLS\r\n')
@@ -334,6 +365,11 @@ describe('wire driver: TLS', () => {
     await c.closed
     await tick(30)
     assert.ok(h.events.some((e) => 'transport' in e && e.transport === 'tls-failed'))
+    assert.deepEqual(
+      failures.seen.map((f) => [f.side, typeof f.error, (f.durationMs as number) >= 0]),
+      [['inbound', 'string', true]],
+    )
+    failures.stop()
     await listener.drain(100)
   })
 
@@ -495,6 +531,7 @@ describe('wire driver: TLS', () => {
 describe('wire driver: outbound connect and STARTTLS', () => {
   it('connects, upgrades as a client, and honours an abort signal', async () => {
     const server = lineHandler()
+    const handshakes = channel<Record<string, unknown>>('haraka:tls:handshake')
     const { listener, port } = await listen(server, driverOptions({}, 'starttls'))
     const seen: LineEvent[] = []
     const client = {
@@ -511,7 +548,12 @@ describe('wire driver: outbound connect and STARTTLS', () => {
       ac.signal,
     )
     conn.submit('STARTTLS')
-    await waitFor(() => client.events.some((e) => 'transport' in e && e.transport === 'tls-established'), 'STARTTLS')
+    // both sides of the one handshake publish: the server's and the client's (TLS 1.3: the server finishes last)
+    const established = (events: LineEvent[]) =>
+      events.some((e) => 'transport' in e && e.transport === 'tls-established')
+    await waitFor(() => established(client.events) && established(server.events), 'STARTTLS on both sides')
+    assert.deepEqual(handshakes.seen.map((h) => h.side).sort(), ['inbound', 'outbound'])
+    handshakes.stop()
     ac.abort()
     assert.equal(reason(conn), 'ABORT_SHUTDOWN')
     await listener.drain(100)
@@ -613,6 +655,7 @@ describe('wire driver: connection caps', () => {
 
   it('refuses past the per-address cap with the protocol refusal, and counts the slot free again on close', async () => {
     const h = lineHandler({ refuse: () => Buffer.from('BUSY\r\n') })
+    const refused = channel<Record<string, unknown>>('haraka:listener:refused')
     const { listener, port, lines } = await listen(h, capped({ max: 0, perIp: 2 }))
     const a = await Client.connect(port)
     const b = await Client.connect(port)
@@ -622,6 +665,8 @@ describe('wire driver: connection caps', () => {
     await c.closed
     assert.equal(c.data, 'BUSY\r\n')
     assert.ok(lines.some((l) => l.includes('refused 127.0.0.1: 2 connections from 127.0.0.1 (max 2)')))
+    assert.deepEqual(refused.seen, [{ protocol: 'smtp', reason: 'max_connections_per_ip' }])
+    refused.stop()
     a.socket.destroy()
     await waitFor(() => listener.connections === 1, 'the slot to be released')
     const d = await Client.connect(port)

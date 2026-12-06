@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import diagnostics_channel from 'node:diagnostics_channel'
 import net from 'node:net'
 import type { Writable } from 'node:stream'
 import tls from 'node:tls'
 import zlib from 'node:zlib'
 import { AbortError } from '@haraka/core'
-import type { CertStore, ListenerInfo, LogContext, Logger, ProxyInfo, SessionId, TlsInfo } from '@haraka/core'
+import type { CertStore, ListenerInfo, LogContext, Logger, Protocol, ProxyInfo, SessionId, TlsInfo } from '@haraka/core'
 import type {
   ConnectTarget,
   DriverConnection,
@@ -267,8 +268,7 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
 
   #feedInflate(inflate: zlib.InflateRaw, chunk: Uint8Array): void {
     if (!inflate.write(chunk)) {
-      this.#pauses.add('inflate')
-      this.#updateReading()
+      this.#pause('inflate')
       inflate.once('drain', () => {
         this.#pauses.delete('inflate')
         this.#updateReading()
@@ -476,8 +476,20 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
   #readPressure(): void {
     const over = this.#engine.buffered > this.#opts.backpressure.readHighWaterMark
     if (over === this.#pauses.has('buffer')) return
-    if (over) this.#pauses.add('buffer')
-    else this.#pauses.delete('buffer')
+    if (over) {
+      this.#pause('buffer')
+      return
+    }
+    this.#pauses.delete('buffer')
+    this.#updateReading()
+  }
+
+  /** One publish per pause: a second write over the mark finds the reason already set. */
+  #pause(reason: PauseReason): void {
+    if (this.#pauses.has(reason)) return
+    this.#pauses.add(reason)
+    if (pauseChannel.hasSubscribers)
+      pauseChannel.publish({ session: this.id, side: this.#side.server ? 'inbound' : 'outbound', reason })
     this.#updateReading()
   }
 
@@ -555,8 +567,7 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     this.#inflight++
     this.#out(bytes, this.#written)
     if (this.#writable.writableLength > this.#opts.backpressure.writeHighWaterMark) {
-      this.#pauses.add('write')
-      this.#updateReading()
+      this.#pause('write')
       this.#stall ??= setTimeout(() => {
         this.log.notice('write stalled; closing')
         this.#socket.destroy()
@@ -746,6 +757,50 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
   }
 }
 
+/** `node:diagnostics_channel` names and messages of the wire driver (core `DiagnosticChannels` style). */
+export interface WireChannels {
+  /** A finished handshake: the version and the key-exchange group (X25519MLKEM768 once OpenSSL 3.5 offers it). */
+  'haraka:tls:handshake': {
+    readonly side: 'inbound' | 'outbound'
+    readonly version: string
+    readonly group: string
+    readonly durationMs: number
+  }
+  /** A handshake that failed: the error code, `timeout`, or `closed` (the peer left first). */
+  'haraka:tls:handshake:failed': {
+    readonly side: 'inbound' | 'outbound'
+    readonly error: string
+    readonly durationMs: number
+  }
+  /** A connection a listener cap refused: `max_connections` or `max_connections_per_ip`. */
+  'haraka:listener:refused': { readonly protocol: Protocol; readonly reason: string }
+  /**
+   * The driver paused a socket under backpressure (an engine's own `pause-reading` is not here): `buffer` (unparsed
+   * input over the read mark), `write` (output queued over the write mark) or `inflate` (COMPRESS=DEFLATE input).
+   */
+  'haraka:connection:pause': {
+    readonly session: SessionId
+    readonly side: 'inbound' | 'outbound'
+    readonly reason: 'buffer' | 'write' | 'inflate'
+  }
+}
+
+type PauseReason = WireChannels['haraka:connection:pause']['reason']
+
+const handshakeChannel = diagnostics_channel.channel('haraka:tls:handshake')
+const handshakeFailedChannel = diagnostics_channel.channel('haraka:tls:handshake:failed')
+const refusedChannel = diagnostics_channel.channel('haraka:listener:refused')
+const pauseChannel = diagnostics_channel.channel('haraka:connection:pause')
+
+const handshakeFailed = (side: 'inbound' | 'outbound', err: Error | string, started: number) => {
+  if (!started) return
+  handshakeFailedChannel.publish({
+    side,
+    error: typeof err === 'string' ? err : ((err as { code?: string }).code ?? 'error'),
+    durationMs: performance.now() - started,
+  })
+}
+
 /**
  * Wraps `raw` in TLS as server or client and resolves after the handshake. `raw` must be paused: a flowing socket
  * without a 'data' listener drops what arrives while the certificate loads (a ClientHello), and the handshake times
@@ -753,6 +808,8 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
  */
 export async function upgrade(raw: net.Socket, side: Side, handshakeTimeoutMs = 10_000): Promise<tls.TLSSocket> {
   const opts = side.tls
+  const started = handshakeChannel.hasSubscribers || handshakeFailedChannel.hasSubscribers ? performance.now() : 0
+  const sideName = side.server ? 'inbound' : 'outbound'
   const alpn = opts.alpn ? { ALPNProtocols: [...opts.alpn] } : {}
   let secure: tls.TLSSocket
   if (side.server) {
@@ -787,6 +844,7 @@ export async function upgrade(raw: net.Socket, side: Side, handshakeTimeoutMs = 
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       secure.destroy()
+      handshakeFailed(sideName, 'timeout', started)
       // read > 0 and wrote 0: the server never answered the ClientHello
       reject(
         new Error(
@@ -804,9 +862,27 @@ export async function upgrade(raw: net.Socket, side: Side, handshakeTimeoutMs = 
       secure.off(readyEvent, onReady)
       fn()
     }
-    const onError = (err: Error) => finish(() => reject(err))
-    const onClose = () => finish(() => reject(new Error('TLS socket closed before handshake completed')))
-    const onReady = () => finish(() => resolve(secure))
+    const onError = (err: Error) =>
+      finish(() => {
+        handshakeFailed(sideName, err, started)
+        reject(err)
+      })
+    const onClose = () =>
+      finish(() => {
+        handshakeFailed(sideName, 'closed', started)
+        reject(new Error('TLS socket closed before handshake completed'))
+      })
+    const onReady = () =>
+      finish(() => {
+        if (started)
+          handshakeChannel.publish({
+            side: sideName,
+            version: secure.getProtocol() as string,
+            group: (secure.getEphemeralKeyInfo() as { name?: string } | null)?.name ?? 'unknown',
+            durationMs: performance.now() - started,
+          })
+        resolve(secure)
+      })
     secure.once('error', onError)
     secure.once('close', onClose)
     secure.once(readyEvent, onReady)
@@ -983,8 +1059,9 @@ export function createWireDriver(driverOpts: WireDriverOptions = {}): WireDriver
       }
 
       /** Over a cap: the protocol's refusal in plaintext (implicit TLS has no plaintext), then close. */
-      const refuse = (socket: net.Socket, why: string) => {
+      const refuse = (socket: net.Socket, why: string, reason: string) => {
         log.info(`refused ${normaliseIp(socket.remoteAddress)}: ${why}`)
+        if (refusedChannel.hasSubscribers) refusedChannel.publish({ protocol: options.listener.protocol, reason })
         if (options.tls.mode === 'implicit' || !handler.refuse) {
           socket.destroy()
           return
@@ -1000,7 +1077,7 @@ export function createWireDriver(driverOpts: WireDriverOptions = {}): WireDriver
         socket.on('error', () => {})
         const max = options.connections?.max ?? 0
         if (max > 0 && listener.connections >= max) {
-          refuse(socket, `${listener.connections} connections on the listener (max ${max})`)
+          refuse(socket, `${listener.connections} connections on the listener (max ${max})`, 'max_connections')
           return
         }
         listener.accepting(1)
@@ -1008,7 +1085,7 @@ export function createWireDriver(driverOpts: WireDriverOptions = {}): WireDriver
           () => listener.accepting(-1),
           (err: Error) => {
             listener.accepting(-1)
-            if (err instanceof OverLimit) refuse(socket, err.message)
+            if (err instanceof OverLimit) refuse(socket, err.message, 'max_connections_per_ip')
             else {
               log.info(`refused ${normaliseIp(socket.remoteAddress)}: ${err.message}`)
               socket.destroy()

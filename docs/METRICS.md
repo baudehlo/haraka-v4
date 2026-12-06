@@ -1,0 +1,58 @@
+# Metrics
+
+`/metrics` on the admin listener answers Prometheus text format (00 §3.2.9). Every metric carries the `haraka_` prefix;
+a counter ends in `_total`, a histogram in `_seconds` or `_bytes`. Names, labels and meanings are listed here, and
+`packages/kernel/haraka/test/metrics.test.ts` holds each exported line.
+
+Labels stay low-cardinality: no address, domain or user ever becomes a label (a destination is its provider group, a
+certificate its name). The registry subscribes to `node:diagnostics_channel` (`DiagnosticChannels` in `@haraka/core`
+and each package's own channel map); a channel nobody subscribes to costs nothing.
+
+With worker processes (`smtp.ini nodes`), each worker keeps its own registry; the supervisor sums counters, gauges and
+histogram buckets per label set at scrape, except a gauge declared `merge: max` (the oldest queue item's age).
+
+## Sessions and transactions
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `haraka_sessions_total` | counter | `protocol` | Sessions opened (`smtp`, `lmtp`, `imap`, `pop3`, `managesieve`, `http`). |
+| `haraka_sessions_active` | gauge | `protocol` | Sessions open now. |
+| `haraka_session_duration_seconds` | histogram | `protocol` | Session length, observed at the end. |
+| `haraka_transactions_total` | counter | `outcome` | SMTP transactions by outcome: `queued`, `rejected`, `tempfailed`, `reset`, `aborted`. |
+| `haraka_decisions_total` | counter | `plugin`, `hook`, `reason`, `code` | A plugin's verdict, counted once with the reply it produced (`reason`: `returned`, `policy`, `timeout`, `error`). |
+| `haraka_hook_duration_seconds` | histogram | `plugin`, `hook` | Time of one hook call; a promise's time is its total. |
+| `haraka_message_size_bytes` | histogram | `outcome` | Message size at the end of DATA, by the transaction's outcome. |
+| `haraka_spool_pauses_total` | counter | | Times an SMTP session stopped reading while its spool caught up. |
+
+## Queue
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `haraka_spool_bytes` | gauge | | Plaintext bytes the open spool files hold on disk. |
+| `haraka_queue_depth` | gauge | `class`, `state` | Queued items by traffic class (`local`, `remote`, `dsn`, …) and state (`ready`, `deferred`, …). |
+| `haraka_queue_bytes` | gauge | | Bytes of the queued messages. |
+| `haraka_queue_oldest_queued_seconds` | gauge | | Age of the oldest queued item (merged by max across workers). |
+
+## TLS and connections
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `haraka_tls_handshakes_total` | counter | `side`, `version`, `group` | Handshakes completed, inbound and outbound, by protocol version and key-exchange group (`X25519MLKEM768` on OpenSSL 3.5+). |
+| `haraka_tls_handshake_failures_total` | counter | `side`, `error` | Handshakes that failed: the error code, `timeout`, or `closed` (the peer left first). |
+| `haraka_tls_handshake_duration_seconds` | histogram | `side` | Handshake time. |
+| `haraka_listener_refused_total` | counter | `protocol`, `reason` | Connections a listener cap refused before the greeting (`max_connections`, `max_connections_per_ip`). |
+| `haraka_connection_pauses_total` | counter | `side`, `reason` | Times the wire driver paused a socket under backpressure: `buffer` (unparsed input), `write` (queued output), `inflate` (compressed input). |
+
+## Node process
+
+Read at scrape (`process-metrics.ts`); the event-loop sampler and the GC observer start at the first scrape.
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `haraka_node_memory_rss_bytes` | gauge | | Resident set size. |
+| `haraka_node_memory_heap_used_bytes` | gauge | | V8 heap in use. |
+| `haraka_node_memory_heap_total_bytes` | gauge | | V8 heap allocated. |
+| `haraka_node_memory_external_bytes` | gauge | | Memory outside V8 held by JS objects. |
+| `haraka_node_event_loop_lag_seconds` | histogram | | Delay of a one-second timer, one sample a second. |
+| `haraka_node_gc_runs_total` | counter | `kind` | Garbage collections (`minor`, `major`, `incremental`, `weakcb`). |
+| `haraka_node_gc_pause_seconds` | histogram | `kind` | Pause time of a collection. |

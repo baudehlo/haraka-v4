@@ -8,7 +8,7 @@ import { definePlugin, metricsServiceRef, reject } from 'haraka'
 import { Registry, renderSnapshot, subscribeMetrics } from '../src/metrics.ts'
 import { collectProcessMetrics } from '../src/process-metrics.ts'
 import { openSpoolBytes, Spool } from '../src/smtp/spool.ts'
-import { Client, memoryQueue, start } from './support.ts'
+import { Client, memoryQueue, start, tlsCert, tlsKey } from './support.ts'
 
 const probe = definePlugin({
   name: 'probe',
@@ -107,6 +107,85 @@ describe('metrics through the server', () => {
       assert.match(second, /haraka_node_gc_pause_seconds_count\{kind="(minor|major|incremental)"\} [1-9]/)
     } finally {
       stop()
+    }
+  })
+
+  it('counts TLS handshakes, their failures, refused connections and backpressure pauses', async () => {
+    const registry = new Registry()
+    const stop = subscribeMetrics(registry)
+    try {
+      diagnostics_channel.channel('haraka:tls:handshake').publish({
+        side: 'inbound',
+        version: 'TLSv1.3',
+        group: 'X25519MLKEM768',
+        durationMs: 12.5,
+      })
+      diagnostics_channel.channel('haraka:tls:handshake').publish({
+        side: 'outbound',
+        version: 'TLSv1.3',
+        group: 'X25519',
+        durationMs: 30,
+      })
+      diagnostics_channel
+        .channel('haraka:tls:handshake:failed')
+        .publish({ side: 'inbound', error: 'EPROTO', durationMs: 3 })
+      diagnostics_channel
+        .channel('haraka:tls:handshake:failed')
+        .publish({ side: 'inbound', error: 'timeout', durationMs: 10000 })
+      diagnostics_channel
+        .channel('haraka:listener:refused')
+        .publish({ protocol: 'smtp', reason: 'max_connections_per_ip' })
+      diagnostics_channel.channel('haraka:listener:refused').publish({ protocol: 'imap', reason: 'max_connections' })
+      diagnostics_channel
+        .channel('haraka:connection:pause')
+        .publish({ session: 'S1', side: 'inbound', reason: 'write' })
+      diagnostics_channel
+        .channel('haraka:connection:pause')
+        .publish({ session: 'S2', side: 'outbound', reason: 'buffer' })
+      const text = renderSnapshot(registry.snapshot())
+      assert.match(text, /haraka_tls_handshakes_total\{side="inbound",version="TLSv1.3",group="X25519MLKEM768"\} 1\n/)
+      assert.match(text, /haraka_tls_handshakes_total\{side="outbound",version="TLSv1.3",group="X25519"\} 1\n/)
+      assert.match(text, /haraka_tls_handshake_failures_total\{side="inbound",error="EPROTO"\} 1\n/)
+      assert.match(text, /haraka_tls_handshake_failures_total\{side="inbound",error="timeout"\} 1\n/)
+      assert.match(text, /haraka_tls_handshake_duration_seconds_sum\{side="inbound"\} 0\.0125\n/)
+      assert.match(text, /haraka_listener_refused_total\{protocol="smtp",reason="max_connections_per_ip"\} 1\n/)
+      assert.match(text, /haraka_listener_refused_total\{protocol="imap",reason="max_connections"\} 1\n/)
+      assert.match(text, /haraka_connection_pauses_total\{side="inbound",reason="write"\} 1\n/)
+      assert.match(text, /haraka_connection_pauses_total\{side="outbound",reason="buffer"\} 1\n/)
+    } finally {
+      stop()
+    }
+  })
+
+  it('a STARTTLS handshake through the server reaches the registry', async () => {
+    const s = await start(
+      {
+        plugins: [],
+        smtp: { 'listener:mx': { host: '127.0.0.1', port: 0, tls: 'starttls' } },
+        tls: { main: { key: tlsKey.toString(), cert: tlsCert.toString() } },
+      },
+      {},
+    )
+    try {
+      const c = await Client.connect(s.port)
+      await c.read()
+      assert.match(await c.send('EHLO c.test'), /250-STARTTLS/)
+      assert.match(await c.send('STARTTLS'), /^220 /)
+      await c.starttls()
+      // TLS 1.3: the server finishes after the client; a command over TLS proves it did
+      assert.match(await c.send('EHLO c.test'), /^250-/)
+      c.close()
+      await tick()
+      const registry = s.server.services.find(metricsServiceRef) as Registry
+      const text = await registry.render()
+      assert.match(text, /haraka_tls_handshakes_total\{side="inbound",version="TLSv1\.[23]",group="[^"]+"\} 1\n/)
+      assert.match(text, /haraka_tls_handshake_duration_seconds_count\{side="inbound"\} 1\n/)
+      assert.match(
+        text,
+        /# HELP haraka_tls_handshakes_total TLS handshakes completed, by side, protocol version and key-exchange group\n/,
+      )
+    } finally {
+      await s.stop()
     }
   })
 

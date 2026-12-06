@@ -1,6 +1,7 @@
 import diagnostics_channel from 'node:diagnostics_channel'
 import type { QueueStats } from '@haraka/queue'
 import type { Counter, DecidedBy, Gauge, Histogram, MaybePromise, MetricLabels, Metrics, Reply } from '@haraka/core'
+import type { WireChannels } from '@haraka/wire'
 import { openSpoolBytes } from './smtp/spool.ts'
 import { collectProcessMetrics } from './process-metrics.ts'
 
@@ -292,6 +293,32 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
   const depth = registry.gauge('queue_depth', 'Queued items by traffic class and state', ['class', 'state'])
   const queueBytes = registry.gauge('queue_bytes', 'Bytes of the queued messages')
   const oldest = registry.gauge('queue_oldest_queued_seconds', 'Age of the oldest queued item', [], { merge: 'max' })
+  const handshakes = registry.counter(
+    'tls_handshakes_total',
+    'TLS handshakes completed, by side, protocol version and key-exchange group',
+    ['side', 'version', 'group'],
+  )
+  const handshakeFailures = registry.counter(
+    'tls_handshake_failures_total',
+    'TLS handshakes that failed: the error code, timeout, or closed (the peer left first)',
+    ['side', 'error'],
+  )
+  const handshakeTime = registry.histogram(
+    'tls_handshake_duration_seconds',
+    'TLS handshake time, by side',
+    DEFAULT_BUCKETS,
+    ['side'],
+  )
+  const refused = registry.counter(
+    'listener_refused_total',
+    'Connections a listener cap refused before the protocol greeting',
+    ['protocol', 'reason'],
+  )
+  const pauses = registry.counter(
+    'connection_pauses_total',
+    'Times the wire driver paused a socket under backpressure',
+    ['side', 'reason'],
+  )
 
   // the SMTP session publishes a decision again once it has the reply (00 §3.2.14): counted once, with the code
   const replied = new WeakSet<DecidedBy>()
@@ -346,6 +373,35 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
       (m) => messages.observe((m as { bytes: number }).bytes, { outcome: (m as { outcome: string }).outcome }),
     ],
     ['haraka:spool:pause', () => spoolPauses.inc()],
+    [
+      'haraka:tls:handshake',
+      (m) => {
+        const { side, version, group, durationMs } = m as WireChannels['haraka:tls:handshake']
+        handshakes.inc({ side, version, group })
+        handshakeTime.observe(durationMs / 1000, { side })
+      },
+    ],
+    [
+      'haraka:tls:handshake:failed',
+      (m) => {
+        const { side, error } = m as WireChannels['haraka:tls:handshake:failed']
+        handshakeFailures.inc({ side, error })
+      },
+    ],
+    [
+      'haraka:listener:refused',
+      (m) => {
+        const { protocol, reason } = m as WireChannels['haraka:listener:refused']
+        refused.inc({ protocol, reason })
+      },
+    ],
+    [
+      'haraka:connection:pause',
+      (m) => {
+        const { side, reason } = m as WireChannels['haraka:connection:pause']
+        pauses.inc({ side, reason })
+      },
+    ],
   ]
   const uncollect = [
     registry.collector(() => void spoolBytes.set(openSpoolBytes())),
