@@ -274,12 +274,12 @@ class Loader implements ConfigLoader {
     }
     const changed = changedPaths(prev.value, built.value)
     if (changed.length === 0) return { status: 'unchanged', snapshot: prev }
-    const restart = new Set(
+    const restart = new Map(
       schema.shape === undefined
         ? []
         : fieldsOf(file, schema.shape)
             .filter((f) => f.restart)
-            .map((f) => f.path.join('.')),
+            .map((f) => [f.path.join('.'), f.path] as const),
     )
     const needRestart = changed.filter((p) => restart.has(p))
     if (needRestart.length) this.#log.warn(`${file}: ${needRestart.join(', ')} change on restart`)
@@ -288,8 +288,10 @@ class Loader implements ConfigLoader {
     let value = built.value
     if (needRestart.length) {
       value = structuredClone(value)
-      for (const p of needRestart)
-        setPath(value as Record<string, unknown>, p.split('.'), getPath(prev.value, p.split('.')))
+      for (const p of needRestart) {
+        const at = restart.get(p) as readonly string[]
+        setPath(value as Record<string, unknown>, at, getPath(prev.value, at))
+      }
       deepFreeze(value)
     }
     const next = this.#snapshot(file, { ...built, value }, prev.version + 1)
