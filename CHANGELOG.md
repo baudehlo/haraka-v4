@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(onboard): keep RSA signing when Ed25519 activates
+- feat(onboard): DKIM key store service for signers
+- fix(outbound): DKIM-sign DSNs with the domain key
+- feat(onboard): keep retired DKIM keys 7 days
 - refactor: @haraka/config is now @haraka/settings
 - fix(testing): kit uses haraka-results
 - fix(haraka): v3 is_private/is_local via net-utils
