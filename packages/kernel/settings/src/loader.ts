@@ -214,14 +214,14 @@ class Loader implements ConfigLoader {
   }
 
   #snapshot(file: string, built: Built & { ok: true }, version: number): ConfigSnapshot<unknown> {
-    return {
+    return Object.freeze({
       name: file,
       value: built.value as Readonly<unknown>,
       version,
       loadedAt: this.#now(),
       sources: built.sources,
-      refs: built.refs,
-    }
+      refs: deepFreeze(built.refs),
+    })
   }
 
   async load<T>(file: string, schema: ConfigSchema<T>, opts: LoadOptions = {}): Promise<ConfigHandle<T>> {
