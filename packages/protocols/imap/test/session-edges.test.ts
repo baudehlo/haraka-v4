@@ -133,6 +133,27 @@ describe('imap service factory', () => {
     await c.run('SELECT INBOX')
     assert.match((await c.run('FETCH 1 INTERNALDATE'))[0] as string, /" 2-Jan-2031 03:04:05 \+0000"/)
   })
+
+  it('APPEND takes a one-digit day bare in its date-time, as clients send it', async (t) => {
+    const server = await startImap()
+    t.after(() => server.close())
+    const c = new RawImap(server.port)
+    t.after(() => c.close())
+    await c.greeting
+    await c.run('LOGIN alice pw')
+    for (const day of ['6-Dec-2026 01:02:03 +0000', '06-Dec-2026 01:02:03 +0000', ' 6-Dec-2026 01:02:03 +0000']) {
+      const reply = await c.run(`APPEND INBOX "${day}"`, 'Subject: d\r\n\r\nx\r\n')
+      assert.match(reply.at(-1) as string, /^T\d+ OK \[APPENDUID /, day)
+    }
+    assert.match(
+      (await c.run('APPEND INBOX "6-Dec-2026 25:02:03 +0000"', 'Subject: d\r\n\r\nx\r\n')).at(-1) as string,
+      /^T\d+ BAD/,
+    )
+    await c.run('SELECT INBOX')
+    const fetch = (await c.run('FETCH 1:3 INTERNALDATE')).join('\n')
+    assert.match(fetch, /" 6-Dec-2026 01:02:03 \+0000"/)
+    assert.equal((fetch.match(/INTERNALDATE/g) ?? []).length, 3)
+  })
 })
 
 describe('imap session: edges', () => {
