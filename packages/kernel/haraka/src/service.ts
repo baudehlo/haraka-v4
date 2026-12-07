@@ -83,6 +83,8 @@ export interface HttpMount {
   /** Path prefix, e.g. `/jmap`, `/.well-known/jmap`, `/webmail`, `/api/v1`. Longest prefix wins. */
   readonly prefix: string
   readonly auth: 'none' | 'user' | 'operator'
+  /** Match only the path equal to `prefix` (the webmail's `/`), never the paths below it. */
+  readonly exact?: boolean
   /**
    * The largest request body this mount reads, in bytes; `DEFAULT_MAX_BODY` (1 MiB) when unset. The listener answers
    * 413 to a larger Content-Length and fails the body stream past it, so no mount buffers an unbounded body.

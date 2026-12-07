@@ -65,8 +65,10 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
 
 ## Public API
 
-- Service: `service` (`webmailService()`), `webmailService({ prefix?, build? })`. Needs no service refs. HTTP mount:
-  `/webmail` (`auth: none`). Health: `webmail` (fails when the app is not built).
+- Service: `service` (`webmailService()`), `webmailService({ prefix?, build? })`. Needs no service refs. HTTP mounts:
+  `/webmail` (`auth: none`), and `/` exactly, which answers `302 Location: /webmail/` (the query is dropped) so the
+  server's bare address opens the webmail; every other path keeps its own mount. Health: `webmail` (fails when the
+  app is not built).
 - `webmailConfigShape`, `WebmailConfig`, `RuntimeConfig`, `DEFAULT_ASSETS`.
 - Scripts: `npm run build:ui|typecheck:ui|dev|e2e|e2e:suite|e2e:filters|shots -w @haraka/webmail`.
 

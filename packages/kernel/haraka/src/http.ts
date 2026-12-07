@@ -44,13 +44,16 @@ export interface RunningHttp {
   close(): Promise<void>
 }
 
-/** Longest prefix wins; a prefix matches at a path-segment boundary (`/jmap` serves `/jmap/x`, not `/jmapx`). */
+/**
+ * Longest prefix wins; a prefix matches at a path-segment boundary (`/jmap` serves `/jmap/x`, not `/jmapx`), an
+ * `exact` mount only its own path.
+ */
 export function matchMount(mounts: readonly HttpMount[], path: string): HttpMount | undefined {
   let best: HttpMount | undefined
   let bestLength = -1
   for (const m of mounts) {
-    const p = m.prefix.replace(/\/+$/, '')
-    const hit = path === p || path.startsWith(`${p}/`)
+    const p = m.exact ? m.prefix : m.prefix.replace(/\/+$/, '')
+    const hit = path === p || (!m.exact && path.startsWith(`${p}/`))
     if (hit && p.length > bestLength) {
       best = m
       bestLength = p.length

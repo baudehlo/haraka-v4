@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { request as httpRequest } from 'node:http'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
@@ -9,7 +10,7 @@ import { after, before, describe, test } from 'node:test'
 import { gunzipSync, brotliDecompressSync } from 'node:zlib'
 import { createConfigLoader } from '@haraka/settings'
 import { createLogger, type LogRecord } from '@haraka/core'
-import type { HarakaService, HttpMount, ServiceContext } from 'haraka'
+import { createServer, type HarakaService, type HttpMount, type Server, type ServiceContext } from 'haraka'
 import { buildCommand, buildFailed, buildUi, uiIsStale, userNameOf } from '../src/build.ts'
 import { appCsp, runtimeConfig, webmailConfigShape } from '../src/config.ts'
 import { DEFAULT_ASSETS, webmailService } from '../src/index.ts'
@@ -102,6 +103,12 @@ describe('webmail service', () => {
     const post = await get('/webmail/', { method: 'POST', body: 'x' })
     assert.equal(post.status, 405)
     assert.equal(post.headers.get('allow'), 'GET, HEAD')
+    const mail = await service(built, { prefix: '/mail/' })
+    const root = mail.svc.http?.[1] as HttpMount
+    assert.deepEqual([root.prefix, root.exact], ['/', true])
+    assert.equal((await root.handle(new Request('http://mail.example/'), undefined)).headers.get('location'), '/mail/')
+    // a webmail at the root has nothing to redirect to
+    assert.equal((await service(built, { prefix: '/' })).svc.http?.length, 1)
   })
 
   test('config.json carries the runtime config, follows reloads, and is served even when the app is missing', async () => {
@@ -209,6 +216,74 @@ describe('webmail service', () => {
       assert.ok((await readFile(path.join(out, 'index.html'), 'utf8')).includes('./assets/app-'))
     } finally {
       await rm(out, { recursive: true, force: true })
+    }
+  })
+  test('the server root redirects to the webmail; every other mount and host name keeps its paths', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'webmail-root-'))
+    const accounts = path.join(dir, 'accounts.json')
+    await writeFile(
+      accounts,
+      JSON.stringify({ accounts: [{ login: 'alice@example.test', password: 'alice-password' }] }),
+    )
+    const start = async (services: string[]) => {
+      const server = await createServer({
+        config: {
+          services,
+          me: 'mail.example.test',
+          http: { main: { host: '127.0.0.1', port: 0 } },
+          auth: {
+            main: { scrypt_cost: 10, scram_iterations: 4096 },
+            directory: { path: path.join(dir, `${services.length}.sqlite`) },
+            bootstrap: { accounts, operator: 'root@example.test', password: 'root-password-1' },
+          },
+          autoconfig: { mta_sts: { mode: 'enforce' } },
+          webmail: { main: { assets: built } },
+        },
+        log: { sinks: [{ format: 'json', write: () => {} }] },
+      })
+      await server.listen()
+      return server
+    }
+    const ask = (server: Server, p: string, host = 'mail.example.test', method = 'GET') =>
+      new Promise<{ status: number; location: string | undefined; body: string }>((resolve, reject) => {
+        const req = httpRequest(
+          { host: '127.0.0.1', port: server.http?.port, path: p, method, headers: { host } },
+          (res) => {
+            let body = ''
+            res.setEncoding('utf8')
+            res.on('data', (c: string) => {
+              body += c
+            })
+            res.on('end', () => resolve({ status: res.statusCode as number, location: res.headers.location, body }))
+          },
+        )
+        req.on('error', reject)
+        req.end()
+      })
+    const base = ['@haraka/auth', '@haraka/autoconfig']
+    const without = await start(base)
+    const withWebmail = await start([...base, '@haraka/webmail'])
+    try {
+      assert.equal((await ask(without, '/')).status, 404)
+      for (const p of ['/', '/?next=https://evil.example/']) {
+        const r = await ask(withWebmail, p)
+        assert.equal(r.status, 302, p)
+        assert.equal(r.location, '/webmail/', p)
+      }
+      assert.equal((await ask(withWebmail, '/', 'mail.example.test', 'HEAD')).status, 302)
+      assert.equal((await ask(withWebmail, '/', 'mail.example.test', 'POST')).status, 405)
+      assert.equal((await ask(withWebmail, '/webmail/')).status, 200)
+      for (const p of ['/x', '/index.html', '//webmail/', '/.well-known/acme-challenge/t'])
+        assert.equal((await ask(withWebmail, p)).status, 404, p)
+      const policy = await ask(withWebmail, '/.well-known/mta-sts.txt', 'mta-sts.example.test')
+      assert.equal(policy.status, 200)
+      assert.match(policy.body, /^version: STSv1\r?\nmode: enforce/)
+      assert.equal((await ask(withWebmail, '/mobileconfig?email=alice%40example.test')).status, 200)
+      assert.equal((await ask(withWebmail, '/api/v1/livez')).status, (await ask(without, '/api/v1/livez')).status)
+    } finally {
+      await withWebmail.close()
+      await without.close()
+      await rm(dir, { recursive: true, force: true })
     }
   })
 })

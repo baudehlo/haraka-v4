@@ -656,6 +656,10 @@ describe('metrics, dns, notes, routes, config helpers', () => {
     assert.equal(matchMount(mounts, '/jmapx')?.prefix, '/')
     assert.equal(matchMount(mounts, '/api/v1/livez')?.prefix, '/api/v1/')
     assert.equal(matchMount([m('/jmap')], '/other'), undefined)
+    const root = { ...m('/'), exact: true }
+    assert.equal(matchMount([root, m('/jmap')], '/'), root)
+    assert.equal(matchMount([root, m('/jmap')], '/jmap')?.prefix, '/jmap')
+    assert.equal(matchMount([root], '/x'), undefined)
   })
 
   it('config helpers', async () => {
