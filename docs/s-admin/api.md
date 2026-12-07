@@ -8,7 +8,9 @@ itself, like s-auth's `/api/v1/directory`). JSON in and out; errors are RFC 9457
 
 - A request verified by s-auth's `webAuthServiceRef.verifyRequest` (cookie + `X-CSRF-Token` on unsafe methods, or
   Bearer) whose principal has the `operator` role: every route.
-- A `tenant-admin`: the `GET` routes for domains of its own tenant (directory `domain(name).tenant`); others 404.
+- A `tenant-admin`: the `GET` routes and the `publish` routes for domains of its own tenant (directory
+  `domain(name).tenant`; the credentials used are that tenant's); others 404. `dns-status` lists only its tenant's
+  domains.
 - `Authorization: Bearer <http.ini [admin] token>` (else the install's `<root>/admin.token`): operator.
 - Anything else: 401 (no credentials) or 403/404.
 
@@ -28,11 +30,13 @@ interface DnsRecord {
 }
 type CheckStatus = 'ok' | 'missing' | 'wrong' | 'warn' | 'error'
 interface DoctorCheck {
-  id: string            // the record id, or 'ptr', 'mta-sts-policy', 'fcrdns'
+  id: string            // the record id, or 'ptr:<ip>', 'mta-sts-policy', 'well-known:<kind>', 'spf-lookups',
+                        // 'dmarc-dkim', 'apex-cname', 'port25'
   status: CheckStatus
   expected?: DnsRecord
   found: string[]       // values seen in DNS (presentation form)
-  message: string       // what is wrong and what to do; '' when ok
+  message: string       // what is wrong, why it matters and what to set; '' when ok
+  fix?: string          // the exact value to set (record value, merged SPF record, PTR name)
   required: boolean     // a failing required check fails the report (required records and reverse DNS)
 }
 interface DoctorReport { domain: string; checkedAt: string; ok: boolean; checks: DoctorCheck[] }  // ok = no required check failed
@@ -44,6 +48,23 @@ interface DkimKeyInfo {
   createdAt: string     // ISO
   record: DnsRecord     // the TXT record to publish at <selector>._domainkey.<domain>
 }
+interface DnsHost {
+  zone: string | null   // the zone apex; null when no zone below the public suffix answers
+  primary: string | null
+  nameservers: string[]
+  provider: { id: string; name: string; docs: string; publish: boolean } | null
+}
+type ChangeKind = 'create' | 'update' | 'unchanged' | 'conflict' | 'manual'
+interface RecordSet { name: string; type: string; ttl: number; values: string[] }
+interface PlannedChange {
+  id: string; kind: ChangeKind; record: DnsRecord; found: string[]
+  value: string         // what is written: the record's value or, for an SPF conflict, the merge
+  replaces: string[]; removes: RecordSet[]; reason: string
+}
+type Credentials =
+  | { provider: 'route53'; mode: 'keys'; accessKeyId: string; secretAccessKey: string; hostedZoneId?: string }
+  | { provider: 'route53'; mode: 'role'; hostedZoneId?: string }
+  | { provider: 'cloudflare'; token: string }
 interface Certificate { names: string[]; notAfter: string; issuer: string; source: 'acme' | 'file' }
 interface AcmeOrder { id: string; names: string[]; status: 'pending' | 'ready' | 'valid' | 'invalid'; error?: string; createdAt: string }
 ```
@@ -54,6 +75,14 @@ interface AcmeOrder { id: string; names: string[]; status: 'pending' | 'ready' |
 |---|---|---|---|
 | GET | `/api/v1/onboard/domains/:domain/records` | | `{ domain, records: DnsRecord[] }` |
 | GET | `/api/v1/onboard/domains/:domain/doctor` | | `DoctorReport` (live DNS lookups) |
+| GET | `/api/v1/onboard/domains/:domain/report` | | `{ report: DoctorReport \| null }`: the latest scheduled or manual check |
+| GET | `/api/v1/onboard/dns-status` | | `{ domains: (DoctorReport & { tenant })[] }`, only the checks not `ok`; tenant admins get their tenant's domains |
+| GET | `/api/v1/onboard/domains/:domain/dns-host` | | `DnsHost`; 502 `dns-lookup-failed` |
+| GET | `/api/v1/onboard/domains/:domain/publish` | | `{ host: DnsHost, credentials: summary \| null, policy: string \| null }` (Route 53 IAM policy) |
+| PUT | `/api/v1/onboard/domains/:domain/publish/credentials` | `Credentials` | `{ credentials: summary }`; 400 `invalid-request`, `credentials-rejected`, `zone-not-reachable`; 409 `secret-key-required`, `publish-unsupported` |
+| DELETE | `/api/v1/onboard/domains/:domain/publish/credentials` | | 204 |
+| POST | `/api/v1/onboard/domains/:domain/publish/preview` | | `{ zone, provider, changes: PlannedChange[] }`; 409 `credentials-required`; 502 `provider-error` |
+| POST | `/api/v1/onboard/domains/:domain/publish` | `{ accept?: string[] }` (conflicts to replace, by record id) | `{ zone, provider, changes, applied: { upserts, deletes }, report: DoctorReport }` |
 | GET | `/api/v1/onboard/domains/:domain/dkim` | | `{ keys: DkimKeyInfo[] }` |
 | POST | `/api/v1/onboard/domains/:domain/dkim` | `{ algorithm?: 'rsa-sha256' \| 'ed25519-sha256', bits?: 2048 }` | 201 `DkimKeyInfo`: active when the domain has no active key, else pending |
 | POST | `/api/v1/onboard/domains/:domain/dkim/:selector/activate` | `{ force?: boolean }` | `{ keys }`; 409 `dkim-not-published` unless the TXT record resolves (or `force`) |

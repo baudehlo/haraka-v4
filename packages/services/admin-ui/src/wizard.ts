@@ -111,6 +111,11 @@ export class OnboardingWizard {
     return this.#run(async () => ({ step: 'doctor', report: await this.#onboard.doctor(this.#domain()) }))
   }
 
+  /** The check that publishing ran. */
+  showReport(report: DoctorReport): void {
+    this.store.set({ step: 'doctor', report, error: null })
+  }
+
   /** Done once every required record checks out, or when the operator accepts the failures (`anyway`). */
   finish(anyway = false): boolean {
     const report = this.state.report

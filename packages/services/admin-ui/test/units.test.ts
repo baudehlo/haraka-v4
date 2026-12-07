@@ -17,6 +17,7 @@ import {
   replyText,
 } from '../src/queue.ts'
 import { formatRoute, parseRoute } from '../src/routes.ts'
+import { dnsCounts, dnsWarnings, type DomainStatus, domainSeverity } from '../src/dns-status.ts'
 import { OPERATOR_REQUIRED, type QueueItem, queueQuery } from '../src/server-api.ts'
 import { Store } from '../src/store.ts'
 import {
@@ -245,10 +246,26 @@ test('parsePrometheus and summarize', () => {
 test('routes', () => {
   assert.equal(parseRoute(''), null)
   assert.equal(parseRoute('#/nowhere'), null)
-  assert.deepEqual(parseRoute('#/queue'), { view: 'queue', id: null, sub: null })
-  assert.deepEqual(parseRoute('#/domains/example.com/setup'), { view: 'domains', id: 'example.com', sub: 'setup' })
-  assert.deepEqual(parseRoute('#accounts/a%2Fb'), { view: 'accounts', id: 'a/b', sub: null })
-  assert.deepEqual(parseRoute('#/queue/%E0%A4%A'), { view: 'queue', id: '%E0%A4%A', sub: null })
+  assert.deepEqual(parseRoute('#/queue'), { view: 'queue', id: null, sub: null, item: null })
+  assert.deepEqual(parseRoute('#/domains/example.com/setup'), {
+    view: 'domains',
+    id: 'example.com',
+    sub: 'setup',
+    item: null,
+  })
+  assert.deepEqual(parseRoute('#/domains/example.com/dns/ptr%3A192.0.2.1'), {
+    view: 'domains',
+    id: 'example.com',
+    sub: 'dns',
+    item: 'ptr:192.0.2.1',
+  })
+  assert.deepEqual(parseRoute('#accounts/a%2Fb'), { view: 'accounts', id: 'a/b', sub: null, item: null })
+  assert.deepEqual(parseRoute('#/queue/%E0%A4%A'), { view: 'queue', id: '%E0%A4%A', sub: null, item: null })
+  assert.equal(
+    formatRoute({ view: 'domains', id: 'a.test', sub: 'dns', item: 'dkim:s1' }),
+    '#/domains/a.test/dns/dkim%3As1',
+  )
+  assert.equal(formatRoute({ view: 'domains', id: 'a.test', item: 'x' }), '#/domains/a.test')
   assert.equal(formatRoute({ view: 'domains', id: 'a b', sub: 'setup' }), '#/domains/a%20b/setup')
   assert.equal(formatRoute({ view: 'me' }), '#/me')
   assert.equal(formatRoute({ view: 'me', sub: 'x' }), '#/me')
@@ -305,6 +322,7 @@ test('zone file lines and record labels', () => {
   )
   assert.equal(recordLabel('dkim:s1'), 'DKIM (s1)')
   assert.equal(recordLabel('mx'), 'MX')
+  assert.equal(recordLabel('spf-lookups'), 'SPF lookups')
   assert.equal(recordLabel('a:mail.example.com'), 'A (mail.example.com)')
   assert.equal(recordLabel('custom'), 'custom')
   const key = (selector: string, state: DkimKey['state'], createdAt: string): DkimKey => ({
@@ -483,4 +501,31 @@ test('WebAuthn JSON ⇄ browser buffers', () => {
     response: { clientDataJSON: new Uint8Array([1]).buffer, signature: new Uint8Array([2]).buffer, userHandle: null },
   })
   assert.deepEqual(json, { id: 'id1', response: { clientDataJSON: 'AQ', signature: 'Ag' } })
+})
+
+test('DNS warnings: red for failing required checks, amber for advice, each linking to the check', () => {
+  const check = (id: string, status: string, required: boolean) =>
+    ({ id, status, required, found: [], message: `${id} ${status}` }) as DomainStatus['checks'][number]
+  const domains: DomainStatus[] = [
+    { domain: 'a.test', tenant: 'acme', checkedAt: '', ok: true, checks: [check('dmarc', 'warn', true)] },
+    {
+      domain: 'b.test',
+      tenant: null,
+      checkedAt: '',
+      ok: false,
+      checks: [check('tls-rpt', 'missing', false), check('ptr:192.0.2.1', 'wrong', true), check('spf', 'ok', true)],
+    },
+    { domain: 'c.test', tenant: null, checkedAt: '', ok: true, checks: [] },
+  ]
+  const w = dnsWarnings(domains)
+  assert.deepEqual(
+    w.map((x) => `${x.severity} ${x.domain} ${x.label} ${x.href}`),
+    [
+      'error b.test Reverse DNS (PTR) (192.0.2.1) #/domains/b.test/dns/ptr%3A192.0.2.1',
+      'warn a.test DMARC #/domains/a.test/dns/dmarc',
+      'warn b.test TLS-RPT #/domains/b.test/dns/tls-rpt',
+    ],
+  )
+  assert.deepEqual(domains.map(domainSeverity), ['warn', 'error', null])
+  assert.deepEqual(dnsCounts(domains), { failing: 1, warning: 1 })
 })

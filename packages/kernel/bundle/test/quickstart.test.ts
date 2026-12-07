@@ -227,7 +227,7 @@ describe('haraka quickstart', () => {
     assert.match(out, /example\.test\. 3600 IN MX 10 mail\.example\.test\./)
     assert.match(out, /r20261129\._domainkey\.example\.test\. 3600 IN TXT "v=DKIM1; k=rsa; p=/)
     assert.match(out, /v=spf1 ip4:192\.0\.2\.10 -all/)
-    assert.match(out, /missing mx: Publish MX/)
+    assert.match(out, /missing mx: No MX record: mail for example\.test cannot reach this server\. Set MX /)
     assert.match(out, /CalDAV: {4}https:\/\/mail\.example\.test\/dav\/ {2}\(calendars\)/)
     assert.match(out, /CardDAV: {3}https:\/\/mail\.example\.test\/dav\//)
     assert.match(out, /mobileconfig\?email=admin@example\.test/)

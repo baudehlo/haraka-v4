@@ -18,11 +18,23 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
   build fails (the server cannot write to the checkout) the health detail and the 503 say what to run as which user
   (`haraka quickstart` builds the apps beforehand for the user running it).
 - Sign-in through `/auth` (cookie and in-memory CSRF token), TOTP step, passkey sign-in, sign-out, session expiry.
-- Role-based navigation: `operator` sees everything; `tenant-admin` its tenant's domains (read-only DNS and DKIM),
+- Role-based navigation: `operator` sees everything; `tenant-admin` its tenant's domains (DNS records, the check and
+  publishing with the tenant's own DNS host credentials; read-only DKIM),
   accounts, groups and aliases; every user their own password, app passwords, two-step sign-in and passkeys.
 - Dashboard: readiness checks, traffic from the Prometheus metrics, queue stats.
 - Domains: list, create, delete; an onboarding wizard (domain → DKIM → records with copy buttons and a zone file →
   live DNS check → done); DKIM rotation; certificates and ACME orders.
+- DNS publishing (wizard records step and domain page): "Your DNS is hosted at …" with the zone apex; for Route 53
+  and Cloudflare, credentials (Route 53 access key or the server's AWS role, with the zone-scoped IAM policy;
+  Cloudflare zone-scoped API token), then Preview changes (create / update / unchanged / conflict / by hand, with the
+  reason and the value written), a Replace checkbox per conflict, Apply, and the DNS check. Other hosts: the
+  host's instructions link, copy buttons, and a zone file to copy or download.
+- DNS warnings from onboard's scheduled checks (`/api/v1/onboard/dns-status`, scoped server-side to the user's
+  tenant): a banner on every page while any domain has problems, red for missing or wrong required records and
+  reverse DNS, amber for advice; each line names the domain (and its tenant, for operators) and links to the
+  domain's DNS check with that check highlighted (`#/domains/<domain>/dns/<check>`), or to its publish card
+  (`#/domains/<domain>/publish`). A badge on Domains in the navigation, a DNS column in the domain list and a DNS
+  tile on the dashboard. The status is read again on every navigation, after a check or publish, and every 5 minutes.
 - Directory: accounts (individual, shared, resource) with password, quota, addresses, tenant and roles at creation
   (operators may grant `operator`; tenant admins are offered `tenant-admin` only) and on the account page;
   enable/disable, app passwords, sign out everywhere; groups and lists (LDAP groups read-only); aliases; tenants.

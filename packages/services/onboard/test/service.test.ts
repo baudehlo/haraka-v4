@@ -60,7 +60,12 @@ before(async () => {
         directory: { path: path.join(tmp, 'directory.sqlite') },
         bootstrap: { operator: 'root@example.test', password: 'root-password-1' },
       },
-      onboard: { main: { ipv4: '192.0.2.1' }, dkim: { dir: keysDir, bits: '1024' } },
+      onboard: {
+        main: { ipv4: '192.0.2.1' },
+        dkim: { dir: keysDir, bits: '1024' },
+        doctor: { port25_probe: '' },
+        publish: { dir: path.join(tmp, 'dns') },
+      },
     },
     services: [{ ref: dnsServiceRef, impl: dns }],
     log: { sinks: [{ format: 'json', write: () => {} }] },
@@ -131,6 +136,24 @@ describe('onboard API', () => {
     )
   })
 
+  test('the DNS host of a domain, from its zone’s SOA and NS', async () => {
+    dns.set({
+      'example.test': {
+        SOA: [{ nsname: 'art.ns.cloudflare.com', hostmaster: 'dns.cloudflare.com', serial: 1, minttl: 300 }],
+        NS: ['art.ns.cloudflare.com', 'bob.ns.cloudflare.com'],
+      },
+    })
+    const res = await op.get('/api/v1/onboard/domains/mail.example.test/dns-host')
+    assert.equal(res.status, 200)
+    assert.equal(res.body.zone, 'example.test')
+    assert.equal(res.body.provider.id, 'cloudflare')
+    assert.equal(res.body.provider.publish, true)
+    dns.set({ 'example.test': { fail: { code: 'DNS_SERVFAIL' } } })
+    const failed = await op.get('/api/v1/onboard/domains/example.test/dns-host')
+    assert.equal(failed.status, 502)
+    assert.equal(failed.body.type, 'dns-lookup-failed')
+  })
+
   test('DKIM rotation: pending until published, then activated; retired keys stay until retire_after', async () => {
     const keys = async () =>
       (await op.get('/api/v1/onboard/domains/example.test/dkim')).body.keys as {
@@ -198,6 +221,8 @@ describe('onboard API', () => {
     assert.equal((await boss.get('/api/v1/onboard/certificates')).status, 403)
     const worker = client(await token('worker@acme.test', 'a-long-password'))
     assert.equal((await worker.get('/api/v1/onboard/domains/acme.test/records')).status, 403)
+    assert.equal((await worker.get('/api/v1/onboard/dns-status')).status, 403)
+    assert.equal((await boss.get('/api/v1/onboard/dns-status')).status, 200)
     const anon = await fetch(`${base}/api/v1/onboard/domains/acme.test/records`)
     assert.equal(anon.status, 401)
   })

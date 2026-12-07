@@ -1,4 +1,5 @@
 import { type ApiClient, seg } from './api.ts'
+import type { DomainStatus } from './dns-status.ts'
 
 /** The onboard admin API (docs/s-admin/api.md), mounted at `/api/v1/onboard`. */
 export type RecordType = 'MX' | 'TXT' | 'CNAME' | 'SRV' | 'TLSA' | 'A' | 'AAAA'
@@ -22,7 +23,10 @@ export interface DoctorCheck {
   readonly status: CheckStatus
   readonly expected?: DnsRecord
   readonly found: readonly string[]
+  /** What is wrong, why it matters and what to set. */
   readonly message: string
+  /** The exact value to set, when there is one. */
+  readonly fix?: string
   /** A failing required check (or reverse DNS) fails the report; others are advice. */
   readonly required: boolean
 }
@@ -34,6 +38,67 @@ export interface DoctorReport {
   readonly ok: boolean
   readonly checks: readonly DoctorCheck[]
 }
+
+export interface DnsHostProvider {
+  readonly id: string
+  readonly name: string
+  readonly docs: string
+  /** Onboard can publish the records through this host's API. */
+  readonly publish: boolean
+}
+
+export interface DnsHost {
+  readonly zone: string | null
+  readonly primary: string | null
+  readonly nameservers: readonly string[]
+  readonly provider: DnsHostProvider | null
+}
+
+export type ChangeKind = 'create' | 'update' | 'unchanged' | 'conflict' | 'manual'
+
+export interface RecordSet {
+  readonly name: string
+  readonly type: string
+  readonly ttl: number
+  readonly values: readonly string[]
+}
+
+/** One record of a publish preview; a `conflict` is written only when accepted. */
+export interface PlannedChange {
+  readonly id: string
+  readonly kind: ChangeKind
+  readonly record: DnsRecord
+  readonly found: readonly string[]
+  /** What is written: the record's value, or a merge (SPF). */
+  readonly value: string
+  readonly replaces: readonly string[]
+  readonly removes: readonly RecordSet[]
+  readonly reason: string
+}
+
+export interface PublishInfo {
+  readonly host: DnsHost
+  /** Stored credentials, without secrets; null when none are stored. */
+  readonly credentials: Readonly<Record<string, string>> | null
+  /** Route 53's least-privilege IAM policy. */
+  readonly policy: string | null
+}
+
+export interface PublishPreview {
+  readonly zone: string
+  readonly provider: 'route53' | 'cloudflare'
+  readonly changes: readonly PlannedChange[]
+}
+
+export interface PublishResult extends PublishPreview {
+  readonly applied: { readonly upserts: readonly RecordSet[]; readonly deletes: readonly RecordSet[] }
+  readonly report: DoctorReport
+}
+
+export type ProviderCredentialsInput =
+  | { provider: 'route53'; mode: 'keys'; accessKeyId: string; secretAccessKey: string; hostedZoneId?: string }
+  | { provider: 'route53'; mode: 'role'; hostedZoneId?: string }
+  | { provider: 'cloudflare'; token: string }
 
 export type DkimAlgorithm = 'rsa-sha256' | 'ed25519-sha256'
 
@@ -74,6 +139,23 @@ export class OnboardApi {
   records = async (domain: string): Promise<readonly DnsRecord[]> =>
     (await this.#api.get<{ records: DnsRecord[] }>(`${this.#domain(domain)}/records`)).records
   doctor = (domain: string): Promise<DoctorReport> => this.#api.get(`${this.#domain(domain)}/doctor`)
+  dnsHost = (domain: string): Promise<DnsHost> => this.#api.get(`${this.#domain(domain)}/dns-host`)
+  /** The latest scheduled (or manual) check of every domain the caller may see. */
+  dnsStatus = async (): Promise<readonly DomainStatus[]> =>
+    (await this.#api.get<{ domains: DomainStatus[] }>('/onboard/dns-status')).domains
+  latestReport = async (domain: string): Promise<DoctorReport | null> =>
+    (await this.#api.get<{ report: DoctorReport | null }>(`${this.#domain(domain)}/report`)).report
+  publishInfo = (domain: string): Promise<PublishInfo> => this.#api.get(`${this.#domain(domain)}/publish`)
+  /** Checked against the DNS host before they are stored; answers the summary. */
+  saveCredentials = async (domain: string, c: ProviderCredentialsInput): Promise<Readonly<Record<string, string>>> =>
+    (await this.#api.put<{ credentials: Record<string, string> }>(`${this.#domain(domain)}/publish/credentials`, c))
+      .credentials
+  removeCredentials = (domain: string): Promise<void> => this.#api.delete(`${this.#domain(domain)}/publish/credentials`)
+  previewPublish = (domain: string): Promise<PublishPreview> =>
+    this.#api.post(`${this.#domain(domain)}/publish/preview`)
+  /** Writes the creates and updates and the `accept`ed conflicts, then runs the check. */
+  publish = (domain: string, accept: readonly string[]): Promise<PublishResult> =>
+    this.#api.post(`${this.#domain(domain)}/publish`, { accept })
   dkim = async (domain: string): Promise<readonly DkimKey[]> =>
     (await this.#api.get<{ keys: DkimKey[] }>(`${this.#domain(domain)}/dkim`)).keys
   generateDkim = (domain: string, algorithm: DkimAlgorithm = 'rsa-sha256', bits?: number): Promise<DkimKey> =>
@@ -135,6 +217,10 @@ export function recordLabel(id: string): string {
     srv: 'SRV',
     tlsa: 'TLSA',
     ptr: 'Reverse DNS (PTR)',
+    'spf-lookups': 'SPF lookups',
+    'dmarc-dkim': 'DMARC before DKIM',
+    'apex-cname': 'CNAME at the domain',
+    port25: 'Outbound port 25',
     fcrdns: 'Forward-confirmed reverse DNS',
   }
   const label = names[kind] ?? kind

@@ -1,8 +1,41 @@
 import type { JSX } from 'preact'
+import { useEffect } from 'preact/hooks'
 import { formatTime } from '../src/format.ts'
-import { type DnsRecord, type DoctorReport, recordLabel, zoneFile } from '../src/onboard.ts'
+import { type DnsHost, type DnsRecord, type DoctorReport, recordLabel, zoneFile } from '../src/onboard.ts'
 import { reportCounts } from '../src/wizard.ts'
 import { Badge, CopyButton, Table } from './widgets.tsx'
+
+export function DnsHostNote({ host, domain }: { host: DnsHost; domain: string }): JSX.Element {
+  if (host.zone === null)
+    return (
+      <p class="dns-host" data-dns-host="none">
+        No DNS zone answers for <strong class="mono">{domain}</strong>: check that the domain is registered and has name
+        servers.
+      </p>
+    )
+  return (
+    <p class="dns-host" data-dns-host={host.provider?.id ?? 'unknown'}>
+      {host.provider ? (
+        <>
+          Your DNS is hosted at <strong>{host.provider.name}</strong>
+        </>
+      ) : (
+        <>Your DNS host is not one we know</>
+      )}{' '}
+      (zone <strong class="mono">{host.zone}</strong>
+      {host.provider ? null : <>, name servers {host.nameservers.join(', ') || host.primary}</>}).
+    </p>
+  )
+}
+
+function download(records: readonly DnsRecord[]): void {
+  const url = URL.createObjectURL(new Blob([`${zoneFile(records)}\n`], { type: 'text/dns' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${records[0]?.name ?? 'records'}.zone`
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 
 export function RecordsTable({ records }: { records: readonly DnsRecord[] }): JSX.Element {
   const required = records.filter((r) => r.required).length
@@ -15,7 +48,12 @@ export function RecordsTable({ records }: { records: readonly DnsRecord[] }): JS
           {optional > 0 ? <Badge kind="muted">{`${optional} optional`}</Badge> : null}
           <span class="muted">Copy all records in zone-file form, or each value below.</span>
         </div>
-        <CopyButton text={zoneFile(records)} label="all records as a zone file" />
+        <span class="buttons">
+          <CopyButton text={zoneFile(records)} label="all records as a zone file" />
+          <button type="button" class="ghost small" onClick={() => download(records)}>
+            Download zone file
+          </button>
+        </span>
       </div>
       <Table label="DNS records to publish">
         <thead>
@@ -71,8 +109,19 @@ const STATUS: Readonly<Record<string, string>> = {
   error: 'Lookup failed',
 }
 
-export function DoctorTable({ report }: { report: DoctorReport }): JSX.Element {
+/** `highlight`: the check a warning linked to, marked and scrolled into view. */
+export function DoctorTable({
+  report,
+  highlight = null,
+}: {
+  report: DoctorReport
+  highlight?: string | null
+}): JSX.Element {
   const counts = reportCounts(report)
+  useEffect(() => {
+    if (highlight)
+      document.querySelector(`tr[data-check="${CSS.escape(highlight)}"]`)?.scrollIntoView({ block: 'center' })
+  }, [highlight])
   return (
     <>
       <div role="status" class={`doctor-summary ${report.ok ? 'doctor-ok' : 'doctor-err'}`}>
@@ -97,7 +146,13 @@ export function DoctorTable({ report }: { report: DoctorReport }): JSX.Element {
         </thead>
         <tbody>
           {report.checks.map((c) => (
-            <tr key={c.id} data-check={c.id} data-status={c.status}>
+            <tr
+              key={c.id}
+              data-check={c.id}
+              data-status={c.status}
+              class={c.id === highlight ? 'highlight' : undefined}
+              aria-current={c.id === highlight ? 'true' : undefined}
+            >
               <th scope="row">
                 <span class="record-title">
                   <span>{recordLabel(c.id)}</span>
@@ -108,7 +163,15 @@ export function DoctorTable({ report }: { report: DoctorReport }): JSX.Element {
                 <Badge kind={c.status}>{STATUS[c.status] ?? c.status}</Badge>
               </td>
               <td class="mono break">{c.found.join(', ') || '—'}</td>
-              <td class="break">{c.message}</td>
+              <td class="break">
+                {c.message}
+                {c.fix && c.status !== 'ok' ? (
+                  <div class="dns-val">
+                    <code class="mono break">{c.fix}</code>
+                    <CopyButton text={c.fix} label={`${recordLabel(c.id)} fix`} />
+                  </div>
+                ) : null}
+              </td>
             </tr>
           ))}
         </tbody>

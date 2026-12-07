@@ -1,6 +1,7 @@
 import type { JSX } from 'preact'
-import { useMemo, useState } from 'preact/hooks'
+import { useEffect, useMemo, useState } from 'preact/hooks'
 import { ApiError } from '../src/api.ts'
+import { domainSeverity } from '../src/dns-status.ts'
 import { formatTime } from '../src/format.ts'
 import { canManageDomains } from '../src/nav.ts'
 import { type DkimAlgorithm, type DkimKey, type DoctorReport, sortKeys } from '../src/onboard.ts'
@@ -8,6 +9,7 @@ import { formatRoute } from '../src/routes.ts'
 import { OnboardingWizard, STEPS, type Step } from '../src/wizard.ts'
 import { DoctorTable, RecordsTable } from './dns.tsx'
 import { formValues, useAction, useApp, useLoad, useStore } from './hooks.ts'
+import { PublishCard } from './publish.tsx'
 import {
   Badge,
   Breadcrumb,
@@ -20,6 +22,21 @@ import {
   Page,
   Table,
 } from './widgets.tsx'
+
+function DnsBadge({ domain }: { domain: string }): JSX.Element {
+  const { dns } = useApp()
+  const status = dns?.find((d) => d.domain === domain)
+  if (!status) return <span class="muted">not checked yet</span>
+  const severity = domainSeverity(status)
+  const failing = status.checks.filter((c) => c.required && ['missing', 'wrong', 'error'].includes(c.status)).length
+  return (
+    <a href={formatRoute({ view: 'domains', id: domain, sub: 'dns' })}>
+      <Badge kind={severity ?? 'ok'}>
+        {severity === 'error' ? `${failing} to fix` : severity === 'warn' ? 'advice' : 'OK'}
+      </Badge>
+    </a>
+  )
+}
 
 export function Domains(): JSX.Element {
   const { session, access, notify } = useApp()
@@ -53,6 +70,7 @@ export function Domains(): JSX.Element {
               <th scope="col">Domain</th>
               <th scope="col">Kind</th>
               <th scope="col">Tenant</th>
+              <th scope="col">DNS</th>
               <th scope="col">Actions</th>
             </tr>
           </thead>
@@ -64,6 +82,7 @@ export function Domains(): JSX.Element {
                 </th>
                 <td>{d.kind === 'alias' ? `alias of ${d.aliasOf}` : d.kind}</td>
                 <td>{d.tenant ?? '—'}</td>
+                <td>{d.kind === 'local' ? <DnsBadge domain={d.name} /> : '—'}</td>
                 <td class="actions">
                   {manage ? (
                     <>
@@ -93,13 +112,35 @@ export function Domains(): JSX.Element {
   )
 }
 
-export function DomainDetail({ name }: { name: string }): JSX.Element {
-  const { session, access } = useApp()
+/**
+ * A domain's page. `section` `dns` or `publish` scrolls to that card; `focus` names the check to highlight (the
+ * warnings link here).
+ */
+export function DomainDetail({
+  name,
+  section = null,
+  focus = null,
+}: {
+  name: string
+  section?: string | null
+  focus?: string | null
+}): JSX.Element {
+  const { session, access, reloadDns } = useApp()
   const domain = useLoad(() => session.directory.domain(name), [name])
   const records = useLoad(() => session.onboard.records(name), [name])
-  const [report, setReport] = useState<DoctorReport | null>(null)
+  const latest = useLoad(() => session.onboard.latestReport(name), [name])
+  const [checked, setReport] = useState<DoctorReport | null>(null)
+  const report = checked ?? latest.data ?? null
   const check = useAction()
   const manage = canManageDomains(access)
+  const showReport = (r: DoctorReport) => {
+    setReport(r)
+    reloadDns()
+  }
+  useEffect(() => {
+    const target = section === 'publish' ? 'card-publish-dns-records' : section === 'dns' ? 'card-dns-check' : null
+    if (target && !focus) document.getElementById(target)?.scrollIntoView({ block: 'start' })
+  }, [section, focus, report === null])
   return (
     <Page
       title={name}
@@ -134,23 +175,24 @@ export function DomainDetail({ name }: { name: string }): JSX.Element {
         ) : null}
       </div>
       <ErrorText error={domain.error} />
-      <DkimCard domain={name} manage={manage} onChange={records.reload} />
-      <Card title="DNS records">
-        <ErrorText error={records.error} />
-        {records.data ? <RecordsTable records={records.data} /> : <Loading what="records" />}
-      </Card>
       <Card title="DNS check">
         <p>
           <button
             type="button"
             disabled={check.busy}
-            onClick={() => check.run(async () => setReport(await session.onboard.doctor(name)))}
+            onClick={() => check.run(async () => showReport(await session.onboard.doctor(name)))}
           >
             {check.busy ? 'Checking…' : report ? 'Re-check DNS' : 'Check DNS'}
           </button>
         </p>
-        <ErrorText error={check.error} />
-        {report ? <DoctorTable report={report} /> : null}
+        <ErrorText error={check.error ?? latest.error} />
+        {report ? <DoctorTable report={report} highlight={focus} /> : null}
+      </Card>
+      <DkimCard domain={name} manage={manage} onChange={records.reload} />
+      <PublishCard domain={name} onPublished={showReport} />
+      <Card title="DNS records">
+        <ErrorText error={records.error} />
+        {records.data ? <RecordsTable records={records.data} /> : <Loading what="records" />}
       </Card>
     </Page>
   )
@@ -393,6 +435,9 @@ export function DomainWizard({ domain }: { domain: string | null }): JSX.Element
             </button>
           </div>
         </div>
+      ) : null}
+      {state.step === 'records' && state.domain ? (
+        <PublishCard domain={state.domain} onPublished={(report) => wizard.showReport(report)} />
       ) : null}
       {state.step === 'records' ? (
         <div class="card">
