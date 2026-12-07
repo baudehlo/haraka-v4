@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test'
+import { PHONES } from './phone.ts'
 
 export default defineConfig({
   testDir: '.',
@@ -11,5 +12,12 @@ export default defineConfig({
   reporter: [['list'], ['json', { outputFile: '../test-results/e2e.json' }]],
   outputDir: '../test-results/artifacts',
   use: { baseURL: process.env.WEBMAIL_E2E_URL, trace: 'retain-on-failure' },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1400, height: 900 } } }],
+  projects: [
+    {
+      name: 'chromium',
+      testIgnore: 'phone.spec.ts',
+      use: { ...devices['Desktop Chrome'], viewport: { width: 1400, height: 900 } },
+    },
+    ...PHONES.map((p) => ({ ...p, testMatch: 'phone.spec.ts' })),
+  ],
 })

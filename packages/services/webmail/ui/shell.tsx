@@ -1,6 +1,7 @@
 import type { JSX } from 'preact'
 import type { RefObject } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { emptyDraft } from '../src/compose.ts'
 import { formatRoute, type Route } from '../src/routes.ts'
 import { calendarQuery } from './calendar.tsx'
 import { useApp, useStore } from './hooks.ts'
@@ -88,6 +89,22 @@ export function Rail({
   )
 }
 
+/** Compose in the top bar, for phones: the sidebar's Compose is in the closed drawer there. */
+function ComposeButton(): JSX.Element {
+  const { model, compose } = useApp()
+  const identities = useStore(model.store, (s) => s.identities)
+  return (
+    <button
+      type="button"
+      class="icon-btn top-compose"
+      title="Compose (c)"
+      onClick={() => compose(emptyDraft(identities[0]))}
+    >
+      <Icon name="compose" label="Compose" />
+    </button>
+  )
+}
+
 const PLACEHOLDER: Readonly<Record<Section, string>> = {
   mail: 'Search mail',
   calendar: 'Search calendar',
@@ -143,6 +160,7 @@ export function TopBar({
         {name} <Icon name="down" />
       </button>
       <SearchBox route={route} section={section} input={search} contacts={contactsStore} />
+      {section === 'mail' ? <ComposeButton /> : null}
       <div class="top-actions">
         <button type="button" class="icon-btn" title="Keyboard shortcuts (?)" onClick={onHelp}>
           <Icon name="help" label="Keyboard shortcuts" />

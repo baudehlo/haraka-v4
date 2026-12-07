@@ -26,6 +26,9 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
 - Shell: an app rail (Mail, Calendar, Contacts; a sidebar toggle), a top bar with one search box scoped to the app
   (mail, calendar events, contacts), keyboard shortcuts, share notices, settings and an account menu (appearance,
   sign out); panels on a grey page; labelled toolbar buttons.
+- Phones (700 px wide or less): one pane at a time; a top bar with the folder drawer, search, Compose and the account
+  menu; the conversation and compose take the whole screen (Back, Close); 44 px touch targets; fields at 16 px on
+  touch screens so iOS does not zoom; the page reaches into the safe areas (`viewport-fit=cover`) and pads them.
 - Context menus: our own menu on every object (conversation rows, folders, the app switcher, people in a message,
   calendars, events, contacts, address books, shared items); text fields keep the browser's. Keyboard: the
   context-menu key or Shift+F10, arrows, type-ahead, Enter, Escape; submenus (Move to, Colour); acts on the selection;
@@ -93,14 +96,16 @@ Policy Level 3.
 
 ```sh
 node --test 'packages/services/webmail/test/**/*.test.ts'
-npm run e2e -w @haraka/webmail          # Playwright (Chromium) against an in-memory JMAP server
+npm run e2e -w @haraka/webmail          # Playwright against an in-memory JMAP server: desktop Chromium, an iPhone
+                                        # (WebKit, 393x852) and an Android phone (Chromium, 360x780)
 npm run e2e:suite -w @haraka/webmail    # the app against the real server (npm run e2e:webmail at the root), calendar included
-npm run e2e:filters -w @haraka/webmail  # the filter editor against the suite
+npm run e2e:filters -w @haraka/webmail  # the filter editor against the suite (desktop and both phones)
 npm run shots -w @haraka/webmail        # screenshots against the suite into docs/u-webmail/shots/
 npm run dev -w @haraka/webmail          # http://127.0.0.1:26080/webmail/  alice@example.com / alice-password
 ```
 
-The UI components in `ui/` are outside the node coverage gate; Playwright tests them.
+The UI components in `ui/` are outside the node coverage gate; Playwright tests them. `PHONE_SHOTS=1` makes the
+phone tests write their screenshots (light and dark) to `docs/mobile/shots/`.
 
 ## Limits and gaps
 
@@ -110,6 +115,7 @@ The UI components in `ui/` are outside the node coverage gate; Playwright tests 
 - Sharing: shared calendars show one owner at a time; mail shortcuts are off in another account's folders.
 - Calendar: the display zone is the browser's; no undo, no event search; replies are for the whole series.
 - Contacts: no groups, no vCard import/export.
+- Phones: the calendar views keep their desktop control sizes; there is no swipe to archive or pull to refresh.
 
 Details: [docs/webmail/STATUS.md](../../../docs/webmail/STATUS.md), [docs/webmail/DECISIONS.md](../../../docs/webmail/DECISIONS.md),
 calendar and contacts: [docs/d8-webcal/STATUS.md](../../../docs/d8-webcal/STATUS.md),
