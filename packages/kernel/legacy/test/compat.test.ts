@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { Address } from '@haraka/email-address'
-import constants from 'haraka-constants'
+import * as constants from '@haraka/constants'
 
 import { type LegacyAddress, detectShape, toShape } from '../src/address.ts'
 import * as api from '../src/index.ts'

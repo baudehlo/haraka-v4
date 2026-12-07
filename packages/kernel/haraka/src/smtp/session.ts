@@ -38,7 +38,7 @@ import { directDeliverRef, type PendingMessage, recipientCheckRef } from '@harak
 import { dsnReporterRef } from '@haraka/outbound'
 import { srsLookup } from '@haraka/sieve'
 import { date_to_str } from '@haraka/utils'
-import constants from 'haraka-constants'
+import * as constants from '@haraka/constants'
 import type { HarakaHooks } from '../hooks.ts'
 import type { CompatHost } from '../legacy/compat.ts'
 import { bindLegacy } from '../legacy/plugins.ts'

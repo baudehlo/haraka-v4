@@ -4,13 +4,14 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import vm from 'node:vm'
 
-import constants from 'haraka-constants'
+import * as constants from '@haraka/constants'
 
 import { detectShape, type AddressShape } from './address.ts'
 import { projectConfig } from './connection.ts'
 import { logger, pluginConsole } from './logger.ts'
 import * as outbound from './outbound.ts'
 import { HookRunner } from './runner.ts'
+import { v3Module } from './v3-modules.ts'
 
 const constantNames: Record<string, unknown> = {}
 constants.import(constantNames)
@@ -51,7 +52,7 @@ function requireBare(fromPlugin: NodeJS.Require, module: string): unknown {
     return fromPlugin(module)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'MODULE_NOT_FOUND') throw err
-    return fromLegacy(module)
+    return v3Module(module) ?? fromLegacy(module)
   }
 }
 const isFile = (p: string) => {

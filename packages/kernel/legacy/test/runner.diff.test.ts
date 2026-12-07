@@ -1,13 +1,17 @@
 // biome-ignore-all lint/complexity/noBannedTypes: v3 hooks are plain functions of any arity
 // biome-ignore-all lint/suspicious/noThenProperty: thenables are what these scenarios return
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
+import { createRequire, registerHooks } from 'node:module'
 import { describe, it } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-import constants from 'haraka-constants'
+import * as constants from '@haraka/constants'
 
 import { HookRunner, type LegacyPluginInstance as LegacyPlugin } from '../src/runner.ts'
+
+// The unmodified v3.4.2 reference requires its libraries by their v3 names; v4 ships the 2.x line under @haraka/.
+const v4Names: Record<string, string> = { 'haraka-config': '@haraka/config', 'haraka-constants': '@haraka/constants' }
+registerHooks({ resolve: (specifier, context, next) => next(v4Names[specifier] ?? specifier, context) })
 
 const require = createRequire(import.meta.url)
 const v3 = require('./v3/plugins.js')

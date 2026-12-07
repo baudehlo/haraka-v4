@@ -29,7 +29,7 @@ code for a developer who knows Haraka v3.4.2 from the inside.
 | `Connection`/`Transaction` as plugins see them | | `packages/kernel/legacy/src/connection.ts`, `transaction.ts`, `state.ts`, `bridge.ts`; `packages/kernel/haraka/src/legacy/compat.ts` | 367, 204, 129, 94, 235 |
 | `logger.js` | 357 | `packages/kernel/core/src/runtime/logger.ts`; `packages/kernel/legacy/src/logger.ts` | 234, 198 |
 | haraka-config | | `packages/kernel/settings/src/` (`loader.ts`, `compile.ts`, `schema.ts`) | 419, 314, 133 |
-| haraka-results, haraka-notes | | `packages/kernel/core/src/runtime/results.ts`, `notes.ts` (haraka-results itself still backs sessions, S6) | 117, 50 |
+| haraka-results, haraka-notes | | `packages/kernel/core/src/runtime/results.ts` (`bindResults`), `notes.ts`; `@haraka/results` backs sessions (S6) and the test kit | 13, 50 |
 | `http/`, `setup_http_listeners` | | `packages/kernel/haraka/src/http.ts`, `admin.ts`, `metrics.ts` | 202, 181, 176 |
 | `outbound/index.js` | 348 | `packages/kernel/haraka/src/queue-default.ts`; `packages/kernel/legacy/src/outbound.ts`, `packages/kernel/haraka/src/legacy/outbound.ts` | 60; 52, 60 |
 | `outbound/queue.js`, `qfile.js`, `todo.js` | 402, 93, 17 | `packages/storage/queue/src/fs-store.ts`, `qfile.ts`, `item.ts`, `store.ts`, `outbound.ts` | 1373, 230, 97, 92, 150 |
@@ -205,8 +205,8 @@ kinds with typed decisions (`packages/kernel/core/src/hooks.ts`, `decision.ts`; 
   directory wins over a built-in (P13).
 - v3 `Plugin` (`plugins.js:22`: `_get_plugin_path`, `_compile` in a `vm` context, `register_hook`, `inherits`,
   `<name>.timeout` by `get_timeout:256`) → `packages/kernel/legacy/src/plugin.ts` (`Plugin`, `loadAndCompile`). `this.config`
-  is the real haraka-config package. A plain plugin that requires a v3 core dependency gets `@haraka/legacy`'s copy
-  (P7).
+  is the real haraka-config package. A plain plugin that requires a v3 core dependency gets `@haraka/legacy`'s 2.x
+  `@haraka/*` module with v3's signatures restored (P7, N37; `packages/kernel/legacy/src/v3-modules.ts`).
 - Each v3 plugin becomes one kernel plugin (`legacyPluginDefinition` in `packages/kernel/haraka/src/legacy/plugins.ts`), so
   native and v3 plugins interleave in `config/plugins` order. Inside it, `HookRunner` (`packages/kernel/legacy/src/runner.ts`,
   a port of `run_hooks`/`run_next_hook`, differential-tested against v3's own `plugins.js`) runs that plugin's methods
@@ -242,7 +242,7 @@ The test kit `haraka-test-fixtures` is reimplemented over the compat objects in 
 
 | v3 | v4 | Notes |
 | --- | --- | --- |
-| haraka-config `config.get(name, type, cb)` | `@haraka/settings` `createConfigLoader` (`loader.ts`), `schema()` (`compile.ts`) | Field DSL (`'int=100'`, `duration`, `bytes`, `enum:a\|b`, `secret?`), validated frozen snapshots, `${env:}`/`${file:}` refs (#4), env override `HARAKA_<FILE>__<SECTION>__<KEY>` (#5), JSON Schema export. Reload results: `swapped`, `unchanged`, `kept-old` (invalid file keeps the old snapshot), `restart-required` (#7). v3 plugins keep reading through real haraka-config |
+| haraka-config `config.get(name, type, cb)` | `@haraka/settings` `createConfigLoader` (`loader.ts`), `schema()` (`compile.ts`) | Field DSL (`'int=100'`, `duration`, `bytes`, `enum:a\|b`, `secret?`), validated frozen snapshots, `${env:}`/`${file:}` refs (#4), env override `HARAKA_<FILE>__<SECTION>__<KEY>` (#5), JSON Schema export. Reload results: `swapped`, `unchanged`, `kept-old` (invalid file keeps the old snapshot), `restart-required` (#7). v3 plugins keep reading through haraka-config (the install's own, else `@haraka/config` 2 with v3's `getDir` callback) |
 | `config/smtp.ini`, `connection.ini` keys | `smtpSchema` and `readListeners` in `packages/kernel/haraka/src/config.ts` | `haraka config check` validates them. Mapping table: [v3-to-v4.md](v3-to-v4.md#config-mapping) |
 | `logger.js` (levels, `log` hook plugins, `[uuid]` slot) | `createLogger` (`packages/kernel/core/src/runtime/logger.ts`); sinks `textSink`, `jsonSink`, `logfmtSink`; `log.ini [main] level, format, timestamps` | No logger without a context: `conn_id`/`txn_id`/`queue_id`/`account`, or a scope marker (`[boot]`, `[config]`, `[worker:3]`, `[supervisor]`). v3 plugins log through `packages/kernel/legacy/src/logger.ts`, which takes the ids from `logScope` (AsyncLocalStorage). `log` is an `observe` hook |
 | haraka-results `transaction.results` | haraka-results stores shared by `ctx.results` (`bindResults`) and v3 plugins (S6) | Native findings and v3 results are the same entries |

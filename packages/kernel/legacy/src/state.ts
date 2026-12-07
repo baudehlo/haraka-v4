@@ -1,4 +1,4 @@
-import Notes from 'haraka-notes'
+import Notes from '@haraka/notes'
 
 /** Defines prototype getters/setters that read and write `this[holder][field]`: the compat view owns no copy of the state. */
 export function stateAccessors(cls: { prototype: object }, holder: string, fields: Record<string, string>) {

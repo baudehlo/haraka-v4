@@ -7,7 +7,7 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 
 import { Address } from '@haraka/email-address'
-import constants from 'haraka-constants'
+import * as constants from '@haraka/constants'
 
 // Loaded the way plugin test suites load it: CommonJS require of the package entry.
 const require = createRequire(import.meta.url)

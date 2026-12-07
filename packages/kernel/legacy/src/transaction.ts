@@ -1,17 +1,22 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: v3 compat objects and plugin APIs are untyped; plugins add expando properties
 // biome-ignore-all lint/complexity/noBannedTypes: v3 hooks are plain functions of any arity
-import { createRequire } from 'node:module'
 import util from 'node:util'
 
 import { addLogMethods } from './logger.ts'
 import { newTxn, stateAccessors, type TxnState } from './state.ts'
+import { v3Module } from './v3-modules.ts'
 
-type Cfg = { headers: { max_lines: number }; [k: string]: unknown } | undefined
+type Cfg =
+  | {
+      headers: { max_lines: number }
+      main?: { spool_after?: number | string | null; spool_dir?: string; [k: string]: unknown }
+      [k: string]: unknown
+    }
+  | undefined
 
-const here = createRequire(import.meta.url)
 // haraka-email-message prints its "iconv-lite only" notice while it loads, so the first message loads it: the CLI's
 // help, version and queue flags print nothing of the sort
-const emailMessage = () => here('haraka-email-message') as typeof import('haraka-email-message').default
+const emailMessage = () => v3Module('haraka-email-message') as typeof import('@haraka/email-message')
 
 function isBlankLine(line: Buffer): boolean {
   let i = 0

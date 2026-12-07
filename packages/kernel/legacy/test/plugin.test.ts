@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { after, afterEach, before, describe, it } from 'node:test'
 
-import constants from 'haraka-constants'
+import * as constants from '@haraka/constants'
 
 import { stopLegacyConfigWatchers } from '../src/config-memo.ts'
 import { Plugin, loadAndCompile, newGlobals, registry } from '../src/plugin.ts'

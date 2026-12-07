@@ -4,13 +4,14 @@ import path from 'node:path'
 
 import { unmapIpv4 } from '@haraka/core/public-net'
 import ResultStore from '@haraka/results'
-import constants from 'haraka-constants'
-import utils from 'haraka-utils'
+import * as constants from '@haraka/constants'
+import * as utils from '@haraka/utils'
 
 import { memoizeConfigReads } from './config-memo.ts'
 import { addLogMethods } from './logger.ts'
 import { newSession, stateAccessors, type SessionState } from './state.ts'
 import { Transaction } from './transaction.ts'
+import { v3Module } from './v3-modules.ts'
 
 const states = constants.connection.state
 
@@ -360,7 +361,7 @@ export function projectConfig(root = process.cwd()) {
   try {
     config = createRequire(`${root}/package.json`)('haraka-config')
   } catch {
-    config = here('haraka-config')
+    config = v3Module('haraka-config')
   }
   memoizeConfigReads(config)
   return config

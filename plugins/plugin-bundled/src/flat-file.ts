@@ -1,5 +1,4 @@
 import { timingSafeEqual } from 'node:crypto'
-import { createRequire } from 'node:module'
 import {
   Authenticator,
   cramMd5Contexts,
@@ -12,6 +11,7 @@ import {
   saslServiceRef,
 } from '@haraka/auth'
 import { type Address, type PrincipalId, reject, type StandardSchemaV1 } from '@haraka/core'
+import { get_organizational_domain, ready } from '@haraka/tld'
 import { definePlugin } from './define.ts'
 
 export interface FlatFileConfig {
@@ -41,14 +41,10 @@ export const flatFileSchema: StandardSchemaV1<unknown, FlatFileConfig> = {
   },
 }
 
-// haraka-tld: v3's organizational-domain rules for constrain_sender
-const tld = createRequire(import.meta.url)('haraka-tld') as {
-  get_organizational_domain(host: string): string | null
-  /** The suffix lists load asynchronously; before this resolves every lookup answers null. */
-  ready: Promise<void>
-}
-export const tldReady = tld.ready
-const getOrganizationalDomain = (host: string) => tld.get_organizational_domain(host)
+// haraka-tld: v3's organizational-domain rules for constrain_sender. The suffix lists load asynchronously; before
+// `ready` resolves every lookup answers null.
+export const tldReady = ready
+const getOrganizationalDomain = (host: string) => get_organizational_domain(host)
 
 /**
  * v3 auth_base `constrain_sender`: a MAIL FROM whose organizational domain differs from a qualified login's is refused.

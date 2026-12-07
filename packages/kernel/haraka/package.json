@@ -19,6 +19,7 @@
     "@haraka/blob-s3": "*",
     "@haraka/bundle": "*",
     "@haraka/clamav": "*",
+    "@haraka/constants": "2.0.0",
     "@haraka/core": "*",
     "@haraka/dav": "*",
     "@haraka/deliver": "*",
@@ -31,6 +32,7 @@
     "@haraka/mcp": "*",
     "@haraka/message-index": "*",
     "@haraka/net-utils": "2.1.1",
+    "@haraka/notes": "2.0.1",
     "@haraka/notify": "*",
     "@haraka/outbound": "*",
     "@haraka/plugin-bundled": "*",
@@ -46,10 +48,7 @@
     "@haraka/store-postgres": "*",
     "@haraka/store-sqlite": "*",
     "@haraka/utils": "3.0.1",
-    "@haraka/wire": "*",
-    "haraka-config": "^1.8.0",
-    "haraka-constants": "^1.0.8",
-    "haraka-notes": "^1.1.3"
+    "@haraka/wire": "*"
   },
   "bin": {
     "haraka": "./src/cli.ts"

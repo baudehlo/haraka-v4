@@ -11,7 +11,7 @@ import {
   Plugin,
 } from '@haraka/legacy'
 import type { DeliveryAttempt } from '@haraka/queue'
-import constants from 'haraka-constants'
+import * as constants from '@haraka/constants'
 import { type V3Target, v3Hooks } from './hooks.ts'
 
 const { cont, ok } = constants

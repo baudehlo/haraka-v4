@@ -9,7 +9,7 @@ import {
   type Session,
   tempfail,
 } from '@haraka/core'
-import constants from 'haraka-constants'
+import * as constants from '@haraka/constants'
 
 import { HookRunner, type LegacyHookTarget, type LegacyPluginInstance, type LegacyResult } from './runner.ts'
 

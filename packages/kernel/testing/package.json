@@ -12,12 +12,12 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@haraka/constants": "2.0.0",
     "@haraka/core": "*",
     "@haraka/email-address": "^3.1.7",
     "@haraka/legacy": "*",
     "@haraka/results": "3.0.1",
     "@haraka/wire": "*",
-    "haraka-constants": "^1.0.8",
     "ipaddr.js": "^2.5.0"
   }
 }
