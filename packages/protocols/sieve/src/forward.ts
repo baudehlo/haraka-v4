@@ -106,6 +106,7 @@ export function createQueueForward(
     const { notify, ret } = effectiveRedirectDsn(req, verified)
     const mailParams = ret ? { ...req.item.mailParams, RET: ret } : req.item.mailParams
     const dsn = ret ? { ...req.item.dsn, ret } : req.item.dsn
+    const body = await req.body()
     const items = await queueOf(opts).enqueue(
       {
         traceId: req.item.traceId,
@@ -122,7 +123,7 @@ export function createQueueForward(
         notes: { ...req.item.notes, forward: { reason: req.reason, from: req.item.id, account: req.account } },
         origin: req.item.origin,
         dsn,
-        body: mark ? prefixed(mark, req.body()) : req.body(),
+        body: mark ? prefixed(mark, body) : body,
       },
       signal,
     )

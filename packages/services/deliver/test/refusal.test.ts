@@ -121,7 +121,7 @@ describe('refusal before acceptance (end of DATA)', () => {
     assert.equal(input.envelope.from.address, 'sender@example.net')
     assert.equal(input.envelope.to.address, 'alice@example.com')
     assert.deepEqual(input.findings, { rspamd: { score: 1 } })
-    assert.equal(new TextDecoder().decode(await new Response(input.body()).arrayBuffer()), MESSAGE)
+    assert.equal(new TextDecoder().decode(await new Response(await input.body()).arrayBuffer()), MESSAGE)
     assert.equal(input.index.size, MESSAGE.length)
   })
 

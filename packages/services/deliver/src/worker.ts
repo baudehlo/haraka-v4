@@ -144,7 +144,7 @@ export function startLocalDelivery(opts: LocalDeliveryOptions): LocalDeliveryHan
     let outcomes: ReadonlyMap<string, RecipientOutcome> | null = null
     let failure: Reply | null = null
     try {
-      outcomes = await deliver.deliver(item, await queue.body(item.id, signal), signal)
+      outcomes = await deliver.deliver(item, { open: () => queue.body(item.id, signal) }, signal)
     } catch (err) {
       if (signal.aborted) {
         alog.info('attempt interrupted by shutdown')

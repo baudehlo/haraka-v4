@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import diagnostics_channel from 'node:diagnostics_channel'
 import { describe, it } from 'node:test'
 import type { AccountId, BlobId, MailboxId } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
@@ -296,6 +297,45 @@ describe('per-store-process blob-pack shards', () => {
         await driver.close()
       }
     } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('streams a blob past the threshold in frames of about 512 KiB, however small the writes are', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'h4-pack-frames-'))
+    const procs = await startStoreProcesses({
+      dir: path.join(root, 'accounts'),
+      socketDir: path.join(root, 's'),
+      count: 1,
+      pack: { dir: path.join(root, 'pack') },
+    })
+    const methods: string[] = []
+    const note = (m: unknown) => void methods.push((m as { method: string }).method)
+    diagnostics_channel.subscribe('haraka:store:rpc', note)
+    try {
+      const blobs = procs.client().blobs as BlobStore
+      const writer = blobs.writer()
+      const chunk = Buffer.alloc(64 * 1024, 0x43)
+      const total = 3 * 1024 * 1024
+      for (let n = 0; n < total; n += chunk.length) await writer.write(chunk)
+      const blob = await writer.commit()
+      await new Promise((r) => setImmediate(r))
+      assert.equal(blob.size, total)
+      // 48 writes of 64 KiB: one frame per 512 KiB of them (the first carries a little more), not one per write
+      const frames = methods.filter((m) => m === 'blob.chunk').length
+      assert.ok(frames >= 5 && frames <= 7, `${frames} blob.chunk frames for 3 MiB in 64 KiB writes`)
+      assert.equal(methods.includes('blob.begin'), true)
+      assert.equal(methods.includes('blob.put'), false)
+      assert.equal((await readAll(await blobs.get(blob.id))).length, total)
+      // a small blob still goes out as one blob.put
+      const small = blobs.writer()
+      await small.write(Buffer.from('tiny'))
+      await small.commit()
+      await new Promise((r) => setImmediate(r))
+      assert.equal(methods.includes('blob.put'), true)
+    } finally {
+      diagnostics_channel.unsubscribe('haraka:store:rpc', note)
+      await procs.close()
       fs.rmSync(root, { recursive: true, force: true })
     }
   })

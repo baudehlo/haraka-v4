@@ -161,7 +161,7 @@ describe('createDeliverService: resolve', () => {
     assert.equal(seen[0]?.envelope.to.address, 'alice+news@example.com')
     assert.equal(seen[0]?.envelope.from.address, 'sender@example.net')
     assert.equal(seen[0]?.index.envelope.subject, 'hello')
-    assert.equal(await new Response(seen[0]?.body()).text(), MESSAGE)
+    assert.equal(await new Response(await seen[0]?.body()).text(), MESSAGE)
   })
 
   it('rejects unknown, disabled and looping recipients with DSN fields', async () => {
@@ -210,7 +210,7 @@ describe('createDeliverService: resolve', () => {
     assert.equal(outcome(out, 'lost@example.com').outcome, 'forwarded')
     assert.deepEqual(s.forwards[0]?.to, ['someone@elsewhere.test', 'x@relay.test', 'far@elsewhere.test'])
     assert.equal(s.forwards[0]?.reason, 'alias')
-    assert.equal(await new Response(s.forwards[0]?.body()).text(), MESSAGE)
+    assert.equal(await new Response(await s.forwards[0]?.body()).text(), MESSAGE)
     assert.deepEqual(await counts(s.store, 'carol2'), { INBOX: 1 })
   })
 
@@ -404,7 +404,7 @@ describe('createDeliverService: sieve', () => {
     })
     await deliver(s, ['alice@example.com'])
     assert.equal(await stored(s.store, 'alice', 'INBOX'), new TextDecoder().decode(edited))
-    const forwarded = await new Response(s.forwards[0]?.body()).text()
+    const forwarded = await new Response(await s.forwards[0]?.body()).text()
     assert.equal(forwarded, new TextDecoder().decode(edited))
   })
 

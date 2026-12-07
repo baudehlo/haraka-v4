@@ -288,7 +288,7 @@ export function createSieveRunner(opts: SieveRunnerOptions): Required<SieveRunne
   /** Runs the script without side effects: what it would do, and what the side effects need. */
   async function interpret(source: string | null, input: SieveInput, signal?: Cancellable) {
     const { account } = input
-    const bytes = await readAll(input.body(signal))
+    const bytes = await readAll(await input.body(signal))
     const message = new SieveMessage(bytes, input.index)
     const envelope: SieveEnvelope = { from: input.envelope.from.address, to: input.envelope.to.address }
     const own = [...new Set([envelope.to, ...((await opts.addresses?.(account, signal)) ?? [])].filter(Boolean))]

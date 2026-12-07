@@ -1,3 +1,5 @@
+import os from 'node:os'
+import path from 'node:path'
 import { directoryServiceRef } from '@haraka/auth'
 import { schema } from '@haraka/config'
 import {
@@ -14,15 +16,22 @@ import { dsnReporterRef } from '@haraka/outbound'
 import { sieveDeliverySeams } from '@haraka/sieve'
 import { queueStoreRef } from '@haraka/queue'
 import { sharingServiceRef, storeServiceRef } from '@haraka/store'
+import { connectionSchema } from './config.ts'
 import type { HarakaService, ServiceContext, TcpMount } from './service.ts'
 
 const deliverSchema = schema({
   main: {
     /**
      * Local deliveries in flight at once per process. Each waits on device flushes (blob, store commit, queue); more in
-     * flight make bigger group commits. Memory: up to this many whole messages.
+     * flight make bigger group commits. Memory: up to this many messages of `max_in_memory` bytes.
      */
     concurrency: 'int=32',
+    /**
+     * Messages up to this size are held in memory and stored through `appendRaw` (one RPC); larger ones are re-read
+     * from the queue file or spool for each pass (index, Sieve, the blob write) and streamed to the store, so memory
+     * stays bounded whatever the message size. LMTP-in keeps the same amount in memory and spools the rest.
+     */
+    max_in_memory: 'bytes=1MB',
     /**
      * Deliver local-only non-relaying SMTP mail directly to the mail store at end of DATA instead of writing a queue
      * file first. Falls back to the queue on deferral or transient store errors so no message is lost.
@@ -58,6 +67,7 @@ export async function deliverService(ctx: ServiceContext): Promise<HarakaService
   const all = live.current().value
   const cfg = all.main
   const raw = ((await ctx.config.raw('deliver.ini', 'ini')) ?? {}) as Record<string, unknown>
+  const spoolDir = (await ctx.config.load('connection.ini', connectionSchema)).current().value.main.spool_dir
   const queue = ctx.services.find(queueStoreRef)
   const directory = ctx.services.get(directoryServiceRef)
   // SH36: Sieve names other accounts' mailboxes with the IMAP namespace prefixes
@@ -86,6 +96,9 @@ export async function deliverService(ctx: ServiceContext): Promise<HarakaService
     forward: seams.forward,
     shared,
     maxExpansion: cfg.max_expansion,
+    maxInMemory: cfg.max_in_memory,
+    // a body deliver cannot re-read is copied to the encrypted spool (connection.ini `spool_dir`)
+    spoolDir: path.resolve(ctx.root ?? process.cwd(), spoolDir ?? os.tmpdir()),
     unverified: () => {
       const policy = live.current().value.vacation.unverified
       return policy === 'inherit' ? (ctx.services.find(dsnReporterRef)?.unverified ?? 'drop') : policy
