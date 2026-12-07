@@ -6,23 +6,24 @@ import type { AddressPart, Command, CompiledScript, IndexSpec, MatchSpec, SetMod
 import { normalizeNotify, normalizeRet, validAddress } from './compile.ts'
 import { datePart, zoneMinutes } from './date.ts'
 import type { Position } from './lexer.ts'
-import { compare, matchOne, PatternError, relationHolds } from './match.ts'
+import { type ComparatorName, compare, fold, matchOne, PatternError, relationHolds } from './match.ts'
 import {
   ADDRESS_HEADERS,
   addressesOf,
   fieldValue,
   type HeaderField,
+  type LargeText,
   type ParsedAddress,
   type SieveMessage,
   splitAddress,
 } from './message.ts'
 import { encodeHeaderValue } from './mime-encode.ts'
 import {
-  applyMessageEdits,
+  type EditedMessage,
+  editMessage,
   encodePartReplacement,
   type EncloseSpec,
   extractMimeOption,
-  mimePartHeaders,
   type PartReplacement,
   type RootReplacement,
   walkMimeParts,
@@ -42,9 +43,14 @@ export interface RunLimits {
   readonly maxVariableLength: number
   /** Largest string produced by variable interpolation (stops `${a}${a}...` memory amplification). */
   readonly maxStringLength: number
-  /** Largest edited message produced by editheader / replace / enclose. */
+  /** Bytes editheader / replace / enclose add to a message (the original's bytes are streamed into the result). */
   readonly maxEditedBytes: number
   readonly maxActions: number
+  /**
+   * Bytes of a body value (a part, the raw body) read whole. A larger one is read in windows: `:contains` searches all
+   * of it, the other match types and the HTML-to-text conversion see its first `maxBodyValue` characters.
+   */
+  readonly maxBodyValue: number
 }
 
 export const DEFAULT_RUN_LIMITS: RunLimits = {
@@ -55,6 +61,7 @@ export const DEFAULT_RUN_LIMITS: RunLimits = {
   maxStringLength: 256 * 1024,
   maxEditedBytes: 50 * 1024 * 1024,
   maxActions: 64,
+  maxBodyValue: 1 << 20,
 }
 
 export interface SieveEnvelope {
@@ -148,8 +155,8 @@ export interface SieveResult {
   readonly error: SieveRuntimeError | null
   /** RFC 7352 ids to record; only on success. */
   readonly duplicates: readonly DuplicateMark[]
-  /** The message with the header as editheader left it, or null when unchanged. */
-  readonly edited: Uint8Array | null
+  /** The message as editheader, replace and enclose left it, or null when unchanged. */
+  readonly edited: EditedMessage | null
   readonly steps: number
 }
 
@@ -196,7 +203,7 @@ class Run {
   headers: readonly HeaderField[]
   edited = false
   currentPart: MimePart | null = null
-  readonly partHeaderCache = new WeakMap<MimePart, HeaderField[]>()
+  readonly partHeaderCache = new WeakMap<MimePart, Promise<HeaderField[]>>()
   readonly partReplacements = new Map<string, PartReplacement>()
   replacementBytes = 0
   headerBytes = 0
@@ -235,9 +242,8 @@ class Run {
       const hasEdits =
         this.edited || this.partReplacements.size > 0 || this.rootReplacement !== null || this.encloseSpec !== null
       const edited = hasEdits
-        ? applyMessageEdits(
-            this.msg.bytes,
-            this.msg.bodyStart,
+        ? await editMessage(
+            this.msg,
             this.headers,
             [...this.partReplacements.values()],
             this.rootReplacement,
@@ -245,7 +251,7 @@ class Run {
             this.env.environment?.host || 'localhost',
           )
         : null
-      if (edited && edited.byteLength > this.limits.maxEditedBytes) this.fail('edited message size limit reached', null)
+      if (edited && edited.held > this.limits.maxEditedBytes) this.fail('edited message size limit reached', null)
       return {
         actions: this.actions,
         error: null,
@@ -311,8 +317,16 @@ class Run {
 
   // --- matching
 
-  /** Any value against any key; sets match variables on a :matches/:regex success when variables are in force. */
-  async matchAny(m: MatchSpec, values: readonly string[], keys: readonly Str[], pos: Position): Promise<boolean> {
+  /**
+   * Any value against any key; sets match variables on a :matches/:regex success when variables are in force. A
+   * `LargeText` is searched in windows by `:contains`; the other match types see its start.
+   */
+  async matchAny(
+    m: MatchSpec,
+    values: readonly (string | LargeText)[],
+    keys: readonly Str[],
+    pos: Position,
+  ): Promise<boolean> {
     const expanded = this.strs(keys)
     if (m.match.type === 'count') {
       const count = String(values.length)
@@ -321,11 +335,16 @@ class Run {
         relationHolds((m.match as { relation: 'eq' }).relation, compare(m.comparator, count, k)),
       )
     }
+    if (m.match.type !== 'contains') {
+      const whole: string[] = []
+      for (const v of values) whole.push(typeof v === 'string' ? v : await v.prefix(this.limits.maxBodyValue))
+      values = whole
+    }
     if (m.match.type === 'list') {
       const list = this.env.list
       if (!list) return false
       for (const name of expanded)
-        for (const v of values) {
+        for (const v of values as string[]) {
           this.step(pos)
           if (await list(name, v)) return true
         }
@@ -336,6 +355,10 @@ class Run {
     for (const v of values)
       for (const k of expanded) {
         this.step(pos)
+        if (typeof v !== 'string') {
+          if (await containsIn(m.comparator, v, k)) return true
+          continue
+        }
         let hit: boolean
         try {
           hit = matchOne(m, v, k, capture ? captures : undefined)
@@ -357,11 +380,11 @@ class Run {
     return fieldsIn(this.headers, name, index)
   }
 
-  partHeaders(part: MimePart): readonly HeaderField[] {
+  async partHeaders(part: MimePart): Promise<readonly HeaderField[]> {
     if (part.section === '') return this.headers
     let cached = this.partHeaderCache.get(part)
     if (!cached) {
-      cached = mimePartHeaders(this.msg.bytes, part)
+      cached = this.msg.partHeaders(part)
       this.partHeaderCache.set(part, cached)
     }
     return cached
@@ -418,10 +441,11 @@ class Run {
       case 'exists': {
         const names = this.strs(t.headers).map((h) => h.toLowerCase())
         if (!t.mime) return names.every((h) => this.headers.some((f) => f.name.toLowerCase() === h))
-        return this.mimeParts(t.mime.anychild).some((part) => {
-          const hs = this.partHeaders(part)
-          return names.every((h) => hs.some((f) => f.name.toLowerCase() === h))
-        })
+        for (const part of this.mimeParts(t.mime.anychild)) {
+          const hs = await this.partHeaders(part)
+          if (names.every((h) => hs.some((f) => f.name.toLowerCase() === h))) return true
+        }
+        return false
       }
       case 'size':
         return t.over ? this.msg.size > t.limit : this.msg.size < t.limit
@@ -437,7 +461,7 @@ class Run {
             : t.mime.option
         const values: string[] = []
         for (const part of this.mimeParts(t.mime.anychild)) {
-          const hs = this.partHeaders(part)
+          const hs = await this.partHeaders(part)
           for (const h of names)
             for (const f of fieldsIn(hs, h, t.index)) {
               if (opt) values.push(...extractMimeOption(f, opt))
@@ -449,9 +473,9 @@ class Run {
       case 'address': {
         const names = this.strs(t.headers)
         if (!t.mime) return this.matchAny(t.match, this.addressValues(names, t.part, t.index), t.keys, t.pos)
-        const values = this.mimeParts(t.mime.anychild).flatMap((part) =>
-          this.addressValuesIn(this.partHeaders(part), names, t.part, t.index),
-        )
+        const values: string[] = []
+        for (const part of this.mimeParts(t.mime.anychild))
+          values.push(...this.addressValuesIn(await this.partHeaders(part), names, t.part, t.index))
         return this.matchAny(t.match, values, t.keys, t.pos)
       }
       case 'envelope': {
@@ -473,7 +497,7 @@ class Run {
         return this.matchAny(t.match, values, t.keys, t.pos)
       }
       case 'body':
-        return this.matchAny(t.match, this.bodyValues(t.transform), t.keys, t.pos)
+        return this.matchAny(t.match, await this.bodyValues(t.transform), t.keys, t.pos)
       case 'date': {
         const values: string[] = []
         const part = this.str(t.datePart)
@@ -629,9 +653,10 @@ class Run {
     return seen
   }
 
-  bodyValues(transform: Extract<Test, { test: 'body' }>['transform']): string[] {
-    if (transform.kind === 'raw') return [this.msg.rawBody()]
-    const out: string[] = []
+  async bodyValues(transform: Extract<Test, { test: 'body' }>['transform']): Promise<(string | LargeText)[]> {
+    const limit = this.limits.maxBodyValue
+    if (transform.kind === 'raw') return [await this.msg.text(this.msg.bodyStart, this.msg.size, limit)]
+    const out: (string | LargeText)[] = []
     const types = transform.kind === 'content' ? this.strs(transform.types).map((s) => s.toLowerCase()) : null
     const wanted = (p: MimePart) => {
       const ct = `${p.contentType.type}/${p.contentType.subtype}`
@@ -642,39 +667,53 @@ class Run {
         return t.includes('/') ? t === ct : t === p.contentType.type
       })
     }
-    const walk = (p: MimePart) => {
+    for (const p of walkMimeParts(this.msg.root, true)) {
       if (!types) {
-        if (p.contentType.type === 'text') {
-          const text = this.msg.decodedText(p)
-          out.push(p.contentType.subtype === 'html' ? htmlToText(text) : text)
-        }
+        if (p.contentType.type !== 'text') continue
+        const text = await this.msg.decodedText(p, limit)
+        if (p.contentType.subtype !== 'html') out.push(text)
+        else out.push(htmlToText(typeof text === 'string' ? text : await text.prefix(limit)))
       } else if (wanted(p)) {
-        if (p.contentType.type === 'multipart') out.push(...this.prologueEpilogue(p))
-        else if (p.message) out.push(this.msg.text(p.message.header.start, p.message.header.end))
-        else out.push(this.msg.decodedText(p))
+        if (p.contentType.type === 'multipart') out.push(...(await this.prologueEpilogue(p)))
+        else if (p.message) out.push(await this.msg.text(p.message.header.start, p.message.header.end, limit))
+        else out.push(await this.msg.decodedText(p, limit))
       }
-      for (const c of p.children) walk(c)
-      if (p.message) walk(p.message)
     }
-    walk(this.msg.root)
     return out
   }
 
   /** RFC 5173 §5.2: a multipart matches with its prologue and epilogue as two strings. */
-  prologueEpilogue(p: MimePart): string[] {
+  async prologueEpilogue(p: MimePart): Promise<(string | LargeText)[]> {
+    const limit = this.limits.maxBodyValue
     const boundary = p.contentType.params.boundary
-    const text = this.msg.text(p.body.start, p.body.end)
+    const { start, end } = p.body
+    const text = await this.msg.text(start, end, limit)
     if (!boundary) return [text]
     const delimiter = `--${boundary}`
-    const first = text.indexOf(delimiter)
-    const prologue = first < 0 ? text : text.slice(0, first)
-    const close = text.lastIndexOf(`${delimiter}--`)
-    let epilogue = ''
-    if (close >= 0) {
-      const after = text.indexOf('\n', close)
-      epilogue = after < 0 ? '' : text.slice(after + 1)
+    if (typeof text === 'string') {
+      const first = text.indexOf(delimiter)
+      const prologue = first < 0 ? text : text.slice(0, first)
+      const close = text.lastIndexOf(`${delimiter}--`)
+      let epilogue = ''
+      if (close >= 0) {
+        const after = text.indexOf('\n', close)
+        epilogue = after < 0 ? '' : text.slice(after + 1)
+      }
+      return [prologue.replace(/\r?\n$/, ''), epilogue]
     }
-    return [prologue.replace(/\r?\n$/, ''), epilogue]
+    // the same cuts in bytes, decoded as the whole body would be
+    const charset = (await text.isUtf8()) ? 'utf-8' : 'latin1'
+    const bytes = (s: string) => Buffer.from(s, charset)
+    const first = await this.msg.indexOf(bytes(delimiter), start, end)
+    let prologueEnd = first < 0 ? end : first
+    const tail = await this.msg.slice(Math.max(start, prologueEnd - 2), prologueEnd)
+    if (tail.at(-1) === 0x0a) prologueEnd -= tail.at(-2) === 0x0d ? 2 : 1
+    const close = await this.msg.indexOf(bytes(`${delimiter}--`), start, end, true)
+    const after = close < 0 ? -1 : await this.msg.indexOf(bytes('\n'), close, end)
+    return [
+      await this.msg.text(start, prologueEnd, limit, charset),
+      after < 0 ? '' : await this.msg.text(after + 1, end, limit, charset),
+    ]
   }
 
   // --- commands
@@ -924,7 +963,15 @@ class Run {
       }
       case 'extracttext': {
         const p = this.currentPart as MimePart
-        let text = p.contentType.type === 'text' ? this.msg.decodedText(p) : ''
+        let text = ''
+        if (p.contentType.type === 'text') {
+          const value = await this.msg.decodedText(p, this.limits.maxBodyValue)
+          // assign keeps at most maxVariableLength
+          text =
+            typeof value === 'string'
+              ? value
+              : await value.prefix(Math.min(c.first ?? Infinity, this.limits.maxVariableLength))
+        }
         if (c.first !== null && text.length > c.first) text = text.slice(0, c.first)
         this.assign(c.variable, text)
         return
@@ -1137,4 +1184,17 @@ export function mailtoRecipients(uri: string): string[] {
 function validMailboxName(name: string): boolean {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: mailbox names exclude exactly these
   return name.length > 0 && name.length <= 1024 && !/[\u0000-\u001f\u007f]/.test(name)
+}
+
+/** `:contains` over a value read in windows: each window searched with the key's length - 1 of the one before. */
+async function containsIn(comparator: ComparatorName, value: LargeText, key: string): Promise<boolean> {
+  const k = fold(comparator, key)
+  if (k === '') return true
+  let tail = ''
+  for await (const piece of value.pieces()) {
+    const text = tail + fold(comparator, piece)
+    if (text.includes(k)) return true
+    tail = text.slice(Math.max(0, text.length - k.length + 1))
+  }
+  return false
 }

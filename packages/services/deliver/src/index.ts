@@ -67,8 +67,8 @@ export type SieveAction =
       readonly mime: boolean
     }
   | { readonly action: 'notify'; readonly method: string; readonly message?: string; readonly importance?: 1 | 2 | 3 }
-  /** RFC 5293 editheader: this account's stored copies and redirects carry these bytes instead of the original. */
-  | { readonly action: 'edit'; readonly message: Uint8Array }
+  /** RFC 5293 editheader: this account's stored copies and redirects carry this message instead of the original. */
+  | { readonly action: 'edit'; readonly size: number; readonly open: () => Promise<ReadableStream<Uint8Array>> }
 
 export interface SieveRunner {
   /** The account's active script, or null. */

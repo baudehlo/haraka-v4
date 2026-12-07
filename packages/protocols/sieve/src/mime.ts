@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { hasControl } from '@haraka/core'
 import { decodeWords, type MimePart } from '@haraka/message-index'
-import { decodeBytes, type HeaderField, parseHeaderFields } from './message.ts'
+import { decodeBytes, type HeaderField, indexIn, type SieveMessage } from './message.ts'
 import { encodeHeaderValue } from './mime-encode.ts'
 
 export interface ParsedMimeHeader {
@@ -214,11 +214,6 @@ export function* walkMimeParts(part: MimePart, includeSelf: boolean): Generator<
   if (part.message) yield* walkMimeParts(part.message, true)
 }
 
-/** Parses one MIME part's own header block from the message bytes. */
-export function mimePartHeaders(bytes: Uint8Array, part: MimePart): HeaderField[] {
-  return parseHeaderFields(decodeBytes(bytes.subarray(part.header.start, part.header.end)))
-}
-
 /** Extracts values for a `header :mime` content option (RFC 5703 §4.1). */
 export function extractMimeOption(
   rawField: HeaderField,
@@ -291,25 +286,66 @@ const MIME_CONTENT_HEADERS = new Set([
   'content-md5',
 ])
 
-/** Applies part replacements (inside bodyStart..end) and header changes to produce the edited message bytes. */
-export function applyMessageEdits(
-  originalBytes: Uint8Array,
-  bodyStart: number,
+/** The message an edit produced: new bytes in memory, the original's ranges read from it as the message goes out. */
+export interface EditedMessage {
+  readonly size: number
+  /** Bytes held in memory: header fields, replacements, the enclose wrapper. */
+  readonly held: number
+  /** A fresh reader of the whole edited message. */
+  open(): ReadableStream<Uint8Array>
+}
+
+type Segment = Uint8Array | { readonly start: number; readonly end: number }
+
+async function* segmentBytes(msg: SieveMessage, segments: readonly Segment[]): AsyncGenerator<Uint8Array> {
+  const cursor = msg.cursor()
+  try {
+    for (const s of segments) {
+      if (s instanceof Uint8Array) yield s
+      else yield* cursor.read(s.start, s.end)
+    }
+  } finally {
+    await cursor.close()
+  }
+}
+
+/** Applies part replacements (inside bodyStart..end) and header changes: the edited message, streamed. */
+export async function editMessage(
+  msg: SieveMessage,
   headers: readonly HeaderField[],
   partReplacements: readonly PartReplacement[],
   rootReplacement: RootReplacement | null,
   enclose: EncloseSpec | null,
   host = 'localhost',
-): Uint8Array {
-  let msg: Uint8Array
-  if (rootReplacement) {
-    msg = buildRootReplaced(headers, rootReplacement)
-  } else {
-    const body = applyRangeReplacements(originalBytes, bodyStart, partReplacements)
+): Promise<EditedMessage> {
+  let segments: Segment[]
+  if (rootReplacement) segments = [buildRootReplaced(headers, rootReplacement)]
+  else {
     const head = enc.encode(`${headers.map((h) => `${h.raw}\r\n`).join('')}\r\n`)
-    msg = concatBytes([head, body])
+    segments = [head, ...rangeReplacements(msg.bodyStart, msg.size, partReplacements)]
   }
-  return enclose ? buildEnclosed(msg, headers, enclose, host) : msg
+  if (enclose) segments = await buildEnclosed(msg, segments, headers, enclose, host)
+  let size = 0
+  let held = 0
+  for (const s of segments) {
+    if (s instanceof Uint8Array) held += s.length
+    else size += s.end - s.start
+  }
+  size += held
+  const open = () => {
+    const chunks = segmentBytes(msg, segments)
+    return new ReadableStream<Uint8Array>({
+      async pull(c) {
+        const next = await chunks.next()
+        if (next.done) c.close()
+        else c.enqueue(next.value)
+      },
+      async cancel() {
+        await chunks.return(undefined)
+      },
+    })
+  }
+  return { size, held, open }
 }
 
 function buildRootReplaced(headers: readonly HeaderField[], rep: RootReplacement): Uint8Array {
@@ -330,39 +366,29 @@ function buildRootReplaced(headers: readonly HeaderField[], rep: RootReplacement
   return enc.encode(`${headText}Content-Type: text/plain; charset=utf-8\r\n\r\n${body}`)
 }
 
-function applyRangeReplacements(
-  original: Uint8Array,
-  bodyStart: number,
-  replacements: readonly PartReplacement[],
-): Uint8Array {
-  if (!replacements.length) return original.subarray(bodyStart)
+function rangeReplacements(bodyStart: number, size: number, replacements: readonly PartReplacement[]): Segment[] {
   // Drop nested replacements superseded by an enclosing replacement, then splice in offset order.
   const sorted = [...replacements].sort((a, b) => a.start - b.start || b.end - a.end)
-  const effective: PartReplacement[] = []
-  let coveredEnd = bodyStart
-  for (const r of sorted) {
-    if (r.start < bodyStart || r.start < coveredEnd) continue
-    effective.push(r)
-    coveredEnd = r.end
-  }
-  const chunks: Uint8Array[] = []
+  const out: Segment[] = []
   let cursor = bodyStart
-  for (const r of effective) {
-    if (r.start > cursor) chunks.push(original.subarray(cursor, r.start))
-    chunks.push(r.bytes)
+  for (const r of sorted) {
+    if (r.start < bodyStart || r.start < cursor) continue
+    if (r.start > cursor) out.push({ start: cursor, end: r.start })
+    out.push(r.bytes)
     cursor = r.end
   }
-  if (cursor < original.length) chunks.push(original.subarray(cursor))
-  return concatBytes(chunks)
+  if (cursor < size) out.push({ start: cursor, end: size })
+  return out
 }
 
 const ENCLOSE_COPY = new Set(['from', 'to', 'cc', 'date', 'subject'])
 
-function uniqueBoundary(inner: Uint8Array, text: string): string {
-  let seed = createHash('sha256').update(inner).update(text).digest('hex').slice(0, 24)
+async function uniqueBoundary(msg: SieveMessage, inner: readonly Segment[], text: string): Promise<string> {
+  const hash = createHash('sha256')
+  for await (const chunk of segmentBytes(msg, inner)) hash.update(chunk)
+  let seed = hash.update(text).digest('hex').slice(0, 24)
   let boundary = `=_haraka_enclose_${seed}`
-  const innerStr = decodeBytes(inner)
-  while (innerStr.includes(boundary) || text.includes(boundary)) {
+  while ((await indexIn(segmentBytes(msg, inner), enc.encode(boundary))) >= 0 || text.includes(boundary)) {
     seed = createHash('sha256').update(seed).digest('hex').slice(0, 24)
     boundary = `=_haraka_enclose_${seed}`
   }
@@ -370,13 +396,14 @@ function uniqueBoundary(inner: Uint8Array, text: string): string {
 }
 
 /** RFC 5703 §6: wraps `inner` as a `message/rfc822` attachment with an introductory `text/plain` part. */
-function buildEnclosed(
-  inner: Uint8Array,
+async function buildEnclosed(
+  msg: SieveMessage,
+  inner: readonly Segment[],
   headers: readonly HeaderField[],
   spec: EncloseSpec,
   host: string,
-): Uint8Array {
-  const boundary = uniqueBoundary(inner, spec.text)
+): Promise<Segment[]> {
+  const boundary = await uniqueBoundary(msg, inner, spec.text)
   const outHeaders: string[] = []
   for (const h of headers) {
     const lower = h.name.toLowerCase()
@@ -404,5 +431,5 @@ function buildEnclosed(
     `${outHeaders.join('\r\n')}\r\n\r\n--${boundary}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${toCrlf(spec.text)}\r\n--${boundary}\r\nContent-Type: message/rfc822\r\n\r\n`,
   )
   const suffix = enc.encode(`\r\n--${boundary}--\r\n`)
-  return concatBytes([prefix, inner, suffix])
+  return [prefix, ...inner, suffix]
 }

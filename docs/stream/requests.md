@@ -7,3 +7,4 @@
 - feat(deliver): stream messages over max_in_memory
 - feat(smtp): refusal check reads the body stream
 - feat(deliver): LMTP-in spools like SMTP
+- feat(sieve): run scripts on streamed messages

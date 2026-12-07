@@ -121,7 +121,8 @@ export async function deliverService(ctx: ServiceContext): Promise<HarakaService
     log: ctx.log,
     ...(all.srs.secret ? { srs: { secret: all.srs.secret } } : {}),
     ...(seal && { seal }),
-    runner: { shared },
+    // Sieve reads a message whole up to the size deliver holds in memory, and streams a larger one
+    runner: { shared, maxInMemory: cfg.max_in_memory },
   })
   const deliver = createDeliverService({
     directory,

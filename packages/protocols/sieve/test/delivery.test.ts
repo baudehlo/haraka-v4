@@ -3,11 +3,14 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { Readable } from 'node:stream'
 import { after, describe, it } from 'node:test'
+import v8 from 'node:v8'
+import vm from 'node:vm'
 import type { AccountId, JsonValue, QueueId } from '@haraka/core'
 import { createDeliverService, type RecipientOutcome } from '@haraka/deliver'
 import type { QueueItem } from '@haraka/queue'
-import { uidRange } from '@haraka/store'
+import { createMemoryBlobStore, uidRange } from '@haraka/store'
 import { memoryDirectory } from '../../../services/deliver/test/support/directory.ts'
 import { counts, logger, makeItem, memoryStore, stored } from '../../../services/deliver/test/support/harness.ts'
 import { memoryQueue } from '../../../services/deliver/test/support/memory-queue.ts'
@@ -29,8 +32,8 @@ function setup(
   seal?: ForwardSeal,
   aliases: Record<string, readonly string[]> = {},
   deliverOpts: Partial<Parameters<typeof createDeliverService>[0]> = {},
+  store = memoryStore(),
 ) {
-  const store = memoryStore()
   const queue = memoryQueue()
   const { log, lines } = logger()
   const scripts = metadataScriptStore(store)
@@ -100,10 +103,12 @@ function setup(
   }
 }
 
-const body = (text: string) =>
+const body = (text: string) => bodyOf(new TextEncoder().encode(text))
+
+const bodyOf = (bytes: Uint8Array) =>
   new ReadableStream<Uint8Array>({
     start(c) {
-      c.enqueue(new TextEncoder().encode(text))
+      c.enqueue(bytes)
       c.close()
     },
   })
@@ -379,27 +384,89 @@ describe('the same Sieve results for a message held in memory and one streamed p
   const spoolDir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-sieve-stream-'))
   after(() => fs.rmSync(spoolDir, { recursive: true, force: true }))
 
+  const lines = (n: number, text: (i: number) => string) => Array.from({ length: n }, (_, i) => text(i)).join('')
   const attachment = Buffer.alloc(48 * 1024, 'attachment bytes ')
     .toString('base64')
     .replace(/.{76}/g, '$&\r\n')
-  const large = mail(
-    { Subject: 'Quarterly report', 'Content-Type': 'multipart/mixed; boundary="b1"', 'MIME-Version': '1.0' },
-    `--b1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nThe needle is =\r\nhere.\r\n--b1\r\nContent-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\n\r\n${attachment}\r\n--b1--\r\n`,
-  )
-  const script = `require ["fileinto", "mailbox", "body", "copy", "imap4flags", "editheader", "relational", "comparator-i;ascii-numeric"];
+  // every value a body test reads is larger than the streamed runs' window, except the first text and the HTML part
+  const large = Buffer.concat([
+    Buffer.from(
+      mail(
+        {
+          Subject: 'Quarterly report',
+          Date: 'Tue, 01 Dec 2026 10:00:00 +0000',
+          'Content-Type': 'multipart/mixed; boundary="b1"',
+          'MIME-Version': '1.0',
+        },
+        [
+          `This is the prologue.\r\n${lines(80, (i) => `prologue filler ${i}\r\n`)}`,
+          '--b1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nThe needle is =\r\nhere.\r\n',
+          '--b1\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hello <b>html</b> world</p>\r\n',
+          `--b1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n${lines(600, (i) => `line ${i} caf=C3=A9 and a soft =\r\nbreak=20\r\n`)}The far needle =\r\nis here.\r\n`,
+          '--b1\r\nContent-Type: text/plain\r\nContent-Disposition: inline; filename="legacy.txt"\r\n\r\n',
+        ].join(''),
+      ),
+    ),
+    // no charset and not UTF-8: read as ISO-8859-1 (RFC 5173 §5 fallback)
+    Buffer.from(`${lines(400, (i) => `legacy line ${i}\r\n`)}the fianc\u00e9e\r\n`, 'latin1'),
+    Buffer.from(
+      `--b1\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename="report.bin"\r\nContent-Transfer-Encoding: base64\r\n\r\n${attachment}\r\n--b1--\r\n${lines(80, (i) => `epilogue filler ${i}\r\n`)}This is the epilogue.\r\n`,
+    ),
+  ])
+  const extensions = `require ["fileinto", "mailbox", "body", "copy", "imap4flags", "editheader", "relational",
+  "comparator-i;ascii-numeric", "variables", "envelope", "subaddress", "spamtest", "spamtestplus", "virustest",
+  "ihave", "date", "index", "regex", "mime", "foreverypart", "extracttext", "environment", "include"];`
+  const tests = `${extensions}
 addheader "X-Filtered" "yes";
+deleteheader "message-id";
+if ihave "vacation" { addheader "X-Ihave" "vacation"; }
+if envelope :domain :is "from" "remote.example" { addflag "\\\\Seen"; }
+if envelope :localpart :is "to" "alice" { addheader "X-Local" "alice"; }
+if spamtest :percent :value "ge" :comparator "i;ascii-numeric" "50" { addheader "X-Spam" "likely"; }
+if virustest :value "eq" :comparator "i;ascii-numeric" "1" { addheader "X-Virus" "clean"; }
+if date :value "ge" "date" "year" "2026" { addheader "X-Year" "2026"; }
+if environment :is "location" "MDA" { addheader "X-Where" "MDA"; }
+if address :index 1 :domain "from" "remote.example" { redirect :copy "boss@elsewhere.example"; }
 if body :text :contains "needle is here" { addflag "\\\\Flagged"; fileinto :create "Found"; }
-if header :contains "subject" "report" { redirect :copy "boss@elsewhere.example"; }
+if body :text :contains "far needle is here" { fileinto :create "Far"; }
+if body :text :contains "caf\u00e9 and a soft break" { fileinto :create "Cafe"; }
+if body :text :contains "the fianc\u00e9e" { fileinto :create "Legacy"; }
+if body :text :matches "*needle*" { set "found" "\${1}"; addheader "X-Matched" "\${found}"; }
+if body :text :count "eq" :comparator "i;ascii-numeric" "4" { addheader "X-Text-Parts" "4"; }
+if allof (body :text :contains "html", not body :text :contains "<b>") { addheader "X-Html" "yes"; }
+if body :content "application/octet-stream" :contains "attachment bytes attachment" { fileinto :create "Attached"; }
+if body :content "multipart" :contains "the epilogue" { addheader "X-Epilogue" "yes"; }
+if body :content "multipart" :contains "the prologue" { addheader "X-Prologue" "yes"; }
+if body :raw :contains "--b1--" { keep; }
+if body :raw :regex "needle is =\\\\s+here" { addheader "X-Regex" "raw"; }
 if size :over 40K { fileinto :create "Big"; }
-if body :raw :contains "--b1--" { keep; }`
+if header :mime :anychild :param "filename" "Content-Disposition" "report.bin" { addheader "X-Report" "yes"; }
+if exists :mime :anychild "Content-Transfer-Encoding" { addheader "X-Encoded" "yes"; }
+foreverypart {
+  if header :mime :type "Content-Type" "text" {
+    extracttext :first 24 "t";
+    addheader :last "X-Extract" "\${t}";
+  }
+}`
+  const edits = `${extensions}
+require ["replace", "enclose"];
+foreverypart { if header :mime :subtype "Content-Type" "octet-stream" { replace "Attachment removed."; } }
+enclose :subject "Wrapped" :headers ["Message-ID: <wrapped@example.com>"] "This message was wrapped.";`
 
-  /** Everything the delivery produced: outcomes, each mailbox's bytes, the redirected copies. */
-  async function run(deliverOpts: Partial<Parameters<typeof createDeliverService>[0]>, reopen: boolean) {
-    const s = setup({}, undefined, {}, deliverOpts)
+  /** Everything the delivery produced: outcomes, each mailbox's bytes and flags, the redirected copies. */
+  async function run(
+    script: string,
+    deliverOpts: Partial<Parameters<typeof createDeliverService>[0]>,
+    reopen: boolean,
+    runnerOpts: Partial<Parameters<typeof createSieveRunner>[0]> = {},
+  ) {
+    const s = setup({ spam: () => 90, virus: () => 1, ...runnerOpts }, undefined, {}, deliverOpts)
     await s.activate(script)
-    const bytes = new TextEncoder().encode(large)
-    const source = reopen ? { open: async () => body(large) } : body(large)
-    const outcomes = await s.deliverer.deliver({ ...makeItem(['alice@example.com']), size: bytes.length }, source)
+    const source = reopen ? { open: async () => bodyOf(large) } : bodyOf(large)
+    const outcomes = await s.deliverer.deliver(
+      { ...makeItem(['alice@example.com'], { from: 'sender@remote.example' }), size: large.length },
+      source,
+    )
     const boxes = await counts(s.store, 'alice')
     const mailboxes: Record<string, string> = {}
     for (const name of Object.keys(boxes)) mailboxes[name] = await stored(s.store, 'alice', name)
@@ -415,15 +482,152 @@ if body :raw :contains "--b1--" { keep; }`
     return { outcomes: sameAcrossRuns, boxes, mailboxes, flags, queued }
   }
 
-  it('files, flags, edits and redirects alike below and above the threshold', async () => {
-    const memory = await run({ maxInMemory: 1 << 20 }, false)
-    assert.deepEqual(memory.boxes, { Found: 1, Big: 1, INBOX: 1 })
+  /** The runner reads the message through its stream and searches values in windows of a few KiB. */
+  const streamed = { maxInMemory: 4096, limits: { maxBodyValue: 4096 } }
+
+  it('every extension that reads the message sees the same message below and above the thresholds', async () => {
+    const memory = await run(tests, { maxInMemory: 1 << 20 }, false)
+    assert.deepEqual(memory.boxes, { Found: 1, Far: 1, Cafe: 1, Legacy: 1, Attached: 1, Big: 1, INBOX: 1 })
     assert.equal(memory.queued.length, 1)
-    assert.deepEqual(memory.flags.Found, [['\\Flagged']])
-    assert.match(memory.mailboxes.INBOX ?? '', /^X-Filtered: yes\r\n/)
-    assert.deepEqual(await run({ maxInMemory: 4096, spoolDir }, false), memory, 'spooled')
-    assert.deepEqual(await run({ maxInMemory: 4096, spoolDir }, true), memory, 're-opened from its source')
+    assert.deepEqual(memory.flags.Found, [['\\Seen', '\\Flagged']])
+    const head = (memory.mailboxes.INBOX ?? '').split('\r\n\r\n')[0] as string
+    for (const h of [
+      'X-Filtered: yes',
+      'X-Ihave: vacation',
+      'X-Local: alice',
+      'X-Spam: likely',
+      'X-Virus: clean',
+      'X-Year: 2026',
+      'X-Where: MDA',
+      'X-Matched: The',
+      'X-Text-Parts: 4',
+      'X-Html: yes',
+      'X-Epilogue: yes',
+      'X-Prologue: yes',
+      'X-Regex: raw',
+      'X-Report: yes',
+      'X-Encoded: yes',
+      'X-Extract: The needle is here.',
+      'X-Extract: <p>Hello <b>html</b> wor',
+      'X-Extract: legacy line 0 legacy li',
+    ])
+      assert.ok(head.includes(h), `${h} in\n${head}`)
+    assert.ok(!head.includes('Message-ID'))
+    for (const [label, opts, reopen] of [
+      ['spooled', { maxInMemory: 4096, spoolDir }, false],
+      ['re-opened from its source', { maxInMemory: 4096, spoolDir }, true],
+      ['held in memory, read through its stream', { maxInMemory: 1 << 20 }, false],
+    ] as const)
+      assert.deepEqual(await run(tests, opts, reopen, streamed), memory, label)
     assert.deepEqual(fs.readdirSync(spoolDir), [])
+  })
+
+  it('replace and enclose produce the same message below and above the thresholds', async () => {
+    const memory = await run(edits, { maxInMemory: 1 << 20 }, false)
+    const inbox = memory.mailboxes.INBOX ?? ''
+    assert.match(inbox, /^Subject: Wrapped\r\nMessage-ID: <wrapped@example.com>\r\n/m)
+    assert.ok(inbox.includes('Attachment removed.'))
+    assert.ok(!inbox.includes(attachment.slice(0, 76)))
+    assert.ok(inbox.includes('This is the epilogue.'))
+    assert.deepEqual(await run(edits, { maxInMemory: 4096, spoolDir }, false, streamed), memory, 'spooled')
+    assert.deepEqual(await run(edits, { maxInMemory: 4096, spoolDir }, true, streamed), memory, 're-opened')
+  })
+})
+
+describe('Sieve on a 64 MB message', () => {
+  v8.setFlagsFromString('--expose-gc')
+  const gc = vm.runInNewContext('gc') as () => void
+  /** Heap and external (Buffer) bytes in use, after a collection. */
+  const used = () => {
+    for (let i = 0; i < 3; i++) gc()
+    const m = process.memoryUsage()
+    return m.heapUsed + m.external
+  }
+  const MIB = 1 << 20
+
+  it('runs header, body and editheader tests and stores the edited message within a bounded heap', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-sieve-64m-'))
+    try {
+      const file = path.join(dir, 'big.eml')
+      const fd = fs.openSync(file, 'w')
+      const line = Buffer.from(`${'QUJD'.repeat(19)}\r\n`)
+      const block = Buffer.concat(Array.from({ length: MIB / line.length }, () => line))
+      try {
+        fs.writeSync(
+          fd,
+          mail(
+            { 'Content-Type': 'multipart/mixed; boundary="b1"', 'MIME-Version': '1.0' },
+            '--b1\r\nContent-Type: text/plain\r\n\r\nSee the attachment.\r\n--b1\r\nContent-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\n\r\n',
+          ),
+        )
+        for (let n = 0; n < 64 * MIB; n += block.length) fs.writeSync(fd, block)
+        fs.writeSync(fd, 'bGFzdCB3b3Jkcw==\r\n--b1--\r\n')
+      } finally {
+        fs.closeSync(fd)
+      }
+      const size = fs.statSync(file).size
+      // measured while the script runs (`include :global`) and while the edited copy is committed
+      const live: number[] = []
+      let head = ''
+      let storedBytes = 0
+      const blobs = createMemoryBlobStore()
+      const store = memoryStore({
+        blobs: {
+          ...blobs,
+          writer() {
+            const w = blobs.writer()
+            let first = ''
+            return {
+              async write(chunk) {
+                if (first.length < 64) first += Buffer.from(chunk.subarray(0, 64)).toString('latin1')
+                storedBytes += chunk.byteLength
+              },
+              async commit() {
+                live.push(used())
+                head ||= first.slice(0, 64)
+                return w.commit()
+              },
+              abort: () => w.abort(),
+            }
+          },
+        },
+      })
+      const s = setup(
+        {
+          globalScript: async () => {
+            live.push(used())
+            return 'keep;'
+          },
+        },
+        undefined,
+        {},
+        { maxInMemory: MIB, spoolDir: dir },
+        store,
+      )
+      await s.activate(`require ["body", "editheader", "fileinto", "mailbox", "include"];
+addheader "X-Big" "yes";
+if header :contains "subject" "lunch" { addheader "X-Lunch" "yes"; }
+if size :over 60M { addheader "X-Size" "over 60M"; }
+if body :raw :contains "bGFzdCB3b3Jkcw==" { addheader "X-Raw" "end"; }
+if body :content "application/octet-stream" :contains "last words" { addheader "X-Decoded" "end"; }
+include :global "probe";`)
+      const before = used()
+      const outcomes = await s.deliverer.deliver(
+        { ...makeItem(['alice@example.com']), size },
+        { open: async () => Readable.toWeb(fs.createReadStream(file)) as ReadableStream<Uint8Array> },
+      )
+      assert.equal(outcomes.get('alice@example.com')?.outcome, 'stored')
+      const added = 'X-Decoded: end\r\nX-Raw: end\r\nX-Size: over 60M\r\nX-Lunch: yes\r\nX-Big: yes\r\n'
+      assert.equal(head, added.slice(0, 64))
+      assert.equal(storedBytes, size + added.length)
+      const peak = Math.max(...live) - before
+      t.diagnostic(`${(peak / MIB).toFixed(1)} MiB more in use while the script ran and the edited copy was stored`)
+      assert.ok(peak < 16 * MIB, `a ${(size / MIB).toFixed(0)} MiB message used ${(peak / MIB).toFixed(1)} MiB more`)
+      await s.runner.close()
+      await store.close()
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
