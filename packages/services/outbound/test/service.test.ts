@@ -126,6 +126,18 @@ describe('outboundService', () => {
     assert.deepEqual([both.enabled, both.tls.mode], [true, 'verify'])
     const kept = await settingsOf('enable_tls=true\ndisabled=false\ninet_prefer=default\n')
     assert.deepEqual([kept.enabled, kept.tls.mode, kept.preference], [true, 'opportunistic', 'prefer-ipv4'])
+    // v3 #3677: `tls` wins over `enable_tls`; v3's `verified` is v4's `verify`
+    const modes = await Promise.all(
+      ['none', 'opportunistic', 'required', 'verified', 'Required\nenable_tls=false'].map((m) =>
+        settingsOf(`tls=${m}\n`),
+      ),
+    )
+    assert.deepEqual(
+      modes.map((s) => s.tls.mode),
+      ['none', 'opportunistic', 'required', 'verify', 'required'],
+    )
+    assert.equal((await settingsOf('tls=verified\n[tls]\nmode=none\n')).tls.mode, 'none')
+    await assert.rejects(settingsOf('tls=sometimes\n'), /expected one of none, opportunistic, required, verify/)
   })
 
   it('delivers through the configured smarthost with AUTH and STARTTLS verify, and drains', async () => {

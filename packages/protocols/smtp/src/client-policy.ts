@@ -4,7 +4,7 @@ import type { PeerCapabilities } from './extensions.ts'
 
 /** The fields of `@haraka/queue`'s `TlsPolicy` the client acts on (structural, so smtp does not depend on queue). */
 export interface ClientTlsPolicy {
-  readonly mode: 'none' | 'opportunistic' | 'verify' | 'mta-sts' | 'dane'
+  readonly mode: 'none' | 'opportunistic' | 'required' | 'verify' | 'mta-sts' | 'dane'
   readonly requireTls: boolean
   readonly mtaSts?: { readonly mode: 'enforce' | 'testing' }
 }
@@ -26,6 +26,7 @@ export type TlsStep =
 export function planTls(policy: ClientTlsPolicy, caps: PeerCapabilities, tls: TlsInfo | null): TlsStep {
   const enforcing =
     policy.requireTls ||
+    policy.mode === 'required' ||
     policy.mode === 'verify' ||
     policy.mode === 'dane' ||
     (policy.mode === 'mta-sts' && policy.mtaSts?.mode !== 'testing')

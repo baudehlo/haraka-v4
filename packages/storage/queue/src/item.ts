@@ -61,6 +61,7 @@ export interface QueueItem {
   readonly queuedAt: number
   readonly nextAttemptAt: number
   readonly attempts: number
+  /** Set from a v3 queue file's `force_tls`: delivery needs at least `required`. */
   readonly tlsPolicy: TlsPolicy | null
   readonly tlsAttempts: readonly TlsAttempt[]
   /** RFC 3461 envelope DSN parameters. */

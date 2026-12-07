@@ -35,7 +35,7 @@ import { type DsnSubject, notifies, queueDsn } from './dsn-queue.ts'
 import type { StsResolver } from './mta-sts.ts'
 import { resolveMx, type RouteFailure } from './mx.ts'
 import type { UnverifiedPolicy } from '@haraka/deliver'
-import { basePolicy, filterMx, type TlsSettings } from './tls-policy.ts'
+import { basePolicy, filterMx, raiseTls, type TlsSettings } from './tls-policy.ts'
 import type { TlsReportCollector } from './tls-rpt.ts'
 
 export interface RelaySettings {
@@ -494,7 +494,8 @@ export class OutboundRunner {
       sts?.policy && !requireTls
         ? tlsRequiredNo(await readHeaderBlock(await this.#o.store.body(item.id, signal)))
         : false
-    const base = basePolicy(dest.domain, settings.tls, sts?.policy ?? null, requireTls, waived)
+    const domainBase = basePolicy(dest.domain, settings.tls, sts?.policy ?? null, requireTls, waived)
+    const base = item.tlsPolicy ? raiseTls(domainBase, 'required', item.tlsPolicy.source) : domainBase
     const policy = (await this.#o.kernel.transform('tls_policy', attempt, base)).value
     // RFC 8689 §4.2.1: the next hop's name must be authenticated by MTA-STS or DANE, or be a configured relay
     if (policy.requireTls && fromDns && !(policy.mode === 'mta-sts' && policy.mtaSts?.mode === 'enforce')) {

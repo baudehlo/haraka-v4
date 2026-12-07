@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { MxHost } from '@haraka/queue'
-import { basePolicy, filterMx, type StsPolicy, TlsReportCollector, type TlsSettings } from '../src/index.ts'
+import { basePolicy, filterMx, raiseTls, type StsPolicy, TlsReportCollector, type TlsSettings } from '../src/index.ts'
 
 const settings: TlsSettings = {
   mode: 'opportunistic',
@@ -49,6 +49,28 @@ describe('basePolicy: strictest wins (06 M9)', () => {
     assert.equal(basePolicy('bank.test', settings, sts('testing'), false).mode, 'verify')
     assert.equal(basePolicy('x.test', settings, sts('none'), false).mode, 'opportunistic')
     assert.equal(basePolicy('x.test', { ...settings, mtaSts: false }, sts('enforce'), false).mode, 'opportunistic')
+  })
+
+  it('raiseTls: a mode with cleartext fallback gives way to a mandatory one; a stricter mode stays', () => {
+    const opp = basePolicy('x.test', settings, null, false)
+    const raised = raiseTls(opp, 'required', 'v3:force_tls')
+    assert.deepEqual([raised.mode, raised.source, raised.fallbackToCleartext], ['required', 'v3:force_tls', false])
+    assert.equal(raiseTls(basePolicy('old.test', settings, null, false), 'required', 'x').mode, 'required')
+    assert.equal(raiseTls(basePolicy('x.test', settings, sts('testing'), false), 'required', 'x').mode, 'required')
+    const enforce = basePolicy('x.test', settings, sts('enforce'), false)
+    assert.equal(raiseTls(enforce, 'verify', 'x'), enforce)
+    assert.equal(raiseTls(raised, 'verify', 'x').mode, 'verify')
+  })
+
+  it('required: no cleartext fallback; MTA-STS testing does not weaken it; REQUIRETLS raises it to verify', () => {
+    const required = { ...settings, mode: 'required' } as const
+    const p = basePolicy('x.test', required, null, false)
+    assert.deepEqual([p.mode, p.fallbackToCleartext], ['required', false])
+    const testing = basePolicy('x.test', required, sts('testing'), false)
+    assert.deepEqual([testing.mode, testing.fallbackToCleartext, testing.mtaSts?.mode], ['required', false, 'testing'])
+    assert.equal(basePolicy('x.test', required, sts('enforce'), false).mode, 'mta-sts')
+    assert.equal(basePolicy('x.test', required, null, true).mode, 'verify')
+    assert.equal(basePolicy('bank.test', required, null, false).mode, 'verify')
   })
 
   it('REQUIRETLS needs at least verify and never falls back (RFC 8689)', () => {

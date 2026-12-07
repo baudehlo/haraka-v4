@@ -1,10 +1,11 @@
 import type { TlsaRecord } from '@haraka/core'
 
 /**
- * The per-message outbound TLS policy (06 M9), strictest wins: opportunistic → verify → MTA-STS → DANE → REQUIRETLS.
- * Computed by the `tls_policy` transform before each attempt and recorded per attempt for TLS-RPT.
+ * The per-message outbound TLS policy (06 M9), strictest wins: opportunistic → required → verify → MTA-STS → DANE →
+ * REQUIRETLS. `required` insists on STARTTLS and accepts any certificate. Computed by the `tls_policy` transform before
+ * each attempt and recorded per attempt for TLS-RPT.
  */
-export type TlsPolicyMode = 'none' | 'opportunistic' | 'verify' | 'mta-sts' | 'dane'
+export type TlsPolicyMode = 'none' | 'opportunistic' | 'required' | 'verify' | 'mta-sts' | 'dane'
 
 export interface TlsPolicy {
   readonly mode: TlsPolicyMode

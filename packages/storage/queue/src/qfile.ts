@@ -224,9 +224,9 @@ export function decodeV3(json: string, size: number, id: QueueId, name: V3QueueF
     origin: { session: null, txn: null, remoteIp: null, auth: null },
     size,
     queuedAt: todo.queue_time ?? name.queueTime,
-    // v3 force_tls: TLS required, certificate not verified (outbound/hmail.js get_force_tls).
+    // v3 force_tls: at least tls=required (outbound/hmail.js get_tls_mode)
     tlsPolicy: todo.force_tls
-      ? { mode: 'opportunistic', requireTls: false, source: 'v3:force_tls', fallbackToCleartext: false }
+      ? { mode: 'required', requireTls: false, source: 'v3:force_tls', fallbackToCleartext: false }
       : null,
     tlsAttempts: [],
     dsn: {},

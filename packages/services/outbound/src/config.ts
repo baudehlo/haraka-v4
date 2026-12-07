@@ -58,7 +58,7 @@ export const outboundConfigShape = {
     unverified: 'enum:drop|send=drop',
   },
   tls: {
-    mode: 'enum:none|opportunistic|verify=opportunistic',
+    mode: 'enum:none|opportunistic|required|verify=opportunistic',
     verify_domains: 'list=',
     no_tls_domains: 'list=',
     mta_sts: 'bool=true',
@@ -96,6 +96,15 @@ export type OutboundConfig = Infer<typeof outboundConfigShape>
 
 type Sections = Record<string, Record<string, unknown> | undefined>
 
+/** v3 `tls` (#3677); `verified` is v4's `verify`, and an unknown value fails validation as v4's would. */
+function v3TlsMode(main: Record<string, unknown>): unknown {
+  if (main.tls !== undefined) {
+    const mode = String(main.tls).toLowerCase()
+    return mode === 'verified' ? 'verify' : mode
+  }
+  return main.enable_tls === undefined || v3True(main.enable_tls) ? undefined : 'none'
+}
+
 /** v3 `inet_prefer`; its `default` (the resolver's order) keeps v4's. */
 const V3_PREFERENCE: Record<string, string> = { v4: 'prefer-ipv4', v6: 'prefer-ipv6' }
 
@@ -123,7 +132,7 @@ function withV3(input: unknown): Sections {
       max_connections: main.concurrency_max,
       address_preference: V3_PREFERENCE[String(main.inet_prefer)],
     },
-    tls: { mode: main.enable_tls === undefined || v3True(main.enable_tls) ? undefined : 'none' },
+    tls: { mode: v3TlsMode(main) },
     timeouts: { connect: main.connect_timeout },
     pool: { idle: main.pool_timeout },
     retry: { schedule: v3Retry(main) },
