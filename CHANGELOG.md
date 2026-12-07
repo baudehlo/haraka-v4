@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- test(jmap): ShareNotification order in one ms
+- fix(webmail): show at most 1 MiB of a source
+- fix(webmail): fit the calendar on phones
+- fix(webmail): recover when Safari returns
 - fix(onboard): keep RSA signing when Ed25519 activates
 - feat(onboard): DKIM key store service for signers
 - fix(outbound): DKIM-sign DSNs with the domain key
