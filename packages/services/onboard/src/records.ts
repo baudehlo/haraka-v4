@@ -22,6 +22,8 @@ export interface RecordInputs {
   readonly config: OnboardConfig
   readonly client: ClientSettings
   readonly dkim: readonly DkimKeyFile[]
+  /** For the retired DKIM keys whose record must stay; default the clock. */
+  readonly now?: number
   /** The certificate each MX host presents (PEM), for DANE. */
   readonly certificates?: ReadonlyMap<string, string>
 }
@@ -76,7 +78,8 @@ export function zoneFile(records: readonly DnsRecord[]): string {
 }
 
 /**
- * Every record a mail domain needs on this server: MX, SPF, DKIM (active and pending keys), DMARC (RFC 9989),
+ * Every record a mail domain needs on this server: MX, SPF, DKIM (active and pending keys, retired ones until their
+ * `keepUntil`), DMARC (RFC 9989),
  * MTA-STS (RFC 8461) and TLS-RPT (RFC 8460), client discovery (RFC 6186/8314 SRV, RFC 8620 JMAP SRV, RFC 6764
  * CalDAV/CardDAV SRV and TXT, autoconfig and autodiscover host names) and optional DANE TLSA (RFC 7672).
  */
@@ -118,15 +121,21 @@ export function domainRecords(i: RecordInputs): DnsRecord[] {
     purpose: 'SPF: which hosts may send as the domain',
     required: true,
   })
-  for (const k of i.dkim.filter((k) => k.state !== 'retired'))
+  const now = i.now ?? Date.now()
+  const purpose = (k: DkimKeyFile) =>
+    k.state === 'active'
+      ? 'DKIM public key of the signing key'
+      : k.state === 'pending'
+        ? 'DKIM public key of the next key (rotation)'
+        : `DKIM public key of a retired key: mail signed with it is still being verified; keep it until ${new Date(k.keepUntil as number).toISOString()}`
+  for (const k of i.dkim.filter((k) => k.state !== 'retired' || (k.keepUntil ?? 0) > now))
     add({
       id: `dkim:${k.selector}`,
       type: 'TXT',
       name: `${k.selector}._domainkey.${d}`,
       value: dkimRecordValue(k.algorithm, k.publicKey),
-      purpose:
-        k.state === 'active' ? 'DKIM public key of the signing key' : 'DKIM public key of the next key (rotation)',
-      required: k.state === 'active',
+      purpose: purpose(k),
+      required: k.state !== 'pending',
     })
   const rua = `mailto:${reportAddress(i)}`
   const dm = i.config.dmarc

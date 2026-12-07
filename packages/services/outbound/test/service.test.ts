@@ -221,6 +221,37 @@ describe('outboundService', () => {
     await config.close()
   })
 
+  it('signs DSNs from a host name with the key of its parent domain; without a key store they go unsigned', async () => {
+    const s = await startSink({
+      onRcpt: (to) => (to.startsWith('bad') ? { code: 550, enhanced: '5.1.1', lines: ['no'] } : undefined),
+    })
+    sinks.push(s)
+    const dir = configDir(
+      `[main]\nme=mx.mail.out.test\nlocal_mx_ok=true\npoll=50ms\n[relay]\nhost=relay.test\nport=${s.port}\n`,
+    )
+    const { ctx, store, config } = context(dir, { dkim: true })
+    const svc = await outboundService()(ctx)
+    await svc.start?.()
+    await enqueue(store, { to: ['bad@example.test'] })
+    await waitFor(() => s.messages.length === 1 && store.size === 0, 'the DSN')
+    const dsn = s.messages[0]?.body.toString() ?? ''
+    assert.match(dsn, /^From: Mail Delivery System <MAILER-DAEMON@mx\.mail\.out\.test>\r$/m)
+    assert.match(dsn, /^DKIM-Signature: ?v=1; a=ed25519-sha256;[\s\S]*d=out\.test;/)
+    await svc.drain?.(100)
+    await config.close()
+
+    const unsigned = context(dir)
+    const plain = await outboundService()(unsigned.ctx)
+    assert.ok(
+      unsigned.lines.some(
+        (l) => l.includes('"scope":"boot"') && l.includes('no DKIM key store: DSNs and TLS reports go unsigned'),
+      ),
+      unsigned.lines.join('\n'),
+    )
+    await plain.drain?.(10)
+    await unsigned.config.close()
+  })
+
   it('sends the TLS-RPT reports at the UTC day boundary when enabled', async () => {
     const dir = configDir('[main]\nenabled=false\nme=out.test\n[tls_rpt]\nenabled=true\n')
     const midnight = Date.UTC(2026, 10, 30)

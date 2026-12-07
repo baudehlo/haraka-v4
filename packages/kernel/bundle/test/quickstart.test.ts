@@ -8,9 +8,11 @@ import path from 'node:path'
 import tls from 'node:tls'
 import { after, before, describe, test } from 'node:test'
 import { createServer, type Server } from 'haraka'
+import { dnsServiceRef } from '@haraka/core'
 import { waitFor } from '@haraka/testing'
+import { dkimVerify } from 'mailauth/lib/dkim/verify.js'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
-import { selfSignedCertificate } from '@haraka/onboard'
+import { type DnsRecord, selfSignedCertificate } from '@haraka/onboard'
 import { buildUi as buildAdminUi } from '../../../services/admin-ui/src/build.ts'
 import { buildUi as buildWebmailUi } from '../../../services/webmail/src/build.ts'
 import { autoconfigSections, buildUiPackages, quickstart, type QuickstartResult, UI_PACKAGES } from '../src/index.ts'
@@ -27,6 +29,8 @@ let out = ''
 let result: QuickstartResult
 let server: Server
 let ca: string
+// the internet's DNS as the server sees it: empty, so mail to any remote domain bounces (NXDOMAIN, 5.1.2)
+const dns = zoneResolver({})
 
 before(async () => {
   result = await quickstart(
@@ -58,6 +62,7 @@ before(async () => {
   server = await createServer({
     config: { dir: path.join(root, 'config') },
     log: { sinks: [{ format: 'json', write: () => {} }] },
+    services: [{ ref: dnsServiceRef, impl: dns }],
   })
   await server.listen()
 })
@@ -98,6 +103,7 @@ function httpsGet(
   p: string,
   headers: Record<string, string> = {},
   post?: string,
+  method = post === undefined ? 'GET' : 'POST',
 ): Promise<{ status: number; body: string; bytes: Buffer; headers: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
     const req = https.request(
@@ -105,7 +111,7 @@ function httpsGet(
         host: '127.0.0.1',
         port: server.http?.port,
         path: p,
-        method: post === undefined ? 'GET' : 'POST',
+        method,
         ca,
         servername: 'mail.example.test',
         headers: { host: 'mail.example.test', ...headers },
@@ -124,6 +130,73 @@ function httpsGet(
     req.on('error', reject)
     req.end(post)
   })
+}
+
+const adminBasic = `Basic ${Buffer.from('admin@example.test:admin-password-1').toString('base64')}`
+
+/** The admin submits a message to `rcpt` over implicit TLS. */
+async function submit(rcpt: string, subject: string): Promise<void> {
+  const smtp = await tlsClient(port('submissions'))
+  await smtp.until(/^220 .*\r\n/m)
+  smtp.send('EHLO client.test')
+  await smtp.until(/^250 .*\r\n/m)
+  smtp.send(`AUTH PLAIN ${Buffer.from('\0admin@example.test\0admin-password-1').toString('base64')}`)
+  assert.match(await smtp.until(/^\d{3} .*\r\n/m), /^235 /m)
+  smtp.send('MAIL FROM:<admin@example.test>')
+  await smtp.until(/^250 .*\r\n/m)
+  smtp.send(`RCPT TO:<${rcpt}>`)
+  assert.match(await smtp.until(/^\d{3} .*\r\n/m), /^250 /m)
+  smtp.send('DATA')
+  await smtp.until(/^354 .*\r\n/m)
+  smtp.send(`From: admin@example.test\r\nTo: ${rcpt}\r\nSubject: ${subject}\r\n\r\nhello\r\n.`)
+  assert.match(await smtp.until(/^\d{3} .*\r\n/m), /^250 /m)
+  smtp.send('QUIT')
+  smtp.close()
+}
+
+/** The DSN in the admin's INBOX that reports on the message with `subject`, as raw text. */
+async function bounceOf(subject: string): Promise<string> {
+  const imap = await tlsClient(port('imaps'))
+  try {
+    await imap.until(/^\* OK.*\r\n/m)
+    imap.send('a LOGIN admin@example.test admin-password-1')
+    assert.match(await imap.until(/^a (OK|NO|BAD).*\r\n/m), /^a OK/m)
+    imap.send('x SELECT INBOX')
+    await imap.until(/^x (OK|NO|BAD).*\r\n/m)
+    for (let i = 0; i < 100; i++) {
+      imap.send(`s${i} UID SEARCH HEADER Content-Type "delivery-status"`)
+      const r = await imap.until(new RegExp(`^s${i} (OK|NO|BAD).*\\r\\n`, 'm'))
+      for (const uid of (/^\* SEARCH ([\d ]+)\r\n/m.exec(r)?.[1] ?? '').trim().split(' ').filter(Boolean)) {
+        imap.send(`f${uid} UID FETCH ${uid} BODY.PEEK[]`)
+        const fetched = await imap.until(new RegExp(`^f${uid} (OK|NO|BAD).*\\r\\n`, 'm'))
+        const m = /BODY\[\] \{(\d+)\}\r\n/.exec(fetched)
+        const raw = m ? fetched.slice(m.index + m[0].length, m.index + m[0].length + Number(m[1])) : ''
+        if (raw.includes(`Subject: ${subject}\r\n`)) return raw
+      }
+      await new Promise((res) => setTimeout(res, 100))
+    }
+    assert.fail(`no bounce of "${subject}" reached INBOX`)
+  } finally {
+    imap.close()
+  }
+}
+
+/** The DNS records the onboard API tells the operator to publish for the domain. */
+async function publishedRecords(): Promise<DnsRecord[]> {
+  const r = await httpsGet('/api/v1/onboard/domains/example.test/records', { authorization: adminBasic })
+  assert.equal(r.status, 200, r.body)
+  return JSON.parse(r.body).records
+}
+
+/** mailauth's DKIM verdicts on `message`, `<d=> <s=> <result>`, against a zone holding only `records`. */
+async function dkimResults(message: string, records: readonly DnsRecord[]): Promise<string[]> {
+  const resolver = async (name: string, type: string) => {
+    const txt = records.filter((r) => r.type === 'TXT' && r.name.replace(/\.$/, '') === name.toLowerCase())
+    if (type !== 'TXT' || txt.length === 0) throw Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' })
+    return txt.map((r) => [r.value])
+  }
+  const { results } = await dkimVerify(Buffer.from(message), { resolver })
+  return results.map((x) => `${x.signingDomain} ${x.selector} ${x.status.result}`)
 }
 
 describe('haraka quickstart', () => {
@@ -342,6 +415,50 @@ describe('haraka quickstart', () => {
       assert.ok(verified.stdout.includes(`<string>${type}</string>`), type)
   })
 
+  test('a bounce is DKIM-signed with the domain key and verifies against the published records', async () => {
+    await submit('someone@nowhere.test', 'bounce before rotation')
+    const dsn = await bounceOf('bounce before rotation')
+    assert.match(dsn, /^From: Mail Delivery System <MAILER-DAEMON@mail\.example\.test>\r$/m)
+    assert.deepEqual(await dkimResults(dsn, await publishedRecords()), ['example.test r20261129 pass'])
+  })
+
+  test('rotation: the new key signs once published and activated; the old record stays published until retire_after', async () => {
+    const api = (method: string, p: string, body?: unknown) =>
+      httpsGet(
+        `/api/v1/onboard/domains/example.test/dkim${p}`,
+        { authorization: adminBasic, 'content-type': 'application/json' },
+        body === undefined ? undefined : JSON.stringify(body),
+        method,
+      )
+    const generated = await api('POST', '', { algorithm: 'rsa-sha256', bits: 1024 })
+    assert.equal(generated.status, 201, generated.body)
+    const next = JSON.parse(generated.body) as { selector: string; state: string }
+    assert.equal(next.state, 'pending')
+    assert.equal((await api('POST', `/${next.selector}/activate`, {})).status, 409)
+    // the operator publishes what the records page lists, the pending key's record included
+    const zone: Record<string, { TXT: string[] }> = {}
+    for (const r of await publishedRecords()) {
+      const name = r.name.replace(/\.$/, '')
+      if (r.type === 'TXT') zone[name] = { TXT: [...(zone[name]?.TXT ?? []), r.value] }
+    }
+    dns.set(zone)
+    const activated = await api('POST', `/${next.selector}/activate`, {})
+    assert.equal(activated.status, 200, activated.body)
+
+    await submit('someone@nowhere.test', 'bounce after rotation')
+    const records = await publishedRecords()
+    assert.deepEqual(await dkimResults(await bounceOf('bounce after rotation'), records), [
+      `example.test ${next.selector} pass`,
+    ])
+    // mail signed before the switch (still queued, or verified late) verifies against what is still published
+    assert.deepEqual(await dkimResults(await bounceOf('bounce before rotation'), records), [
+      'example.test r20261129 pass',
+    ])
+    const kept = await api('DELETE', '/r20261129')
+    assert.equal(kept.status, 409, kept.body)
+    assert.equal(JSON.parse(kept.body).type, 'key-retiring')
+  })
+
   test('a second run refuses to overwrite; --force keeps the admin and the DKIM key', async () => {
     const seams = {
       certificate: (names: readonly string[]) => selfSignedCertificate(names),
@@ -350,15 +467,16 @@ describe('haraka quickstart', () => {
       buildUi: async () => ({ built: [], notices: [] }),
     }
     await assert.rejects(quickstart({ domain: 'example.test', dir: root }, seams), /already has an install/)
+    const activeKeys = () =>
+      fs.readdirSync(path.join(root, 'config', 'dkim', 'example.test')).filter((f) => f.endsWith('.pem'))
+    const before = activeKeys()
+    assert.equal(before.length, 1)
     const again = await quickstart(
       { domain: 'example.test', dir: root, force: true, password: 'admin-password-2' },
       seams,
     )
     assert.equal(again.doctor, null)
-    assert.deepEqual(
-      fs.readdirSync(path.join(root, 'config', 'dkim', 'example.test')).filter((f) => f.endsWith('.pem')),
-      ['r20261129.pem'],
-    )
+    assert.deepEqual(activeKeys(), before)
   })
 
   test('builds the webmail and admin UI apps, so the server need not', () => {

@@ -131,7 +131,7 @@ describe('onboard API', () => {
     )
   })
 
-  test('DKIM rotation: pending until published, then activated; retired keys can be deleted', async () => {
+  test('DKIM rotation: pending until published, then activated; retired keys stay until retire_after', async () => {
     const keys = async () =>
       (await op.get('/api/v1/onboard/domains/example.test/dkim')).body.keys as {
         selector: string
@@ -139,7 +139,7 @@ describe('onboard API', () => {
         record: DnsRecord
       }[]
     const first = (await keys())[0] as { selector: string }
-    const next = await op.post('/api/v1/onboard/domains/example.test/dkim', { algorithm: 'ed25519-sha256' })
+    const next = await op.post('/api/v1/onboard/domains/example.test/dkim', { algorithm: 'rsa-sha256' })
     assert.equal(next.status, 201)
     assert.equal(next.body.state, 'pending')
     const refused = await op.post(`/api/v1/onboard/domains/example.test/dkim/${next.body.selector}/activate`)
@@ -152,10 +152,14 @@ describe('onboard API', () => {
       (done.body.keys as { selector: string; state: string }[]).map((k) => `${k.selector}:${k.state}`),
       [`${next.body.selector}:active`, `${first.selector}:retired`],
     )
-    const retired = (await keys()).find((k) => k.state === 'retired')
-    assert.match(retired?.record.purpose as string, /retired/)
+    const retired = (await keys()).find((k) => k.state === 'retired') as { keepUntil?: string; record: DnsRecord }
+    assert.match(retired.record.purpose, /retired key: mail signed with it is still being verified/)
+    assert.equal(retired.record.required, true)
+    assert.ok(Date.parse(retired.keepUntil as string) > Date.now() + 6 * 86_400_000)
     assert.equal((await op.del(`/api/v1/onboard/domains/example.test/dkim/${next.body.selector}`)).status, 409)
-    assert.equal((await op.del(`/api/v1/onboard/domains/example.test/dkim/${first.selector}`)).status, 204)
+    const kept = await op.del(`/api/v1/onboard/domains/example.test/dkim/${first.selector}`)
+    assert.equal(kept.status, 409)
+    assert.equal(kept.body.type, 'key-retiring')
     assert.equal((await op.del('/api/v1/onboard/domains/example.test/dkim/nope')).status, 404)
     assert.equal((await op.post('/api/v1/onboard/domains/example.test/dkim/nope/activate')).status, 404)
     const forced = await op.post('/api/v1/onboard/domains/example.test/dkim', {})
