@@ -1,7 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import type { Logger, StandardSchemaIssue } from '@haraka/core'
+import type { Logger } from '@haraka/core'
+import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { formatOf, parse } from './formats.ts'
 import type { ResolvedRef, ValueSource } from './refs.ts'
 import {
@@ -90,7 +91,7 @@ interface Loaded {
   queue: Promise<unknown>
 }
 
-const issuePath = (issue: StandardSchemaIssue): string[] =>
+const issuePath = (issue: StandardSchemaV1.Issue): string[] =>
   (issue.path ?? []).map((p) => String(typeof p === 'object' ? p.key : p))
 
 /**

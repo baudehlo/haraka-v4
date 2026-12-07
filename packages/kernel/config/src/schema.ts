@@ -1,4 +1,4 @@
-import type { StandardSchemaV1 } from '@haraka/core'
+import type { StandardSchemaV1 } from '@standard-schema/spec'
 
 /**
  * The field-type DSL (00 §4.2 sketch): a string per key, `type`, `type=default` or `type?` (optional, null when

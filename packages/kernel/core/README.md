@@ -75,10 +75,12 @@ None of its own. The kernel's input is `config/plugins`, read by `parsePluginsFi
 
 - Enhanced status codes (RFC 3463) on every reject and tempfail decision.
 - draft-degennaro-mta-hooks-02 object model (types only; the client is in `@haraka/external`).
+- Standard Schema v1: `StandardSchemaV1` and its members under flat names (`StandardSchemaIssue`,
+  `StandardSchemaResult`, `StandardSchemaProps`, `InferInput`, `InferOutput`), from `@standard-schema/spec`.
 
 ## Depends on / used by
 
-- Depends on: no workspace package.
+- Depends on: no workspace package; `@standard-schema/spec` (types only).
 - Used by: every other package.
 
 ## Tests

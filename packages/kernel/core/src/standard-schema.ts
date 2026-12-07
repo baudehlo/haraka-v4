@@ -1,27 +1,13 @@
+import type { StandardSchemaV1 } from '@standard-schema/spec'
+
 /**
- * The Standard Schema v1 interface (standardschema.dev, MIT). The spec publishes it as a namespace; the names are
- * flattened here because v4 code avoids namespaces. The `~standard` shape is identical, so valibot, zod, arktype and
- * `@haraka/config`'s DSL all satisfy it.
+ * The Standard Schema v1 types from the spec's own package (standardschema.dev, MIT), so valibot, zod, arktype and
+ * `@haraka/config`'s DSL meet one definition. The spec groups its types in a namespace; v4 code avoids namespaces, so
+ * the members are also exported under flat names.
  */
-export interface StandardSchemaV1<Input = unknown, Output = Input> {
-  readonly '~standard': StandardSchemaProps<Input, Output>
-}
-
-export interface StandardSchemaProps<Input = unknown, Output = Input> {
-  readonly version: 1
-  readonly vendor: string
-  readonly validate: (value: unknown) => StandardSchemaResult<Output> | Promise<StandardSchemaResult<Output>>
-  readonly types?: { readonly input: Input; readonly output: Output } | undefined
-}
-
-export type StandardSchemaResult<Output> =
-  | { readonly value: Output; readonly issues?: undefined }
-  | { readonly issues: ReadonlyArray<StandardSchemaIssue> }
-
-export interface StandardSchemaIssue {
-  readonly message: string
-  readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }> | undefined
-}
-
-export type InferInput<S extends StandardSchemaV1> = NonNullable<S['~standard']['types']>['input']
-export type InferOutput<S extends StandardSchemaV1> = NonNullable<S['~standard']['types']>['output']
+export type { StandardSchemaV1 }
+export type StandardSchemaProps<Input = unknown, Output = Input> = StandardSchemaV1.Props<Input, Output>
+export type StandardSchemaResult<Output> = StandardSchemaV1.Result<Output>
+export type StandardSchemaIssue = StandardSchemaV1.Issue
+export type InferInput<S extends StandardSchemaV1> = StandardSchemaV1.InferInput<S>
+export type InferOutput<S extends StandardSchemaV1> = StandardSchemaV1.InferOutput<S>

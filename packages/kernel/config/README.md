@@ -49,7 +49,7 @@ None of its own. A missing file means schema defaults unless `load(..., { option
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`.
+- Depends on: `@haraka/core`, `@standard-schema/spec` (types only), `yaml`.
 - Used by: `haraka`, `admin-ui`, `auth`, `autoconfig`, `ban`, `blob-pack`, `bundle`, `clamav`, `dav`, `external`,
   `imap`, `jmap`, `mailauth`, `managesieve`, `onboard`, `outbound`, `pop3`, `rspamd`, `store`, `webmail`.
 
