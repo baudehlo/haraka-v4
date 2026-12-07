@@ -4,7 +4,7 @@ import { describe, it } from 'node:test'
 import { type DecideSpec, definePluginFor, type SessionContext, sessionContext, type Verdict } from '@haraka/core'
 import { bindCompat, createConnection, legacyDecision, legacyDefinition } from '@haraka/legacy'
 import { createTestKernel } from '@haraka/testing'
-import constants from 'haraka-constants'
+import * as constants from '@haraka/constants'
 
 interface Hooks {
   helo: DecideSpec<SessionContext, [host: string], Verdict>

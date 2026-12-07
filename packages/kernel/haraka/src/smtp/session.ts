@@ -18,6 +18,7 @@ import type {
   TlsInfo,
 } from '@haraka/core'
 import type { Kernel } from '@haraka/core'
+import { inAddressList } from '@haraka/core/public-net'
 import { SpoolPause } from '@haraka/core/spool'
 import type { SaslExchange, SaslService } from '@haraka/auth'
 import { banServiceRef } from '@haraka/ban'
@@ -36,7 +37,8 @@ import type { DriverConnection } from '@haraka/wire'
 import { directDeliverRef, type PendingMessage, recipientCheckRef } from '@haraka/deliver'
 import { dsnReporterRef } from '@haraka/outbound'
 import { srsLookup } from '@haraka/sieve'
-import constants from 'haraka-constants'
+import { date_to_str } from '@haraka/utils'
+import * as constants from '@haraka/constants'
 import type { HarakaHooks } from '../hooks.ts'
 import type { CompatHost } from '../legacy/compat.ts'
 import { bindLegacy } from '../legacy/plugins.ts'
@@ -145,7 +147,7 @@ function rfc5322Now(): string {
   const sec = Math.floor(now / 1000)
   if (sec !== cachedDateSec) {
     cachedDateSec = sec
-    cachedDateStr = new Date(sec * 1000).toUTCString().replace('GMT', '+0000')
+    cachedDateStr = date_to_str(new Date(sec * 1000))
   }
   return cachedDateStr
 }
@@ -1015,7 +1017,7 @@ export class SessionDriver implements CompatHost {
   async #xclient(rest: string): Promise<void> {
     const s = this.session
     const allowed = this.#rt.settings.xclient
-    if (allowed === null || !allowed.check(s.remote.ip, s.remote.ip.includes(':') ? 'ipv6' : 'ipv4')) {
+    if (allowed === null || !inAddressList(allowed, s.remote.ip)) {
       return this.#unrecognized('XCLIENT', rest)
     }
     const parsed = parseXclient(rest)

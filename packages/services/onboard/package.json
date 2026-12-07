@@ -17,6 +17,7 @@
     "@haraka/core": "*",
     "@haraka/outbound": "*",
     "@haraka/settings": "*",
+    "@haraka/tld": "2.0.1",
     "@haraka/wire": "*",
     "haraka": "*"
   },

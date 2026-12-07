@@ -1,5 +1,6 @@
 import { isIP } from 'node:net'
 
+import { Address } from '@haraka/email-address'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { ConfigSchema, Field, FieldDef, FieldType, Infer, JsonSchema, Shape } from './schema.ts'
 import { ConfigError } from './snapshot.ts'
@@ -39,6 +40,15 @@ const DURATION = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)?$/
 const DURATION_MS: Readonly<Record<string, number>> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }
 const BYTES = /^(\d+(?:\.\d+)?)\s*([kmgt]?)(?:i?b)?$/i
 const HOST_LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/i
+
+/** `s` is exactly one RFC 5321 mailbox (`user@domain`, no angle brackets). */
+const isMailbox = (s: string): boolean => {
+  try {
+    return s !== '' && new Address(s).address === s
+  } catch {
+    return false
+  }
+}
 
 const ok = (value: unknown): Coerced => ({ ok: true, value })
 const fail = (message: string): Coerced => ({ ok: false, message })
@@ -111,7 +121,7 @@ function coerceScalar(type: string, raw: unknown): Coerced {
   if (type === 'ip') return isIP(raw) ? ok(raw) : fail('expected an IP address')
   if (type === 'cidr') return isCidr(raw) ? ok(raw) : fail('expected an address or CIDR prefix')
   if (type === 'host') return isHost(raw) ? ok(raw.toLowerCase()) : fail('expected a host name')
-  if (type === 'email') return /^[^\s@]+@[^\s@]+$/.test(raw) ? ok(raw) : fail('expected an email address')
+  if (type === 'email') return isMailbox(raw) ? ok(raw) : fail('expected an email address')
   if (type === 'url') return URL.canParse(raw) ? ok(raw) : fail('expected a URL')
   if (type === 'path') return raw === '' ? fail('expected a path') : ok(raw)
   return ok(raw)

@@ -44,7 +44,8 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
   `clockServiceRef`, `certStoresExtensionPoint`.
 - Plugin loading: `parsePluginsFile`, `resolvePlugin`, `loadPlugins`.
 - Runtime: `createLogger`, `createScopedLogger`, `logScope`, `textSink`, `jsonSink`, `logfmtSink`, `createNotes`,
-  `defineNote`, `createResultStore`, `bindResults`.
+  `defineNote`, `bindResults` (a store with the calling plugin bound; the store is haraka-results, `createResultStore` in
+  `@haraka/testing` for tests).
 - Errors: `HarakaError`, `AbortError`, `PluginError`, `DEFAULT_ON_ERROR`. `instanceof HarakaError` is also true for
   any Error with a string `code` and a boolean `temporary` (`@haraka/settings`'s `ConfigError`).
 - `retryBusy(fn)`: SQLite setup (the WAL switch, the schema) retried on SQLITE_BUSY, which SQLite returns at once
@@ -54,7 +55,8 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
 - Outbound requests to URLs others chose (`@haraka/core/public-net`): `publicFetch` (http(s) to public addresses only,
   checked on the address the socket connects to, so DNS rebinding cannot pass; redirects returned, never followed),
   `publicLookup`, `publicOnly`, `isPublicAddress` (IANA special-purpose blocks, embedded IPv4 included) and
-  `addressList` (CIDRs an operator opens); refusals throw `NON_PUBLIC_ADDRESS`.
+  `addressList` (CIDRs an operator opens); refusals throw `NON_PUBLIC_ADDRESS`. The one CIDR list and IPv4-mapped
+  helpers of v4: `addressList` → node:net `BlockList`, `inAddressList(list, ip)`, `unmapIpv4`.
 - The encrypted body spool (`@haraka/core/spool`, docs/stream ST1): `Spool` (a body on an unlinked file sealed with
   AES-256-GCM per 64 KiB frame; `write`, `read`/`stream`, `end`, `close`, `backlog`, `drained`, `error`),
   `SpoolPause` (stops a connection's reader while more than `SPOOL_WINDOW` bytes wait for the disk, ST3),

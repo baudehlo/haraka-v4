@@ -59,6 +59,16 @@ dcc on_error=continue
 The differential run found three third-party plugins that crash with their default config and so behave differently
 (`dcc` without dccifd, `@mailprotector/haraka-plugin-secrets-manager`, `haraka-plugin-accounting-files`).
 
+**v3's libraries are their 2.x line.** `connection.results` and `transaction.results` are `@haraka/results` 3, and a
+plain plugin in `plugins/` that requires `haraka-net-utils`, `haraka-utils`, `haraka-config`, `haraka-dsn`,
+`haraka-tld`, `haraka-results`, `haraka-notes`, `haraka-constants`, `haraka-email-message` or `haraka-message-stream`
+without a copy of its own gets the `@haraka/*` module, with v3's callbacks kept (N37). It gets their fixes too:
+`net_utils.ip_in_list` matches an IPv4-mapped address against IPv4 entries and honours `/0`, `parse_proxy_line` takes
+only dotted-quad IPv4 and ports up to 65535, and `get_mx` fails on a temporary A/AAAA lookup error where it answered
+no MX. Still different: `utils.to_object` throws a `TypeError` (was a string), `HostPool#probe_dead_host` returns a
+promise, DSN objects refuse reply codes over three digits, `results.push()` onto a non-list value appends to it, and
+`this.config` refuses an ES-module `.js` config file. npm plugins keep the library versions they depend on.
+
 **Stricter SMTP** (build decisions B1–B4, docs/wp0/decisions-needed.md):
 
 | | v3 | v4 |

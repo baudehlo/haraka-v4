@@ -63,6 +63,10 @@ export function addressList(cidrs: readonly string[]): net.BlockList {
   return list
 }
 
+/** Whether `ip` is in `list`. node:net matches an IPv4-mapped IPv6 address against IPv4 rules and the reverse. */
+export const inAddressList = (list: net.BlockList, ip: string): boolean =>
+  net.isIP(ip) !== 0 && list.check(ip, net.isIPv6(ip) ? 'ipv6' : 'ipv4')
+
 const NON_PUBLIC = addressList([...NON_PUBLIC_V4, ...NON_PUBLIC_V6])
 
 /** The eight 16-bit groups of an IPv6 address (`::` expanded, a trailing dotted IPv4 part split in two). */
@@ -80,19 +84,24 @@ function groups(ip: string): number[] {
   return [...left, ...Array(8 - left.length - right.length).fill(0), ...right]
 }
 
-/** The IPv4 address inside an IPv4-mapped (`::ffff:0:0/96`) or NAT64 (`64:ff9b::/96`) IPv6 address. */
-function embeddedV4(ip: string): string | null {
+const MAPPED = '0:0:0:0:0:65535'
+const NAT64 = '100:65435:0:0:0:0'
+
+/** The IPv4 address inside an IPv6 address whose first six groups are one of `prefixes`. */
+function embeddedV4(ip: string, prefixes: readonly string[]): string | null {
   const g = groups(ip)
-  const prefix = g.slice(0, 6).join(':')
-  if (prefix !== '0:0:0:0:0:65535' && prefix !== '100:65435:0:0:0:0') return null
+  if (!prefixes.includes(g.slice(0, 6).join(':'))) return null
   return [(g[6] as number) >> 8, (g[6] as number) & 255, (g[7] as number) >> 8, (g[7] as number) & 255].join('.')
 }
+
+/** `::ffff:192.0.2.1` or `::ffff:c000:201` → `192.0.2.1`, so one client has one address on either socket family. */
+export const unmapIpv4 = (ip: string): string => (net.isIPv6(ip) ? (embeddedV4(ip, [MAPPED]) ?? ip) : ip)
 
 /** True for a globally reachable unicast address; false for anything else, including text that is not an address. */
 export function isPublicAddress(ip: string, allow?: net.BlockList): boolean {
   const v6 = net.isIPv6(ip)
   if (!v6 && !net.isIPv4(ip)) return false
-  const v4 = v6 ? embeddedV4(ip) : ip
+  const v4 = v6 ? embeddedV4(ip, [MAPPED, NAT64]) : ip
   if (v4 !== null) return allow?.check(v4, 'ipv4') === true || !NON_PUBLIC.check(v4, 'ipv4')
   return allow?.check(ip, 'ipv6') === true || !NON_PUBLIC.check(ip, 'ipv6')
 }

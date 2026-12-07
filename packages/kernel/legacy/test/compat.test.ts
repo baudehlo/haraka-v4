@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { Address } from '@haraka/email-address'
-import constants from 'haraka-constants'
+import * as constants from '@haraka/constants'
 
 import { type LegacyAddress, detectShape, toShape } from '../src/address.ts'
 import * as api from '../src/index.ts'
@@ -169,6 +169,8 @@ describe('Connection is a view over session state', () => {
     const conn = new Connection(client, { address: () => ({ address: '10.0.0.1', port: 2525 }) }, cfg)
     assert.equal(conn.remote.ip, '192.0.2.9')
     assert.equal(conn.local.port, 25)
+    const hex = new Connection({ ...client, on: undefined, remoteAddress: '::ffff:c000:209' }, {}, cfg)
+    assert.equal(hex.remote.ip, '192.0.2.9')
     conn.state = states.CMD
     client.emit('data', Buffer.from('HELO x\n'))
     assert.equal(conn.current_line, 'HELO x\n')

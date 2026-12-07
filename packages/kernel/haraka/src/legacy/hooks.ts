@@ -11,7 +11,7 @@ import {
   toShape,
 } from '@haraka/legacy'
 import type { MxHost } from '@haraka/queue'
-import constants from 'haraka-constants'
+import * as constants from '@haraka/constants'
 
 const { cont, ok, deny, denysoft, delay, denydisconnect, denysoftdisconnect } = constants
 

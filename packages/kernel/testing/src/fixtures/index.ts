@@ -1,8 +1,7 @@
-/// <reference path="../../../legacy/src/types/haraka.d.ts" />
 // A drop-in for haraka-test-fixtures 1.7.2, built on the v4 compat layer: the Connection, Transaction, Plugin
 // loader and logger are the ones v4 would run v3 plugins with.
-import constants from 'haraka-constants'
-import ResultStore from 'haraka-results'
+import ResultStore from '@haraka/results'
+import * as constants from '@haraka/constants'
 
 import { Connection, createConnection } from '@haraka/legacy'
 import { logger } from '@haraka/legacy'

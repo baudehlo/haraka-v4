@@ -8,6 +8,7 @@ import {
   type MtaHooksInboundStage,
   type Subscription,
 } from '@haraka/core'
+import { Address } from '@haraka/email-address'
 import { parsePointer } from './patch.ts'
 
 type Json = unknown
@@ -146,7 +147,14 @@ function rawProblem(raw: unknown): string | null {
   return null
 }
 const HEADER_VALUE = /^(?:[^\r\n]|\r\n[ \t])*$/
-const ADDRESS = /^[^\s<>@]+@[^\s<>@]+$/
+/** `s` is exactly one RFC 5321 mailbox (`user@domain`, no angle brackets). */
+const isMailbox = (s: string): boolean => {
+  try {
+    return s !== '' && new Address(s).address === s
+  } catch {
+    return false
+  }
+}
 
 /** §6.2 rule 2: a `test` path or a `copy`/`move` source the subscription did not send. */
 export function unsentRead(ops: readonly JsonPatchOperation[], sub: Subscription): string | null {
@@ -218,7 +226,7 @@ function invalidState(
   if (now.length < was.length) return 'recipients cannot be removed'
   for (const [i, rcpt] of now.entries()) {
     const old = was[i]
-    if (typeof rcpt?.address !== 'string' || !ADDRESS.test(rcpt.address)) return `recipient ${i} is not an address`
+    if (typeof rcpt?.address !== 'string' || !isMailbox(rcpt.address)) return `recipient ${i} is not an address`
     if (old === undefined) {
       if (stage !== 'data' || rcpt.status !== 'accepted') return `recipient ${i} cannot be added at ${stage}`
     } else if (
@@ -229,7 +237,7 @@ function invalidState(
     else if (old.address !== rcpt.address && stage !== 'data') return `recipient ${i} cannot be rewritten at ${stage}`
   }
   const from = after.envelope?.from.address
-  if (from !== undefined && from !== null && !ADDRESS.test(from)) return 'envelope/from is not an address'
+  if (from !== undefined && from !== null && !isMailbox(from)) return 'envelope/from is not an address'
   if (!isDeepStrictEqual(before.rawMessage, after.rawMessage)) {
     if (!isDeepStrictEqual(before.message, after.message)) return 'a patch may change message or rawMessage, not both'
     const why = rawProblem(after.rawMessage)

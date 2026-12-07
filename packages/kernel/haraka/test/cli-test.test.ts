@@ -370,6 +370,11 @@ export default definePlugin({
     assert.equal(report.outcome, 'accepted')
     assert.match(report.stream ?? '', /Subject: From Stdin/)
     assert.match(report.stream ?? '', /Body from stdin/)
+
+    // the generated message's Date has a numeric zone (RFC 5322 §3.3; GMT is obsolete, §4.3)
+    const generated = await runCli(['-t', 'native_inspect', '-c', root, '--dump-stream', '--json'])
+    const date = /^Date: (.*)\r$/m.exec((JSON.parse(generated.out) as TestRunReport).stream ?? '')?.[1] as string
+    assert.match(date, /^\w{3}, \d{2} \w{3} \d{4} \d{2}:\d{2}:\d{2} [+-]\d{4}$/)
   })
 
   it('handles refusals at connect, helo, mail, rcpt, data, data_post, plugin crashes and --skip-deny', async () => {

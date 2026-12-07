@@ -3,7 +3,6 @@ import { createHash, randomBytes, timingSafeEqual, X509Certificate } from 'node:
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import os from 'node:os'
-import { BlockList, isIPv6 } from 'node:net'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { directoryServiceRef, saslServiceRef, webAuthServiceRef } from '@haraka/auth'
@@ -37,6 +36,7 @@ import {
   type TlsCredentials,
   type TransactionId,
 } from '@haraka/core'
+import { addressList } from '@haraka/core/public-net'
 import {
   bundledPluginsDir,
   logger as legacyLogger,
@@ -144,18 +144,6 @@ async function rawText(loader: ConfigLoader, file: string): Promise<string> {
   const raw = ((await loader.raw(file, 'binary')) as unknown) ?? ''
   if (Array.isArray(raw)) return raw.join('\n')
   return Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw)
-}
-
-function blockList(cidrs: readonly string[]): BlockList | null {
-  if (cidrs.length === 0) return null
-  const list = new BlockList()
-  for (const cidr of cidrs) {
-    const [addr = '', bits] = cidr.split('/')
-    const type = isIPv6(addr) ? 'ipv6' : 'ipv4'
-    if (bits === undefined) list.addAddress(addr, type)
-    else list.addSubnet(addr, Number(bits), type)
-  }
-  return list
 }
 
 const digest = (s: string) => createHash('sha256').update(s).digest()
@@ -316,6 +304,8 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   const pluginsText = await rawText(loader, 'plugins')
   // v3 kept the XCLIENT peers in config/xclient.hosts (xclient plugin); the session's built-in XCLIENT honours both
   const v3XclientHosts = ((await loader.raw('xclient.hosts', 'list')) ?? []) as readonly string[]
+  const xclientHosts = [...smtpCfg.xclient.hosts, ...v3XclientHosts]
+  const xclient = xclientHosts.length === 0 ? null : addressList(xclientHosts)
   const configOf = pluginConfig(loader)
   const pluginRoot = root ?? process.cwd()
   // the embedder's plugins and the install's own plugins/<name> files and packages: v3's renamed names never shadow them
@@ -516,7 +506,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
         settings: {
           me,
           auth: l.auth,
-          xclient: blockList([...smtpCfg.xclient.hosts, ...v3XclientHosts]),
+          xclient,
           maxMessageBytes: smtpCfg.main.max_message_bytes,
           maxReceived: smtpCfg.main.max_received,
           addReceived: smtpCfg.headers.add_received,

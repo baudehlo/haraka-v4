@@ -1,3 +1,4 @@
+import { Address as EmailAddress } from '@haraka/email-address'
 import { htmlToText as indexedHtmlToText } from '@haraka/message-index'
 import type { JsonSchema } from '../schema.ts'
 import { complete, type Tool, type ToolContext, ToolError, untrusted } from '../tools.ts'
@@ -27,6 +28,15 @@ const ids = (description: string): JsonSchema => ({
 })
 const MAILBOX_REF = 'A mailbox id, a role (inbox, archive, drafts, sent, trash, junk) or a mailbox name'
 
+/** `s` is exactly one RFC 5321 mailbox (`user@domain`, no angle brackets). */
+const isMailbox = (s: string): boolean => {
+  try {
+    return s !== '' && new EmailAddress(s).address === s
+  } catch {
+    return false
+  }
+}
+
 /** `Name <a@b>` or `a@b`. */
 export function parseAddress(text: string): Address {
   const t = text.trim()
@@ -34,10 +44,10 @@ export function parseAddress(text: string): Address {
   if (lt >= 0 && t.endsWith('>')) {
     const name = t.slice(0, lt).trim().replace(/^"/, '').replace(/"$/, '')
     const email = t.slice(lt + 1, -1)
-    if (!/["<]/.test(name) && /^[^<>\s@]+@[^<>\s]+$/.test(email)) return { name: name || null, email }
+    if (!/["<]/.test(name) && isMailbox(email)) return { name: name || null, email }
   }
   const email = t
-  if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new ToolError(`not an email address: ${text}`)
+  if (!isMailbox(email)) throw new ToolError(`not an email address: ${text}`)
   return { name: null, email }
 }
 

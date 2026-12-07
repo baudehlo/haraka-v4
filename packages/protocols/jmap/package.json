@@ -15,6 +15,7 @@
     "@haraka/auth": "*",
     "@haraka/core": "*",
     "@haraka/dav": "*",
+    "@haraka/email-address": "3.1.7",
     "@haraka/groupware": "*",
     "@haraka/message-index": "*",
     "@haraka/queue": "*",

@@ -35,6 +35,10 @@ describe('clientAddress', () => {
     const headers = h({ 'x-forwarded-for': '203.0.113.9', 'x-forwarded-proto': 'https' })
     assert.deepEqual(clientAddress('127.0.0.1', false, headers, xff), { ip: '203.0.113.9', secure: true })
     assert.deepEqual(clientAddress('::ffff:127.0.0.1', false, headers, xff), { ip: '203.0.113.9', secure: true })
+    assert.deepEqual(clientAddress('::ffff:7f00:1', false, h({ 'x-forwarded-for': '::ffff:cb00:7109' }), xff), {
+      ip: '203.0.113.9',
+      secure: false,
+    })
     assert.deepEqual(clientAddress('127.0.0.1', true, h({ 'x-forwarded-for': '203.0.113.9:4711' }), xff), {
       ip: '203.0.113.9',
       secure: true,

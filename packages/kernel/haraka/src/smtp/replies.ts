@@ -1,6 +1,6 @@
 import type { Decision, Reply, ReplyText } from '@haraka/core'
 import { type LegacyVerdict, legacyReply, type ReplyEffect, type RespondHook } from '@haraka/smtp'
-import constants from 'haraka-constants'
+import * as constants from '@haraka/constants'
 import { legacyVerdicts } from '../legacy/plugins.ts'
 
 const C = constants as unknown as Record<string, number>

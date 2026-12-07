@@ -134,7 +134,37 @@
   "@hapi/topo": [
     "BSD-3-Clause"
   ],
+  "@haraka/config": [
+    "MIT"
+  ],
+  "@haraka/constants": [
+    "MIT"
+  ],
+  "@haraka/dsn": [
+    "MIT"
+  ],
   "@haraka/email-address": [
+    "MIT"
+  ],
+  "@haraka/email-message": [
+    "MIT"
+  ],
+  "@haraka/message-stream": [
+    "MIT"
+  ],
+  "@haraka/net-utils": [
+    "MIT"
+  ],
+  "@haraka/notes": [
+    "MIT"
+  ],
+  "@haraka/results": [
+    "MIT"
+  ],
+  "@haraka/tld": [
+    "MIT"
+  ],
+  "@haraka/utils": [
     "MIT"
   ],
   "@hono/node-server": [
@@ -453,36 +483,6 @@
     "MIT"
   ],
   "gopd": [
-    "MIT"
-  ],
-  "haraka-config": [
-    "MIT"
-  ],
-  "haraka-constants": [
-    "MIT"
-  ],
-  "haraka-dsn": [
-    "MIT"
-  ],
-  "haraka-email-message": [
-    "MIT"
-  ],
-  "haraka-message-stream": [
-    "MIT"
-  ],
-  "haraka-net-utils": [
-    "MIT"
-  ],
-  "haraka-notes": [
-    "MIT"
-  ],
-  "haraka-results": [
-    "MIT"
-  ],
-  "haraka-tld": [
-    "MIT"
-  ],
-  "haraka-utils": [
     "MIT"
   ],
   "has-symbols": [

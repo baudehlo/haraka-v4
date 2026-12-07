@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { AuthIdentity, Cancellable, KeyValueStore, Logger } from '@haraka/core'
+import { unmapIpv4 } from '@haraka/core/public-net'
 import { Credentials } from '../credentials.ts'
 import type { DirectoryBackend, Principal } from '../directory.ts'
 import { safeEqual } from '../directory/sql.ts'
@@ -70,7 +71,7 @@ const fromBrowser = (request: Request) =>
  * terminated TLS, or local development.
  */
 const passwordPeer = (info: ClientInfo | undefined): boolean =>
-  !!info?.ip && (info.secure === true || /^(::ffff:)?127\.|^::1$/.test(info.ip))
+  !!info?.ip && (info.secure === true || /^127\.|^::1$/.test(unmapIpv4(info.ip)))
 
 /**
  * HTTP Basic for a service composed with a directory but without `WebAuth` (JMAP, DAV in tests and embeddings): the

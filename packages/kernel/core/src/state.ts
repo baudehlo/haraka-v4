@@ -49,14 +49,17 @@ export interface ResultInput {
   [key: string]: unknown
 }
 
+/** A stored value equal to a string, number or boolean, or a string the RegExp matches. */
+export type ResultSearch = string | number | boolean | RegExp
+
 /** The haraka-results API over session or transaction results, readable by every plugin. */
 export interface ResultStore {
   add(plugin: PluginName | string, input: ResultInput): void
   incr(plugin: PluginName | string, counters: Readonly<Record<string, number>>): void
   push(plugin: PluginName | string, values: Readonly<Record<string, unknown>>): void
   get(plugin: PluginName | string): ResultEntry | undefined
-  has(plugin: PluginName | string, list: string, search: string | RegExp): boolean
-  collate(plugin: PluginName | string): string
+  has(plugin: PluginName | string, list: string, search: ResultSearch): boolean
+  collate(plugin: PluginName | string): string | undefined
 }
 
 /** `ctx.results`: the same store with the calling plugin bound (00 §4.3). */
@@ -65,7 +68,7 @@ export interface PluginResults {
   incr(counters: Readonly<Record<string, number>>): void
   push(values: Readonly<Record<string, unknown>>): void
   get(): ResultEntry | undefined
-  has(list: string, search: string | RegExp): boolean
+  has(list: string, search: ResultSearch): boolean
   /** Read another plugin's results. */
   of(plugin: PluginName | string): ResultEntry | undefined
 }

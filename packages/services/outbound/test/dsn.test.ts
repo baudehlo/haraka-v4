@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { buildDsn, envelopeAddress, isUtf8, rfc5322Date } from '../src/index.ts'
+import { buildDsn, envelopeAddress, isUtf8 } from '../src/index.ts'
 
 const original = Buffer.from('Subject: hi\r\nFrom: <a@src.test>\r\n\r\nthe body\r\n')
 const base = {
@@ -51,14 +51,20 @@ describe('buildDsn', () => {
     assert.equal(rest.length, 0)
     assert.match(human as string, /<b@example\.test>: mx\.example\.test said: 550 no such user/)
     assert.match(status as string, /^Content-Type: message\/delivery-status\r\n\r\nReporting-MTA: dns; out\.test\r\n/)
-    assert.match(status as string, /Original-Envelope-Id: ENV1\r\nArrival-Date: Sat, 28 Nov 2026 12:00:00 \+0000\r\n/)
+    assert.match(status as string, /Original-Envelope-Id: ENV1\r\nArrival-Date: /)
+    const date = (field: string) => {
+      const value = new RegExp(`${field}: (.*)\r\n`).exec(status as string)?.[1] as string
+      assert.match(value, /^\w{3}, \d{2} \w{3} \d{4} \d{2}:\d{2}:\d{2} [+-]\d{4}$/)
+      return Date.parse(value)
+    }
+    assert.equal(date('Arrival-Date'), Date.UTC(2026, 10, 28, 12))
+    assert.equal(date('Last-Attempt-Date'), Date.UTC(2026, 10, 29, 1, 2, 3))
     assert.match(
       status as string,
       /\r\n\r\nOriginal-Recipient: rfc822; B@example\.test\r\nFinal-Recipient: rfc822; b@example\.test\r\n/,
     )
     assert.match(status as string, /Action: failed\r\nStatus: 5\.1\.1\r\nRemote-MTA: dns; mx\.example\.test\r\n/)
     assert.match(status as string, /Diagnostic-Code: smtp; 550 5\.1\.1 no such user\r\n/)
-    assert.match(status as string, /Last-Attempt-Date: Sun, 29 Nov 2026 01:02:03 \+0000/)
     assert.equal(returned, 'Content-Type: text/rfc822-headers\r\n\r\nSubject: hi\r\nFrom: <a@src.test>\r\n')
   })
 
@@ -151,8 +157,7 @@ describe('buildDsn', () => {
     )
   })
 
-  it('formats dates and addresses', () => {
-    assert.equal(rfc5322Date(0), 'Thu, 01 Jan 1970 00:00:00 +0000')
+  it('formats addresses', () => {
     const a = envelopeAddress('Joe@Example.Test')
     assert.deepEqual(
       [a.address, a.host, a.user, a.isNull(), a.format()],

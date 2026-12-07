@@ -1,7 +1,7 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: v3 compat objects and plugin APIs are untyped; plugins add expando properties
 import assert from 'node:assert/strict'
 
-import constants from 'haraka-constants'
+import * as constants from '@haraka/constants'
 
 const denyCodes = new Set([constants.deny, constants.denysoft, constants.denydisconnect, constants.denysoftdisconnect])
 

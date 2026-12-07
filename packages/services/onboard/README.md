@@ -65,7 +65,7 @@ RFC 1035, 3596, 5321 (MX), 7208 (SPF), 6376 and 8463 (DKIM), 9989 (DMARC), 8461 
 ## Depends on / used by
 
 - Depends on: `@haraka/core`, `@haraka/settings`, `@haraka/auth`, `@haraka/autoconfig`, `@haraka/outbound`, `haraka`
-  (service types, `readSmtpConfig`, `adminTokenRef`); `mailauth` (tests).
+  (service types, `readSmtpConfig`, `adminTokenRef`), `@haraka/tld`; `mailauth` (tests).
 - Used by: `bundle` (quickstart writes its DKIM key and records); `admin-ui` talks to its API.
 
 ## Tests

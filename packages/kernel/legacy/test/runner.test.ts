@@ -4,7 +4,7 @@ import { describe, it } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { bounded, waitFor } from '@haraka/testing'
-import constants from 'haraka-constants'
+import * as constants from '@haraka/constants'
 
 import { HookRunner, type LegacyPluginInstance as LegacyPlugin, type LegacyResult } from '../src/runner.ts'
 

@@ -1,4 +1,3 @@
-/// <reference path="./types/haraka.d.ts" />
 export type * from './compat.ts'
 export * from './runner.ts'
 export { stopLegacyConfigWatchers } from './config-memo.ts'

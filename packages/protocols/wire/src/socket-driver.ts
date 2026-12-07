@@ -5,6 +5,7 @@ import type { Writable } from 'node:stream'
 import tls from 'node:tls'
 import zlib from 'node:zlib'
 import { AbortError } from '@haraka/core'
+import { addressList, inAddressList, unmapIpv4 } from '@haraka/core/public-net'
 import type {
   CertStore,
   DiagnosticChannels,
@@ -37,15 +38,14 @@ const INFLATE_CHUNK_SIZE = 16_384
 /** Output waiting behind a stream or a barrier (a function run once earlier writes are flushed). */
 type Queued = Uint8Array | ReadableStream<Uint8Array> | (() => void)
 
-/** `::ffff:192.0.2.1` → `192.0.2.1`. */
-
 /** Between a SASL command and the server's final reply, client lines are SASL responses (secrets): traced as `***`. */
 const SASL_START = /^(?:\S+ )?(?:AUTHENTICATE|AUTH)(?: |$)/i
 /** IMAP `+`, SMTP `334`, ManageSieve's quoted challenge. */
 const SASL_CHALLENGE = /^(?:\+|334)(?: |$)|^"/
 /** A line whose arguments are secrets (IMAP LOGIN/AUTHENTICATE, SMTP AUTH, POP3 PASS): traced up to the verb. */
 const CREDENTIALS = /^((?:\S+ )?(?:LOGIN|AUTHENTICATE|AUTH|PASS)) .*/i
-export const normaliseIp = (ip: string | undefined): string => (ip ?? '').replace(/^::ffff:(?=\d+\.)/, '')
+/** `::ffff:192.0.2.1` → `192.0.2.1`. */
+export const normaliseIp = (ip: string | undefined): string => unmapIpv4(ip ?? '')
 
 const endpoint = (ip: string | undefined, port: number | undefined) => ({ ip: normaliseIp(ip), port: port ?? 0 })
 
@@ -102,18 +102,6 @@ export function addressKey(ip: string): string {
     .slice(0, 4)
     .map((g) => Number.parseInt(g, 16).toString(16))
     .join(':')}::/64`
-}
-
-/** CIDR list (`10.0.0.0/8`, `::1`, `192.0.2.7`) as a matcher. */
-export function cidrMatcher(cidrs: readonly string[]): (ip: string) => boolean {
-  const list = new net.BlockList()
-  for (const cidr of cidrs) {
-    const [addr = '', bits] = cidr.split('/')
-    const type = net.isIPv6(addr) ? 'ipv6' : 'ipv4'
-    if (bits === undefined) list.addAddress(addr, type)
-    else list.addSubnet(addr, Number(bits), type)
-  }
-  return (ip) => list.check(ip, net.isIPv6(ip) ? 'ipv6' : 'ipv4')
 }
 
 /** Secure contexts per server name, from a CertStore; cleared when the store reports a change. */
@@ -1013,7 +1001,7 @@ export function createWireDriver(driverOpts: WireDriverOptions = {}): WireDriver
     async listen<In, Ev>(spec: ListenerSpec<In, Ev>, log: Logger): Promise<RunningListener> {
       const { options, handler } = spec
       const contexts = options.tls.mode === 'none' ? null : new ContextCache(options.tls)
-      const trusted = cidrMatcher(options.proxy.trusted)
+      const trusted = addressList(options.proxy.trusted)
       const side: Side = { server: true, tls: options.tls, contexts }
       const server = net.createServer({ pauseOnConnect: true })
       const listener = new Listener<In, Ev>(server, options.listener)
@@ -1027,7 +1015,7 @@ export function createWireDriver(driverOpts: WireDriverOptions = {}): WireDriver
           local: endpoint(socket.localAddress, socket.localPort),
         }
         if (options.proxy.enabled) {
-          if (!trusted(peer)) throw new Error(`PROXY: ${peer} is not a trusted proxy`)
+          if (!inAddressList(trusted, peer)) throw new Error(`PROXY: ${peer} is not a trusted proxy`)
           socket.resume()
           accepted = await readProxyHeader(socket, options.proxy)
         }

@@ -14,6 +14,7 @@ import {
   writeAtomic,
 } from '../src/acme/index.ts'
 import { bounded, waitFor } from '@haraka/testing'
+import { ready as tldReady } from '@haraka/tld'
 import { type AcmeEnv, acmeEnv, settled } from './support/acme-env.ts'
 
 const DAY = 86_400_000
@@ -283,7 +284,8 @@ describe('acme names and storage', () => {
     await assert.rejects(m.order(['*.example']), TypeError)
   })
 
-  it('chunkNames keeps a domain together and never exceeds the certificate limit', () => {
+  it('chunkNames keeps a domain together and never exceeds the certificate limit', async () => {
+    await tldReady
     const of = (domain: string, n: number) => Array.from({ length: n }, (_, i) => `n${i}.${domain}`)
     assert.deepEqual(chunkNames(['a.example', 'b.example', 'c.other']), [['a.example', 'b.example', 'c.other']])
     assert.deepEqual(chunkNames([]), [])
@@ -299,10 +301,14 @@ describe('acme names and storage', () => {
       chunkNames(of('a.example', 100), 10).map((c) => c.length),
       [10, 10, 10, 10, 10, 10, 10, 10, 10, 10],
     )
-    // a name's domain is its last two labels: a multi-label public suffix (co.uk) groups what it should not
-    assert.deepEqual(chunkNames(['x.example.co.uk', 'a.example', 'y.other.co.uk'], 2), [
-      ['x.example.co.uk', 'y.other.co.uk'],
-      ['a.example'],
+    // a name's domain is its public suffix (co.uk, or the last label when none is listed) plus one label
+    assert.deepEqual(chunkNames(['a.example.co.uk', 'b.other.co.uk', 'c.example.co.uk'], 2), [
+      ['a.example.co.uk', 'c.example.co.uk'],
+      ['b.other.co.uk'],
+    ])
+    assert.deepEqual(chunkNames(['mail.a.example', 'b.example', 'www.a.example'], 2), [
+      ['mail.a.example', 'www.a.example'],
+      ['b.example'],
     ])
   })
 

@@ -2,23 +2,22 @@
 import { createRequire } from 'node:module'
 import path from 'node:path'
 
-import constants from 'haraka-constants'
-import ResultStore from 'haraka-results'
-import utils from 'haraka-utils'
+import { unmapIpv4 } from '@haraka/core/public-net'
+import ResultStore from '@haraka/results'
+import * as constants from '@haraka/constants'
+import * as utils from '@haraka/utils'
 
 import { memoizeConfigReads } from './config-memo.ts'
 import { addLogMethods } from './logger.ts'
 import { newSession, stateAccessors, type SessionState } from './state.ts'
 import { Transaction } from './transaction.ts'
+import { v3Module } from './v3-modules.ts'
 
 const states = constants.connection.state
 
-/** Unmaps IPv4-mapped IPv6 and keeps IPv6 zone IDs (including '.' and '-', v3 #3660) without crashing. */
-const normalizeIp = (ip: string): string => ip.replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '')
-
 const here = createRequire(import.meta.url)
 // haraka-results reads results.ini through its own haraka-config on every `new ResultStore()` (each transaction)
-memoizeConfigReads(createRequire(here.resolve('haraka-results'))('haraka-config'))
+memoizeConfigReads(createRequire(here.resolve('@haraka/results'))('@haraka/config'))
 
 type Client = Record<string, any>
 type Server = Record<string, any>
@@ -115,10 +114,10 @@ export class Connection {
       address: '127.0.0.1',
       port: 25,
     }
-    self.local.ip = normalizeIp(client.localAddress || localAddr.address)
+    self.local.ip = unmapIpv4(client.localAddress || localAddr.address)
     self.local.port = client.localPort || localAddr.port
     self.results.add({ name: 'local' }, self.local)
-    self.remote.ip = normalizeIp(ip)
+    self.remote.ip = unmapIpv4(ip)
     self.remote.port = client.remotePort
     self.results.add({ name: 'remote' }, self.remote)
     self.lognotice('connect', {
@@ -362,7 +361,7 @@ export function projectConfig(root = process.cwd()) {
   try {
     config = createRequire(`${root}/package.json`)('haraka-config')
   } catch {
-    config = here('haraka-config')
+    config = v3Module('haraka-config')
   }
   memoizeConfigReads(config)
   return config

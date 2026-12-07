@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { CertStore, Logger, TlsCredentials } from '@haraka/core'
+import { get_organizational_domain, ready as tldReady } from '@haraka/tld'
 import type { HttpMount } from 'haraka'
 import { AcmeClient, type AcmeClientOptions } from './client.ts'
 import { buildCsr, type CertKeyType, generateCertKey } from './csr.ts'
@@ -88,12 +89,12 @@ const sameNames = (a: readonly string[], b: readonly string[]): boolean =>
 /** Let's Encrypt puts at most this many names in one certificate; larger orders are refused. */
 export const MAX_NAMES_PER_CERTIFICATE = 100
 
-/** A name's domain as far as the manager can tell without a public suffix list: its last two labels. */
-const domainOf = (name: string): string => name.split('.').slice(-2).join('.')
+/** A name's registered domain; an unlisted suffix is one label (the PSL's default `*` rule). */
+const domainOf = (name: string): string => get_organizational_domain(name) ?? name.split('.').slice(-2).join('.')
 
 /**
  * The certificates `names` needs: at most `max` names each, in input order, and the names of one domain never apart
- * unless the domain has more names than one certificate holds.
+ * unless the domain has more names than one certificate holds. Await `@haraka/tld`'s `ready` first.
  */
 export function chunkNames(names: readonly string[], max = MAX_NAMES_PER_CERTIFICATE): string[][] {
   const groups = new Map<string, string[]>()
@@ -211,7 +212,9 @@ export function createAcmeManager(o: AcmeManagerOptions): AcmeManager {
     const started: AcmeOrder[] = []
     // the certificates go one after the other: an order's challenges are already validated in parallel
     let after: Promise<void> = Promise.resolve()
-    for (const chunk of chunkNames(normaliseNames(names))) {
+    const valid = normaliseNames(names)
+    await tldReady
+    for (const chunk of chunkNames(valid)) {
       const record = await orderOne(chunk, signal, after)
       started.push(copy(record))
       after = running.get(record.id) ?? after

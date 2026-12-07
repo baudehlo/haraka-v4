@@ -1,7 +1,7 @@
 // biome-ignore-all lint/correctness/noVoidTypeReturn: a faithful port of plugins.js, whose callbacks end with `return next()`
 import { type Decision, DEFAULT_ON_ERROR, type OnError, type PluginName } from '@haraka/core'
 import type { LegacyVerdict, ReplyTable, RespondHook } from '@haraka/smtp'
-import constants from 'haraka-constants'
+import * as constants from '@haraka/constants'
 
 /** haraka-constants numeric values (`cont` = 900, `ok` = 906, ...). Kept numeric: v3 plugins compare them with `===`. */
 export type RetvalNumber = number

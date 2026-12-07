@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { Address, Cancellable, DomainName, MessageId, PrincipalId, QueueId, TraceId } from '@haraka/core'
+import { Address as EmailAddress } from '@haraka/email-address'
 import type { MessageIndex } from '@haraka/message-index'
 import type { Destination, QueueStore } from '@haraka/queue'
 import { checkSubmission, submissionRight } from '@haraka/store'
@@ -79,8 +80,14 @@ export interface Envelope {
   readonly rcptTo: readonly { readonly email: string; readonly parameters: Record<string, string | null> | null }[]
 }
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: an address becomes an SMTP command line (RFC 5321 §4.1.2)
-const EMAIL_RE = /^[^\s@<>\x00-\x1f\x7f]+@[^\s@<>\x00-\x1f\x7f]+$/
+/** `s` is exactly one RFC 5321 mailbox: it becomes an SMTP command line (§4.1.2), so no controls or brackets. */
+const isMailbox = (s: string): boolean => {
+  try {
+    return s !== '' && new EmailAddress(s).address === s
+  } catch {
+    return false
+  }
+}
 /** RFC 5321 §4.1.2 esmtp-keyword and esmtp-value (UTF-8 allowed, RFC 6531 §3.3). */
 const PARAM_KEY = /^[A-Za-z0-9][A-Za-z0-9-]*$/
 // biome-ignore lint/suspicious/noControlCharactersInRegex: an esmtp-value excludes controls, space and `=`
@@ -101,7 +108,7 @@ function envelopeArg(v: unknown): Envelope | null {
     throw invalidProperties(['envelope'])
   const from = (v.mailFrom as { email: string }).email
   // the null reverse-path is the empty address
-  if (from !== '' && !EMAIL_RE.test(from)) throw invalidProperties(['envelope'], 'bad mailFrom address')
+  if (from !== '' && !isMailbox(from)) throw invalidProperties(['envelope'], 'bad mailFrom address')
   const norm = (a: { email: string; parameters?: Record<string, string | null> | null }) => ({
     email: a.email,
     parameters: a.parameters ?? null,
@@ -308,7 +315,7 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
       throw new SetError('forbiddenMailFrom', `cannot send as ${mailFrom}`)
     if (!envelope.rcptTo.length) throw new SetError('noRecipients')
     if (envelope.rcptTo.length > MAX_RECIPIENTS) throw new SetError('tooManyRecipients', `at most ${MAX_RECIPIENTS}`)
-    const invalid = envelope.rcptTo.filter((r) => !EMAIL_RE.test(r.email)).map((r) => r.email)
+    const invalid = envelope.rcptTo.filter((r) => !isMailbox(r.email)).map((r) => r.email)
     if (invalid.length) throw new SetError('invalidRecipients', 'bad recipient address', { invalidRecipients: invalid })
     const stored = withoutBcc(
       new Uint8Array(

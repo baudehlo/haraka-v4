@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
-import constants from 'haraka-constants'
+import * as constants from '@haraka/constants'
 
 const require = createRequire(import.meta.url)
 const fixtures = require('../haraka-test-fixtures')

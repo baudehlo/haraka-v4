@@ -12,7 +12,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@haraka/core": "*"
+    "@haraka/core": "*",
+    "@haraka/email-address": "3.1.7"
   },
   "files": [
     "src",

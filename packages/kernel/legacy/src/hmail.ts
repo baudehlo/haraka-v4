@@ -1,8 +1,8 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: v3 hmail and get_mx answers are untyped
 import { Address } from '@haraka/email-address'
 import type { DeliveryAttempt, DeliveryReport, MxHost, QueueItem, QueueRecipient } from '@haraka/queue'
-import { HarakaMx } from 'haraka-net-utils'
-import Notes from 'haraka-notes'
+import { HarakaMx } from '@haraka/net-utils'
+import Notes from '@haraka/notes'
 import { type AddressShape, toShape } from './address.ts'
 import type { LegacyHMailItem, LegacyLogMethods } from './compat.ts'
 import { addLogMethods } from './logger.ts'
