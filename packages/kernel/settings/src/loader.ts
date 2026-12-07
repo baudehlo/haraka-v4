@@ -89,6 +89,8 @@ interface Loaded {
   readonly handle: Handle<unknown>
   /** Reloads of one handle run one after another, so an older read never swaps in after a newer one. */
   queue: Promise<unknown>
+  /** The refs of the last good build, so a moved or removed `${file:…}` target is unwatched. */
+  refs: readonly ResolvedRef[]
 }
 
 const issuePath = (issue: StandardSchemaV1.Issue): string[] =>
@@ -112,9 +114,9 @@ class Loader implements ConfigLoader {
   /** One pending reload per watched directory. */
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>()
   /** Directories of `${file:…}` targets, mapped to the config files that read them. */
-  readonly #refDirs = new Map<string, Set<string>>()
+  #refDirs = new Map<string, Set<string>>()
   /** The `${file:…}` targets in each watched directory, for the poll. */
-  readonly #refPaths = new Map<string, Set<string>>()
+  #refPaths = new Map<string, Set<string>>()
   /** Per held path: `mtime:size:inode` at the last poll, or `missing`. */
   readonly #stats = new Map<string, string>()
   #poll: ReturnType<typeof setTimeout> | undefined
@@ -230,9 +232,16 @@ class Loader implements ConfigLoader {
       throw new ConfigError(built.code, `${file}: ${built.issues.map((i) => i.message).join('; ')}`, built.issues)
     const handle = new Handle(this.#snapshot(file, built, 1))
     const list = this.#loaded.get(file) ?? []
-    list.push({ file, schema: schema as ConfigSchema<unknown>, opts, handle, queue: Promise.resolve() })
+    list.push({
+      file,
+      schema: schema as ConfigSchema<unknown>,
+      opts,
+      handle,
+      queue: Promise.resolve(),
+      refs: built.refs,
+    })
     this.#loaded.set(file, list)
-    this.#watchRefs(file, built.refs)
+    this.#syncRefs()
     return handle as unknown as ConfigHandle<T>
   }
 
@@ -273,7 +282,8 @@ class Loader implements ConfigLoader {
       }
       return { status: 'kept-old', snapshot: prev, issues: built.issues }
     }
-    this.#watchRefs(file, built.refs)
+    loaded.refs = built.refs
+    this.#syncRefs()
     const changed = changedPaths(prev.value, built.value)
     if (changed.length === 0) return { status: 'unchanged', snapshot: prev }
     const restart = new Map(
@@ -338,21 +348,31 @@ class Loader implements ConfigLoader {
     }
   }
 
-  #watchRefs(file: string, refs: readonly ResolvedRef[]): void {
+  /** Watches the directory of each `${file:…}` target read by the last good build of a held config; closes the rest. */
+  #syncRefs(): void {
     if (this.#source.kind !== 'directory' || !this.#source.watch) return
-    for (const ref of refs) {
-      if (!ref.watched) continue
-      const target = path.resolve(ref.target)
-      const dir = path.dirname(target)
-      const owners = this.#refDirs.get(dir) ?? new Set()
-      owners.add(file)
-      this.#refDirs.set(dir, owners)
-      const paths = this.#refPaths.get(dir) ?? new Set()
-      paths.add(target)
-      this.#refPaths.set(dir, paths)
-      // The target was read before this watch existed: a change in between would be lost, so check once now.
-      if (this.#watch(dir)) this.#changed(dir)
+    const owners = new Map<string, Set<string>>()
+    const targets = new Map<string, Set<string>>()
+    for (const { file, refs } of [...this.#loaded.values()].flat()) {
+      for (const ref of refs) {
+        if (!ref.watched) continue
+        const target = path.resolve(ref.target)
+        const dir = path.dirname(target)
+        owners.set(dir, (owners.get(dir) ?? new Set()).add(file))
+        targets.set(dir, (targets.get(dir) ?? new Set()).add(target))
+      }
     }
+    const sourceDir = path.resolve(this.#source.dir)
+    for (const [dir, watcher] of this.#watchers) {
+      if (dir === sourceDir || owners.has(dir)) continue
+      watcher.close()
+      this.#watchers.delete(dir)
+      for (const p of this.#refPaths.get(dir) as Set<string>) this.#stats.delete(p)
+    }
+    this.#refDirs = owners
+    this.#refPaths = targets
+    // A target was read before its watch existed: a change in between would be lost, so check once now.
+    for (const dir of owners.keys()) if (this.#watch(dir)) this.#changed(dir)
   }
 
   /** Files held from `dir`: config files of the source dir, and config files with a `${file:}` target there. */
