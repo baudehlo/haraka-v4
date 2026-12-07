@@ -68,6 +68,7 @@ const keyInfo = (k: DkimKeyFile, records: readonly DnsRecord[], domain: string) 
   ...(k.bits ? { bits: k.bits } : {}),
   state: k.state,
   createdAt: new Date(k.createdAt).toISOString(),
+  ...(k.keepUntil === undefined ? {} : { keepUntil: new Date(k.keepUntil).toISOString() }),
   record:
     records.find((r) => r.id === `dkim:${k.selector}`) ??
     ({
@@ -76,7 +77,7 @@ const keyInfo = (k: DkimKeyFile, records: readonly DnsRecord[], domain: string) 
       name: `${k.selector}._domainkey.${domain}`,
       value: `v=DKIM1; k=${k.algorithm === 'ed25519-sha256' ? 'ed25519' : 'rsa'}; p=${k.publicKey}`,
       ttl: records[0]?.ttl ?? 3600,
-      purpose: 'DKIM public key of a retired key: keep it published for a few days after the rotation',
+      purpose: 'DKIM public key of a retired key: no longer needed',
       required: false,
     } satisfies DnsRecord),
 })
@@ -228,7 +229,11 @@ async function run(r: Route, request: Request, params: Record<string, string>, c
     if (err instanceof HttpError)
       return problem(err.status, err.type, err.message === err.type ? undefined : err.message)
     if (err instanceof DkimKeyError)
-      return problem(err.code === 'not-found' ? 404 : err.code === 'key-active' ? 409 : 400, err.code, err.message)
+      return problem(
+        err.code === 'not-found' ? 404 : err.code === 'key-active' || err.code === 'key-retiring' ? 409 : 400,
+        err.code,
+        err.message,
+      )
     throw err
   }
 }

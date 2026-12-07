@@ -3,7 +3,7 @@ import { useMemo, useState } from 'preact/hooks'
 import { ApiError } from '../src/api.ts'
 import { formatTime } from '../src/format.ts'
 import { canManageDomains } from '../src/nav.ts'
-import { type DkimAlgorithm, type DoctorReport, sortKeys } from '../src/onboard.ts'
+import { type DkimAlgorithm, type DkimKey, type DoctorReport, sortKeys } from '../src/onboard.ts'
 import { formatRoute } from '../src/routes.ts'
 import { OnboardingWizard, STEPS, type Step } from '../src/wizard.ts'
 import { DoctorTable, RecordsTable } from './dns.tsx'
@@ -156,7 +156,10 @@ export function DomainDetail({ name }: { name: string }): JSX.Element {
   )
 }
 
-/** DKIM keys and rotation: generate a pending key, publish it, activate it, delete the retired one. */
+/** A retired key whose record must stay published: mail signed with it may still be verified. */
+const kept = (k: DkimKey) => k.keepUntil !== undefined && Date.parse(k.keepUntil) > Date.now()
+
+/** DKIM keys and rotation: generate a pending key, publish it, activate it, delete the retired one once it may go. */
 export function DkimCard({
   domain,
   manage,
@@ -233,6 +236,7 @@ export function DkimCard({
                 </td>
                 <td>
                   <Badge kind={k.state === 'active' ? 'ok' : k.state === 'pending' ? 'warn' : 'muted'}>{k.state}</Badge>
+                  {kept(k) ? <span class="muted"> kept until {formatTime(k.keepUntil)}</span> : null}
                 </td>
                 <td class="tnum">{formatTime(k.createdAt)}</td>
                 <td>
@@ -253,7 +257,7 @@ export function DkimCard({
                         Activate
                       </button>
                     ) : null}
-                    {k.state !== 'active' ? (
+                    {k.state !== 'active' && !kept(k) ? (
                       <ConfirmButton
                         label="Delete"
                         confirm={`Delete key ${k.selector}?`}

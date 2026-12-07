@@ -1,5 +1,5 @@
 import { createPublicKey, generateKeyPairSync, type KeyObject } from 'node:crypto'
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { type DkimKey, type DkimKeyStore, dkimKey, fileKeyStore } from '@haraka/outbound'
 
@@ -13,17 +13,21 @@ export interface DkimKeyFile {
   readonly bits?: number
   readonly state: DkimKeyState
   readonly createdAt: number
+  /** A retired key's record must stay published, and the key cannot be deleted, until then. */
+  readonly keepUntil?: number
   /** The `p=` value of the DNS record. */
   readonly publicKey: string
 }
 
 export class DkimKeyError extends Error {
-  readonly code: 'invalid-domain' | 'invalid-selector' | 'not-found' | 'key-active'
+  readonly code: 'invalid-domain' | 'invalid-selector' | 'not-found' | 'key-active' | 'key-retiring'
   constructor(code: DkimKeyError['code'], message: string) {
     super(message)
     this.code = code
   }
 }
+
+const DAY_MS = 86_400_000
 
 const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
 const SELECTOR = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
@@ -49,11 +53,13 @@ export function dkimRecordValue(algorithm: DkimAlgorithm, publicKey: string): st
 export class DkimKeyDirectory implements DkimKeyStore {
   readonly dir: string
   readonly #now: () => number
+  readonly #retireAfterMs: number
   #active: DkimKeyStore
 
-  constructor(dir: string, now: () => number = Date.now) {
+  constructor(dir: string, now: () => number = Date.now, retireAfterMs = 7 * DAY_MS) {
     this.dir = dir
     this.#now = now
+    this.#retireAfterMs = retireAfterMs
     this.#active = fileKeyStore(dir)
   }
 
@@ -87,7 +93,9 @@ export class DkimKeyDirectory implements DkimKeyStore {
       for (const name of names.filter((n) => n.endsWith('.pem')).sort()) {
         const file = path.join(dir, name)
         const [pem, info] = await Promise.all([readFile(file), stat(file)])
-        out.push(describe(domain.toLowerCase(), name.slice(0, -4), state, pem, info.mtimeMs))
+        const key = describe(domain.toLowerCase(), name.slice(0, -4), state, pem, info.birthtimeMs || info.mtimeMs)
+        // retirement sets the mtime (activate)
+        out.push(state === 'retired' ? { ...key, keepUntil: info.mtimeMs + this.#retireAfterMs } : key)
       }
     }
     return out
@@ -122,8 +130,12 @@ export class DkimKeyDirectory implements DkimKeyStore {
     if (!key) throw new DkimKeyError('not-found', `no DKIM key ${selector} for ${domain}`)
     if (key.state === 'active') return keys
     await mkdir(path.join(this.#domainDir(domain), 'retired'), { recursive: true, mode: 0o700 })
-    for (const old of keys.filter((k) => k.state === 'active' && k.algorithm === key.algorithm))
-      await rename(this.#file(domain, 'active', old.selector), this.#file(domain, 'retired', old.selector))
+    const retiredAt = new Date(this.#now())
+    for (const old of keys.filter((k) => k.state === 'active' && k.algorithm === key.algorithm)) {
+      const file = this.#file(domain, 'retired', old.selector)
+      await rename(this.#file(domain, 'active', old.selector), file)
+      await utimes(file, retiredAt, retiredAt)
+    }
     await rename(this.#file(domain, key.state, selector), this.#file(domain, 'active', selector))
     this.#changed()
     return this.list(domain)
@@ -133,6 +145,11 @@ export class DkimKeyDirectory implements DkimKeyStore {
     const key = (await this.list(domain)).find((k) => k.selector === selector)
     if (!key) throw new DkimKeyError('not-found', `no DKIM key ${selector} for ${domain}`)
     if (key.state === 'active') throw new DkimKeyError('key-active', `${selector} is signing; activate another first`)
+    if (key.keepUntil !== undefined && key.keepUntil > this.#now())
+      throw new DkimKeyError(
+        'key-retiring',
+        `mail signed with ${selector} may still be verified: keep it and its record until ${new Date(key.keepUntil).toISOString()}`,
+      )
     await rm(this.#file(domain, key.state, selector))
   }
 }

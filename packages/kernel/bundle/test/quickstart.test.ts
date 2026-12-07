@@ -103,6 +103,7 @@ function httpsGet(
   p: string,
   headers: Record<string, string> = {},
   post?: string,
+  method = post === undefined ? 'GET' : 'POST',
 ): Promise<{ status: number; body: string; bytes: Buffer; headers: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
     const req = https.request(
@@ -110,7 +111,7 @@ function httpsGet(
         host: '127.0.0.1',
         port: server.http?.port,
         path: p,
-        method: post === undefined ? 'GET' : 'POST',
+        method,
         ca,
         servername: 'mail.example.test',
         headers: { host: 'mail.example.test', ...headers },
@@ -421,6 +422,43 @@ describe('haraka quickstart', () => {
     assert.deepEqual(await dkimResults(dsn, await publishedRecords()), ['example.test r20261129 pass'])
   })
 
+  test('rotation: the new key signs once published and activated; the old record stays published until retire_after', async () => {
+    const api = (method: string, p: string, body?: unknown) =>
+      httpsGet(
+        `/api/v1/onboard/domains/example.test/dkim${p}`,
+        { authorization: adminBasic, 'content-type': 'application/json' },
+        body === undefined ? undefined : JSON.stringify(body),
+        method,
+      )
+    const generated = await api('POST', '', { algorithm: 'rsa-sha256', bits: 1024 })
+    assert.equal(generated.status, 201, generated.body)
+    const next = JSON.parse(generated.body) as { selector: string; state: string }
+    assert.equal(next.state, 'pending')
+    assert.equal((await api('POST', `/${next.selector}/activate`, {})).status, 409)
+    // the operator publishes what the records page lists, the pending key's record included
+    const zone: Record<string, { TXT: string[] }> = {}
+    for (const r of await publishedRecords()) {
+      const name = r.name.replace(/\.$/, '')
+      if (r.type === 'TXT') zone[name] = { TXT: [...(zone[name]?.TXT ?? []), r.value] }
+    }
+    dns.set(zone)
+    const activated = await api('POST', `/${next.selector}/activate`, {})
+    assert.equal(activated.status, 200, activated.body)
+
+    await submit('someone@nowhere.test', 'bounce after rotation')
+    const records = await publishedRecords()
+    assert.deepEqual(await dkimResults(await bounceOf('bounce after rotation'), records), [
+      `example.test ${next.selector} pass`,
+    ])
+    // mail signed before the switch (still queued, or verified late) verifies against what is still published
+    assert.deepEqual(await dkimResults(await bounceOf('bounce before rotation'), records), [
+      'example.test r20261129 pass',
+    ])
+    const kept = await api('DELETE', '/r20261129')
+    assert.equal(kept.status, 409, kept.body)
+    assert.equal(JSON.parse(kept.body).type, 'key-retiring')
+  })
+
   test('a second run refuses to overwrite; --force keeps the admin and the DKIM key', async () => {
     const seams = {
       certificate: (names: readonly string[]) => selfSignedCertificate(names),
@@ -429,15 +467,16 @@ describe('haraka quickstart', () => {
       buildUi: async () => ({ built: [], notices: [] }),
     }
     await assert.rejects(quickstart({ domain: 'example.test', dir: root }, seams), /already has an install/)
+    const activeKeys = () =>
+      fs.readdirSync(path.join(root, 'config', 'dkim', 'example.test')).filter((f) => f.endsWith('.pem'))
+    const before = activeKeys()
+    assert.equal(before.length, 1)
     const again = await quickstart(
       { domain: 'example.test', dir: root, force: true, password: 'admin-password-2' },
       seams,
     )
     assert.equal(again.doctor, null)
-    assert.deepEqual(
-      fs.readdirSync(path.join(root, 'config', 'dkim', 'example.test')).filter((f) => f.endsWith('.pem')),
-      ['r20261129.pem'],
-    )
+    assert.deepEqual(activeKeys(), before)
   })
 
   test('builds the webmail and admin UI apps, so the server need not', () => {

@@ -100,13 +100,18 @@ describe('DKIM key directory', () => {
       ['e20261229:active', 'r20261129:active', 'r20261229:retired'],
     )
     await assert.rejects(keys.remove('example.test', 'r20261129'), (e: DkimKeyError) => e.code === 'key-active')
+    const retired = (await keys.list('example.test')).find((k) => k.selector === 'r20261229')
+    assert.equal(retired?.keepUntil, day + 7 * 86_400_000)
+    assert.ok(Math.abs((retired?.createdAt ?? 0) - Date.now()) < 60_000, 'retirement keeps the creation time')
+    await assert.rejects(keys.remove('example.test', 'r20261229'), (e: DkimKeyError) => e.code === 'key-retiring')
+    day += 7 * 86_400_000
     await keys.remove('example.test', 'r20261229')
     assert.deepEqual(
       (await keys.list('example.test')).map((k) => k.selector),
       ['e20261229', 'r20261129'],
     )
     const pending = await keys.generate('example.test', 'rsa-sha256', 1024)
-    assert.equal(pending.selector, 'r20261229')
+    assert.equal(pending.selector, 'r20270105')
     await keys.remove('example.test', pending.selector)
     await assert.rejects(keys.remove('example.test', 'nope'), (e: DkimKeyError) => e.code === 'not-found')
     await assert.rejects(keys.activate('example.test', 'nope'), (e: DkimKeyError) => e.code === 'not-found')

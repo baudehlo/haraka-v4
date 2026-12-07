@@ -9,14 +9,18 @@ import { DkimKeyDirectory } from './dkim.ts'
 /** The install's DKIM key directory, for the services that manage keys (onboard). */
 export const dkimKeysRef = createServiceRef<DkimKeyDirectory>('onboard.dkimKeys')
 
-/** `onboard.ini [dkim] dir`, else `dkim_sign.ini [main] keys_dir`, relative to the config directory. */
+/**
+ * `onboard.ini [dkim] dir`, else `dkim_sign.ini [main] keys_dir`, relative to the config directory; `[dkim]
+ * retire_after` applies at start.
+ */
 export async function openDkimKeys(ctx: ServiceContext, now?: () => number): Promise<DkimKeyDirectory> {
   const [onboard, sign] = await Promise.all([
     ctx.config.load('onboard.ini', schema(onboardConfigShape)),
     ctx.config.load('dkim_sign.ini', schema(dkimSignConfigShape)),
   ])
-  const dir = onboard.current().value.dkim.dir || sign.current().value.main.keys_dir
-  return new DkimKeyDirectory(path.resolve(configDirOf(ctx.root), dir), now)
+  const { dir, retire_after } = onboard.current().value.dkim
+  const keysDir = path.resolve(configDirOf(ctx.root), dir || sign.current().value.main.keys_dir)
+  return new DkimKeyDirectory(keysDir, now, retire_after)
 }
 
 /**

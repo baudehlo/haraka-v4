@@ -18,7 +18,9 @@ them, and onboard manages them. Without it each of those reads the key directory
   publish or change.
 - DKIM keys in `@haraka/outbound`'s signer layout (`<keys_dir>/<domain>/<selector>.pem`), RSA or Ed25519, with
   pending → active → retired rotation per algorithm (an RSA and an Ed25519 key sign side by side); activation checks
-  that the TXT record resolves (or is forced) and retires the active key of the same algorithm.
+  that the TXT record resolves (or is forced) and retires the active key of the same algorithm. A retired key's
+  record stays in the records (required) and the key cannot be deleted for `[dkim] retire_after`, while mail signed
+  with it may still be verified.
 - ACME (RFC 8555) HTTP-01 client and manager: account key, CSR, order, challenge responder on the shared listener (or
   a standalone port-80 listener), issuance, renewal before expiry; issued certificates are served to the TLS
   listeners through a cert store with live swap. `selfSignedCertificate` for first starts. At start the service
@@ -60,7 +62,7 @@ them, and onboard manages them. Without it each of those reads the key directory
 | `[main]` | `mx` (empty = `config/me`), `ipv4`, `ipv6`, `ttl` (3600), `report_address` (empty = `postmaster@<domain>`) |
 | `[spf]` | `all` (`-all`; `~all`), `include` |
 | `[dmarc]` | `policy` (`quarantine`; `none`, `reject`), `adkim` (`r`), `aspf` (`r`) |
-| `[dkim]` | `algorithm` (`rsa-sha256`; `ed25519-sha256`), `bits` (2048), `dir` |
+| `[dkim]` | `algorithm` (`rsa-sha256`; `ed25519-sha256`), `bits` (2048), `dir`, `retire_after` (`7d`; read at start) |
 | `[dane]` | `enabled` (false; needs DNSSEC on the zone) |
 | `[doctor]` | `timeout` (5s) |
 | `[acme]` | `enabled` (false), `directory_url` (Let's Encrypt production), `email`, `dir` (empty = `<config>/acme`), `listen` (empty = no standalone responder), `renew_before_days` (30) |

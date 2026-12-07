@@ -130,6 +130,7 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
         config: c,
         client: client(),
         dkim: dkim ?? (await keys.list(domain)),
+        ...(opts.now ? { now: opts.now() } : {}),
         ...(c.dane.enabled ? { certificates: await certificates(mxHosts({ config: c, me: ctx.me })) } : {}),
       })
     }

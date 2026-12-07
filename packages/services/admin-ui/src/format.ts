@@ -47,6 +47,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   'acme-disabled': 'ACME is not enabled on this server: set [acme] enabled=true in onboard.ini.',
   'dkim-active': 'This is the active key. Activate another key first.',
   'key-active': 'This is the active key. Activate another key first.',
+  'key-retiring': 'Mail signed with this retired key may still be verified. Keep the key and its DNS record a while.',
   'dkim-not-published': 'The DKIM record is not visible in DNS yet. Publish it, wait for the TTL, and try again.',
   [OPERATOR_REQUIRED]:
     'The server refused this operator route: the queue, explain and metrics routes need an operator sign-in, the http.ini admin token, or a loopback client when no token is set.',
