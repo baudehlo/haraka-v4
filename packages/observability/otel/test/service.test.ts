@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import diagnostics_channel from 'node:diagnostics_channel'
 import { afterEach, describe, it } from 'node:test'
-import { createConfigLoader } from '@haraka/config'
+import { createConfigLoader } from '@haraka/settings'
 import { createLogger, ServiceRegistry, textTraceIds } from '@haraka/core'
 import type { ReadableSpan, SpanExporter } from '@opentelemetry/sdk-trace'
 import { ExportResultCode } from '@opentelemetry/core'

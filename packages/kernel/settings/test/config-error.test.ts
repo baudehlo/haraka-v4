@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { ConfigError } from '@haraka/config'
+import { ConfigError } from '@haraka/settings'
 
 describe('ConfigError', () => {
   it('carries its code, the temporary flag and its issues', () => {

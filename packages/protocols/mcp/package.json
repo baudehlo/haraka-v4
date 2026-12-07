@@ -13,9 +13,9 @@
   },
   "dependencies": {
     "@haraka/auth": "*",
-    "@haraka/config": "*",
     "@haraka/core": "*",
     "@haraka/jmap": "*",
+    "@haraka/settings": "*",
     "@haraka/sieve": "*",
     "haraka": "*"
   },

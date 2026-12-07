@@ -13,12 +13,12 @@
   },
   "dependencies": {
     "@haraka/auth": "*",
-    "@haraka/config": "*",
     "@haraka/core": "*",
     "@haraka/dav": "*",
     "@haraka/groupware": "*",
     "@haraka/message-index": "*",
     "@haraka/queue": "*",
+    "@haraka/settings": "*",
     "@haraka/sieve": "*",
     "@haraka/store": "*"
   },

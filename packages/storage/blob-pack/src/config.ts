@@ -1,5 +1,5 @@
 import path from 'node:path'
-import type { Infer, Shape } from '@haraka/config'
+import type { Infer, Shape } from '@haraka/settings'
 import type { PackBlobStoreOptions } from './store.ts'
 
 /**

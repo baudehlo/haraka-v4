@@ -1,5 +1,5 @@
 import os from 'node:os'
-import { type Infer, preprocess, schema, v3True } from '@haraka/config'
+import { type Infer, preprocess, schema, v3True } from '@haraka/settings'
 import { parseDuration, parseSchedule } from './classify.ts'
 import type { AddressPreference } from './mx.ts'
 import type { RunnerSettings } from './runner.ts'

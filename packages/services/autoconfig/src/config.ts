@@ -1,4 +1,4 @@
-import type { Infer, Shape } from '@haraka/config'
+import type { Infer, Shape } from '@haraka/settings'
 
 /** `autoconfig.ini`: what mail clients are told. Empty host names fall back to `[main] host`, then config/me. */
 export const autoconfigConfigShape = {

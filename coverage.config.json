@@ -18,7 +18,7 @@
     "packages/protocols/imap/src/{framer,parser,encoder}{.ts,/**}",
     "packages/protocols/smtp/src/**",
     "packages/kernel/core/src/{kernel,hooks,decision,error-policy}{.ts,/**}",
-    "packages/kernel/config/src/**",
+    "packages/kernel/settings/src/**",
     "packages/kernel/legacy/src/runner{.ts,/**}",
     "packages/storage/message-index/src/**",
     "packages/storage/store/src/**",

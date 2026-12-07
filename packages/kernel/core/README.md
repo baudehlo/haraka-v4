@@ -46,7 +46,7 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
 - Runtime: `createLogger`, `createScopedLogger`, `logScope`, `textSink`, `jsonSink`, `logfmtSink`, `createNotes`,
   `defineNote`, `createResultStore`, `bindResults`.
 - Errors: `HarakaError`, `AbortError`, `PluginError`, `DEFAULT_ON_ERROR`. `instanceof HarakaError` is also true for
-  any Error with a string `code` and a boolean `temporary` (`@haraka/config`'s `ConfigError`).
+  any Error with a string `code` and a boolean `temporary` (`@haraka/settings`'s `ConfigError`).
 - `retryBusy(fn)`: SQLite setup (the WAL switch, the schema) retried on SQLITE_BUSY, which SQLite returns at once
   when several processes open one new file together.
 - Line safety (`line-safe.ts`): `hasControl`, `assertLineSafe` (untrusted text in a line protocol) and
@@ -70,7 +70,7 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
 ## Configuration
 
 None of its own. The kernel's input is `config/plugins`, read by `parsePluginsFile`. Config files are
-`@haraka/config`'s.
+`@haraka/settings`'s.
 
 ## Standards
 

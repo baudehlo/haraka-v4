@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { type AuthService, canonicalResource, createAuthService, oauthServiceRef, validRedirectUri } from '@haraka/auth'
-import { createConfigLoader } from '@haraka/config'
+import { createConfigLoader } from '@haraka/settings'
 import { ServiceRegistry, type TenantId } from '@haraka/core'
 import { testLog } from './support.ts'
 

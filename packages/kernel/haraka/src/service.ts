@@ -1,7 +1,7 @@
 import type { Cancellable, CertStore, HookKernel, Logger, MaybePromise, Protocol, Services } from '@haraka/core'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
-import type { ConfigLoader } from '@haraka/config'
+import type { ConfigLoader } from '@haraka/settings'
 import type { ProtocolHandler } from '@haraka/wire'
 import type { HarakaHooks } from './hooks.ts'
 import type { ServiceProvision } from './server.ts'

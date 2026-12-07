@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { isIPv6 } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { type ConfigLoader, type Infer, preprocess, schema, v3True } from '@haraka/config'
+import { type ConfigLoader, type Infer, preprocess, schema, v3True } from '@haraka/settings'
 import { HarakaError, type ListenerName, type LogFormat, type LogLevel } from '@haraka/core'
 
 /** The directory the server reads config from: `<root>/config`, or the root itself (s-server S20); library mode: `./config`. */

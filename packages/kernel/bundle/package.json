@@ -14,7 +14,6 @@
   "dependencies": {
     "@haraka/auth": "*",
     "@haraka/autoconfig": "*",
-    "@haraka/config": "*",
     "@haraka/core": "*",
     "@haraka/dav": "*",
     "@haraka/mailauth": "*",
@@ -22,6 +21,7 @@
     "@haraka/onboard": "*",
     "@haraka/otel": "*",
     "@haraka/pop3": "*",
+    "@haraka/settings": "*",
     "haraka": "*"
   },
   "files": [

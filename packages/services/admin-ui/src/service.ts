@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { schema } from '@haraka/config'
+import { schema } from '@haraka/settings'
 import type { HarakaService, HttpMount, ServiceContext, ServiceFactory } from 'haraka'
 import { DEFAULT_ASSETS } from './build.ts'
 import { type AdminConfig, adminConfigShape, appCsp, type RuntimeConfig, runtimeConfig } from './config.ts'

@@ -61,7 +61,7 @@ the Prometheus text format.
 
 ## Depends on / used by
 
-- Depends on: `@haraka/config`, `haraka` (service types); `preact`, `uqr` (bundled into the app). Its tests run the
+- Depends on: `@haraka/settings`, `haraka` (service types); `preact`, `uqr` (bundled into the app). Its tests run the
   real server with `@haraka/auth`, `@haraka/autoconfig`, `@haraka/onboard` and `@haraka/core`. The
   sharing routes are `@haraka/auth`'s (`/api/v1/accounts/:account/shares`, `/sharing-settings`).
 - Used by: loaded by `haraka` through `config/services`.

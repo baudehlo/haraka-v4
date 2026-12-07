@@ -1,4 +1,4 @@
-import type { Infer, Shape } from '@haraka/config'
+import type { Infer, Shape } from '@haraka/settings'
 
 /**
  * `store.ini`: chooses and configures the four drivers (08 §3). Driver-specific options live in each driver's own

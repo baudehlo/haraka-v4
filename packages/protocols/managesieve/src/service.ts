@@ -1,5 +1,5 @@
 import { saslServiceRef } from '@haraka/auth'
-import { schema } from '@haraka/config'
+import { schema } from '@haraka/settings'
 import { EXTENSIONS, metadataScriptStore, sieveScriptStoreRef } from '@haraka/sieve'
 import { storeServiceRef } from '@haraka/store'
 import type { HarakaService, ListenSpec, ServiceFactory } from 'haraka'

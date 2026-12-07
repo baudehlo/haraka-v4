@@ -14,8 +14,8 @@
   "dependencies": {
     "@haraka/auth": "*",
     "@haraka/ban": "*",
-    "@haraka/config": "*",
     "@haraka/core": "*",
+    "@haraka/settings": "*",
     "@haraka/store": "*",
     "@haraka/wire": "*"
   },

@@ -12,8 +12,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@haraka/config": "*",
     "@haraka/core": "*",
+    "@haraka/settings": "*",
     "@haraka/smtp": "*",
     "@haraka/store": "*"
   },

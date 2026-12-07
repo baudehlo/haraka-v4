@@ -96,7 +96,7 @@ The store side of RFC 9051 and 3501, 7162 (CONDSTORE/QRESYNC), 4315 (UIDPLUS), 6
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@haraka/config`, `@haraka/message-index`, `@haraka/groupware`.
+- Depends on: `@haraka/core`, `@haraka/settings`, `@haraka/message-index`, `@haraka/groupware`.
 - Used by: `haraka`, `imap`, `pop3`, `jmap`, `managesieve`, `deliver`, `sieve`, `rspamd`, and the drivers
   `store-sqlite`, `store-postgres`, `blob-fs`, `blob-pack`, `blob-s3`, `search-fts5`, `search-postgres`, `notify`.
 

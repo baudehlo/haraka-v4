@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { createConfigLoader } from '@haraka/config'
+import { createConfigLoader } from '@haraka/settings'
 import { createLogger } from '@haraka/core'
 import plist from 'plist'
 import {

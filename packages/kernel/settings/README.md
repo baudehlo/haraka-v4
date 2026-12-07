@@ -1,4 +1,4 @@
-# @haraka/config
+# @haraka/settings
 
 The config system of Haraka v4: a typed field DSL, validated immutable snapshots, env and secret references, hot
 reload and JSON Schema export. Every process that reads config files uses it; services and plugins declare their file's
@@ -54,7 +54,7 @@ None of its own. A missing file means schema defaults unless `load(..., { option
 ## Tests
 
 ```sh
-node --test 'packages/kernel/config/test/**/*.test.ts'
+node --test 'packages/kernel/settings/test/**/*.test.ts'
 ```
 
 On the 100% coverage list.

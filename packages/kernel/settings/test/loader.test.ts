@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
 
-import { type ConfigSnapshot, createConfigLoader, envName, parseIni, parseList, schema } from '@haraka/config'
+import { type ConfigSnapshot, createConfigLoader, envName, parseIni, parseList, schema } from '@haraka/settings'
 import { merge, resolveRefs, setPath } from '../src/resolve.ts'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { tmpDir, writeTree } from '../../../../test/support/tmp.ts'

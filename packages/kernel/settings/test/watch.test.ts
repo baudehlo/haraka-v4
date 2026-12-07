@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, describe, it, mock } from 'node:test'
 
-import { createConfigLoader, schema, type WatchDir } from '@haraka/config'
+import { createConfigLoader, schema, type WatchDir } from '@haraka/settings'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { tmpDir, writeTree } from '../../../../test/support/tmp.ts'
 import { type Line, recordingLog } from './log.ts'
