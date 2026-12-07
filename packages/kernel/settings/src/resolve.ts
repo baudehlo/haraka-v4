@@ -28,10 +28,13 @@ export interface RefContext {
   readonly readFile: (path: string) => string
   readonly refs: ResolvedRef[]
   readonly issues: ConfigIssue[]
+  /** Dotted paths an env override replaces: left as written. */
+  readonly skip?: ReadonlySet<string>
 }
 
 /** Replaces whole-value `${env:…}` / `${file:…}` strings (decisions-needed #4); returns a new tree. */
 export function resolveRefs(value: unknown, ctx: RefContext, path: readonly string[] = []): unknown {
+  if (ctx.skip?.has(path.join('.'))) return value
   if (typeof value === 'string') return resolveRef(value, ctx, path)
   if (Array.isArray(value)) return value.map((v, i) => resolveRefs(v, ctx, [...path, String(i)]))
   if (!isRecord(value)) return value

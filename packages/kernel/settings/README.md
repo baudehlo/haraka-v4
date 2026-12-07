@@ -17,7 +17,8 @@ shape with `schema()`.
 - Resolves `${env:NAME}`, `${env:NAME:-fallback}` and `${file:/path}` references; an unresolvable reference fails
   validation (`CONFIG_REF_UNRESOLVED`).
 - Applies precedence env > file > schema default. The derived env name is `HARAKA_<FILE>__<SECTION>__<KEY>`
-  (`smtp.ini [main] max_bytes` → `HARAKA_SMTP__MAIN__MAX_BYTES`); a field's `env` option replaces it.
+  (`smtp.ini [main] max_bytes` → `HARAKA_SMTP__MAIN__MAX_BYTES`); a field's `env` option replaces it. An env value
+  replaces the file value before its reference is resolved, and is never itself a reference.
 - Merges a plugin's own defaults file under the install's file, key by key.
 - Watches the config directory and every `${file:}` target's directory; any event re-reads the held files of that
   directory after a debounce, and a stat poll (default every 10 s) catches dropped events.

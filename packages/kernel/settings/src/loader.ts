@@ -172,6 +172,8 @@ class Loader implements ConfigLoader {
       return { ok: false, code: 'CONFIG_NOT_FOUND', issues: [{ file, path: [], message: 'file not found' }] }
     }
     if (read.issues.length) return { ok: false, code: 'CONFIG_PARSE', issues: read.issues }
+    const overrides = this.#envOverrides(file, schema, read.value)
+    const envPaths = new Set(overrides.map((o) => o.path.join('.')))
     const refs: ResolvedRef[] = []
     const refIssues: ConfigIssue[] = []
     const given = resolveRefs(read.value, {
@@ -180,10 +182,12 @@ class Loader implements ConfigLoader {
       readFile: (p) => fs.readFileSync(p, 'utf8'),
       refs,
       issues: refIssues,
+      skip: envPaths,
     })
     if (refIssues.length) return { ok: false, code: 'CONFIG_REF_UNRESOLVED', issues: refIssues }
-    const withEnv = this.#applyEnv(file, schema, given)
-    const result = await schema['~standard'].validate(withEnv.value)
+    const withEnv = overrides.length ? merge({}, given) : given
+    for (const o of overrides) setPath(withEnv as Record<string, unknown>, o.path, o.value)
+    const result = await schema['~standard'].validate(withEnv)
     if (result.issues) {
       return {
         ok: false,
@@ -193,26 +197,20 @@ class Loader implements ConfigLoader {
     }
     const value = deepFreeze(result.value)
     const origin: ValueSource = this.#source.kind === 'objects' ? 'object' : 'file'
-    return { ok: true, value, sources: sourcesOf(value, given, withEnv.paths, origin), refs }
+    return { ok: true, value, sources: sourcesOf(value, given, envPaths, origin), refs }
   }
 
-  #envEnabled(): boolean {
-    return this.#source.kind === 'directory' || this.#source.env
-  }
-
-  #applyEnv(file: string, schema: ConfigSchema<unknown>, given: unknown): { value: unknown; paths: Set<string> } {
-    const paths = new Set<string>()
-    if (!this.#envEnabled()) return { value: given, paths }
-    const fields: FieldInfo[] = schema.shape === undefined ? leavesOf(file, given) : fieldsOf(file, schema.shape)
-    let value = given
-    for (const field of fields) {
-      const v = this.#env[field.env]
-      if (v === undefined) continue
-      if (paths.size === 0) value = merge({}, given)
-      setPath(value as Record<string, unknown>, field.path, v)
-      paths.add(field.path.join('.'))
-    }
-    return { value, paths }
+  #envOverrides(
+    file: string,
+    schema: ConfigSchema<unknown>,
+    value: unknown,
+  ): { readonly path: readonly string[]; readonly value: string }[] {
+    if (this.#source.kind === 'objects' && !this.#source.env) return []
+    const fields: FieldInfo[] = schema.shape === undefined ? leavesOf(file, value) : fieldsOf(file, schema.shape)
+    return fields.flatMap((f) => {
+      const v = this.#env[f.env]
+      return v === undefined ? [] : [{ path: f.path, value: v }]
+    })
   }
 
   #snapshot(file: string, built: Built & { ok: true }, version: number): ConfigSnapshot<unknown> {
