@@ -5,11 +5,13 @@ import { after, before, describe, it } from 'node:test'
 import { HarakaError } from '../src/errors.ts'
 import {
   addressList,
+  inAddressList,
   isPublicAddress,
   publicFetch,
   publicLookup,
   publicOnly,
   readLimitedText,
+  unmapIpv4,
 } from '../src/public-net.ts'
 
 const refused = (e: HarakaError) => e.code === 'NON_PUBLIC_ADDRESS'
@@ -175,5 +177,29 @@ describe('publicFetch', () => {
     const ac = new AbortController()
     ac.abort()
     await assert.rejects(readLimitedText(new Response('hello'), 10, ac.signal), { name: 'AbortError' })
+  })
+})
+
+describe('unmapIpv4 and inAddressList', () => {
+  it('unmaps IPv4-mapped IPv6 in dotted and hex form, any case, and leaves the rest', () => {
+    for (const ip of ['::ffff:192.0.2.1', '::FFFF:192.0.2.1', '::ffff:c000:201', '0:0:0:0:0:ffff:c000:201'])
+      assert.equal(unmapIpv4(ip), '192.0.2.1', ip)
+    for (const ip of ['192.0.2.1', '::1', '2001:db8::1', '64:ff9b::c000:201', 'fe80::1%eth0', 'nope', ''])
+      assert.equal(unmapIpv4(ip), ip, ip)
+  })
+
+  it('matches either spelling against IPv4 and IPv6 rules, and never text that is not an address', () => {
+    const list = addressList(['10.0.0.0/8', '2001:db8::/32', 'fe80::/10', '192.0.2.7'])
+    for (const ip of [
+      '10.1.2.3',
+      '::ffff:10.1.2.3',
+      '::ffff:a01:203',
+      '2001:db8::5',
+      'fe80::1%eth0.1',
+      'fe80::1%en0-1',
+      '192.0.2.7',
+    ])
+      assert.equal(inAddressList(list, ip), true, ip)
+    for (const ip of ['192.0.2.8', '2001:db9::1', 'nope', '']) assert.equal(inAddressList(list, ip), false, ip)
   })
 })

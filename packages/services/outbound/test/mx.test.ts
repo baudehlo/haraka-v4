@@ -161,6 +161,7 @@ describe('resolveHost', () => {
       'fe80::1%eth0.1',
       'fe80::1%en0-1',
       '::ffff:127.0.0.1',
+      '::ffff:7f00:1',
     ]) {
       assert.ok(isLocalAddress(ip), ip)
     }

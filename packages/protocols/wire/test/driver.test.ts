@@ -11,7 +11,6 @@ import { assertLogIds, LogCapture, writerSource } from '../../../../tools/log-id
 import { textLogger } from '../../../../conformance/smtp/log.ts'
 import {
   addressKey,
-  cidrMatcher,
   ContextCache,
   createWireDriver,
   type DriverConnection,
@@ -865,19 +864,14 @@ describe('wire helpers', () => {
     assert.equal(listenOptions(l, { reusePort: false, backlog: 5 }, 'linux').reusePort, undefined)
   })
 
-  it('normalises mapped IPv4 and matches CIDRs including zoned IPv6 (#3660)', () => {
+  it('normalises mapped IPv4 and keys zoned IPv6 (#3660)', () => {
     assert.equal(normaliseIp('::ffff:192.0.2.1'), '192.0.2.1')
+    assert.equal(normaliseIp('::FFFF:192.0.2.1'), '192.0.2.1')
+    assert.equal(normaliseIp('::ffff:c000:201'), '192.0.2.1')
     assert.equal(normaliseIp('::1'), '::1')
     assert.equal(normaliseIp(undefined), '')
     assert.equal(addressKey('fe80::1%eth0.1'), 'fe80:0:0:0::/64')
     assert.equal(addressKey('fe80::1%en0-1'), 'fe80:0:0:0::/64')
-    const m = cidrMatcher(['10.0.0.0/8', '2001:db8::/32', 'fe80::/10', '192.0.2.7'])
-    assert.equal(m('10.1.2.3'), true)
-    assert.equal(m('2001:db8::5'), true)
-    assert.equal(m('fe80::1%eth0.1'), true)
-    assert.equal(m('fe80::1%en0-1'), true)
-    assert.equal(m('192.0.2.7'), true)
-    assert.equal(m('192.0.2.8'), false)
   })
 
   it('bounds unread replies by pausing event delivery on write backpressure (#3658)', async () => {

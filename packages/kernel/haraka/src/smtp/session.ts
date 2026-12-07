@@ -18,6 +18,7 @@ import type {
   TlsInfo,
 } from '@haraka/core'
 import type { Kernel } from '@haraka/core'
+import { inAddressList } from '@haraka/core/public-net'
 import { SpoolPause } from '@haraka/core/spool'
 import type { SaslExchange, SaslService } from '@haraka/auth'
 import { banServiceRef } from '@haraka/ban'
@@ -1016,7 +1017,7 @@ export class SessionDriver implements CompatHost {
   async #xclient(rest: string): Promise<void> {
     const s = this.session
     const allowed = this.#rt.settings.xclient
-    if (allowed === null || !allowed.check(s.remote.ip, s.remote.ip.includes(':') ? 'ipv6' : 'ipv4')) {
+    if (allowed === null || !inAddressList(allowed, s.remote.ip)) {
       return this.#unrecognized('XCLIENT', rest)
     }
     const parsed = parseXclient(rest)

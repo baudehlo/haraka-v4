@@ -111,6 +111,7 @@ describe('milter protocol codec', () => {
     assert.equal(String.fromCharCode(v6[2] as number), '6')
     assert.equal(v6.readUInt16BE(3), 25)
     assert.match(encodeConnect('h', '::ffff:192.0.2.1', 25).toString(), /4\0?.*192\.0\.2\.1/s)
+    assert.match(encodeConnect('h', '::ffff:c000:201', 25).toString(), /4\0?.*192\.0\.2\.1/s)
   })
 
   it('parses reply codes', () => {

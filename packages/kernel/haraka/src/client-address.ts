@@ -1,4 +1,5 @@
-import { BlockList, isIP } from 'node:net'
+import { type BlockList, isIP } from 'node:net'
+import { addressList, inAddressList, unmapIpv4 } from '@haraka/core/public-net'
 import type { HttpClient } from './service.ts'
 
 /** http.ini `[main] trusted_proxies` and `proxy_header`. */
@@ -7,36 +8,22 @@ export interface ProxyTrust {
   readonly header: 'x-forwarded-for' | 'forwarded'
 }
 
-/** `::ffff:192.0.2.1` → `192.0.2.1`, so one client has one address whichever socket family it arrived on. */
-const unmapped = (ip: string) => (/^::ffff:\d+\.\d+\.\d+\.\d+$/i.test(ip) ? ip.slice(7) : ip)
-
 /** `192.0.2.1`, `192.0.2.1:4711`, `[2001:db8::1]:4711` or `2001:db8::1` → the address; null for anything else. */
 function nodeAddress(value: string): string | null {
   const v = value.trim().replace(/^"(.*)"$/, '$1')
   const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(v)
   const ip = bracketed ? (bracketed[1] as string) : /^\d+\.\d+\.\d+\.\d+:\d+$/.test(v) ? (v.split(':')[0] as string) : v
-  return isIP(ip) ? unmapped(ip) : null
+  return isIP(ip) ? unmapIpv4(ip) : null
 }
-
-const trusted = (list: BlockList, ip: string) => list.check(ip, isIP(ip) === 6 ? 'ipv6' : 'ipv4')
 
 /** Whether a socket peer is one of `trusted_proxies`. */
-export const isTrustedProxy = (peer: string, trust: ProxyTrust | null): boolean => {
-  const ip = unmapped(peer)
-  return trust !== null && isIP(ip) !== 0 && trusted(trust.proxies, ip)
-}
+export const isTrustedProxy = (peer: string, trust: ProxyTrust | null): boolean =>
+  trust !== null && inAddressList(trust.proxies, peer)
 
 /** The CIDRs of `trusted_proxies`; null when empty (proxy headers are then never read). */
 export function proxyTrust(cidrs: readonly string[], header: ProxyTrust['header']): ProxyTrust | null {
   if (cidrs.length === 0) return null
-  const proxies = new BlockList()
-  for (const cidr of cidrs) {
-    const [address = '', bits] = cidr.trim().split('/')
-    const type = isIP(address) === 6 ? 'ipv6' : 'ipv4'
-    if (bits === undefined) proxies.addAddress(unmapped(address), type)
-    else proxies.addSubnet(address, Number(bits), type)
-  }
-  return { proxies, header }
+  return { proxies: addressList(cidrs), header }
 }
 
 /** One hop a proxy reported: the address it received from, and the scheme of that connection when it says. */
@@ -93,14 +80,14 @@ export function clientAddress(
   headers: Headers,
   trust: ProxyTrust | null,
 ): HttpClient {
-  let ip = unmapped(peer)
+  let ip = unmapIpv4(peer)
   if (!trust || !isTrustedProxy(ip, trust)) return { ip, secure: socketSecure }
   const hops =
     trust.header === 'forwarded'
       ? forwardedHops(headers.forwarded ?? [])
       : xffHops(headers['x-forwarded-for'] ?? [], headers['x-forwarded-proto'] ?? [])
   let secure = socketSecure
-  for (let i = hops.length - 1; i >= 0 && trusted(trust.proxies, ip); i--) {
+  for (let i = hops.length - 1; i >= 0 && inAddressList(trust.proxies, ip); i--) {
     const hop = hops[i] as Hop
     if (hop.from === null) break
     ip = hop.from

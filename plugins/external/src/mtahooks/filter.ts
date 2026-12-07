@@ -1,5 +1,5 @@
-import { BlockList, isIPv6 } from 'node:net'
 import type { HookRequest, MtaHooksFilterCondition, MtaHooksFilterOperator } from '@haraka/core'
+import { addressList, inAddressList } from '@haraka/core/public-net'
 import { wildcard } from './validate.ts'
 
 type Filter = MtaHooksFilterOperator | MtaHooksFilterCondition
@@ -18,13 +18,8 @@ function addressMatch(pattern: string, address: string | null | undefined): bool
 
 function inCidr(cidr: string, ip: string | undefined): boolean {
   if (ip === undefined) return false
-  const [addr = '', bits] = cidr.split('/')
-  const type = isIPv6(addr) ? 'ipv6' : 'ipv4'
-  const list = new BlockList()
   try {
-    if (bits === undefined) list.addAddress(addr, type)
-    else list.addSubnet(addr, Number(bits), type)
-    return list.check(ip.replace(/^::ffff:(?=\d)/i, ''), isIPv6(ip.replace(/^::ffff:(?=\d)/i, '')) ? 'ipv6' : 'ipv4')
+    return inAddressList(addressList([cidr]), ip)
   } catch {
     return false
   }

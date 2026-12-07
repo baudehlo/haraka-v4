@@ -1,5 +1,6 @@
 import net from 'node:net'
 import type { Cancellable, DnsAnswer, DnsResolver, EnhancedStatus, MxRecord, Reply } from '@haraka/core'
+import { unmapIpv4 } from '@haraka/core/public-net'
 import type { MxHost } from '@haraka/queue'
 
 /** A routing failure before any connection: a permanent one bounces, a temporary one defers. */
@@ -133,7 +134,7 @@ export async function resolveHost(
 export function isLocalAddress(ip: string): boolean {
   const pct = ip.indexOf('%')
   const clean = pct < 0 ? ip : ip.slice(0, pct)
-  const v4 = clean.replace(/^::ffff:/i, '')
+  const v4 = unmapIpv4(clean)
   if (net.isIPv4(v4)) return /^(127\.|0\.|169\.254\.)/.test(v4)
   const v6 = clean.toLowerCase()
   return v6 === '::1' || v6 === '::' || /^fe[89ab]/.test(v6)

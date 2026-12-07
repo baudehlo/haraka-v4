@@ -4,6 +4,8 @@
  * 32-bit big-endian length (command byte included), one command byte, then the data.
  */
 
+import { unmapIpv4 } from '@haraka/core/public-net'
+
 export const MILTER_VERSION = 6
 
 /** MTA → milter commands (SMFIC_*). */
@@ -235,7 +237,7 @@ export function decodeOptionNegotiation(data: Buffer, offeredActions: number, of
 /** SMFIC_CONNECT data: host name, address family, port and address (Postfix sends `U` with no port/address for unknown). */
 export function encodeConnect(host: string, ip: string, port: number): Buffer {
   if (ip === '') return Buffer.concat([cstrings(host), Buffer.from('U')])
-  const address = ip.replace(/^::ffff:(?=\d)/i, '')
+  const address = unmapIpv4(ip)
   const p = Buffer.alloc(2)
   p.writeUInt16BE(port, 0)
   return Buffer.concat([cstrings(host), Buffer.from(address.includes(':') ? '6' : '4'), p, cstrings(address)])

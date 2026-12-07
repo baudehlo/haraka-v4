@@ -169,6 +169,8 @@ describe('Connection is a view over session state', () => {
     const conn = new Connection(client, { address: () => ({ address: '10.0.0.1', port: 2525 }) }, cfg)
     assert.equal(conn.remote.ip, '192.0.2.9')
     assert.equal(conn.local.port, 25)
+    const hex = new Connection({ ...client, on: undefined, remoteAddress: '::ffff:c000:209' }, {}, cfg)
+    assert.equal(hex.remote.ip, '192.0.2.9')
     conn.state = states.CMD
     client.emit('data', Buffer.from('HELO x\n'))
     assert.equal(conn.current_line, 'HELO x\n')

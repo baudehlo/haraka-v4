@@ -302,7 +302,7 @@ describe('bearer tokens and Basic', () => {
       const refused = await fresh.web.verifyRequest(req('GET', '/', { headers: basic('alice', 'pencil') }), peer)
       assert.equal(refused.ok, false, JSON.stringify(peer))
     }
-    for (const ip of ['127.0.0.1', '::1', '::ffff:127.0.0.2']) {
+    for (const ip of ['127.0.0.1', '::1', '::ffff:127.0.0.2', '::ffff:7f00:2', '127.1.2.3']) {
       const local = await setup().web.verifyRequest(req('GET', '/', { headers: basic('alice', 'pencil') }), {
         ip,
         secure: false,

@@ -55,7 +55,8 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
 - Outbound requests to URLs others chose (`@haraka/core/public-net`): `publicFetch` (http(s) to public addresses only,
   checked on the address the socket connects to, so DNS rebinding cannot pass; redirects returned, never followed),
   `publicLookup`, `publicOnly`, `isPublicAddress` (IANA special-purpose blocks, embedded IPv4 included) and
-  `addressList` (CIDRs an operator opens); refusals throw `NON_PUBLIC_ADDRESS`.
+  `addressList` (CIDRs an operator opens); refusals throw `NON_PUBLIC_ADDRESS`. The one CIDR list and IPv4-mapped
+  helpers of v4: `addressList` → node:net `BlockList`, `inAddressList(list, ip)`, `unmapIpv4`.
 - The encrypted body spool (`@haraka/core/spool`, docs/stream ST1): `Spool` (a body on an unlinked file sealed with
   AES-256-GCM per 64 KiB frame; `write`, `read`/`stream`, `end`, `close`, `backlog`, `drained`, `error`),
   `SpoolPause` (stops a connection's reader while more than `SPOOL_WINDOW` bytes wait for the disk, ST3),
