@@ -2,7 +2,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { dnsProvidersRef, type ProviderCredentials, route53Provider } from '@haraka/onboard'
 import { clockServiceRef, createServer, dnsServiceRef, type LogRecord, type Server } from 'haraka'
+import { type FakeRoute53, type FakeZone, startFakeRoute53 } from '../../../../../conformance/admin/dns/route53.ts'
+import { joinTxt } from '@haraka/onboard'
 import { TestClock } from './clock.ts'
 import { Zone } from './zone.ts'
 
@@ -12,6 +15,8 @@ export const OPERATOR = { username: 'root@admin.test', password: 'root-password'
 export const ME = 'mail.admin.test'
 /** The public address onboard.ini declares: SPF `ip4:`, the A record and the PTR check. */
 export const SERVER_IP = '192.0.2.10'
+/** The access key the suite's Route 53 accepts. */
+export const ROUTE53_KEY = { accessKeyId: 'AKIASUITESUITESUITE1', secretAccessKey: 'suiteSecret/suiteSecret+0123' }
 
 export interface Suite {
   readonly server: Server
@@ -20,6 +25,8 @@ export interface Suite {
   readonly zone: Zone
   readonly logs: LogRecord[]
   readonly clock: TestClock
+  /** The DNS host's API onboard publishes to; its writes show up in `zone`. */
+  readonly route53: FakeRoute53
   close(): Promise<void>
 }
 
@@ -46,6 +53,21 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
   const zone = new Zone()
   const clock = new TestClock()
   let server: Server | undefined
+  const published = new Map<string, string[]>()
+  const route53 = await startFakeRoute53({
+    accessKeyId: ROUTE53_KEY.accessKeyId,
+    zones: [],
+    onChange: (z: FakeZone) => {
+      for (const k of published.get(z.id) ?? []) zone.unpublish(...(k.split(' ') as [string, string]))
+      published.set(
+        z.id,
+        z.sets.map((s) => `${s.name.replace(/\.$/, '')} ${s.type}`),
+      )
+      for (const s of z.sets)
+        for (const v of s.values)
+          zone.publish(s.name, s.type, s.type === 'TXT' ? joinTxt(v) : v.replace(/(?<=\S)\.$/, ''))
+    },
+  })
   try {
     server = await createServer({
       config: {
@@ -75,22 +97,35 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
         outbound: { main: { me: ME } },
         auth: {
           // PLAIN without TLS lets tests submit over a plain loopback socket.
-          main: { scrypt_cost: 10, scram_iterations: 4096, plaintext_without_tls: true },
+          main: { scrypt_cost: 10, scram_iterations: 4096, plaintext_without_tls: true, secret_key: 'suite-secret' },
           directory: { path: path.join(tmp, 'directory.sqlite') },
           bootstrap: { operator: OPERATOR.username, password: OPERATOR.password },
         },
-        onboard: { main: { ipv4: [SERVER_IP] }, dkim: { dir: path.join(tmp, 'dkim') } },
+        onboard: {
+          main: { ipv4: [SERVER_IP] },
+          dkim: { dir: path.join(tmp, 'dkim') },
+          publish: { dir: path.join(tmp, 'dns') },
+        },
         admin: { main: { title: 'Haraka Admin', ...(opts.assets ? { assets: opts.assets } : {}) } },
       },
       services: [
         { ref: dnsServiceRef, impl: zone },
         { ref: clockServiceRef, impl: clock },
+        // Cloudflare is covered by the onboard tests; the suite publishes through Route 53
+        {
+          ref: dnsProvidersRef,
+          impl: (c: ProviderCredentials) => {
+            if (c.provider !== 'route53') throw new Error('the suite fakes Route 53 only')
+            return route53Provider(c, route53.url)
+          },
+        },
       ],
       log: { sinks: [{ format: 'json', write: (r) => void logs.push(r) }] },
     })
     await server.listen()
   } catch (err) {
     await server?.close()
+    await route53.close()
     if (opts.dataDir === undefined) fs.rmSync(tmp, { recursive: true, force: true })
     throw err
   }
@@ -103,8 +138,10 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
     zone,
     logs,
     clock,
+    route53,
     close: async () => {
       await s.close()
+      await route53.close()
       if (opts.dataDir === undefined) fs.rmSync(tmp, { recursive: true, force: true })
     },
   }

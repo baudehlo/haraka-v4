@@ -1,6 +1,6 @@
 import type { DirectoryApi, Domain } from './directory.ts'
 import { describeError } from './format.ts'
-import type { DkimAlgorithm, DkimKey, DnsHost, DnsRecord, DoctorReport, OnboardApi } from './onboard.ts'
+import type { DkimAlgorithm, DkimKey, DnsRecord, DoctorReport, OnboardApi } from './onboard.ts'
 import { sortKeys } from './onboard.ts'
 import { Store } from './store.ts'
 import { domainName } from './validate.ts'
@@ -14,8 +14,6 @@ export interface WizardState {
   readonly domain: string | null
   readonly keys: readonly DkimKey[]
   readonly records: readonly DnsRecord[]
-  /** Where the domain's DNS is hosted; null until the records step, or when the lookup failed. */
-  readonly host: DnsHost | null
   readonly report: DoctorReport | null
   readonly busy: boolean
   readonly error: string | null
@@ -44,7 +42,6 @@ export class OnboardingWizard {
       domain: null,
       keys: [],
       records: [],
-      host: null,
       report: null,
       busy: false,
       error: null,
@@ -106,19 +103,17 @@ export class OnboardingWizard {
       this.store.set({ error: 'Generate a DKIM key first: its record is one of those to publish.' })
       return Promise.resolve(false)
     }
-    const domain = this.#domain()
-    return this.#run(async () => {
-      const [records, host] = await Promise.all([
-        this.#onboard.records(domain),
-        this.#onboard.dnsHost(domain).catch(() => null),
-      ])
-      return { step: 'records', records, host }
-    })
+    return this.#run(async () => ({ step: 'records', records: await this.#onboard.records(this.#domain()) }))
   }
 
   /** Runs the live DNS check; also the re-check button. */
   check(): Promise<boolean> {
     return this.#run(async () => ({ step: 'doctor', report: await this.#onboard.doctor(this.#domain()) }))
+  }
+
+  /** The check that publishing ran. */
+  showReport(report: DoctorReport): void {
+    this.store.set({ step: 'doctor', report, error: null })
   }
 
   /** Done once every required record checks out, or when the operator accepts the failures (`anyway`). */

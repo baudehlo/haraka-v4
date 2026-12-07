@@ -16,6 +16,16 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
 - DNS host: finds the zone apex (the nearest name with an SOA, below the public suffix) and names its host from the
   SOA primary and the NS set (Route 53, Cloudflare, DigitalOcean, Google Cloud DNS, Azure, GoDaddy, Namecheap, Gandi,
   OVHcloud, Hetzner, Porkbun, Linode, Vultr, DNSimple, Fastmail, IONOS, Hurricane Electric), with its help page.
+- Publishing (Route 53 through the AWS SDK, Cloudflare through its v4 API): credentials per DNS host and per tenant
+  (a domain uses its tenant's; domains without a tenant the operator's), checked against the host before they are
+  stored, sealed with AES-256-GCM under `auth.ini [main] secret_key` in `<publish dir>/credentials.json` (0600) and
+  shown back only as a summary (`AKIA…1234`). A preview plans each record against the zone: `create`, `update`
+  (only values this server published, kept in `published.json`), `unchanged`, `conflict` (someone else's value: an
+  existing SPF, which is merged; an MX pointing elsewhere; a CNAME at the name; a Cloudflare-proxied name) and
+  `manual` (outside the zone). Publishing applies creates and updates and only the accepted conflicts, keeps other
+  values at a name (other TXT records), never deletes anything else, then runs the doctor. Route 53 credentials need
+  the IAM policy `route53Policy()` prints: `GetHostedZone`, `ListResourceRecordSets`, `ChangeResourceRecordSets` on
+  the hosted zone, plus `ListHostedZonesByName` on `*` when no hosted zone id is given.
 - DKIM keys in `@haraka/outbound`'s signer layout (`<keys_dir>/<domain>/<selector>.pem`), RSA or Ed25519, with
   pending → active → retired rotation; activation checks that the TXT record resolves (or is forced).
 - ACME (RFC 8555) HTTP-01 client and manager: account key, CSR, order, challenge responder on the shared listener (or
@@ -28,7 +38,9 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
   certificate that holds it.
 - `/api/v1/onboard` behind `@haraka/auth` web sessions (CSRF, roles, tenant scoping) or the install's admin token
   (`Authorization: Bearer <http.ini [admin] token or admin.token>`, an operator, as on `/api/v1`):
-  `domains/:domain/records`, `domains/:domain/doctor`, `domains/:domain/dns-host`, `domains/:domain/dkim` (list, generate, activate, delete),
+  `domains/:domain/records`, `domains/:domain/doctor`, `domains/:domain/dns-host`, `domains/:domain/publish` (host,
+  credentials summary, IAM policy), `publish/credentials` (PUT, DELETE), `publish/preview` and `publish` (POST
+  `{ accept: [record ids] }`; tenant admins for their own domains), `domains/:domain/dkim` (list, generate, activate, delete),
   `certificates` (list, order), `certificates/orders/:id`.
 - The ACME certificate store lists its certificates (`certStore.list()`), so the metrics report days to expiry per
   certificate (docs/METRICS.md).
@@ -39,7 +51,9 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
   `dnsServiceRef`, `webAuthServiceRef` (required for the API), `directoryServiceRef` and `adminTokenRef`. HTTP mounts:
   `/api/v1/onboard`, and the ACME HTTP-01 responder when ACME is on. Provides a cert store for the server's TLS
   listeners when ACME is on. Health: `onboard`.
-- `domainRecords`, `mxHosts`, `runDoctor`, `detectDnsHost`, `dnsHostOf`, `DkimKeyDirectory`, `onboardMount`, `listenForChallenges`, `configDirOf`,
+- `domainRecords`, `mxHosts`, `runDoctor`, `detectDnsHost`, `dnsHostOf`, `planChanges`, `applyPlan`, `mergeSpf`,
+  `createPublisher`, `PublishStore`, `route53Provider`, `cloudflareProvider`, `route53Policy`, `parseCredentials`,
+  `dnsProvidersRef` (a `ProviderFactory`; default `defaultProviders`, the real APIs), `DkimKeyDirectory`, `onboardMount`, `listenForChallenges`, `configDirOf`,
   `serviceHosts(domain)` (the client host names ACME orders), `uncovered(acme, names)`.
 - ACME: `createAcmeManager`, `AcmeClient`, `AcmeError`, `AcmeProblemError`, `selfSignedCertificate`,
   `buildCertificate`, the CSR, JWS and DER helpers.
@@ -58,6 +72,7 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
 | `[dkim]` | `algorithm` (`rsa-sha256`; `ed25519-sha256`), `bits` (2048), `dir` |
 | `[dane]` | `enabled` (false; needs DNSSEC on the zone) |
 | `[doctor]` | `timeout` (5s) |
+| `[publish]` | `dir` (empty = `<config>/dns`: sealed credentials and the ledger of published records) |
 | `[acme]` | `enabled` (false), `directory_url` (Let's Encrypt production), `email`, `dir` (empty = `<config>/acme`), `listen` (empty = no standalone responder), `renew_before_days` (30) |
 
 ## Standards
@@ -67,8 +82,9 @@ RFC 1035, 3596, 5321 (MX), 7208 (SPF), 6376 and 8463 (DKIM), 9989 (DMARC), 8461 
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@haraka/settings`, `@haraka/auth`, `@haraka/autoconfig`, `@haraka/outbound`, `haraka`
-  (service types, `readSmtpConfig`, `adminTokenRef`), `@haraka/tld`; `mailauth` (tests).
+- Depends on: `@haraka/core`, `@haraka/settings`, `@haraka/auth` (also `seal`/`sealKey`), `@haraka/autoconfig`,
+  `@haraka/outbound`, `haraka` (service types, `readSmtpConfig`, `adminTokenRef`), `@haraka/tld`,
+  `@aws-sdk/client-route-53` (Apache-2.0); `mailauth` (tests).
 - Used by: `bundle` (quickstart writes its DKIM key and records); `admin-ui` talks to its API.
 
 ## Tests
@@ -78,11 +94,13 @@ node --test 'packages/services/onboard/test/**/*.test.ts'
 node conformance/admin/acme/pebble.ts   # real issuance from Pebble in a container (Docker)
 ```
 
-The ACME tests run against a fake ACME server with real JWS checks (`conformance/admin/acme/`).
+The ACME tests run against a fake ACME server with real JWS checks (`conformance/admin/acme/`); the Route 53 and
+Cloudflare clients against local fakes of their APIs (`conformance/admin/dns/`), never the real services.
 
 ## Limits and gaps
 
-- No DNS provider APIs: the operator publishes the records; the doctor checks them.
+- Publishing APIs for Route 53 and Cloudflare only; other hosts get the records to copy and a zone file. Route 53
+  alias records and routing-policy sets are shown but not changed.
 - ACME: HTTP-01 only (no DNS-01 or wildcards), no EAB, revocation, key rollover or ARI; failed orders are not kept;
   the cert store matches exact names only.
 

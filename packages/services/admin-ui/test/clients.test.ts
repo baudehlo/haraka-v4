@@ -16,7 +16,7 @@ import { OPERATOR_REQUIRED } from '../src/server-api.ts'
 import { AdminSession } from '../src/session.ts'
 import { OnboardingWizard, reportCounts } from '../src/wizard.ts'
 import { cookieFetch } from './support/http.ts'
-import { ME, OPERATOR, SERVER_IP, type Suite, startSuite } from './support/server.ts'
+import { ME, OPERATOR, ROUTE53_KEY, SERVER_IP, type Suite, startSuite } from './support/server.ts'
 import { sendMail } from './support/smtp.ts'
 import { totpNow } from './support/totp.ts'
 
@@ -330,7 +330,10 @@ describe('onboarding', () => {
     suite.zone.publish(domain, 'NS', 'ns-1.awsdns-01.org')
     assert.equal(await w.showRecords(), true)
     assert.equal(w.state.step, 'records')
-    assert.deepEqual([w.state.host?.zone, w.state.host?.provider?.id], [domain, 'route53'])
+    assert.deepEqual(
+      [(await s.onboard.dnsHost(domain)).zone, (await s.onboard.publishInfo(domain)).host.provider?.id],
+      [domain, 'route53'],
+    )
     assert.ok(w.state.records.some((r) => r.id === `dkim:${w.state.keys[0]?.selector}`))
     assert.equal(await w.check(), true)
     assert.equal(w.state.report?.ok, false)
@@ -359,6 +362,43 @@ describe('onboarding', () => {
     assert.match(stale.state.error ?? '', /No domain/)
     assert.equal(await stale.resume('-bad-.test'), false)
     assert.ok(stale.state.error)
+    await s.directory.deleteDomain(domain)
+  })
+
+  test('publishing: credentials, preview with a conflict, apply, and the check sees the records', async () => {
+    const s = await signedIn()
+    const domain = `${unique('p')}.test`
+    await s.directory.putDomain({ name: domain, tenant: null, kind: 'local' })
+    await s.onboard.generateDkim(domain)
+    suite.zone.publish(domain, 'SOA', 'ns-9.awsdns-09.net hostmaster.example 1 300')
+    suite.zone.publish(domain, 'NS', 'ns-9.awsdns-09.net')
+    const zone = {
+      id: `Z${unique('').toUpperCase()}`,
+      name: domain,
+      sets: [{ name: `${domain}.`, type: 'MX', ttl: 300, values: ['5 mx.elsewhere.test.'] }],
+    }
+    suite.route53.zones.push(zone)
+    const info = await s.onboard.publishInfo(domain)
+    assert.deepEqual([info.host.provider?.id, info.credentials], ['route53', null])
+    await assert.rejects(
+      s.onboard.saveCredentials(domain, {
+        provider: 'route53',
+        mode: 'keys',
+        accessKeyId: 'AKIAWRONGWRONGWRONG1',
+        secretAccessKey: ROUTE53_KEY.secretAccessKey,
+      }),
+      (e: ApiError) => e.type === 'credentials-rejected',
+    )
+    const saved = await s.onboard.saveCredentials(domain, { provider: 'route53', mode: 'keys', ...ROUTE53_KEY })
+    assert.equal(saved.accessKeyId, 'AKIA…ITE1')
+    const preview = await s.onboard.previewPublish(domain)
+    assert.equal(preview.changes.find((c) => c.id === 'mx')?.kind, 'conflict')
+    const result = await s.onboard.publish(domain, ['mx'])
+    assert.ok(result.applied.upserts.some((u) => u.type === 'MX'))
+    assert.equal(result.report.checks.find((c) => c.id === 'mx')?.status, 'ok')
+    assert.equal(result.report.checks.find((c) => c.id === 'spf')?.status, 'ok')
+    await s.onboard.removeCredentials(domain)
+    assert.equal((await s.onboard.publishInfo(domain)).credentials, null)
     await s.directory.deleteDomain(domain)
   })
 

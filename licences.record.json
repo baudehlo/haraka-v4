@@ -1,4 +1,55 @@
 {
+  "@aws-sdk/client-route-53": [
+    "Apache-2.0"
+  ],
+  "@aws-sdk/core": [
+    "Apache-2.0"
+  ],
+  "@aws-sdk/credential-provider-env": [
+    "Apache-2.0"
+  ],
+  "@aws-sdk/credential-provider-http": [
+    "Apache-2.0"
+  ],
+  "@aws-sdk/credential-provider-ini": [
+    "Apache-2.0"
+  ],
+  "@aws-sdk/credential-provider-login": [
+    "Apache-2.0"
+  ],
+  "@aws-sdk/credential-provider-node": [
+    "Apache-2.0"
+  ],
+  "@aws-sdk/credential-provider-process": [
+    "Apache-2.0"
+  ],
+  "@aws-sdk/credential-provider-sso": [
+    "Apache-2.0"
+  ],
+  "@aws-sdk/credential-provider-web-identity": [
+    "Apache-2.0"
+  ],
+  "@aws-sdk/middleware-sdk-route53": [
+    "Apache-2.0"
+  ],
+  "@aws-sdk/nested-clients": [
+    "Apache-2.0"
+  ],
+  "@aws-sdk/signature-v4-multi-region": [
+    "Apache-2.0"
+  ],
+  "@aws-sdk/token-providers": [
+    "Apache-2.0"
+  ],
+  "@aws-sdk/types": [
+    "Apache-2.0"
+  ],
+  "@aws-sdk/xml-builder": [
+    "Apache-2.0"
+  ],
+  "@aws/lambda-invoke-store": [
+    "Apache-2.0"
+  ],
   "@biomejs/biome": [
     "MIT OR Apache-2.0"
   ],
@@ -245,6 +296,24 @@
   "@redis/time-series": [
     "MIT"
   ],
+  "@smithy/core": [
+    "Apache-2.0"
+  ],
+  "@smithy/credential-provider-imds": [
+    "Apache-2.0"
+  ],
+  "@smithy/fetch-http-handler": [
+    "Apache-2.0"
+  ],
+  "@smithy/node-http-handler": [
+    "Apache-2.0"
+  ],
+  "@smithy/signature-v4": [
+    "Apache-2.0"
+  ],
+  "@smithy/types": [
+    "Apache-2.0"
+  ],
   "@standard-schema/spec": [
     "MIT"
   ],
@@ -351,6 +420,9 @@
     "MIT"
   ],
   "body-parser": [
+    "MIT"
+  ],
+  "bowser": [
     "MIT"
   ],
   "bytes": [

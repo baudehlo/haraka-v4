@@ -1,7 +1,14 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { webAuthServiceRef, directoryServiceRef, problem, type VerifiedRequest } from '@haraka/auth'
+import {
+  authConfigShape,
+  directoryServiceRef,
+  problem,
+  sealKey,
+  type VerifiedRequest,
+  webAuthServiceRef,
+} from '@haraka/auth'
 import { loadClientSettings, mtaStsPolicy } from '@haraka/autoconfig'
 import { schema } from '@haraka/settings'
 import { type DnsResolver, dnsServiceRef, type PrincipalId } from '@haraka/core'
@@ -14,6 +21,9 @@ import { type OnboardConfig, onboardConfigShape } from './config.ts'
 import { DkimKeyDirectory, type DkimKeyFile } from './dkim.ts'
 import { detectDnsHost } from './dns-host.ts'
 import { type PolicyFetcher, type RedirectFetcher, runDoctor } from './doctor.ts'
+import { dnsProvidersRef } from './publish/provider.ts'
+import { createPublisher, defaultProviders } from './publish/publisher.ts'
+import { PublishStore } from './publish/store.ts'
 import { domainRecords, mxHosts } from './records.ts'
 import { listenForChallenges, type ResponderListener } from './responder-listener.ts'
 import { type Onboarding, onboardMount } from './routes.ts'
@@ -154,7 +164,21 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
       ...(opts.now ? { now: opts.now } : {}),
     })
 
+    const secret = (await ctx.config.load('auth.ini', schema(authConfigShape))).current().value.main.secret_key
+    const publisher = createPublisher({
+      store: new PublishStore(
+        path.resolve(configDir, cfg().publish.dir || 'dns'),
+        secret ? sealKey(`onboard-dns:${secret}`) : null,
+      ),
+      providers: ctx.services.find(dnsProvidersRef) ?? defaultProviders,
+      host: (domain, signal) => detectDnsHost(domain, dns(), signal),
+      records: (domain) => records(domain),
+      tenantOf: async (domain, signal) => (await directory?.domain(domain, signal))?.tenant ?? null,
+      now: opts.now ?? Date.now,
+    })
+
     const onboarding: Onboarding = {
+      publisher,
       records: (domain) => records(domain),
       doctor: async (domain, signal) => {
         const c = cfg()

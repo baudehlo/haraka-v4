@@ -37,6 +37,10 @@ export const onboardConfigShape = {
   doctor: {
     timeout: 'duration=5s',
   },
+  publish: {
+    /** Sealed DNS provider credentials and the ledger of published records; empty = `<config>/dns`. */
+    dir: 'string=',
+  },
   acme: {
     enabled: 'bool=false',
     directory_url: 'string=https://acme-v02.api.letsencrypt.org/directory',

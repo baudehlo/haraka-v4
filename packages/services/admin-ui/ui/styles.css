@@ -1546,3 +1546,30 @@ td.value {
     animation-duration: 0.01ms;
   }
 }
+
+/* DNS publishing */
+.dns-host {
+  margin: 0 0 12px;
+}
+
+.publish-creds {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.inline-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-weight: 600;
+}
+
+.policy pre {
+  overflow-x: auto;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg2);
+}

@@ -27,6 +27,15 @@ export function DnsHostNote({ host, domain }: { host: DnsHost; domain: string })
   )
 }
 
+function download(records: readonly DnsRecord[]): void {
+  const url = URL.createObjectURL(new Blob([`${zoneFile(records)}\n`], { type: 'text/dns' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${records[0]?.name ?? 'records'}.zone`
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 export function RecordsTable({ records }: { records: readonly DnsRecord[] }): JSX.Element {
   const required = records.filter((r) => r.required).length
   const optional = records.length - required
@@ -38,7 +47,12 @@ export function RecordsTable({ records }: { records: readonly DnsRecord[] }): JS
           {optional > 0 ? <Badge kind="muted">{`${optional} optional`}</Badge> : null}
           <span class="muted">Copy all records in zone-file form, or each value below.</span>
         </div>
-        <CopyButton text={zoneFile(records)} label="all records as a zone file" />
+        <span class="buttons">
+          <CopyButton text={zoneFile(records)} label="all records as a zone file" />
+          <button type="button" class="ghost small" onClick={() => download(records)}>
+            Download zone file
+          </button>
+        </span>
       </div>
       <Table label="DNS records to publish">
         <thead>

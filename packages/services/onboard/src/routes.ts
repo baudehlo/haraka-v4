@@ -6,6 +6,8 @@ import type { AcmeManagerLike } from './certificates.ts'
 import { type DkimAlgorithm, DkimKeyError, type DkimKeyFile } from './dkim.ts'
 import type { DnsHost } from './dns-host.ts'
 import type { DoctorReport } from './doctor.ts'
+import type { Publisher } from './publish/publisher.ts'
+import { PublishError, type PublishErrorCode } from './publish/provider.ts'
 import type { DnsRecord } from './records.ts'
 
 /** What the routes need from the service; the service builds it from config, the key directory and DNS. */
@@ -19,6 +21,7 @@ export interface Onboarding {
   removeKey(domain: string, selector: string): Promise<void>
   /** Whether `<selector>._domainkey.<domain>` publishes this key. */
   published(domain: string, key: DkimKeyFile, signal: Cancellable): Promise<boolean>
+  readonly publisher: Publisher
 }
 
 export interface OnboardRoutesOptions {
@@ -48,8 +51,8 @@ interface Route {
   readonly method: string
   readonly pattern: RegExp
   readonly names: readonly string[]
-  /** `read`: operators, and tenant admins for their own domains. */
-  readonly scope: 'operator' | 'read'
+  /** `tenant`: operators, and tenant admins for their own domains. */
+  readonly scope: 'operator' | 'tenant'
   readonly handle: Handler
 }
 
@@ -105,16 +108,43 @@ export function onboardMount(opts: OnboardRoutesOptions): HttpMount {
     return opts.acme
   }
   const routes: Route[] = [
-    route('GET', '/domains/:domain/records', 'read', async ({ params }) =>
+    route('GET', '/domains/:domain/records', 'tenant', async ({ params }) =>
       json({ domain: params.domain, records: await o.records(params.domain as string) }),
     ),
-    route('GET', '/domains/:domain/doctor', 'read', async ({ params, signal }) =>
+    route('GET', '/domains/:domain/doctor', 'tenant', async ({ params, signal }) =>
       json(await o.doctor(params.domain as string, signal)),
     ),
-    route('GET', '/domains/:domain/dns-host', 'read', async ({ params, signal }) =>
+    route('GET', '/domains/:domain/dns-host', 'tenant', async ({ params, signal }) =>
       json(await o.dnsHost(params.domain as string, signal)),
     ),
-    route('GET', '/domains/:domain/dkim', 'read', async ({ params }) =>
+    route('GET', '/domains/:domain/publish', 'tenant', async ({ params, signal }) =>
+      json(await o.publisher.info(params.domain as string, signal)),
+    ),
+    route('PUT', '/domains/:domain/publish/credentials', 'tenant', async ({ request, params, signal }) =>
+      json({
+        credentials: await o.publisher.saveCredentials(params.domain as string, await readBody(request), signal),
+      }),
+    ),
+    route('DELETE', '/domains/:domain/publish/credentials', 'tenant', async ({ params, signal }) => {
+      await o.publisher.removeCredentials(params.domain as string, signal)
+      return noContent()
+    }),
+    route('POST', '/domains/:domain/publish/preview', 'tenant', async ({ params, signal }) =>
+      json(await o.publisher.preview(params.domain as string, signal)),
+    ),
+    route('POST', '/domains/:domain/publish', 'tenant', async ({ request, params, signal }) => {
+      const accept = (await optionalBody(request)).accept ?? []
+      if (
+        !Array.isArray(accept) ||
+        accept.length > 500 ||
+        !accept.every((a) => typeof a === 'string' && a.length <= 300)
+      )
+        throw new HttpError(400, 'invalid-request', 'accept must be a list of record ids')
+      const domain = params.domain as string
+      const result = await o.publisher.publish(domain, accept as string[], signal)
+      return json({ ...result, report: await o.doctor(domain, signal) })
+    }),
+    route('GET', '/domains/:domain/dkim', 'tenant', async ({ params }) =>
       json({ keys: await domainKeys(params.domain as string) }),
     ),
     route('POST', '/domains/:domain/dkim', 'operator', async ({ request, params }) => {
@@ -226,12 +256,23 @@ export function onboardMount(opts: OnboardRoutesOptions): HttpMount {
   }
 }
 
+const PUBLISH_STATUS: Readonly<Record<PublishErrorCode, number>> = {
+  'invalid-request': 400,
+  'credentials-rejected': 400,
+  'zone-not-reachable': 400,
+  'provider-error': 502,
+  'secret-key-required': 409,
+  'publish-unsupported': 409,
+  'credentials-required': 409,
+}
+
 async function run(r: Route, request: Request, params: Record<string, string>, caller: Caller, signal: Cancellable) {
   try {
     return await r.handle({ request, params, caller, signal })
   } catch (err) {
     if (err instanceof HttpError)
       return problem(err.status, err.type, err.message === err.type ? undefined : err.message)
+    if (err instanceof PublishError) return problem(PUBLISH_STATUS[err.code], err.code, err.message)
     if (err instanceof HarakaError && err.code.startsWith('DNS_')) return problem(502, 'dns-lookup-failed', err.message)
     if (err instanceof DkimKeyError)
       return problem(err.code === 'not-found' ? 404 : err.code === 'key-active' ? 409 : 400, err.code, err.message)
