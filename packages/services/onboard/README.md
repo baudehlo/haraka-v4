@@ -18,9 +18,11 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
 - ACME (RFC 8555) HTTP-01 client and manager: account key, CSR, order, challenge responder on the shared listener (or
   a standalone port-80 listener), issuance, renewal before expiry; issued certificates are served to the TLS
   listeners through a cert store with live swap. `selfSignedCertificate` for first starts. At start the service
-  orders one certificate for the server's own name and the client host names (`mta-sts.`, `autoconfig.`,
+  orders certificates for the server's own name and the client host names (`mta-sts.`, `autoconfig.`,
   `autodiscover.`) of every domain it hosts (the directory's local domains, else smtp.ini `host_list`), leaving out
-  the names a stored certificate or an order in flight already covers.
+  the names a stored certificate or an order in flight already covers. An order holds at most 100 names (Let's
+  Encrypt's limit per certificate), a domain's names together; the cert store answers each name (SNI) with the
+  certificate that holds it.
 - `/api/v1/onboard` behind `@haraka/auth` web sessions (CSRF, roles, tenant scoping) or the install's admin token
   (`Authorization: Bearer <http.ini [admin] token or admin.token>`, an operator, as on `/api/v1`):
   `domains/:domain/records`, `domains/:domain/doctor`, `domains/:domain/dkim` (list, generate, activate, delete),

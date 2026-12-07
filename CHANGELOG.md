@@ -4,6 +4,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(mailauth): seal forwarded mail with ARC
+- fix(bench): move fixed ports below 32768
+- fix(blob-pack): drop handles of retired segments
+- fix(bundle): write docker admin password to file
+- fix(onboard): split ACME orders at 100 names
+- fix(legacy): keep header folds as v3 did
+- fix(imap): take a bare one-digit day in dates
+- fix(haraka): refuse a missing -c dir before boot
+- fix(haraka): config check names an empty dir
+- fix(auth): check the CLI usage before opening
+- test(bundle): isolate quickstart UI assets
+- feat(webmail): show source from list menu
 - feat(webmail): show message source
 - feat(webmail): filter by custom headers
 - fix(jmap): keep one header block for empty Cc/Bcc

@@ -12,6 +12,7 @@ import { sshLoad } from './ec2/remote.ts'
 import type { runLoad } from './smtpgen/generate.ts'
 import { main as outbound } from './outbound/run.ts'
 import { runScenario, machine, type ScenarioFile } from './run.ts'
+import { IMAP_PERF_PORT, MAILBOX_PORT } from './lib/ports.ts'
 import { v3Target, type Target } from './lib/targets.ts'
 import { v4Target } from './lib/v4.ts'
 
@@ -208,7 +209,7 @@ export function outboundRunner(run: OutboundRun = outbound): AreaRunner {
   }
 }
 
-export function mailboxRunner(run: typeof runMailbox = runMailbox, port = 40700): AreaRunner {
+export function mailboxRunner(run: typeof runMailbox = runMailbox, port = MAILBOX_PORT): AreaRunner {
   // queue fsync off: a diagnostic row that shows what the queue's device flushes cost (v4 ships with fsync on)
   const variants = [1, 8].flatMap((accounts) => [
     { accounts, queueFsync: true, scenario: `${accounts}-account` },
@@ -317,7 +318,7 @@ export function imapRunner(run = nodeOutput): AreaRunner {
       log.write(`suite: imap ${opt.imapMessages} messages (${opt.reps} runs per command)\n`)
       const perf = path.join(import.meta.dirname, '..', 'conformance', 'imap', 'perf.ts')
       const args = [perf, '--messages', String(opt.imapMessages), '--store', 'sqlite', '--search', 'fts5']
-      args.push('--data', opt.imapData, '--keep', '--repeat', String(opt.reps), '--port', '40600')
+      args.push('--data', opt.imapData, '--keep', '--repeat', String(opt.reps), '--port', String(IMAP_PERF_PORT))
       args.push('--idle-sessions', '1000', '--selected-sessions', '10')
       try {
         const text = await run(args)

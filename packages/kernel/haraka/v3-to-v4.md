@@ -12,7 +12,8 @@ ports under the same names. This page lists what changes. The per-feature table,
 ## Before you switch
 
 1. Install v4 beside v3 and run `haraka config check -c /path/to/haraka`. It resolves every config/plugins line and
-   validates smtp.ini, http.ini and the listeners; a directory that does not exist is an error (exit 1).
+   validates smtp.ini, http.ini and the listeners; a directory that does not exist, or has no config file, is an error
+   (exit 1). `haraka -c` on a directory that does not exist stops with that message and makes nothing.
 2. Read the boot log. Each line of config/plugins logs where it was found: your `plugins/` dir, `node_modules`, the v3
    plugins v4 ships (`packages/kernel/legacy/plugins`), or a native built-in. Built-ins that replace a v3 plugin with built-in
    behaviour (`tls`, `xclient`, `reseed_rng`, `profile`) log a notice saying where the feature lives now.
@@ -26,7 +27,7 @@ ports under the same names. This page lists what changes. The per-feature table,
 | A copy of a bundled plugin in your own `plugins/` dir | Your copy wins, as in v3 |
 | A package directory `plugins/<name>/` (`package.json` with `main`, e.g. a TypeScript build in `dist/`) | Loads by its `main`, as in v3, and wins over a built-in of that name |
 | An npm plugin (`haraka-plugin-*`, scoped packages) | Loads on the legacy stage, found as Node finds packages from the install root (a workspace's hoisted `node_modules`, `NODE_PATH`); so do the bases it `inherits()`. All plugins installed with v3 3.4.2 behave as in v3 (one exception, below) |
-| `spf`, `dkim`, `arc`, `rspamd` | An installed `haraka-plugin-<name>` (or `plugins/<name>`) runs as in v3, before v4's built-in of that name (N27). Without one, the native checks of those names run: `dkim` and `arc` verify only; add `dkim_sign` to sign (dkim_sign.ini, keys in `config/dkim/<domain>/<selector>.pem`) |
+| `spf`, `dkim`, `arc`, `rspamd` | An installed `haraka-plugin-<name>` (or `plugins/<name>`) runs as in v3, before v4's built-in of that name (N27). Without one, the native checks of those names run: `dkim` and `arc` verify only; add `dkim_sign` to sign (dkim_sign.ini, keys in `config/dkim/<domain>/<selector>.pem`). v3's `arc` plugin sealed a relaying session at `data_post`; v4 seals what delivery forwards (aliases, lists, Sieve redirects) at the forward itself, with `arc.ini [seal] domain` and that domain's DKIM key (N34) |
 | `spf.ini [skip] relaying`, `auth` (likewise `dkim.ini`, `arc.ini`, `dmarc.ini`, `auth_results.ini`) | Read as before, but both default to `true`: the native checks skip an authenticated or relaying session, and it gets no Authentication-Results or Received-SPF field. v3's spf plugin defaulted both to false but skipped private client IPs |
 | `process_title` | Runs unchanged. With `nodes` > 0 each worker's title shows that worker's counters; the supervisor runs no plugins, so it has no title and no totals (use `/api/v1/metrics`; N23) |
 | `clamd` | Still runs as the npm plugin; v4 also has the native `clamav` check |
@@ -96,6 +97,12 @@ A timeout of 0 means no timeout of its own, as in v3; the phase deadline (`plugi
 install iconv` at startup, when haraka-email-message loaded. v4 loads that module with the first transaction, so the
 line comes once per process with the first message; `haraka --version`, `--help`, `config check` and the queue flags
 print nothing of the sort.
+
+**Header folds stay as v3 kept them.** A message keeps the header folds it arrived with, unless a plugin replaces that
+field. `transaction.header.get()` and `headers` give a v3 plugin the value as v3 did: folds as `\n` + WSP, ending in
+`\n`; `get_decoded()` and `headers_decoded` have the line breaks removed and nothing appended, as in v3. A header a
+plugin adds with `add_header`/`add_leading_header` keeps the folds it was given (a line break that is not a fold
+becomes one, trailing line breaks go, as v3's `Header.add`).
 
 ## Config mapping
 

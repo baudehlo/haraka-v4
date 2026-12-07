@@ -71,11 +71,11 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
 - CLI (`src/cli.ts`, bin `haraka`):
 
 ```
-haraka -c <dir>                 run the server (config in <dir>/config, else <dir>)
-haraka config check [-c <dir>]  validate the configuration
+haraka -c <dir>                 run the server (config in <dir>/config, else <dir>; a missing <dir> is an error)
+haraka config check [-c <dir>]  validate the configuration (a missing directory, or one without config files, fails)
 haraka explain <id> [-c <dir>]  every decision and change for a transaction or queue id
 haraka mcp [-c <dir>]           MCP operator tools over stdio (HARAKA_TOKEN, or HARAKA_USER/HARAKA_PASSWORD)
-haraka auth -c <dir> <command>  users, domains, aliases, passwords
+haraka auth -c <dir> <command>  users, domains, aliases, passwords (a bad command opens nothing)
 haraka blob verify|repair|rebuild <dir>
 haraka quickstart <domain>      write a working suite install (@haraka/bundle)
 haraka -l | -o | -p <name> | -t <plugin|all> | --qlist | --qstat | --qunstick [domain]   v3 compatibility
@@ -102,6 +102,7 @@ haraka -l | -o | -p <name> | -t <plugin|all> | --qlist | --qstat | --qunstick [d
 | `store.ini [main]` | see `@haraka/store`. `driver`: `sqlite`, `postgres`, `memory`; `blob`: `fs`, `pack`, `s3`, `memory`; `search`: `fts5`, `fts5-inline`, `postgres`, `none`; `notifier`: `in-process`, `postgres`; any other name: a driver a plugin registered through `storeDriversExtensionPoint`, given its own `[<name>]` section |
 | `store.ini` driver sections | `[sqlite] dir` (`store/accounts`), `fullfsync`; `[fs] dir` (`store/blobs`); `[pack]`; `[search] dir` (`store/search`), `url` (default `[postgres] url`), `schema` (`haraka_search`), `ranking` (`tsvector`; `bm25`); `[postgres] url`, `schema` (`haraka_store`), `pool_max` (10), `channel` (`haraka_store`); `[s3] endpoint`, `bucket`, `region` (`us-east-1`), `access_key_id`, `secret_access_key`, `session_token`, `prefix`, `force_path_style` (false), `spool_dir` |
 | `deliver.ini` | `[main] concurrency` (32), `direct_local` (false), `max_in_memory` (1MB: messages up to it are held in memory and stored in one RPC; larger ones are streamed from the queue file or spool), `max_expansion` (10000), `[srs] secret`, `[vacation] unverified` (`inherit`\|`drop`\|`send`), optional `[listener:lmtp]` |
+| `arc.ini [seal]` | `enabled` (true), `domain` (unset: nothing is sealed), `authserv_id` (`config/me`), `timeout` (`20s`): the deliver service seals every alias, list and Sieve redirect copy with ARC as `domain`, signed with its first DKIM key (`@haraka/mailauth` `createArcSealer`; the `[main]`/`[skip]` keys are the `arc` check's) |
 | `dav.ini` | groupware limits and default collection names (see `@haraka/dav`) |
 
 Keys loaded through a schema can be overridden by `HARAKA_<FILE>__<SECTION>__<KEY>` (daemon; library mode with

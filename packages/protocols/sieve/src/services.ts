@@ -3,7 +3,7 @@ import { type Address, clockServiceRef, type Logger, type PrincipalId, type Serv
 import type { DeliverServiceOptions, SieveRunner } from '@haraka/deliver'
 import { type Destination, queueStoreRef } from '@haraka/queue'
 import { storeServiceRef } from '@haraka/store'
-import { createQueueForward, createQueueSender } from './forward.ts'
+import { createQueueForward, createQueueSender, type ForwardSeal } from './forward.ts'
 import { createImapSieveRunner, type ImapSieveRunner } from './imapsieve.ts'
 import { createSieveRunner, type SieveRunnerOptions } from './runner.ts'
 import type { SrsOptions } from './srs.ts'
@@ -26,6 +26,8 @@ export function sieveDeliverySeams(opts: {
   readonly log: Logger
   /** SRS for redirects and forwards; without it the original sender is kept. */
   readonly srs?: Omit<SrsOptions, 'domain'> & { readonly domain?: string }
+  /** Seals what the `forward` seam queues (the server's ARC sealer); without it nothing is sealed. */
+  readonly seal?: ForwardSeal
   readonly runner?: Partial<SieveRunnerOptions>
 }): SieveDeliverySeams {
   const { services } = opts
@@ -73,6 +75,7 @@ export function sieveDeliverySeams(opts: {
     queue,
     route,
     ...(opts.srs && { srs: { domain: opts.me, ...now, ...opts.srs, local: isLocal } }),
+    ...(opts.seal && { seal: opts.seal }),
   })
   return { sieve, forward, imapsieve }
 }

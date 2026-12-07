@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { execFileSync } from 'node:child_process'
 import { defaults, runLoad } from '../smtpgen/generate.ts'
+import { MAILBOX_PORT } from '../lib/ports.ts'
 import { startServer, waitForBanner } from '../lib/server.ts'
 import { v4Cli } from '../lib/v4.ts'
 import { listenHost } from '../lib/v3.ts'
@@ -201,7 +202,7 @@ export async function runMailbox(
 
 /**
  * `node bench/mailbox/run.ts [--accounts 1] [--duration 10] [--conns 50] [--size 4096] [--nodes 0|N|cpus]
- * [--store-processes 2] [--search none|fts5] [--port 40700]`
+ * [--store-processes 2] [--search none|fts5] [--port 24700]`
  */
 export async function main(argv: string[], out = process.stdout): Promise<MailboxResult> {
   const { values } = parseArgs({
@@ -219,7 +220,7 @@ export async function main(argv: string[], out = process.stdout): Promise<Mailbo
       'direct-local': { type: 'boolean', default: false },
       'queue-fsync': { type: 'string', default: 'true' },
       'store-fsync': { type: 'string', default: 'true' },
-      port: { type: 'string', default: '40700' },
+      port: { type: 'string', default: String(MAILBOX_PORT) },
       'drain-ms': { type: 'string', default: '120000' },
     },
   })

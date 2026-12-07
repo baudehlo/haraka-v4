@@ -59,7 +59,13 @@ export { metadataTrackingStore, type TrackingOptions, type TrackingStore } from 
 export { type OutgoingMessage, vacationRefusal, vacationReply } from './vacation.ts'
 export { type NotifyAction, type NotifyContext, type NotifyMethodHandler, notifyMessage } from './notify.ts'
 export { type SrsOptions, srsForward, srsLookup, srsReverse } from './srs.ts'
-export { createQueueForward, createQueueSender, type QueueSendOptions, REDIRECT_HEADER } from './forward.ts'
+export {
+  createQueueForward,
+  createQueueSender,
+  type ForwardSeal,
+  type QueueSendOptions,
+  REDIRECT_HEADER,
+} from './forward.ts'
 export {
   JMAP_SIEVE_CAPABILITY,
   type SieveJmapOptions,

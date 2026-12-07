@@ -11,12 +11,18 @@ import { createServer, type Server } from 'haraka'
 import { waitFor } from '@haraka/testing'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
 import { selfSignedCertificate } from '@haraka/onboard'
+import { buildUi as buildAdminUi } from '../../../services/admin-ui/src/build.ts'
+import { buildUi as buildWebmailUi } from '../../../services/webmail/src/build.ts'
 import { autoconfigSections, buildUiPackages, quickstart, type QuickstartResult, UI_PACKAGES } from '../src/index.ts'
 
 // The quickstart end to end: write an install into a temp dir, boot the real server from it, then use every
 // protocol as a client would.
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-quickstart-'))
 const root = path.join(tmp, 'install')
+const uiDirs = {
+  '@haraka/webmail': path.join(tmp, 'webmail'),
+  '@haraka/admin-ui': path.join(tmp, 'admin-ui'),
+}
 let out = ''
 let result: QuickstartResult
 let server: Server
@@ -32,8 +38,22 @@ before(async () => {
         out += t
       },
       now: () => Date.UTC(2026, 10, 29),
+      buildUi: () =>
+        buildUiPackages(UI_PACKAGES, async (dir) => {
+          if (dir === UI_PACKAGES[0]?.dir) await buildWebmailUi({ outDir: uiDirs['@haraka/webmail'] })
+          else {
+            assert.equal(dir, UI_PACKAGES[1]?.dir)
+            await buildAdminUi({ outDir: uiDirs['@haraka/admin-ui'] })
+          }
+        }),
     },
   )
+  for (const [file, dir] of [
+    ['webmail.ini', uiDirs['@haraka/webmail']],
+    ['admin.ini', uiDirs['@haraka/admin-ui']],
+  ] as const) {
+    fs.writeFileSync(path.join(root, 'config', file), `[main]\nassets=${dir}\n`)
+  }
   ca = fs.readFileSync(path.join(root, 'config', 'tls_cert.pem'), 'utf8')
   server = await createServer({
     config: { dir: path.join(root, 'config') },
@@ -341,9 +361,9 @@ describe('haraka quickstart', () => {
     )
   })
 
-  test('builds the webmail and admin UI apps of this checkout, so the server need not (it may lack write access)', () => {
+  test('builds the webmail and admin UI apps, so the server need not', () => {
     assert.match(out, /Built @haraka\/webmail, @haraka\/admin-ui of this checkout \(npm run build:ui\)\.\n/)
-    for (const p of UI_PACKAGES) assert.ok(fs.existsSync(path.join(p.dir, 'ui-dist', 'index.html')), p.name)
+    for (const [name, dir] of Object.entries(uiDirs)) assert.ok(fs.existsSync(path.join(dir, 'index.html')), name)
     assert.deepEqual(
       UI_PACKAGES.map((p) => p.name),
       ['@haraka/webmail', '@haraka/admin-ui'],

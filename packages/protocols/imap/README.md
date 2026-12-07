@@ -9,7 +9,8 @@ STARTTLS) and `imaps` (993, implicit TLS); sockets come from `@haraka/wire`.
 - Framer: literals `{n}`, `{n+}`, `~{n}`, accept/reject decisions, LITERAL-, streaming of large APPEND literals,
   IDLE and AUTHENTICATE modes, the 08 §7 limits; it stops after each command so mode changes and STARTTLS are safe.
 - Parser: recursive descent, one grammar module per extension, never throws; strict modified UTF-7 and UTF-8 under
-  UTF8=ACCEPT/IMAP4rev2. Unknown verbs reach the session as `X-UNKNOWN`.
+  UTF8=ACCEPT/IMAP4rev2. Unknown verbs reach the session as `X-UNKNOWN`. A one-digit day is taken bare, space-padded
+  or two digits in APPEND's date-time and in SEARCH dates (RFC 9051 allows each form in only one of them).
 - Encoder: every response type; atom, quoted, literal or literal8 as needed; body sections streamed from the blob
   store.
 - Session: the RFC 9051 state machine over `AccountStore`; a selected view fed from the change log (EXISTS, EXPUNGE,

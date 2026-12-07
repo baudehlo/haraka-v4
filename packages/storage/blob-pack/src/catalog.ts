@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { retryBusy } from '@haraka/core'
 
@@ -95,6 +95,8 @@ export class Catalog {
   readonly db: DatabaseSync
   readonly #s: ReturnType<typeof prepare>
   #busyTimeout = BUSY_TIMEOUT_MS
+  #dataVersion: StatementSync
+  #seenVersion: number
 
   /** `fsync: false`: `synchronous = OFF` (`PackBlobStoreOptions.fsync`). */
   constructor(file: string, opts: { readonly fsync?: boolean } = {}) {
@@ -110,6 +112,23 @@ export class Catalog {
       this.db.exec(SCHEMA)
     })
     this.#s = prepare(this.db)
+    this.#dataVersion = this.db.prepare('PRAGMA data_version')
+    this.#seenVersion = this.#version()
+  }
+
+  #version(): number {
+    return Number((this.#dataVersion.get() as { data_version: number }).data_version)
+  }
+
+  /**
+   * True once after a commit by another connection of this catalog (SQLite's `data_version`): a process compacting
+   * the directory retires a segment there, and every other process's cached read handle of it should close.
+   */
+  changed(): boolean {
+    const version = this.#version()
+    if (version === this.#seenVersion) return false
+    this.#seenVersion = version
+    return true
   }
 
   #setBusyTimeout(ms: number): void {

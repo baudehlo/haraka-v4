@@ -54,7 +54,7 @@ const acme: AcmeManagerLike = {
       { once: true },
     )
     orders.push(o)
-    return o
+    return [o]
   },
   getOrder: (id) => orders.find((o) => o.id === id) ?? null,
   orders: () => orders,
@@ -155,7 +155,7 @@ function fakeAcme(covered: readonly string[], open: AcmeOrder[] = []) {
         createdAt: new Date(0).toISOString(),
       }
       open.push(o)
-      return o
+      return [o]
     },
     getOrder: (id) => open.find((o) => o.id === id) ?? null,
     orders: () => [...open],

@@ -14,7 +14,9 @@ another mail driver, one unsharded pack directory runs in the server process.
 - Group commit: one fsync (F_FULLFSYNC on macOS) per batch of up to `batchBytes`, then the batch is indexed (id →
   segment, offset, length) in `index.sqlite`.
 - Content-addressed dedup; ranged reads with a bounded 16-handle LRU of read-only segment handles and direct single-read
-  path for blobs up to 64 KiB; writers hold `spoolBytes` in memory, then spool to `<dir>/tmp`.
+  path for blobs up to 64 KiB; writers hold `spoolBytes` in memory, then spool to `<dir>/tmp`. A process drops its
+  handle of a segment another process retired and unlinked when it next reads (the catalog says whether anything was
+  committed elsewhere) and at least once a minute, so the file's blocks are freed.
 - Recovery: re-scans dead writers' segment tails and adopts unindexed segment files; owner liveness is pid + boot time.
 - GC: `sweep` deletes unreferenced blobs older than `graceMs` (the blob-fs rule), then compacts sealed segments whose
   live bytes are below `compactBelow`, and retires empty ones.

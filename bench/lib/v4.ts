@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { V4_PORT_BASE } from './ports.ts'
 import type { ServerCommand } from './server.ts'
 import type { Target } from './targets.ts'
 import { type Instance, instances, listenHost, v3Dir } from './v3.ts'
@@ -9,8 +10,8 @@ export const v4Root = path.join(repo, '.work', 'bench-v4')
 export const v4Cli = path.join(repo, 'packages', 'kernel', 'haraka', 'src', 'cli.ts')
 const fixtures = path.join(repo, 'test', 'fixtures', 'tls')
 
-/** v4 listens in the bench port range (40500–40999), one port per plugin set, so a v3 instance can stay up beside it. */
-export const v4Port = (inst: Instance) => 40500 + instances.indexOf(inst)
+/** v4 listens beside v3 (bench/lib/ports.ts), one port per plugin set, so a v3 instance can stay up at the same time. */
+export const v4Port = (inst: Instance) => V4_PORT_BASE + instances.indexOf(inst)
 
 /** v3 plugins v4 replaces natively: the `tls` plugin is STARTTLS, which the v4 listener does itself. */
 const NATIVE = new Set(['tls'])

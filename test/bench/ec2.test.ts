@@ -19,7 +19,7 @@ describe('bench/ec2 remote load', () => {
       '/srv/tree',
       '10.0.0.1',
       ssh,
-    )({ ...defaults, pipe: true, port: 40500 })) as unknown as {
+    )({ ...defaults, pipe: true, port: 24500 })) as unknown as {
       msgs: number
       argv: string[]
     }
@@ -27,6 +27,6 @@ describe('bench/ec2 remote load', () => {
     assert.equal(r.argv[0], 'ubuntu@10.0.0.2')
     assert.match(r.argv[1] as string, /^cd \/srv\/tree && node bench\/smtpgen\/cli\.ts .*host=10\.0\.0\.1/)
     assert.match(r.argv[1] as string, / pipe=1 /)
-    assert.match(r.argv[1] as string, / port=40500 /)
+    assert.match(r.argv[1] as string, / port=24500 /)
   })
 })

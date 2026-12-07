@@ -6,8 +6,10 @@ import path from 'node:path'
 import { waitFor } from '@haraka/testing'
 import { readSamples, rssAt, usageBetween, type Sample } from '../../bench/lib/perfstats.ts'
 import { startServer, waitForBanner } from '../../bench/lib/server.ts'
+import { IMAP_PERF_PORT, MAILBOX_PORT } from '../../bench/lib/ports.ts'
 import { v3Target, v4Target, type Target } from '../../bench/lib/targets.ts'
 import { instances, setup, writeInstance, noopCount, realTools } from '../../bench/lib/v3.ts'
+import { v4Port } from '../../bench/lib/v4.ts'
 import { formatRun, ratio, ratios, regressions, verdict, type RunResult } from '../../bench/lib/report.ts'
 import { knownTargets, machine, main, runScenario, type Scenario } from '../../bench/run.ts'
 import { Sink, tmpDir, writeTree } from '../support/tmp.ts'
@@ -101,7 +103,7 @@ describe('targets', () => {
     writeTree(root, { haraka: '', 'none/config/plugins': '' })
     const prepared = v3Target(root, bin).prepare('none', '/stats')
     assert.ok('command' in prepared)
-    assert.equal(prepared.port, 40525)
+    assert.equal(prepared.port, 24525)
     assert.deepEqual(prepared.command.args, [bin, '-c', path.join(root, 'none')])
     assert.equal(prepared.command.env?.PERFSTATS_DIR, '/stats')
     assert.deepEqual(v4Target.prepare('none', '/s'), { unavailable: 'the v4 server is not built yet' })
@@ -117,7 +119,7 @@ describe('targets', () => {
     const noop = path.join(root, 'noop50')
     assert.equal(fs.readdirSync(path.join(noop, 'plugins')).filter((f) => f.startsWith('noop_')).length, noopCount)
     assert.match(fs.readFileSync(path.join(root, 'real', 'config', 'helo.checks.ini'), 'utf8'), /forward_dns=false/)
-    assert.match(fs.readFileSync(path.join(root, 'tls', 'config', 'smtp.ini'), 'utf8'), /listen=127.0.0.1:40528/)
+    assert.match(fs.readFileSync(path.join(root, 'tls', 'config', 'smtp.ini'), 'utf8'), /listen=127.0.0.1:24528/)
     assert.ok(calls.some((c) => c[0] === 'openssl' && c.includes(path.join(root, 'tls', 'config', 'tls_key.pem'))))
     assert.ok(fs.existsSync(path.join(root, 'none', 'plugins', 'queue_drain.js')))
     calls.length = 0
@@ -134,6 +136,16 @@ describe('targets', () => {
       ['v3', 'v4'],
     )
     assert.equal(typeof machine().nproc, 'number')
+  })
+
+  it('keeps every fixed port below the ephemeral range, inside the range the EC2 user-data reserves', () => {
+    const fixed = [...instances.map((i) => i.port), ...instances.map(v4Port), MAILBOX_PORT, IMAP_PERF_PORT]
+    for (const port of fixed) assert.ok(port < 32768, `port ${port} is inside the ephemeral range 32768–60999`)
+    const userData = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'bench', 'ec2', 'user-data.sh'), 'utf8')
+    const reserved = /ip_local_reserved_ports = (\d+)-(\d+)/.exec(userData)
+    assert.ok(reserved, 'user-data.sh reserves a port range')
+    const [from, to] = reserved.slice(1).map(Number) as [number, number]
+    for (const port of fixed) assert.ok(port >= from && port <= to, `port ${port} is outside ${from}-${to}`)
   })
 })
 

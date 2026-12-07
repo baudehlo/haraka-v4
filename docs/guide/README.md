@@ -32,6 +32,14 @@ volume on the install dir. The optional Rspamd + Valkey profile adds spam scorin
 docker compose -f packages/kernel/bundle/docker/compose.yaml up -d
 ```
 
+The first start writes the install into the volume (`HARAKA_DOMAIN` is required; `HARAKA_HOST`, `HARAKA_ADMIN` and
+`HARAKA_PUBLIC_IPS` are optional) and the admin password into `/data/admin.password` (mode 0600), never into the
+container log or a command line:
+
+```sh
+docker compose -f packages/kernel/bundle/docker/compose.yaml exec haraka cat /data/admin.password
+```
+
 ## Ports
 
 | Port | Use |
@@ -76,6 +84,10 @@ Sign in to `https://<host>/admin/` as the operator.
   groups.
 - **App passwords**: each user can create them under their own settings. Use one per client; scopes limit it to
   `smtp`, `imap`, `pop3`, `sieve` or `http`.
+- **Forwarding**: mail that leaves through an alias, a group or a Sieve `redirect` is sealed with ARC (RFC 8617) as the
+  install's domain, signed with its DKIM key, so the receiver still sees the sender's SPF, DKIM and DMARC results.
+  Quickstart writes `arc.ini [seal] domain`; without it nothing is sealed. The envelope sender is rewritten (SRS) with
+  `deliver.ini [srs] secret`.
 
 From the shell: `node packages/services/auth/src/cli.ts -c <dir> user add …`.
 

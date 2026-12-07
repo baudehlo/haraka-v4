@@ -30,7 +30,9 @@ runner executes in the server process inside the local delivery step; ManageSiev
 - Forwarding: redirects and vacation replies go to the outbound queue (`local` class for our own domains, `remote`
   otherwise), with SRS0/SRS1 rewriting of the sender when an SRS secret is set; `srsReverse` maps bounces back. The
   sender of a message whose envelope sender was not verified gets an SRS address under a derived key (same format);
-  `srsLookup` tells it apart, so the SMTP session can refuse bounces to it (docs/x-backscatter D7).
+  `srsLookup` tells it apart, so the SMTP session can refuse bounces to it (docs/x-backscatter D7). A `seal` option
+  (`ForwardSeal`, the server's ARC sealer from `@haraka/mailauth`) reads each forwarded body as it goes out and puts its
+  header block on top; a sealer that fails leaves the forward as it was.
 - Before acceptance: the runner's `refusal(script, input)` reports the script's `reject`/`ereject` without side
   effects (no vacation, notify or duplicate tracking); `SieveInput.autoReply: false` sends no vacation response (an
   unverified sender).
@@ -50,7 +52,7 @@ runner executes in the server process inside the local delivery step; ManageSiev
 - Storage: `sieveScriptStoreRef` (provided by `@haraka/managesieve`), `metadataScriptStore`, `ScriptStore`,
   `ScriptError`, `checkName`, `DEFAULT_SCRIPT_LIMITS` (256 KiB, 64 scripts, 512-byte names), `SIEVE_METADATA_ROOT`.
 - Delivery: `createSieveRunner`, `sieveDeliverySeams({ services, me, log, srs?, runner? })` (the deliver step's
-  `sieve` and `forward` seams from `storeServiceRef`, `queueStoreRef`, `directoryServiceRef` and
+  `sieve` and `forward` seams from `storeServiceRef`, `queueStoreRef`, `directoryServiceRef`, the `seal` option and
   `sieveScriptStoreRef`), `defaultSpam`, `defaultVirus`, `JMAP_VACATION_ENTRY`, `metadataTrackingStore`.
 - Messages: `vacationReply`, `vacationRefusal`, `notifyMessage`, `createQueueForward`, `createQueueSender`,
   `REDIRECT_HEADER`, `srsForward`, `srsReverse`.

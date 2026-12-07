@@ -120,6 +120,34 @@ describe('the haraka CLI', () => {
     assert.equal(a.out.join(''), '')
   })
 
+  it('config check on a directory without any config file says so, instead of OK', async () => {
+    const a = io()
+    const empty = fs.mkdtempSync(path.join(work, 'empty-'))
+    try {
+      assert.equal(await main(['config', 'check', '-c', empty], a.io), 1)
+      assert.equal(
+        a.err.join(''),
+        `config directory ${empty} has no config files (haraka quickstart <domain> writes one)\n`,
+      )
+      assert.equal(a.out.join(''), '')
+      fs.writeFileSync(path.join(empty, '.DS_Store'), '')
+      fs.mkdirSync(path.join(empty, 'dkim'))
+      assert.equal(await main(['config', 'check', '-c', empty], a.io), 1, 'a dot file or a directory is no config')
+      fs.writeFileSync(path.join(empty, 'me'), 'x\n')
+      assert.equal(await main(['config', 'check', '-c', empty], a.io), 0)
+    } finally {
+      fs.rmSync(empty, { recursive: true, force: true })
+    }
+  })
+
+  it('-c <dir> that does not exist fails before anything is made', async () => {
+    const a = io()
+    const missing = path.join(root, 'nowhere')
+    assert.equal(await main(['-c', missing], a.io), 1)
+    assert.equal(a.err.join(''), `config directory ${missing} does not exist (haraka quickstart <domain> writes one)\n`)
+    assert.equal(fs.existsSync(missing), false)
+  })
+
   it('explain asks the admin API with the operator token', async () => {
     const a = io()
     assert.equal(await main(['explain', 'known', '-c', root], a.io), 0)

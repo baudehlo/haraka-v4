@@ -15,6 +15,7 @@ import {
   createQueueForward,
   createQueueSender,
   createSieveRunner,
+  type ForwardSeal,
   JMAP_VACATION_ENTRY,
   metadataScriptStore,
   srsLookup,
@@ -25,6 +26,8 @@ const SRS = { secret: 'sekrit', domain: 'example.com' }
 
 function setup(
   extra: Partial<Parameters<typeof createSieveRunner>[0]> = {},
+  seal?: ForwardSeal,
+  aliases: Record<string, readonly string[]> = {},
   deliverOpts: Partial<Parameters<typeof createDeliverService>[0]> = {},
 ) {
   const store = memoryStore()
@@ -38,6 +41,7 @@ function setup(
       { name: 'alice', emails: ['alice@example.com', 'a.smith@example.com'] },
       { name: 'bob', emails: ['bob@example.com'] },
     ],
+    aliases,
     domains: [{ name: 'example.com' }],
   })
   const runner = createSieveRunner({
@@ -54,7 +58,11 @@ function setup(
     store,
     log,
     sieve: runner,
-    forward: createQueueForward({ queue: () => queue, srs: { ...SRS, now, local: (d) => d === 'example.com' } }),
+    forward: createQueueForward({
+      queue: () => queue,
+      srs: { ...SRS, now, local: (d) => d === 'example.com' },
+      ...(seal && { seal }),
+    }),
     now,
     ...deliverOpts,
   })
@@ -165,6 +173,73 @@ if header :matches "subject" "*?" { addflag "\\\\Flagged"; fileinto :create "Foo
     const again = await s.deliver(q.text)
     assert.equal(again.outcome, 'stored')
     assert.equal((await s.queued()).length, 1)
+  })
+
+  it('seals what it forwards: the ARC set on top, over the message as it goes out (mark included)', async () => {
+    const seen: { sender: string; text: string }[] = []
+    const seal: ForwardSeal = async ({ item, body }) => {
+      seen.push({ sender: item.mailFrom.address, text: await new Response(body).text() })
+      return 'ARC-Seal: i=1; d=example.com\r\nARC-Authentication-Results: i=1; mx\r\n'
+    }
+    const s = setup({}, seal, { 'team@example.com': ['bob@example.com', 'far@elsewhere.example'] })
+    await s.activate('redirect "alice@elsewhere.example";')
+    await s.deliver(mail())
+    await s.deliver(mail({ Subject: 'list' }), 'team@example.com')
+    const queued = await s.queued()
+    assert.equal(queued.length, 2)
+    for (const q of queued)
+      assert.match(q.text, /^ARC-Seal: i=1; d=example\.com\r\nARC-Authentication-Results: i=1; mx\r\n/)
+    assert.match((queued[0] as { text: string }).text, /mx\r\nX-Haraka-Sieve-Redirect: alice\r\nFrom: Sender/)
+    assert.match((queued[1] as { text: string }).text, /mx\r\nFrom: Sender/)
+    assert.deepEqual(
+      seen.map((x) => [x.sender, x.text.startsWith('X-Haraka-Sieve-Redirect: alice\r\n')]),
+      [
+        ['sender@remote.example', true],
+        ['sender@remote.example', false],
+      ],
+    )
+  })
+
+  it('seals a forward of a message past max_in_memory, spooled or re-opened, over the whole message', async () => {
+    const big = mail({}, 'y'.repeat(78).concat('\r\n').repeat(1024))
+    const seen: string[] = []
+    const seal: ForwardSeal = async ({ body }) => {
+      seen.push(await new Response(body).text())
+      return 'ARC-Seal: i=1; d=example.com\r\n'
+    }
+    const spoolDir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-sieve-seal-'))
+    try {
+      for (const reopen of [false, true]) {
+        seen.length = 0
+        const s = setup({}, seal, { 'team@example.com': ['far@elsewhere.example'] }, { maxInMemory: 4096, spoolDir })
+        await s.activate('redirect "alice@elsewhere.example";')
+        const source = () => (reopen ? { open: async () => body(big) } : body(big))
+        await s.deliverer.deliver({ ...makeItem(['alice@example.com']), size: big.length }, source())
+        await s.deliverer.deliver({ ...makeItem(['team@example.com']), size: big.length }, source())
+        const marked = `X-Haraka-Sieve-Redirect: alice\r\n${big}`
+        assert.deepEqual(seen, [marked, big])
+        assert.deepEqual(
+          (await s.queued()).map((q) => q.text),
+          [`ARC-Seal: i=1; d=example.com\r\n${marked}`, `ARC-Seal: i=1; d=example.com\r\n${big}`],
+        )
+      }
+      assert.deepEqual(fs.readdirSync(spoolDir), [])
+    } finally {
+      fs.rmSync(spoolDir, { recursive: true, force: true })
+    }
+  })
+
+  it('a sealer that returns null, or throws, leaves the forward as it was', async () => {
+    const quiet = setup({}, async () => null)
+    await quiet.activate('redirect "alice@elsewhere.example";')
+    await quiet.deliver(mail())
+    assert.match((await quiet.queued())[0]?.text as string, /^X-Haraka-Sieve-Redirect: alice\r\nFrom: Sender/)
+    const broken = setup({}, async () => {
+      throw new Error('sealer bug')
+    })
+    await broken.activate('redirect "alice@elsewhere.example";')
+    assert.equal((await broken.deliver(mail())).outcome, 'forwarded')
+    assert.match((await broken.queued())[0]?.text as string, /^X-Haraka-Sieve-Redirect: alice\r\nFrom: Sender/)
   })
 
   it('keeps a local sender unrewritten', async () => {
@@ -320,7 +395,7 @@ if body :raw :contains "--b1--" { keep; }`
 
   /** Everything the delivery produced: outcomes, each mailbox's bytes, the redirected copies. */
   async function run(deliverOpts: Partial<Parameters<typeof createDeliverService>[0]>, reopen: boolean) {
-    const s = setup({}, deliverOpts)
+    const s = setup({}, undefined, {}, deliverOpts)
     await s.activate(script)
     const bytes = new TextEncoder().encode(large)
     const source = reopen ? { open: async () => body(large) } : body(large)

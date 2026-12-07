@@ -91,6 +91,7 @@ node packages/services/auth/src/cli.ts -c <config-dir> user role bob@example.com
 # user passwd|enable|disable|del|sign-out-everywhere|list, domain add|list, alias add|del, app-password, resolve
 # user list: name, kind, status, addresses, then the roles when it has any
 # (passwd, disable, del and sign-out-everywhere end the running server's sessions through the shared KV)
+# a bad command prints the usage before anything is opened: no config load, no directory database
 ```
 
 ## Configuration

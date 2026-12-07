@@ -1,12 +1,22 @@
 import { randomBytes } from 'node:crypto'
 import type { AccountId, Address, Cancellable, DomainName, PrincipalId, QueueId, TraceId } from '@haraka/core'
 import { type ForwardRequest, senderVerified } from '@haraka/deliver'
-import type { Destination, QueueStore } from '@haraka/queue'
+import type { Destination, QueueItem, QueueStore } from '@haraka/queue'
 import { type SrsOptions, srsForward } from './srs.ts'
 import type { OutgoingMessage } from './vacation.ts'
 
 /** Marks a message a Sieve redirect sent on; the runner drops a redirect of a message already marked by the account. */
 export const REDIRECT_HEADER = 'X-Haraka-Sieve-Redirect'
+
+/**
+ * Seals a message this server forwards (ARC, RFC 8617; `createArcSealer` in @haraka/mailauth): it reads the body as it
+ * goes out and returns the header block for its top, or null when nothing was sealed.
+ */
+export type ForwardSeal = (input: {
+  readonly item: QueueItem
+  readonly body: ReadableStream<Uint8Array>
+  readonly signal?: Cancellable
+}) => Promise<string | null>
 
 export interface QueueSendOptions {
   /** Read on each send, so a queue that starts later is picked up. */
@@ -18,6 +28,11 @@ export interface QueueSendOptions {
     /** Senders in these domains are ours and are not rewritten. */
     readonly local?: (domain: string) => boolean | Promise<boolean>
   }
+  /**
+   * Seals every forwarded message (aliases, list members, Sieve redirects); without it none is sealed. The sealer
+   * reads the body, so `body()` is called twice.
+   */
+  readonly seal?: ForwardSeal
 }
 
 export function toAddress(email: string): Address {
@@ -103,10 +118,20 @@ export function createQueueForward(
     const rewritten =
       opts.srs && sender && !(await opts.srs.local?.(domain)) ? srsForward(sender, opts.srs, verified) : sender
     const mark = req.reason === 'redirect' && req.account ? `${REDIRECT_HEADER}: ${req.account}\r\n` : ''
+    // a fresh reader on each call: a large message is re-read from its source (docs/stream ST7)
+    const outgoing = async () => {
+      const body = await req.body()
+      return mark ? prefixed(mark, body) : body
+    }
+    // the seal covers the message as it goes out, mark included, and goes on top of it; a sealer that throws is a
+    // bug, and the forward still goes on
+    const seal = opts.seal
+      ? await opts.seal({ item: req.item, body: await outgoing(), signal }).catch(() => null)
+      : null
     const { notify, ret } = effectiveRedirectDsn(req, verified)
     const mailParams = ret ? { ...req.item.mailParams, RET: ret } : req.item.mailParams
     const dsn = ret ? { ...req.item.dsn, ret } : req.item.dsn
-    const body = await req.body()
+    const body = await outgoing()
     const items = await queueOf(opts).enqueue(
       {
         traceId: req.item.traceId,
@@ -123,7 +148,7 @@ export function createQueueForward(
         notes: { ...req.item.notes, forward: { reason: req.reason, from: req.item.id, account: req.account } },
         origin: req.item.origin,
         dsn,
-        body: mark ? prefixed(mark, body) : body,
+        body: seal ? prefixed(seal, body) : body,
       },
       signal,
     )
