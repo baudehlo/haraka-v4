@@ -4,8 +4,9 @@ import https from 'node:https'
 import tls from 'node:tls'
 import { type Duplex, Readable } from 'node:stream'
 import { type CertStore, type Logger, publishDiagnostic, type SessionId } from '@haraka/core'
-import { addressKey, listenTcp, normaliseIp } from '@haraka/wire'
+import { addressKey, listenTcp, normaliseIp, ocspListener } from '@haraka/wire'
 import { clientAddress, isTrustedProxy, type ProxyTrust } from './client-address.ts'
+import type { OcspStapler } from './ocsp.ts'
 import type { HttpClient, HttpMount } from './service.ts'
 
 /** Checks the credentials an `operator` or `user` mount needs; null = allowed, else the refusal to send. */
@@ -21,6 +22,8 @@ export interface HttpListenerOptions {
     readonly certStore?: CertStore
     /** `tls.ini [main] min_version`, as the TCP listeners use it. */
     readonly minVersion?: 'TLSv1.2' | 'TLSv1.3'
+    /** `tls.ini [main] ocsp_stapling`, as the TCP listeners use it. */
+    readonly ocsp?: OcspStapler
   }
   readonly mounts: () => readonly HttpMount[]
   readonly authorize: HttpAuthCheck
@@ -261,13 +264,15 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
   const pem = (v: string | Uint8Array) => (typeof v === 'string' ? v : Buffer.from(v))
   const minVersion = opts.tls?.minVersion
   const sni = opts.tls?.certStore ? { SNICallback: sniCallback(opts.tls.certStore, log, minVersion) } : {}
-  const create = () =>
-    opts.tls
-      ? https.createServer(
-          { key: pem(opts.tls.key), cert: pem(opts.tls.cert), ...(minVersion && { minVersion }), ...sni },
-          handler,
-        )
-      : http.createServer(handler)
+  const create = () => {
+    if (!opts.tls) return http.createServer(handler)
+    const server = https.createServer(
+      { key: pem(opts.tls.key), cert: pem(opts.tls.cert), ...(minVersion && { minVersion }), ...sni },
+      handler,
+    )
+    if (opts.tls.ocsp) server.on('OCSPRequest', ocspListener(opts.tls.ocsp))
+    return server
+  }
   const servers: http.Server[] = []
   // per address across every bound host, so one client cannot hold all of them
   const perAddress = new Map<string, number>()

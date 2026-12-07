@@ -124,6 +124,20 @@ export function mxHosts(answer: unknown, domain: string): MxHost[] {
         },
       }),
       ...(mx.bind !== undefined && { bindIp: String(mx.bind) }),
+      ...tlsOf(mx),
     }
   })
+}
+
+const V3_TLS = new Map<string, NonNullable<MxHost['tls']>>([
+  ['none', 'none'],
+  ['opportunistic', 'opportunistic'],
+  ['required', 'required'],
+  ['verified', 'verify'],
+])
+
+/** v3 `mx.tls` as tls_socket.get_tls_mode reads it; any other value leaves outbound.ini's mode. */
+function tlsOf(mx: Record<string, unknown>): { tls?: MxHost['tls'] } {
+  const tls = V3_TLS.get(String(mx.tls).toLowerCase())
+  return tls ? { tls } : {}
 }

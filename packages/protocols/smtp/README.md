@@ -14,8 +14,8 @@ engine. Sockets come from `@haraka/wire`.
   ENHANCEDSTATUSCODES, STARTTLS, AUTH (334 continuations, 12288-octet lines, initial response redacted),
   DSN, CHUNKING/BDAT, REQUIRETLS, LIMITS, DELIVERBY, MT-PRIORITY. Parameters of extensions not offered get 555.
 - DATA path: per-chunk dot-unstuffing, size limit (`message-too-large`), body passed on as subarrays of the input.
-- Smuggling defences: bare LF/CR in commands → 500; in DATA `reject` (451 and close) or `normalise` (to CRLF, end
-  marker must be a real CRLF.CRLF); lines pipelined after end-of-DATA get 503 each (8192 bytes closes); plaintext
+- Smuggling defences: bare LF/CR in commands → 500; in DATA `reject` (451 and close) or `normalise` (to CRLF, a CR run
+  before LF as one line end; the end marker must be a real CRLF.CRLF); lines pipelined after end-of-DATA get 503 each (8192 bytes closes); plaintext
   pipelined after STARTTLS is discarded; a TLS ClientHello on a plaintext port gets 501 and a close.
 - Client engine (`createClientEngine`): greeting, EHLO, pipelined MAIL/RCPT groups, DATA dot-stuffing (bare CR/LF
   becomes CRLF), BDAT framing, LMTP replies, SASL steps, STARTTLS, reuse via RSET.

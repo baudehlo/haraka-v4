@@ -1,8 +1,10 @@
 import os from 'node:os'
+import { HarakaError } from '@haraka/core'
 import { type Infer, preprocess, schema, v3True } from '@haraka/settings'
 import { parseDuration, parseSchedule } from './classify.ts'
 import type { AddressPreference } from './mx.ts'
 import type { RunnerSettings } from './runner.ts'
+import { hostList, type TlsHostLists } from './tls-policy.ts'
 
 /** `outbound.ini`. Every key has a default, so an empty file is valid. */
 export const outboundConfigShape = {
@@ -58,9 +60,15 @@ export const outboundConfigShape = {
     unverified: 'enum:drop|send=drop',
   },
   tls: {
-    mode: 'enum:none|opportunistic|verify=opportunistic',
-    verify_domains: 'list=',
-    no_tls_domains: 'list=',
+    mode: 'enum:none|opportunistic|required|verify=opportunistic',
+    /** Recipient domains whose MX hosts get `verify` (v3 tls.ini `[outbound] force_tls_hosts` when unset). */
+    verify_domains: 'list?',
+    /** Recipient domains whose MX hosts get no STARTTLS (v3 tls.ini `[outbound] no_tls_hosts` when unset). */
+    no_tls_domains: 'list?',
+    /** MX host names, addresses and CIDRs that get `verify` (v3 `force_tls_hosts` when unset). */
+    verify_hosts: 'list?',
+    /** MX host names, addresses and CIDRs that get no STARTTLS (v3 `no_tls_hosts` when unset). */
+    no_tls_hosts: 'list?',
     mta_sts: 'bool=true',
     /** DANE (RFC 7672): needs `dane_resolver`, a DNSSEC-validating resolver on a trusted path. */
     dane: 'bool=false',
@@ -69,6 +77,9 @@ export const outboundConfigShape = {
     min_version: 'enum:TLSv1.2|TLSv1.3=TLSv1.2',
     /** Extra CA bundle (PEM) trusted next to the system roots. */
     ca: 'path?',
+    /** Client certificate (PEM files in config/), sent when an MX asks for one (v3 tls.ini `[outbound] key`, `cert`). */
+    key: 'string?',
+    cert: 'string?',
   },
   /** RFC 8460 reports to the domains that publish `_smtp._tls`, sent after each UTC day. */
   tls_rpt: {
@@ -94,7 +105,29 @@ export const outboundConfigShape = {
 
 export type OutboundConfig = Infer<typeof outboundConfigShape>
 
+/**
+ * The outbound keys of a v3 tls.ini (`tls_socket.load_plugin_tls_options`): `[outbound]`, with `force_tls_hosts`
+ * inherited from `[main]`. Each list matched the MX name, its address and the recipient domain.
+ */
+export const v3TlsIniShape = {
+  main: { force_tls_hosts: 'list?' },
+  outbound: { no_tls_hosts: 'list=', force_tls_hosts: 'list?', key: 'string?', cert: 'string?' },
+} as const
+
+export type V3TlsIni = Infer<typeof v3TlsIniShape>
+
+export const v3TlsIniSchema = schema(v3TlsIniShape)
+
 type Sections = Record<string, Record<string, unknown> | undefined>
+
+/** v3 `tls` (#3677); `verified` is v4's `verify`, and an unknown value fails validation as v4's would. */
+function v3TlsMode(main: Record<string, unknown>): unknown {
+  if (main.tls !== undefined) {
+    const mode = String(main.tls).toLowerCase()
+    return mode === 'verified' ? 'verify' : mode
+  }
+  return main.enable_tls === undefined || v3True(main.enable_tls) ? undefined : 'none'
+}
 
 /** v3 `inet_prefer`; its `default` (the resolver's order) keeps v4's. */
 const V3_PREFERENCE: Record<string, string> = { v4: 'prefer-ipv4', v6: 'prefer-ipv6' }
@@ -123,7 +156,7 @@ function withV3(input: unknown): Sections {
       max_connections: main.concurrency_max,
       address_preference: V3_PREFERENCE[String(main.inet_prefer)],
     },
-    tls: { mode: main.enable_tls === undefined || v3True(main.enable_tls) ? undefined : 'none' },
+    tls: { mode: v3TlsMode(main) },
     timeouts: { connect: main.connect_timeout },
     pool: { idle: main.pool_timeout },
     retry: { schedule: v3Retry(main) },
@@ -146,8 +179,11 @@ export interface ServiceSettings extends RunnerSettings {
   readonly pool: { readonly maxMessages: number; readonly idleMs: number }
   readonly timeouts: { connectMs: number; greetingMs: number; commandMs: number; dataEndMs: number }
   readonly caFile: string | null
+  /** Client certificate files in config/. */
+  readonly clientCert: { readonly key: string; readonly cert: string } | null
   readonly daneResolver: { readonly host: string; readonly port: number } | null
   readonly tlsRpt: { readonly enabled: boolean; readonly org: string; readonly contact: string; readonly from: string }
+  readonly tlsHosts: TlsHostLists
 }
 
 /** `host`, `host:port`, `[v6]` or `[v6]:port`. */
@@ -156,8 +192,22 @@ export function hostPort(text: string, port: number): { readonly host: string; r
   return m ? { host: m[1] as string, port: m[2] ? Number(m[2]) : port } : { host: text, port }
 }
 
-export function toSettings(c: OutboundConfig, hostname: string = os.hostname()): ServiceSettings {
+function clientCertFiles(key: string | null, cert: string | null): ServiceSettings['clientCert'] {
+  if (key === null && cert === null) return null
+  if (key === null || cert === null)
+    throw new HarakaError('CONFIG_INVALID', 'outbound client certificate: set both key and cert')
+  return { key, cert }
+}
+
+export function toSettings(
+  c: OutboundConfig,
+  hostname: string = os.hostname(),
+  tlsIni: V3TlsIni | null = null,
+): ServiceSettings {
   const me = c.main.me ?? hostname
+  const verify = tlsIni?.outbound.force_tls_hosts ?? tlsIni?.main.force_tls_hosts ?? []
+  const noTls = tlsIni?.outbound.no_tls_hosts ?? []
+  const lower = (list: readonly string[]) => list.map((d) => d.toLowerCase())
   return {
     enabled: c.main.enabled,
     me,
@@ -175,8 +225,8 @@ export function toSettings(c: OutboundConfig, hostname: string = os.hostname()):
     dsnUnverified: c.dsn.unverified,
     tls: {
       mode: c.tls.mode,
-      verifyDomains: c.tls.verify_domains.map((d) => d.toLowerCase()),
-      noTlsDomains: c.tls.no_tls_domains.map((d) => d.toLowerCase()),
+      verifyDomains: lower(c.tls.verify_domains ?? verify),
+      noTlsDomains: lower(c.tls.no_tls_domains ?? noTls),
       mtaSts: c.tls.mta_sts,
       dane: c.tls.dane && c.tls.dane_resolver !== null,
       minVersion: c.tls.min_version,
@@ -201,6 +251,8 @@ export function toSettings(c: OutboundConfig, hostname: string = os.hostname()):
       dataEndMs: c.timeouts.data_end,
     },
     caFile: c.tls.ca,
+    clientCert: clientCertFiles(c.tls.key ?? tlsIni?.outbound.key ?? null, c.tls.cert ?? tlsIni?.outbound.cert ?? null),
+    tlsHosts: { verify: hostList(c.tls.verify_hosts ?? verify), noTls: hostList(c.tls.no_tls_hosts ?? noTls) },
     daneResolver: c.tls.dane && c.tls.dane_resolver ? hostPort(c.tls.dane_resolver, 53) : null,
     tlsRpt: {
       enabled: c.tls_rpt.enabled,

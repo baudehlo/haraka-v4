@@ -65,8 +65,29 @@ describe('v3 test/connection.js: bare CR or LF inside DATA (#3682)', () => {
   it('normalise keeps the dot of .<CR> as content, like .<LF>', () => {
     const h = inData({ bareLineEndings: 'normalise' }).push('a\r\n.\r\r\nMAIL FROM:<f@x>\r\n.\rx\r\n.\r\n')
     assert.equal(h.ended, 1)
-    assert.equal(h.body, 'a\r\n.\r\n\r\nMAIL FROM:<f@x>\r\n.\r\nx\r\n')
+    assert.equal(h.body, 'a\r\n.\r\nMAIL FROM:<f@x>\r\n.\r\nx\r\n')
     assert.deepEqual(h.commands, [])
+  })
+
+  // sSMTP with PHP 8 mail() writes CR CR LF
+  it('normalise collapses a run of CRs before LF into one line end', () => {
+    const h = inData({ bareLineEndings: 'normalise' }).push('one\r\r\n\r\r\r\ntwo\r\r\n.\r\n')
+    assert.equal(h.ended, 1)
+    assert.equal(h.body, 'one\r\n\r\ntwo\r\n')
+  })
+
+  it('normalise collapses a CR run split across reads', () => {
+    const h = inData({ bareLineEndings: 'normalise' })
+    for (const chunk of ['one\r\r', '\r', '\r\ntwo\r', '\r', '\nthree\r\r', 'x\r\n.\r\n']) h.push(chunk)
+    assert.equal(h.ended, 1)
+    assert.equal(h.body, 'one\r\ntwo\r\nthree\r\n\r\nx\r\n')
+  })
+
+  it('normalise counts a CR run against the line limit: bare CRs end lines until the rest fits', () => {
+    const h = inData({ bareLineEndings: 'normalise', maxDataLine: 8 })
+    for (const chunk of [`ab${'\r'.repeat(6)}`, '\r'.repeat(4), '\nc\r\n.\r\n']) h.push(chunk)
+    assert.equal(h.ended, 1)
+    assert.equal(h.body, `ab${'\r\n'.repeat(5)}c\r\n`)
   })
 })
 

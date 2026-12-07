@@ -96,7 +96,7 @@ end of DATA → data_post → queue/queue_outbound (provide) → plugin receipt,
 | `get_smtp_server:575` (`net.createServer`/`tls_socket.createServer`), `onConnect` | `createWireDriver().listen` in `packages/protocols/wire/src/socket-driver.ts` | One driver for every TCP protocol: SMTP, LMTP-in, IMAP, POP3, ManageSieve (their `tcp` mounts all go through `Server.listen`). Outbound and LMTP-out use the same driver's `connect`. HTTP has its own listener in `http.ts` |
 | `line_socket.js` + `process_data:376`/`_process_data:401` (line splitting on the socket) | engines get raw bytes; framing is the engine's | The driver knows no protocol. Engines are sans-IO: `push(bytes)`/`submit(input)`/`transport(event)` return actions (`write`, `starttls`, `close`, timers, pause/resume) (`packages/protocols/wire/src/engine.ts`) |
 | `tls_socket.js` `pluggableStream:34` (socket swap for STARTTLS) | `upgrade()` and `SocketConnection.#starttls` | STARTTLS runs after the 220's write callback; plaintext pipelined behind STARTTLS is discarded |
-| `tls_socket.js` `load_tls_ini:198`, `get_certs_dir:445`, `SNICallback:439` | `tls.ini [main] key, cert, min_version` read in `createServer`; `layeredCertStore` in `cert-stores.ts`; `ContextCache` (SNI) in `socket-driver.ts` | Certificates come from `CertStore`s: services (`HarakaService.certStores`, the ACME store in `@haraka/onboard`), plugins (`certStoresExtensionPoint`), then tls.ini. A store's `watch` drops cached contexts on renewal. No `config/tls/` directory scan, OCSP stapling, dhparam or per-plugin TLS options |
+| `tls_socket.js` `load_tls_ini:198`, `get_certs_dir:445`, `SNICallback:439` | `tls.ini [main] key, cert, min_version` read in `createServer`; `layeredCertStore` in `cert-stores.ts`; `ContextCache` (SNI) in `socket-driver.ts` | Certificates come from `CertStore`s: services (`HarakaService.certStores`, the ACME store in `@haraka/onboard`), plugins (`certStoresExtensionPoint`), then tls.ini. A store's `watch` drops cached contexts on renewal. `addOCSP`/`ocspStapler` → `ocspStapler` (`packages/kernel/haraka/src/ocsp.ts`) with `tls.ini [main] ocsp_stapling` (v3 `requestOCSP`), on the wire listeners (`TlsOptions.ocsp`) and HTTPS; no `@haraka/ocsp` dependency. No `config/tls/` directory scan, dhparam or per-plugin TLS options |
 | the `tls` plugin advertised STARTTLS when it found a key | built into the `smtp` service; the `tls` plugin line only logs a notice (P3) | STARTTLS without a certificate runs plaintext with a warning; implicit TLS without one refuses to boot (S4, S27) |
 | HAProxy `PROXY` as an SMTP verb (`cmd_proxy:1246`, `connection.ini [haproxy] hosts`), prefix sniffing in `create_smtps_server:439` | `readProxyHeader` (`socket-driver.ts`), `parseProxy` (`proxy.ts`) | PROXY v1 and v2, before any engine byte, only from `proxy_trusted` CIDRs, with a header timeout |
 | `inactivity_timeout` | `smtp.ini [main] idle_timeout` (5m; v3's key when unset, `readSmtpConfig`) → driver `idleMs`; write-stall close (30 s); read/write high-water marks; cork per turn | Timers are driver-owned; engines ask for them by name (#40) |
@@ -114,7 +114,7 @@ end of DATA → data_post → queue/queue_outbound (provide) → plugin receipt,
 - DATA: `#scan` finds line starts with `Buffer.indexOf`, unstuffs dots and hands on subarrays of the input. v3 ran
   `accumulate_data:1601` once per line. BDAT/CHUNKING is new.
 - Smuggling defences (v3 had some of them): bare LF/CR in a command → 500 5.5.2 (B2; `bare_lf = normalise` relaxes
-  it); in DATA, `reject` answers 451 and closes, `normalise` turns it into CRLF and only a real `CRLF.CRLF` ends
+  it); in DATA, `reject` answers 451 and closes, `normalise` turns it (and a CR run before LF) into CRLF and only a real `CRLF.CRLF` ends
   DATA. Commands sent after end-of-DATA, before its reply, get one 503 each (B1); a TLS ClientHello on a plaintext
   port gets 501 and a close.
 - A second MAIL in a transaction is 503 (B3); v3 reset silently.
@@ -329,7 +329,7 @@ Every attempt ends in terminal events that cover each recipient once (below). A 
 | `convert_temp_failed_to_bounce:1348` (past `temp_fail_intervals`) | expiry in `#finish` | Past `retry.schedule` or `retry.max_age` (5 d) the recipient bounces 5.4.7 with the last error |
 | `bounce:1253`, `bounce_respond:1275`, `populate_bounce_message:977`, `double_bounce:1311` | `bounce` observe hook; `queueDsn` (`dsn-queue.ts`), `buildDsn` (`dsn.ts`) | RFC 3464 in RFC 6522 multipart/report; RFC 6533 for UTF-8 recipients; `Auto-Submitted: auto-replied`; RET absent → `dsn.ret` (HDRS); FULL capped at `dsn.max_full` (O23). NOTIFY honoured, one delay DSN after `retry.delay_notice` (4 h), `relayed` DSNs (O24). DSNs are queue items of class `dsn` (class `local` when the sender has a mailbox here, S22), DKIM-signed for `main.me` when keys exist (O33a). Null-sender mail is never bounced (O25); v3's `double_bounce` only logged and unlinked |
 | `bounce_message`, `bounce_message_html`, `bounce_message_image` templates | none | Fixed text. A `bounce` hook suppresses the DSN with `discard` (v3: any verdict but CONT); it runs before the DSN is queued |
-| `get_force_tls:1414`, `tls.js` `get_tls_options:39`, `[outbound]` in tls.ini, `no_tls_hosts`/`force_tls_hosts` | `basePolicy`, `filterMx` (`tls-policy.ts`), `tls_policy` hook, `planTls` (`packages/protocols/smtp/src/client-policy.ts`) | Strictest wins: `[tls] mode` (`none`, `opportunistic`, `verify`), `verify_domains`, `no_tls_domains`, MTA-STS, DANE, REQUIRETLS (O26) |
+| `get_force_tls:1414`, `tls.js` `get_tls_options:39`, `[outbound]` in tls.ini, `no_tls_hosts`/`force_tls_hosts` | `basePolicy`, `filterMx` (`tls-policy.ts`), `tls_policy` hook, `planTls` (`packages/protocols/smtp/src/client-policy.ts`) | Strictest wins: `[tls] mode` (`none`, `opportunistic`, `required`, `verify`), a v3 queue file's `force_tls` (at least `required`), `verify_domains`, `no_tls_domains`, MTA-STS, DANE, REQUIRETLS (O26) |
 | `check_tls_nogo:52`, `mark_tls_nogo:67` (Redis: skip TLS for a failing host for 7 days) | cleartext fallback on a new connection, per attempt (O27) | No memory of TLS failures; a policy that requires TLS never falls back |
 | none in v3.4.2 core or bundled plugins | MTA-STS (`mta-sts.ts`, RFC 8461, O28), DANE (`dane.ts`, `stubResolver` in `packages/services/outbound/src/dns/`, RFC 7672, O37–O39), REQUIRETLS (RFC 8689, O29), `TLS-Required: No` (O41), TLS-RPT collection and daily sending (`tls-rpt.ts`, `tls-rpt-send.ts`, O30, O42) | MTA-STS policies cached in KV when a KV service exists |
 | `get_mx` OK with `auth_user`/`auth_pass`, `smtp_forward` for outbound | `outbound.ini [relay]` (`host`, `port`, `user`, `pass`, `lmtp`, `implicit_tls`) for all non-local mail; `route` hook per destination; `get_mx` returning `MxHost.auth` (O32) | A refused AUTH to a relay defers, never bounces (O17). AUTH CRAM-MD5 is not offered |
@@ -349,13 +349,15 @@ The v3 keys of outbound.ini itself are read for their v4 key when that is unset 
 | --- | --- |
 | `disabled` | `[main] enabled` (true) |
 | `concurrency_max` (code default 10000) | `[main] max_connections` (100), `max_per_destination` (10), `[classes] dsn`, `report` (2) |
-| `enable_tls` | `[tls] mode` (`opportunistic`) |
+| `tls` (`opportunistic`; `none`, `required`, `verified`), `enable_tls` | `[tls] mode` (`opportunistic`; `verified` is `verify`) |
 | `maxTempFailures` (13), `temp_fail_intervals` (2^(n+5) s, about 3 days) | `[retry] schedule` (`1m,5m,10m,20m,40m,1h*2,2h*2,4h*4,8h*12`, same `*n` syntax, about 5 days), `max_age` (5d), `delay_notice` (4h), `quarantine_after_crashes` (5) |
 | `inet_prefer` (`default`, `v4`, `v6`) | `[main] address_preference` (`prefer-ipv4`, `prefer-ipv6`, `ipv4`, `ipv6`) |
 | `connect_timeout` (30) | `[timeouts] connect` (30s), `greeting` (5m), `command` (5m), `data_end` (10m) |
 | `local_mx_ok` | `[main] local_mx_ok` |
 | `always_split`, `received_header` | none |
-| `tls.ini [outbound]` `no_tls_hosts`, `force_tls_hosts`, `minVersion`, `ca` | `[tls] no_tls_domains`, `verify_domains`, `min_version`, `ca` |
+| `tls.ini [outbound]` `no_tls_hosts`, `force_tls_hosts` | `[tls] no_tls_domains` + `no_tls_hosts`, `verify_domains` + `verify_hosts` (read from tls.ini when unset) |
+| `tls.ini [outbound]` `minVersion`, `ca` | `[tls] min_version`, `ca` |
+| `tls.ini [outbound]` `key`, `cert` (inherited from `[main]`), `[main] mutual_tls`, `[mutual_auth_hosts]` | `[tls] key`, `cert` (read from `[outbound]` when unset; no inheritance, no per-host certificates, N42) |
 | `tls.ini [redis] disable_for_failed_hosts` | none |
 | none | `[main] me`, `lease` (10m), `poll` (5s); `[pool]`; `[dsn] ret`, `max_full`; `[tls] mta_sts`, `dane`, `dane_resolver`; `[tls_rpt]`; `[relay]` |
 

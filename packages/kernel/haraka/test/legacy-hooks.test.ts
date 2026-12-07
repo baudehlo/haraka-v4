@@ -265,6 +265,15 @@ describe('v3 outbound hooks on the HMailItem (hmail.js semantics)', () => {
         ],
       ],
       [{ exchange: 'c.test', bind: '192.0.2.77' }, [{ exchange: 'c.test', bindIp: '192.0.2.77', fromDns: false }]],
+      // v3 #3677: mx.tls overrides outbound.ini tls for that MX; v3's `verified` is v4's `verify`
+      [
+        [
+          { exchange: 'd.test', tls: 'Verified' },
+          { exchange: 'e.test', tls: 'none' },
+          { exchange: 'f.test', tls: 'bogus' },
+        ],
+        [{ exchange: 'd.test', tls: 'verify' }, { tls: 'none' }, { tls: undefined }],
+      ],
     ]
     for (const [answer, want] of cases) {
       const { kernel, attempt } = rig({

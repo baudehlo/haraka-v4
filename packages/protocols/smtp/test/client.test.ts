@@ -435,6 +435,13 @@ describe('client policy', () => {
     assert.deepEqual(planTls(req, caps('REQUIRETLS'), tlsInfo(true)), { step: 'proceed', report: 'success' })
   })
 
+  it('required: STARTTLS or no delivery, any certificate', () => {
+    const required = { mode: 'required', requireTls: false } as const
+    assert.deepEqual(planTls(required, caps('STARTTLS'), null), { step: 'starttls' })
+    assert.deepEqual(planTls(required, caps(), null), { step: 'fail', report: 'starttls-not-supported' })
+    assert.deepEqual(planTls(required, caps(), tlsInfo(false)), { step: 'proceed', report: 'success' })
+  })
+
   it('builds MAIL and RCPT parameters for what the peer offers', () => {
     const msg = { size: 100, eightBit: true, utf8: true, requireTls: true, dsn: { ret: 'HDRS', envid: 'a+b' } } as const
     assert.deepEqual(mailParams(caps('SIZE 1000', '8BITMIME', 'SMTPUTF8', 'DSN'), msg), {
