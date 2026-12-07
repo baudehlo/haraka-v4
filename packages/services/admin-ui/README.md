@@ -29,6 +29,12 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
   Cloudflare zone-scoped API token), then Preview changes (create / update / unchanged / conflict / by hand, with the
   reason and the value written), a Replace checkbox per conflict, Apply, and the DNS check. Other hosts: the
   host's instructions link, copy buttons, and a zone file to copy or download.
+- DNS warnings from onboard's scheduled checks (`/api/v1/onboard/dns-status`, scoped server-side to the user's
+  tenant): a banner on every page while any domain has problems, red for missing or wrong required records and
+  reverse DNS, amber for advice; each line names the domain (and its tenant, for operators) and links to the
+  domain's DNS check with that check highlighted (`#/domains/<domain>/dns/<check>`), or to its publish card
+  (`#/domains/<domain>/publish`). A badge on Domains in the navigation, a DNS column in the domain list and a DNS
+  tile on the dashboard. The status is read again on every navigation, after a check or publish, and every 5 minutes.
 - Directory: accounts (individual, shared, resource) with password, quota, addresses, tenant and roles at creation
   (operators may grant `operator`; tenant admins are offered `tenant-admin` only) and on the account page;
   enable/disable, app passwords, sign out everywhere; groups and lists (LDAP groups read-only); aliases; tenants.

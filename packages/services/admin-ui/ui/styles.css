@@ -738,7 +738,7 @@ legend {
 /* KPI summary strip */
 .kpi-strip {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 14px;
   margin-bottom: 16px;
 }
@@ -806,6 +806,22 @@ legend {
 
 .dot-muted {
   background: var(--muted);
+}
+
+.dot-warn {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px var(--warn-soft);
+}
+
+a.kpi-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+a.kpi-link:hover {
+  box-shadow:
+    var(--shadow-card),
+    0 0 0 1px var(--line-strong);
 }
 
 /* Cards */
@@ -1572,4 +1588,90 @@ td.value {
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   background: var(--bg2);
+}
+
+/* DNS status: the banner on every page, the nav badge, the highlighted check */
+.dns-banner {
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid;
+  font-size: 13px;
+}
+
+.dns-banner-error {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+
+.dns-banner-warn {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-color: var(--warn);
+}
+
+.dns-banner-link {
+  color: inherit;
+  font-weight: 600;
+}
+
+.dns-banner-head {
+  margin: 0 0 6px;
+}
+
+.dns-banner ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.dns-banner-item + .dns-banner-item {
+  margin-top: 2px;
+}
+
+.dns-banner-tenant {
+  margin-left: 6px;
+  font-weight: 600;
+}
+
+.dns-banner-msg::before {
+  content: " — ";
+}
+
+.dns-banner-more {
+  margin: 6px 0 0;
+}
+
+.nav-badge {
+  margin-left: auto;
+}
+
+.nav-badge::after {
+  content: attr(data-count);
+  display: inline-block;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+.nav-badge-error::after {
+  background: var(--danger);
+  color: var(--danger-fg);
+}
+
+.nav-badge-warn::after {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+tbody tr.highlight > * {
+  background: var(--accent-soft);
+}
+
+tbody tr.highlight > :first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
 }

@@ -1,4 +1,5 @@
 import { type ApiClient, seg } from './api.ts'
+import type { DomainStatus } from './dns-status.ts'
 
 /** The onboard admin API (docs/s-admin/api.md), mounted at `/api/v1/onboard`. */
 export type RecordType = 'MX' | 'TXT' | 'CNAME' | 'SRV' | 'TLSA' | 'A' | 'AAAA'
@@ -134,6 +135,11 @@ export class OnboardApi {
     (await this.#api.get<{ records: DnsRecord[] }>(`${this.#domain(domain)}/records`)).records
   doctor = (domain: string): Promise<DoctorReport> => this.#api.get(`${this.#domain(domain)}/doctor`)
   dnsHost = (domain: string): Promise<DnsHost> => this.#api.get(`${this.#domain(domain)}/dns-host`)
+  /** The latest scheduled (or manual) check of every domain the caller may see. */
+  dnsStatus = async (): Promise<readonly DomainStatus[]> =>
+    (await this.#api.get<{ domains: DomainStatus[] }>('/onboard/dns-status')).domains
+  latestReport = async (domain: string): Promise<DoctorReport | null> =>
+    (await this.#api.get<{ report: DoctorReport | null }>(`${this.#domain(domain)}/report`)).report
   publishInfo = (domain: string): Promise<PublishInfo> => this.#api.get(`${this.#domain(domain)}/publish`)
   /** Checked against the DNS host before they are stored; answers the summary. */
   saveCredentials = async (domain: string, c: ProviderCredentialsInput): Promise<Readonly<Record<string, string>>> =>

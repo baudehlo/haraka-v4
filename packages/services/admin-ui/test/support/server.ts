@@ -2,10 +2,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { dnsProvidersRef, type ProviderCredentials, route53Provider } from '@haraka/onboard'
+import { createServiceRef } from '@haraka/core'
+import { dnsProvidersRef, joinTxt, type ProviderCredentials, route53Provider } from '@haraka/onboard'
 import { clockServiceRef, createServer, dnsServiceRef, type LogRecord, type Server } from 'haraka'
 import { type FakeRoute53, type FakeZone, startFakeRoute53 } from '../../../../../conformance/admin/dns/route53.ts'
-import { joinTxt } from '@haraka/onboard'
 import { TestClock } from './clock.ts'
 import { Zone } from './zone.ts'
 
@@ -17,6 +17,9 @@ export const ME = 'mail.admin.test'
 export const SERVER_IP = '192.0.2.10'
 /** The access key the suite's Route 53 accepts. */
 export const ROUTE53_KEY = { accessKeyId: 'AKIASUITESUITESUITE1', secretAccessKey: 'suiteSecret/suiteSecret+0123' }
+
+/** The suite's fake Route 53, for the test hooks (`POST /__test/route53` adds a hosted zone). */
+export const fakeRoute53Ref = createServiceRef<FakeRoute53>('test.route53')
 
 export interface Suite {
   readonly server: Server
@@ -111,6 +114,7 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
       services: [
         { ref: dnsServiceRef, impl: zone },
         { ref: clockServiceRef, impl: clock },
+        { ref: fakeRoute53Ref, impl: route53 },
         // Cloudflare is covered by the onboard tests; the suite publishes through Route 53
         {
           ref: dnsProvidersRef,

@@ -1,5 +1,6 @@
 import type { JSX } from 'preact'
 import { useEffect, useMemo, useState } from 'preact/hooks'
+import { type DomainStatus, dnsCounts } from '../src/dns-status.ts'
 import { allowed, home, type Section, sections } from '../src/nav.ts'
 import { formatRoute, parseRoute, type Route, type View as SectionView } from '../src/routes.ts'
 import type { AdminSession } from '../src/session.ts'
@@ -8,6 +9,7 @@ import { Aliases } from './aliases.tsx'
 import { Bans } from './bans.tsx'
 import { Certificates } from './certificates.tsx'
 import { Dashboard } from './dashboard.tsx'
+import { DnsBanner } from './dns-banner.tsx'
 import { DomainDetail, Domains, DomainWizard } from './domains.tsx'
 import { GroupDetail, Groups } from './groups.tsx'
 import { type AppContext, Ctx, useStore } from './hooks.ts'
@@ -36,6 +38,9 @@ const THEME_ICON: Readonly<Record<Theme, IconName>> = {
   light: 'sun',
   dark: 'moon',
 }
+
+/** How often the shell re-reads the DNS status while open; it also re-reads on every navigation. */
+const DNS_REFRESH_MS = 5 * 60_000
 
 function initials(name: string): string {
   const clean = name.trim()
@@ -71,6 +76,25 @@ function Shell({ session, title }: { session: AdminSession; title: string }): JS
   const [menu, setMenu] = useState(false)
   const [notice, setNotice] = useState('')
   const [theme, setThemeState] = useState<Theme>(() => getTheme())
+  const [dns, setDns] = useState<readonly DomainStatus[] | null>(null)
+  const [dnsTick, setDnsTick] = useState(0)
+  const watchesDns = access !== null && (access.operator || access.tenantAdmin)
+  useEffect(() => {
+    if (!watchesDns) return
+    let live = true
+    session.onboard.dnsStatus().then(
+      (d) => live && setDns(d),
+      () => {},
+    )
+    return () => {
+      live = false
+    }
+  }, [watchesDns, route?.view, route?.id, dnsTick])
+  useEffect(() => {
+    if (!watchesDns) return
+    const timer = setInterval(() => setDnsTick((n) => n + 1), DNS_REFRESH_MS)
+    return () => clearInterval(timer)
+  }, [watchesDns])
   const ctx = useMemo<AppContext | null>(
     () =>
       access === null
@@ -86,8 +110,10 @@ function Shell({ session, title }: { session: AdminSession; title: string }): JS
               setNotice(message)
               setTimeout(() => setNotice((n) => (n === message ? '' : n)), 4000)
             },
+            dns,
+            reloadDns: () => setDnsTick((n) => n + 1),
           },
-    [session, access],
+    [session, access, dns],
   )
   const view = route?.view
   useEffect(() => {
@@ -103,7 +129,7 @@ function Shell({ session, title }: { session: AdminSession; title: string }): JS
     return () => window.removeEventListener('keydown', onKey)
   }, [menu])
   if (ctx === null || principal === null) return <div class="boot">Loading…</div>
-  const effective: Route = route ?? { view: home(ctx.access), id: null, sub: null }
+  const effective: Route = route ?? { view: home(ctx.access), id: null, sub: null, item: null }
   const nav = sections(ctx.access)
   const byView = new Map<SectionView, Section>(nav.map((s) => [s.view, s]))
   const groups = NAV_GROUPS.map((g) => ({
@@ -177,6 +203,7 @@ function Shell({ session, title }: { session: AdminSession; title: string }): JS
                     >
                       <Icon name={s.view} />
                       <span>{s.label}</span>
+                      {s.view === 'domains' ? <DnsNavBadge dns={dns} /> : null}
                     </a>
                   </li>
                 ))}
@@ -185,6 +212,7 @@ function Shell({ session, title }: { session: AdminSession; title: string }): JS
           ))}
         </nav>
         <main id="main" class="main">
+          {dns ? <DnsBanner dns={dns} operator={ctx.access.operator} /> : null}
           {allowed(effective.view, ctx.access) ? (
             <View route={effective} />
           ) : (
@@ -208,6 +236,25 @@ function Shell({ session, title }: { session: AdminSession; title: string }): JS
   )
 }
 
+function DnsNavBadge({ dns }: { dns: readonly DomainStatus[] | null }): JSX.Element | null {
+  if (dns === null) return null
+  const { failing, warning } = dnsCounts(dns)
+  if (failing + warning === 0) return null
+  const n = failing || warning
+  const what = failing ? 'with DNS problems' : 'with DNS warnings'
+  const label = `${n} ${n === 1 ? 'domain' : 'domains'} ${what}`
+  // the count is drawn by CSS from data-count, so the link's text stays the section name
+  return (
+    <span
+      class={`nav-badge nav-badge-${failing ? 'error' : 'warn'}`}
+      data-count={n}
+      role="img"
+      aria-label={label}
+      title={label}
+    />
+  )
+}
+
 function View({ route }: { route: Route }): JSX.Element {
   switch (route.view) {
     case 'dashboard':
@@ -215,7 +262,11 @@ function View({ route }: { route: Route }): JSX.Element {
     case 'domains':
       if (route.id && route.sub === 'setup') return <DomainWizard key={route.id} domain={route.id} />
       if (route.id === 'new') return <DomainWizard key="new" domain={null} />
-      return route.id ? <DomainDetail key={route.id} name={route.id} /> : <Domains />
+      return route.id ? (
+        <DomainDetail key={route.id} name={route.id} section={route.sub} focus={route.item} />
+      ) : (
+        <Domains />
+      )
     case 'accounts':
       return route.id ? <AccountDetail key={route.id} id={route.id} /> : <Accounts />
     case 'groups':

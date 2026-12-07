@@ -1,4 +1,5 @@
 import { Fragment, type JSX } from 'preact'
+import { dnsCounts } from '../src/dns-status.ts'
 import { formatTime, relativeTime } from '../src/format.ts'
 import { parsePrometheus, summarize } from '../src/metrics.ts'
 import { formatRoute } from '../src/routes.ts'
@@ -8,6 +9,27 @@ import { Icon } from './icons.tsx'
 import { Badge, Card, ErrorText, Loading, Page, Table } from './widgets.tsx'
 
 const n = (v: number | null) => (v === null ? 'n/a' : String(v))
+
+function DnsKpi(): JSX.Element {
+  const { dns } = useApp()
+  const counts = dns ? dnsCounts(dns) : null
+  const ok = counts ? (dns?.length ?? 0) - counts.failing - counts.warning : 0
+  const dot = counts === null ? 'dot-muted' : counts.failing ? 'dot-error' : counts.warning ? 'dot-warn' : 'dot-ok'
+  return (
+    <a class="kpi kpi-link" href={formatRoute({ view: 'domains' })} data-kpi="dns">
+      <div class="kpi-label">DNS</div>
+      <div class="kpi-value kpi-status">
+        <span class={`status-dot ${dot}`} aria-hidden="true" />
+        <span>
+          {counts === null ? '—' : counts.failing ? `${counts.failing} to fix` : counts.warning ? 'Advice' : 'All OK'}
+        </span>
+      </div>
+      <div class="kpi-meta">
+        {counts === null ? 'Not checked yet' : `${ok} OK · ${counts.failing} failing · ${counts.warning} with advice`}
+      </div>
+    </a>
+  )
+}
 
 export function Dashboard(): JSX.Element {
   const { session, now } = useApp()
@@ -49,6 +71,7 @@ export function Dashboard(): JSX.Element {
                 : 'Unavailable'}
           </div>
         </div>
+        <DnsKpi />
         <div class="kpi">
           <div class="kpi-label">Messages in</div>
           <div class="kpi-value num-inline">{summary ? n(summary.messagesIn) : '—'}</div>

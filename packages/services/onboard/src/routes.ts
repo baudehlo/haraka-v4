@@ -157,7 +157,10 @@ export function onboardMount(opts: OnboardRoutesOptions): HttpMount {
     route('GET', '/dns-status', 'tenants', async ({ caller, signal }) => {
       const domains = []
       for (const r of o.reports()) {
-        const tenant = (await opts.directory?.domain(r.domain, signal))?.tenant ?? null
+        const info = (await opts.directory?.domain(r.domain, signal)) ?? null
+        // a domain deleted since its last check
+        if (opts.directory && info === null) continue
+        const tenant = info?.tenant ?? null
         if (!caller.operator && tenant !== caller.tenant) continue
         domains.push({ ...r, tenant, checks: r.checks.filter((c) => c.status !== 'ok') })
       }

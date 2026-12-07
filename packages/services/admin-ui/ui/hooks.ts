@@ -1,6 +1,7 @@
 import { createContext } from 'preact'
 import { useCallback, useContext, useEffect, useRef, useState } from 'preact/hooks'
 import { describeError } from '../src/format.ts'
+import type { DomainStatus } from '../src/dns-status.ts'
 import type { Access } from '../src/nav.ts'
 import type { AdminSession } from '../src/session.ts'
 import type { Store } from '../src/store.ts'
@@ -30,6 +31,10 @@ export interface AppContext {
   navigate(hash: string): void
   /** A short confirmation in the status region. */
   notify(message: string): void
+  /** The latest DNS check of every domain the user may see; null until loaded, or for plain users. */
+  readonly dns: readonly DomainStatus[] | null
+  /** Reads the DNS status again (after a check or a publish). */
+  reloadDns(): void
 }
 
 export const Ctx = createContext<AppContext | null>(null)

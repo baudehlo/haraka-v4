@@ -88,9 +88,10 @@ export class DnsMonitor {
   /** Checks the domains that are due, one at a time; answers the time until the next is due. */
   async tick(signal: Cancellable): Promise<number> {
     const domains = new Set(await this.#o.domains(signal))
+    let dropped = false
     for (const d of [...this.#reports.keys(), ...this.#due.keys()])
       if (!domains.has(d)) {
-        this.#reports.delete(d)
+        dropped = this.#reports.delete(d) || dropped
         this.#due.delete(d)
       }
     const window = this.#o.intervalMs * (this.#o.jitter ?? 0.1)
@@ -104,8 +105,10 @@ export class DnsMonitor {
         this.#due.set(domain, this.#next())
       }
     }
-    this.#count()
-    await this.#o.persist?.save(this.reports())
+    if (dropped) {
+      this.#count()
+      await this.#o.persist?.save(this.reports())
+    }
     const next = Math.min(...this.#due.values())
     return Number.isFinite(next) ? Math.max(next - this.#o.now(), 1000) : this.#o.intervalMs
   }

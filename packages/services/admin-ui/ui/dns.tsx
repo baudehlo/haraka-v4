@@ -1,4 +1,5 @@
 import type { JSX } from 'preact'
+import { useEffect } from 'preact/hooks'
 import { formatTime } from '../src/format.ts'
 import { type DnsHost, type DnsRecord, type DoctorReport, recordLabel, zoneFile } from '../src/onboard.ts'
 import { reportCounts } from '../src/wizard.ts'
@@ -108,8 +109,19 @@ const STATUS: Readonly<Record<string, string>> = {
   error: 'Lookup failed',
 }
 
-export function DoctorTable({ report }: { report: DoctorReport }): JSX.Element {
+/** `highlight`: the check a warning linked to, marked and scrolled into view. */
+export function DoctorTable({
+  report,
+  highlight = null,
+}: {
+  report: DoctorReport
+  highlight?: string | null
+}): JSX.Element {
   const counts = reportCounts(report)
+  useEffect(() => {
+    if (highlight)
+      document.querySelector(`tr[data-check="${CSS.escape(highlight)}"]`)?.scrollIntoView({ block: 'center' })
+  }, [highlight])
   return (
     <>
       <div role="status" class={`doctor-summary ${report.ok ? 'doctor-ok' : 'doctor-err'}`}>
@@ -134,7 +146,13 @@ export function DoctorTable({ report }: { report: DoctorReport }): JSX.Element {
         </thead>
         <tbody>
           {report.checks.map((c) => (
-            <tr key={c.id} data-check={c.id} data-status={c.status}>
+            <tr
+              key={c.id}
+              data-check={c.id}
+              data-status={c.status}
+              class={c.id === highlight ? 'highlight' : undefined}
+              aria-current={c.id === highlight ? 'true' : undefined}
+            >
               <th scope="row">
                 <span class="record-title">
                   <span>{recordLabel(c.id)}</span>
