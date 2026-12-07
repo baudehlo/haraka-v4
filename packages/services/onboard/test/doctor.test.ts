@@ -86,7 +86,11 @@ describe('doctor', () => {
     assert.equal(report.ok, false)
     const mx = report.checks.find((c) => c.id === 'mx')
     assert.equal(mx?.status, 'missing')
-    assert.equal(mx?.message, 'Publish MX example.test 10 mail.example.test')
+    assert.equal(
+      mx?.message,
+      'No MX record: mail for example.test cannot reach this server. Set MX example.test 10 mail.example.test',
+    )
+    assert.equal(mx?.fix, '10 mail.example.test')
     assert.equal(statuses(report)['ptr:192.0.2.1'], 'missing')
     assert.equal(statuses(report)['mta-sts-policy'], 'error')
   })

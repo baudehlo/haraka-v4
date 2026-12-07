@@ -2,7 +2,7 @@
   "reports": [
     {
       "domain": "example.test",
-      "checkedAt": "2026-12-07T19:52:18.090Z",
+      "checkedAt": "2026-12-07T20:00:05.373Z",
       "ok": true,
       "checks": [
         {
@@ -65,7 +65,7 @@
             "id": "dkim:r20261207",
             "type": "TXT",
             "name": "r20261207._domainkey.example.test",
-            "value": "v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC6T2q92jgwTcAFMpbQkWqKJXkWWKENvtNj+w7On8M5FnnZotFz09sJUV1klXje+s1Mq94Z/LNyjm3jtGMzt2IMm9/nXmOG+zb9e4hqOVytEXyPY1L16BWxxsNFtxABzuqrU9I9iqgw+vZw3p93bs3fUKwuhrsdtSBI+qsCCS2jBQIDAQAB",
+            "value": "v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDL/yUfIigfASPoFjgz8NqubTYlSO/6gsB3uqbsRk+C7a4giNKRVuWozncv8+MeNi64uMNyvV5jZHoeQumkVeQrkCbpkNDw5s9gUbaqGkKY9iSWP4j4KuWbKy6HmOpylp5wBWT2u2PmLo8/2M9WPku9P2sWKUHpC+iC22YGu571EwIDAQAB",
             "purpose": "DKIM public key of the signing key",
             "required": true,
             "ttl": 3600
@@ -73,7 +73,7 @@
           "required": true,
           "status": "ok",
           "found": [
-            "v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC6T2q92jgwTcAFMpbQkWqKJXkWWKENvtNj+w7On8M5FnnZotFz09sJUV1klXje+s1Mq94Z/LNyjm3jtGMzt2IMm9/nXmOG+zb9e4hqOVytEXyPY1L16BWxxsNFtxABzuqrU9I9iqgw+vZw3p93bs3fUKwuhrsdtSBI+qsCCS2jBQIDAQAB"
+            "v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDL/yUfIigfASPoFjgz8NqubTYlSO/6gsB3uqbsRk+C7a4giNKRVuWozncv8+MeNi64uMNyvV5jZHoeQumkVeQrkCbpkNDw5s9gUbaqGkKY9iSWP4j4KuWbKy6HmOpylp5wBWT2u2PmLo8/2M9WPku9P2sWKUHpC+iC22YGu571EwIDAQAB"
           ],
           "message": ""
         },

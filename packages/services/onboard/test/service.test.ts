@@ -60,7 +60,7 @@ before(async () => {
         directory: { path: path.join(tmp, 'directory.sqlite') },
         bootstrap: { operator: 'root@example.test', password: 'root-password-1' },
       },
-      onboard: { main: { ipv4: '192.0.2.1' }, dkim: { dir: keysDir, bits: '1024' } },
+      onboard: { main: { ipv4: '192.0.2.1' }, dkim: { dir: keysDir, bits: '1024' }, doctor: { port25_probe: '' } },
     },
     services: [{ ref: dnsServiceRef, impl: dns }],
     log: { sinks: [{ format: 'json', write: () => {} }] },

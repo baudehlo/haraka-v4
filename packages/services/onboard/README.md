@@ -11,8 +11,13 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
   TLS), autoconfig/autodiscover names, and DANE TLSA (`3 1 1`) when enabled; also as a zone file.
 - Doctor: resolves every record through the server's DNS service, checks PTR and forward-confirmed reverse DNS and
   fetches the HTTPS MTA-STS policy (one over 64 KiB is reported as too large); checks that `/.well-known/caldav` and
-  `/.well-known/carddav` on the DAV host redirect to the DAV URL (not followed, verified HTTPS); reports what to
-  publish or change.
+  `/.well-known/carddav` on the DAV host redirect to the DAV URL (not followed, verified HTTPS); reports in plain
+  words what is wrong, why it matters and the exact value to set (`fix`: the record value, a merged SPF record, the
+  PTR name). It also catches several SPF records, SPF over 10 DNS lookups (RFC 7208 §4.6.4, include/redirect walk
+  bounded at 20 records), DMARC `p=quarantine`/`reject` while the active DKIM key does not verify (`dmarc-dkim`), a
+  CNAME at the domain (`apex-cname`), an MX pointing elsewhere, a missing or wrong PTR (with the AWS Elastic IP
+  command when the PTR is an `amazonaws.com` name) and, in the service, outbound port 25 blocked (`port25`, a
+  warning: a TCP connect to `[doctor] port25_probe`, cached 10 minutes).
 - DNS host: finds the zone apex (the nearest name with an SOA, below the public suffix) and names its host from the
   SOA primary and the NS set (Route 53, Cloudflare, DigitalOcean, Google Cloud DNS, Azure, GoDaddy, Namecheap, Gandi,
   OVHcloud, Hetzner, Porkbun, Linode, Vultr, DNSimple, Fastmail, IONOS, Hurricane Electric), with its help page.
@@ -58,7 +63,7 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
   `dnsServiceRef`, `webAuthServiceRef` (required for the API), `directoryServiceRef` and `adminTokenRef`. HTTP mounts:
   `/api/v1/onboard`, and the ACME HTTP-01 responder when ACME is on. Provides a cert store for the server's TLS
   listeners when ACME is on. Health: `onboard`.
-- `domainRecords`, `mxHosts`, `runDoctor`, `DnsMonitor`, `detectDnsHost`, `dnsHostOf`, `planChanges`, `applyPlan`, `mergeSpf`,
+- `domainRecords`, `mxHosts`, `runDoctor`, `port25Probe`, `DnsMonitor`, `detectDnsHost`, `dnsHostOf`, `planChanges`, `applyPlan`, `mergeSpf`,
   `createPublisher`, `PublishStore`, `route53Provider`, `cloudflareProvider`, `route53Policy`, `parseCredentials`,
   `dnsProvidersRef` (a `ProviderFactory`; default `defaultProviders`, the real APIs), `DkimKeyDirectory`, `onboardMount`, `listenForChallenges`, `configDirOf`,
   `serviceHosts(domain)` (the client host names ACME orders), `uncovered(acme, names)`.
@@ -78,7 +83,7 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
 | `[dmarc]` | `policy` (`quarantine`; `none`, `reject`), `adkim` (`r`), `aspf` (`r`) |
 | `[dkim]` | `algorithm` (`rsa-sha256`; `ed25519-sha256`), `bits` (2048), `dir` |
 | `[dane]` | `enabled` (false; needs DNSSEC on the zone) |
-| `[doctor]` | `timeout` (5s) |
+| `[doctor]` | `timeout` (5s), `port25_probe` (`gmail-smtp-in.l.google.com:25`; empty = no probe) |
 | `[monitor]` | `enabled` (true), `interval` (1h, at least 5m) |
 | `[publish]` | `dir` (empty = `<config>/dns`: sealed credentials and the ledger of published records) |
 | `[acme]` | `enabled` (false), `directory_url` (Let's Encrypt production), `email`, `dir` (empty = `<config>/acme`), `listen` (empty = no standalone responder), `renew_before_days` (30) |

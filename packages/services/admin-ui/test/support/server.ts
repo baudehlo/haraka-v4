@@ -108,6 +108,7 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
           main: { ipv4: [SERVER_IP] },
           dkim: { dir: path.join(tmp, 'dkim') },
           publish: { dir: path.join(tmp, 'dns') },
+          doctor: { port25_probe: '' },
         },
         admin: { main: { title: 'Haraka Admin', ...(opts.assets ? { assets: opts.assets } : {}) } },
       },

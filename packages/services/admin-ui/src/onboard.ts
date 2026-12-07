@@ -23,7 +23,10 @@ export interface DoctorCheck {
   readonly status: CheckStatus
   readonly expected?: DnsRecord
   readonly found: readonly string[]
+  /** What is wrong, why it matters and what to set. */
   readonly message: string
+  /** The exact value to set, when there is one. */
+  readonly fix?: string
   /** A failing required check (or reverse DNS) fails the report; others are advice. */
   readonly required: boolean
 }
@@ -212,6 +215,10 @@ export function recordLabel(id: string): string {
     srv: 'SRV',
     tlsa: 'TLSA',
     ptr: 'Reverse DNS (PTR)',
+    'spf-lookups': 'SPF lookups',
+    'dmarc-dkim': 'DMARC before DKIM',
+    'apex-cname': 'CNAME at the domain',
+    port25: 'Outbound port 25',
     fcrdns: 'Forward-confirmed reverse DNS',
   }
   const label = names[kind] ?? kind

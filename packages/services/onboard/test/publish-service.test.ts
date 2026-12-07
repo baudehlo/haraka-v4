@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
 import { dnsServiceRef } from '@haraka/core'
+import { closedPort } from '@haraka/testing'
 import { createServer, type Server } from 'haraka'
 import { type FakeCloudflare, startFakeCloudflare } from '../../../../conformance/admin/dns/cloudflare.ts'
 import { type FakeRoute53, type FakeZone, startFakeRoute53 } from '../../../../conformance/admin/dns/route53.ts'
@@ -84,7 +85,7 @@ before(async () => {
         main: { ipv4: '192.0.2.1' },
         dkim: { dir: path.join(tmp, 'dkim') },
         publish: { dir: path.join(tmp, 'dns') },
-        doctor: { timeout: '1s' },
+        doctor: { timeout: '1s', port25_probe: `127.0.0.1:${await closedPort()}` },
       },
     },
     services: [
@@ -246,6 +247,12 @@ test('the latest reports: scoped per tenant, kept on disk, counted in the metric
   assert.deepEqual(await status(beta), ['beta.test:beta'])
   assert.deepEqual(await status(op), ['acme.test:acme', 'beta.test:beta', 'op.test:null'])
   const all = (await op('GET', '/dns-status')).body.domains
+  // the probe's port is closed: outbound SMTP looks blocked, a warning on every domain
+  assert.ok(
+    all.every((d: { checks: { id: string; status: string }[] }) =>
+      d.checks.some((c) => c.id === 'port25' && c.status === 'warn'),
+    ),
+  )
   assert.ok(
     all.every((d: { ok: boolean; checks: { status: string }[] }) => !d.ok && d.checks.every((c) => c.status !== 'ok')),
   )

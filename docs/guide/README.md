@@ -60,26 +60,62 @@ and fall back to X25519 when the peer lacks it. This protects recorded traffic f
 computer. It needs OpenSSL 3.5 or later, which official Node 24.22+ builds ship; a Node linked to an older system
 OpenSSL logs a warning at startup. Outbound delivery records the negotiated group in its TLS attempts.
 
-## DNS
+## Setting up DNS
 
-Publish the records quickstart prints (also shown in the admin UI under the domain):
+Open the domain in the admin UI (**Domains** → the domain, or the setup wizard's records step). It first says where
+the DNS is hosted: "Your DNS is hosted at Amazon Route 53 (zone example.com)", found from the zone's SOA and NS
+records.
 
-- `MX` to the mail host, `A`/`AAAA` for the host.
-- SPF `TXT` (`v=spf1 ip4:… -all`).
-- DKIM `TXT` at `<selector>._domainkey.<domain>`.
-- DMARC `TXT` at `_dmarc.<domain>` (starts at `p=quarantine`).
-- MTA-STS (`_mta-sts` TXT and the `mta-sts` host), TLS-RPT (`_smtp._tls`).
-- SRV records for client setup, and `autoconfig`/`autodiscover` names.
-- CalDAV/CardDAV discovery (RFC 6764): `SRV` and `TXT path=/dav/` at `_caldavs._tcp` and `_carddavs._tcp`.
+### Route 53 or Cloudflare: one button
 
-Ask your hosting provider to set the reverse DNS (PTR) of each address to the mail host. Re-run the DNS check from the
-admin UI after publishing.
+1. Enter credentials once per DNS host (per tenant; a tenant's credentials serve only its own domains). They are
+   checked against the host, stored encrypted under `auth.ini [main] secret_key`, and never shown again.
+   - Route 53: an access key, or the server's own AWS role (an EC2 instance profile). The card shows the IAM policy
+     the key needs, limited to the hosted zone: `route53:GetHostedZone`, `ListResourceRecordSets` and
+     `ChangeResourceRecordSets` on `arn:aws:route53:::hostedzone/<id>`, plus `ListHostedZonesByName` on `*` unless you
+     enter the hosted zone id.
+   - Cloudflare: an API token with **Zone · DNS · Edit** on that zone only.
+2. **Preview changes** lists every record: create, update (only what this server published before), unchanged,
+   conflict, or by hand (a name outside the zone). Conflicts are someone else's records: an existing SPF record
+   (the preview shows the merged record), an MX that sends mail elsewhere, a record where a CNAME must go, a name
+   Cloudflare proxies. Tick **Replace** on the ones to change.
+3. **Apply** writes only those changes, keeps every other record at the name, and runs the DNS check. Resolvers may
+   show old answers until the TTL (1 hour) runs out; the scheduled check looks again one TTL later.
+
+### Other DNS hosts
+
+The card links to the host's instructions. Copy each value from the records table, or **Download zone file** to
+import it. The records are the ones quickstart prints: MX, A/AAAA for the mail host, SPF, DKIM, DMARC (starts at
+`p=quarantine`), MTA-STS and TLS-RPT, client SRV records, `autoconfig`/`autodiscover`, and CalDAV/CardDAV discovery
+(`SRV` and `TXT path=/dav/` at `_caldavs._tcp` and `_carddavs._tcp`).
+
+### Reverse DNS and port 25
+
+Reverse DNS (PTR) is set by whoever owns the address, not in your zone: ask your hosting provider to point each
+address at the mail host. On an AWS Elastic IP:
+
+```sh
+aws ec2 modify-address-attribute --allocation-id eipalloc-... --domain-name mail.example.com
+```
+
+The A record must resolve to the address first. Many clouds also block outbound port 25 for new accounts (on AWS,
+request removal of the email sending limitation); the DNS check probes it (`onboard.ini [doctor] port25_probe`).
+
+### Keeping it right
+
+The server checks every domain's DNS each hour (`onboard.ini [monitor] interval`). While a check fails, every admin
+page shows a red banner (amber for advice) naming the domain and the record, linked to the check; each problem says
+why it matters and the exact value to set. It also catches the common traps: several SPF records, SPF over 10 DNS
+lookups, DMARC `p=quarantine`/`p=reject` before the DKIM key verifies, a CNAME at the domain itself, an MX pointing
+elsewhere and a missing or wrong PTR. Tenant admins see only their own domains. The metric `haraka_dns_checks{status}`
+counts the checks for alerting.
 
 ## Domains and users
 
 Sign in to `https://<host>/admin/` as the operator.
 
-- **Domains**: add a domain; the wizard shows its DNS records and checks them live. DKIM keys rotate from the same page.
+- **Domains**: add a domain; the wizard shows its DNS records, publishes them where it can (see
+  [Setting up DNS](#setting-up-dns)) and checks them live. DKIM keys rotate from the same page.
 - **Accounts**: add users (with a password, quota and roles, so an operator or tenant admin in one step), aliases and
   groups.
 - **App passwords**: each user can create them under their own settings. Use one per client; scopes limit it to
@@ -127,7 +163,7 @@ The username is the full email address.
   the `_caldavs._tcp`/`_carddavs._tcp` records. Without them, choose "Login with URL and user name" and enter
   `https://<host>/dav/`.
 
-Discovery from a bare address needs the SRV and TXT records from [DNS](#dns). Without them, clients try
+Discovery from a bare address needs the SRV and TXT records from [Setting up DNS](#setting-up-dns). Without them, clients try
 `https://<domain>/.well-known/caldav` and `/.well-known/carddav`. The mail host answers both with a redirect to
 `/dav/`; if your domain's website runs elsewhere, have it redirect both paths to `https://<host>/dav/`. The DNS check
 tests the records and the redirects.

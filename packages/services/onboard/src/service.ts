@@ -21,7 +21,7 @@ import { type OnboardConfig, onboardConfigShape } from './config.ts'
 import { DkimKeyDirectory, type DkimKeyFile } from './dkim.ts'
 import { detectDnsHost } from './dns-host.ts'
 import { DnsMonitor } from './monitor.ts'
-import { type PolicyFetcher, type RedirectFetcher, runDoctor } from './doctor.ts'
+import { type PolicyFetcher, port25Probe, type RedirectFetcher, runDoctor } from './doctor.ts'
 import { dnsProvidersRef } from './publish/provider.ts'
 import { createPublisher, defaultProviders } from './publish/publisher.ts'
 import { PublishStore } from './publish/store.ts'
@@ -55,6 +55,8 @@ const defaultAcme: NonNullable<OnboardServiceOptions['acme']> = (cfg, ctx) =>
     renewBeforeDays: cfg.renew_before_days,
     ...(cfg.email ? { email: cfg.email } : {}),
   })
+
+const PROBE_CACHE_MS = 10 * 60_000
 
 const digest = (s: string) => createHash('sha256').update(s).digest()
 const sameSecret = (given: string, expected: string) => timingSafeEqual(digest(given), digest(expected))
@@ -162,12 +164,23 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
       }
     }
 
+    /** The probe's answer holds for a while: every domain's check in a round shares it. */
+    let probed: { target: string; at: number; open: Promise<boolean> } | undefined
+    const probePort25 = (target: string) => () => {
+      const now = (opts.now ?? Date.now)()
+      // its own deadline: an aborted request must not leave "blocked" in the cache
+      if (probed?.target !== target || now - probed.at > PROBE_CACHE_MS)
+        probed = { target, at: now, open: port25Probe(target)(AbortSignal.timeout(cfg().doctor.timeout)) }
+      return probed.open
+    }
+
     const doctorOptions = () => ({
       dns: dns(),
       timeoutMs: cfg().doctor.timeout,
       ...(opts.fetchPolicy ? { fetchPolicy: opts.fetchPolicy } : {}),
       ...(opts.fetchRedirect ? { fetchRedirect: opts.fetchRedirect } : {}),
       ...(opts.now ? { now: opts.now } : {}),
+      ...(cfg().doctor.port25_probe ? { probePort25: probePort25(cfg().doctor.port25_probe) } : {}),
     })
 
     const secret = (await ctx.config.load('auth.ini', schema(authConfigShape))).current().value.main.secret_key

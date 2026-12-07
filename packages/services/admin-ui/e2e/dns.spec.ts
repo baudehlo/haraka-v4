@@ -51,6 +51,8 @@ test('a tenant admin sees red DNS warnings for its own domains only, each linkin
   await expect(row).toHaveClass(/highlight/)
   await expect(row).toHaveAttribute('aria-current', 'true')
   await expect(row).toBeInViewport()
+  await expect(row).toContainText('No MX record: mail for acme.test cannot reach this server.')
+  await expect(row.getByRole('button', { name: 'Copy MX fix' })).toBeVisible()
   // the other tenant's domain is not there for this admin, through the UI or the API
   const other = await page.evaluate(async (d) => {
     const statuses = await Promise.all(

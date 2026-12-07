@@ -36,6 +36,8 @@ export const onboardConfigShape = {
   },
   doctor: {
     timeout: 'duration=5s',
+    /** A public MX the doctor connects to on port 25, to tell whether outbound SMTP is blocked; empty = no probe. */
+    port25_probe: 'string=gmail-smtp-in.l.google.com:25',
   },
   monitor: {
     /** Run the doctor for every hosted domain on a schedule; the admin UI warns from the latest reports. */

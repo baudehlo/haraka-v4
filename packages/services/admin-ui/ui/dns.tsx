@@ -163,7 +163,15 @@ export function DoctorTable({
                 <Badge kind={c.status}>{STATUS[c.status] ?? c.status}</Badge>
               </td>
               <td class="mono break">{c.found.join(', ') || '—'}</td>
-              <td class="break">{c.message}</td>
+              <td class="break">
+                {c.message}
+                {c.fix && c.status !== 'ok' ? (
+                  <div class="dns-val">
+                    <code class="mono break">{c.fix}</code>
+                    <CopyButton text={c.fix} label={`${recordLabel(c.id)} fix`} />
+                  </div>
+                ) : null}
+              </td>
             </tr>
           ))}
         </tbody>
