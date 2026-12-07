@@ -251,6 +251,16 @@ describe('schema() metadata', () => {
     assert.deepEqual(issues(shape, {}), ['main.port: required', 'outer.inner.host: required'])
   })
 
+  it('a validated list is readonly in its type and frozen at runtime', () => {
+    const r = schema({ l: 'list<ip>', s: 'list' })['~standard'].validate({ l: '::1', s: 'a' })
+    if (r instanceof Promise || r.issues) return assert.fail('expected a value')
+    const v = r.value
+    // @ts-expect-error a validated list is frozen
+    assert.throws(() => v.l.push('::2'), TypeError)
+    // @ts-expect-error a validated list is frozen
+    assert.throws(() => v.s.push('b'), TypeError)
+  })
+
   it('the exported bytes pattern accepts what validation accepts', () => {
     const shape = { size: 'bytes' } as const
     const pattern = new RegExp(schema(shape).toJSONSchema().properties?.size?.pattern ?? '', 'u')

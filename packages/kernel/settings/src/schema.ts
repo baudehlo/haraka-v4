@@ -61,9 +61,9 @@ type Split<S extends string> = S extends `${infer A}|${infer B}` ? A | Split<B> 
 type TypeValue<T extends string> = T extends `enum:${infer Values}`
   ? Split<Values>
   : T extends 'list'
-    ? string[]
+    ? readonly string[]
     : T extends `list<${infer S}>`
-      ? ScalarValue<S>[]
+      ? readonly ScalarValue<S>[]
       : ScalarValue<T>
 
 type FieldValue<F> = F extends `${infer T}=${string}`
