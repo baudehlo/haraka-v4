@@ -156,7 +156,9 @@ export function onboardMount(opts: OnboardRoutesOptions): HttpMount {
       )
         throw new HttpError(400, 'invalid-request', 'names must be a list of DNS names')
       // 202: the order runs on after this response, so the request's signal (aborted once it is sent) must not end it
-      return json(await acme().order(names.map((n: string) => n.toLowerCase())), 202)
+      // (at most 100 names: one order)
+      const [order] = await acme().order(names.map((n: string) => n.toLowerCase()))
+      return json(order, 202)
     }),
     route('GET', '/certificates/orders/:id', 'operator', async ({ params }) => {
       const order = acme().getOrder(params.id as string)

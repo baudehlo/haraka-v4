@@ -225,8 +225,9 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
         // quickstart's promise: enabling ACME gets the server its certificates, no operator order needed
         const names = await uncovered(acme, [ctx.me, ...(await hostedDomains()).flatMap(serviceHosts)])
         if (names.length) {
-          const order = await acme.order(names)
-          log.info(`acme: ordered a certificate for ${names.join(', ')} (${order.id})`)
+          // more names than one certificate holds: one order per chunk (AcmeManager.order)
+          for (const order of await acme.order(names))
+            log.info(`acme: ordered a certificate for ${order.names.join(', ')} (${order.id})`)
         }
       },
       drain: async () => {

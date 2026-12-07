@@ -7,6 +7,7 @@ import {
   type AcmeManager,
   type AcmeManagerOptions,
   createAcmeManager,
+  chunkNames,
   createHttp01Responder,
   loadAccountKey,
   normaliseNames,
@@ -48,7 +49,7 @@ describe('AcmeManager', () => {
     await m.start()
     const changed: (readonly string[])[] = []
     m.certStore.watch?.((names) => changed.push(names))
-    const started = await m.order(['Mail.Example.com.', 'example.com', 'mail.example.com'])
+    const started = (await m.order(['Mail.Example.com.', 'example.com', 'mail.example.com']))[0]
     assert.equal(started.status, 'pending')
     assert.deepEqual(started.names, ['mail.example.com', 'example.com'])
     assert.match(started.createdAt, /^\d{4}-\d\d-\d\dT/)
@@ -95,10 +96,36 @@ describe('AcmeManager', () => {
     assert.ok(env.lines.some((l) => /\[admin\] \[acme\] order .* issued mail\.example\.com,example\.com/.test(l)))
   })
 
+  it('splits more names than one certificate holds into orders that keep each domain together, served by SNI', async () => {
+    const m = manager()
+    await m.start()
+    const of = (domain: string, n: number) => Array.from({ length: n }, (_, i) => `n${i}.${domain}`)
+    const names = [...of('big.example', 120), ...of('mid.example', 100), ...of('small.example', 30)]
+    const started = await m.order(names)
+    // big has more names than one certificate holds: 100, then its 20 beside nothing that fits before mid
+    assert.deepEqual(
+      started.map((o) => o.names.length),
+      [100, 20, 100, 30],
+    )
+    const done = await Promise.all(started.map((o) => settledOrder(m, o)))
+    for (const o of done) assert.equal(o.status, 'valid', o.error)
+    assert.equal(m.orders().length, 4)
+    assert.equal((await m.certificates()).length, 4)
+    for (const id of ['n0.big.example', 'n100.big.example', 'n0.mid.example', 'n0.small.example'])
+      assert.ok(statSync(path.join(env.dir, id, 'cert.pem')), id)
+    // the cert store answers each name with the certificate that holds it
+    for (const name of names) assert.ok((await m.certStore.lookup(name))?.names.includes(name), name)
+    const mid = await m.certStore.lookup('n0.mid.example')
+    assert.ok(mid)
+    assert.equal(mid.names.length, 100)
+    assert.ok(mid.names.every((n) => n.endsWith('.mid.example')))
+    assert.equal(await m.certStore.lookup('n0.none.example'), null)
+  })
+
   it('a restart loads certificates, orders and the account key from the directory', async () => {
     const first = manager()
     await first.start()
-    const o = await settledOrder(first, await first.order(['restart.example']))
+    const o = await settledOrder(first, (await first.order(['restart.example']))[0])
     await first.stop()
     mkdirSync(path.join(env.dir, 'broken.example'))
     writeFileSync(path.join(env.dir, 'broken.example', 'key.pem'), 'x')
@@ -111,7 +138,7 @@ describe('AcmeManager', () => {
     assert.ok(await second.certStore.lookup('restart.example'))
     assert.ok(env.lines.some((l) => /skipping stored certificate broken\.example/.test(l)))
     assert.ok(env.lines.some((l) => /skipping stored certificate empty\.example: ENOENT/.test(l)))
-    await settledOrder(second, await second.order(['second.example']))
+    await settledOrder(second, (await second.order(['second.example']))[0])
     assert.equal(env.acme.accounts, 1)
   })
 
@@ -119,7 +146,7 @@ describe('AcmeManager', () => {
     env.acme.validityMs = 10 * DAY
     const m = manager({ renewBeforeDays: 30 })
     await m.start()
-    const first = await settledOrder(m, await m.order(['renew.example']))
+    const first = await settledOrder(m, (await m.order(['renew.example']))[0])
     const before = (await m.certStore.lookup('renew.example'))?.notAfter as number
 
     env.acme.validityMs = 90 * DAY
@@ -147,24 +174,24 @@ describe('AcmeManager', () => {
     const m = manager()
     await m.start()
     env.mounts.splice(0, 1, createHttp01Responder())
-    const bad = await settledOrder(m, await m.order(['nochallenge.example']))
+    const bad = await settledOrder(m, (await m.order(['nochallenge.example']))[0])
     assert.equal(bad.status, 'invalid')
     assert.match(bad.error as string, /incorrectResponse.*HTTP 404/)
     env.mounts.splice(0, 1, m.responder)
 
     env.acme.faults.rejectIdentifier = () => true
-    assert.match((await settledOrder(m, await m.order(['no.example']))).error as string, /rejectedIdentifier/)
+    assert.match((await settledOrder(m, (await m.order(['no.example']))[0])).error as string, /rejectedIdentifier/)
     env.acme.faults.rejectIdentifier = () => false
 
     env.acme.faults.failures.push({ route: 'newOrder', status: 429, type: 'rateLimited', retryAfter: '60' })
-    assert.match((await settledOrder(m, await m.order(['rl.example']))).error as string, /rateLimited/)
+    assert.match((await settledOrder(m, (await m.order(['rl.example']))[0])).error as string, /rateLimited/)
 
     env.acme.faults.hang.add('finalize')
-    const aborted = await settledOrder(m, await m.order(['abort.example'], AbortSignal.timeout(200)))
+    const aborted = await settledOrder(m, (await m.order(['abort.example'], AbortSignal.timeout(200)))[0])
     assert.equal(aborted.status, 'invalid')
     assert.match(aborted.error as string, /timeout/)
 
-    const hung = await m.order(['stop.example'])
+    const hung = (await m.order(['stop.example']))[0]
     await m.stop()
     assert.match(m.getOrder(hung.id)?.error as string, /acme manager stopped/)
     assert.ok(env.lines.some((l) => /\[WARN\] \[admin\] \[acme\] order .* failed/.test(l)))
@@ -180,7 +207,7 @@ describe('AcmeManager', () => {
     m.certStore.watch?.(() => calls.push('later'), later.signal)
     later.abort()
     m.certStore.watch?.(() => calls.push('live'))
-    await settledOrder(m, await m.order(['watch.example']))
+    await settledOrder(m, (await m.order(['watch.example']))[0])
     assert.deepEqual(calls, ['live'])
   })
 
@@ -192,7 +219,7 @@ describe('AcmeManager', () => {
       throw new Error('listener bug')
     })
     m.certStore.watch?.(() => calls.push('second'))
-    const done = await settledOrder(m, await m.order(['throwing.example']))
+    const done = await settledOrder(m, (await m.order(['throwing.example']))[0])
     assert.equal(done.status, 'valid', done.error)
     assert.deepEqual(calls, ['second'])
     assert.ok(await m.certStore.lookup('throwing.example'))
@@ -218,12 +245,12 @@ describe('AcmeManager', () => {
     })
     managers.push(sneaky)
     env.mounts.splice(0, 1, sneaky.responder)
-    const o = await settledOrder(sneaky, await sneaky.order(['lacks.example']))
+    const o = await settledOrder(sneaky, (await sneaky.order(['lacks.example']))[0])
     assert.match(o.error as string, /lacks lacks\.example/)
 
     writeFileSync(path.join(env.dir, 'account.jwk'), '{"kty":"oct","k":"AA"}')
     const broken = manager({ dir: env.dir })
-    const failed = await settledOrder(broken, await broken.order(['key.example']))
+    const failed = await settledOrder(broken, (await broken.order(['key.example']))[0])
     assert.equal(failed.status, 'invalid')
     assert.ok(failed.error)
   })
@@ -232,7 +259,7 @@ describe('AcmeManager', () => {
     let clock = Date.now()
     const m = manager({ renewIntervalMs: 10, now: () => clock })
     await m.start()
-    await settledOrder(m, await m.order(['tick.example']))
+    await settledOrder(m, (await m.order(['tick.example']))[0])
     // Past the largest valid Date: every certificate is due and order() cannot stamp createdAt.
     clock = 9e15
     await waitFor(
@@ -254,6 +281,29 @@ describe('acme names and storage', () => {
   it('order() rejects bad names with a TypeError', async () => {
     const m = manager()
     await assert.rejects(m.order(['*.example']), TypeError)
+  })
+
+  it('chunkNames keeps a domain together and never exceeds the certificate limit', () => {
+    const of = (domain: string, n: number) => Array.from({ length: n }, (_, i) => `n${i}.${domain}`)
+    assert.deepEqual(chunkNames(['a.example', 'b.example', 'c.other']), [['a.example', 'b.example', 'c.other']])
+    assert.deepEqual(chunkNames([]), [])
+    assert.deepEqual(
+      chunkNames(of('one.example', 250)).map((c) => c.length),
+      [100, 100, 50],
+    )
+    assert.deepEqual(
+      chunkNames([...of('a.example', 60), ...of('b.example', 60), 'c.example']).map((c) => c.length),
+      [60, 61],
+    )
+    assert.deepEqual(
+      chunkNames(of('a.example', 100), 10).map((c) => c.length),
+      [10, 10, 10, 10, 10, 10, 10, 10, 10, 10],
+    )
+    // a name's domain is its last two labels: a multi-label public suffix (co.uk) groups what it should not
+    assert.deepEqual(chunkNames(['x.example.co.uk', 'a.example', 'y.other.co.uk'], 2), [
+      ['x.example.co.uk', 'y.other.co.uk'],
+      ['a.example'],
+    ])
   })
 
   it('writeAtomic leaves no temp file behind when the rename fails', async () => {
