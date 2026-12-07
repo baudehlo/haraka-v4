@@ -23,7 +23,8 @@ shape with `schema()`.
 - Watches the config directory and every `${file:}` target's directory; any event re-reads the held files of that
   directory after a debounce, and a stat poll (default every 10 s) catches dropped events.
 - Reloads to one of `swapped`, `unchanged`, `kept-old` (the new file is invalid; the old snapshot stays live) or
-  `restart-required` (only `restart: true` fields changed).
+  `restart-required` (only `restart: true` fields changed). A subscriber that throws is logged and does not stop the
+  others or later reloads.
 - Library mode: plain objects per file name instead of a directory; env overrides only when enabled.
 
 ## Public API

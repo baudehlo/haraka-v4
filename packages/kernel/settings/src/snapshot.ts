@@ -61,7 +61,7 @@ export type ReloadResult<T> =
 
 export interface ConfigHandle<T> {
   current(): ConfigSnapshot<T>
-  /** Called after each swap, never for kept-old. Returns an unsubscribe function. */
+  /** Called after each swap, never for kept-old; a throw is logged. Returns an unsubscribe function. */
   subscribe(onSwap: (next: ConfigSnapshot<T>, prev: ConfigSnapshot<T>) => void): () => void
 }
 
