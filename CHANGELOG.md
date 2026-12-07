@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- refactor(core): share the encrypted spool as core/spool
+- feat(deliver): stream messages over max_in_memory
+- feat(smtp): refusal check reads the body stream
+- feat(deliver): LMTP-in spools like SMTP
 - feat(mailauth): seal forwarded mail with ARC
 - fix(bench): move fixed ports below 32768
 - fix(blob-pack): drop handles of retired segments
