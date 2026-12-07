@@ -156,6 +156,25 @@ export function changedPaths(a: unknown, b: unknown, path: readonly string[] = [
   return out
 }
 
+/** The path to the first value that contains its own ancestor (a yaml alias cycle), or undefined. */
+export function cycleAt(
+  value: unknown,
+  path: readonly string[] = [],
+  open = new Set<object>(),
+  done = new WeakSet<object>(),
+): readonly string[] | undefined {
+  if (typeof value !== 'object' || value === null || Buffer.isBuffer(value) || done.has(value)) return undefined
+  if (open.has(value)) return path
+  open.add(value)
+  for (const [k, v] of Object.entries(value)) {
+    const found = cycleAt(v, [...path, k], open, done)
+    if (found) return found
+  }
+  open.delete(value)
+  done.add(value)
+  return undefined
+}
+
 /** Freezes a tree in place. */
 export function deepFreeze<T>(value: T): T {
   if (typeof value === 'object' && value !== null && !Buffer.isBuffer(value) && !Object.isFrozen(value)) {

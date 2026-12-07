@@ -42,7 +42,7 @@ shape with `schema()`.
 ## Configuration
 
 None of its own. A missing file means schema defaults unless `load(..., { optional: false })`; a file that exists
-but cannot be read is `CONFIG_PARSE`, and a reload keeps the old snapshot.
+but cannot be read, or holds a yaml alias cycle, is `CONFIG_PARSE`, and a reload keeps the old snapshot.
 
 ## Standards
 

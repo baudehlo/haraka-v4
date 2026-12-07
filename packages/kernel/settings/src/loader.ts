@@ -6,6 +6,7 @@ import { formatOf, parse } from './formats.ts'
 import type { ResolvedRef, ValueSource } from './refs.ts'
 import {
   changedPaths,
+  cycleAt,
   deepFreeze,
   type Env,
   type FieldInfo,
@@ -162,7 +163,10 @@ class Loader implements ConfigLoader {
       found = true
       const parsed = parse(file, format, bytes)
       issues.push(...parsed.issues)
-      value = merge(value, parsed.value)
+      // Every walk of a load (merge, refs, env, freeze) would overflow on a cycle.
+      const cycle = cycleAt(parsed.value)
+      if (cycle) issues.push({ file, path: cycle, message: 'a yaml alias contains itself' })
+      else value = merge(value, parsed.value)
     }
     return { value, issues, found }
   }
