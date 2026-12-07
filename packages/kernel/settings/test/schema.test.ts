@@ -250,6 +250,15 @@ describe('schema() metadata', () => {
     assert.deepEqual(js.properties?.outer?.required, ['inner'])
     assert.deepEqual(issues(shape, {}), ['main.port: required', 'outer.inner.host: required'])
   })
+
+  it('the exported bytes pattern accepts what validation accepts', () => {
+    const shape = { size: 'bytes' } as const
+    const pattern = new RegExp(schema(shape).toJSONSchema().properties?.size?.pattern ?? '', 'u')
+    for (const size of ['512', '64KB', '25mb', '1GiB', '512k']) {
+      assert.ok(pattern.test(size), size)
+      value(shape, { size })
+    }
+  })
 })
 
 describe('preprocess()', () => {

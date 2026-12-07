@@ -38,7 +38,8 @@ const TRUE = new Set(['true', 'yes', 'on', '1'])
 const FALSE = new Set(['false', 'no', 'off', '0'])
 const DURATION = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)?$/
 const DURATION_MS: Readonly<Record<string, number>> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }
-const BYTES = /^(\d+(?:\.\d+)?)\s*([kmgt]?)(?:i?b)?$/i
+/** No `i` flag: the source is exported as a JSON Schema pattern. */
+const BYTES = /^(\d+(?:\.\d+)?)\s*([kKmMgGtT]?)(?:[iI]?[bB])?$/
 const HOST_LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/i
 
 /** `s` is exactly one RFC 5321 mailbox (`user@domain`, no angle brackets). */
