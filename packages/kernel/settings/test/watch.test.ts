@@ -175,6 +175,31 @@ describe('config watch (fake watcher)', () => {
     await loader.close()
   })
 
+  it('a load that finishes after close arms no watch', async () => {
+    const secrets = tmpDir('watch-secret')
+    writeTree(secrets, { pw: 'one' })
+    const { loader, dirs } = setup({ 'smtp.ini': `[main]\nsecret=\${file:${path.join(secrets, 'pw')}}\n` })
+    let release = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const slow = {
+      ...smtp,
+      '~standard': {
+        ...smtp['~standard'],
+        validate: async (v: unknown) => {
+          await gate
+          return smtp['~standard'].validate(v)
+        },
+      },
+    }
+    const loading = loader.load('smtp.ini', slow)
+    await loader.close()
+    release()
+    await loading
+    assert.ok([...dirs.values()].every((w) => w.closed))
+  })
+
   it('close drops a pending reload and ignores later events', async () => {
     const { dir, loader, fire, dirs } = setup({ 'smtp.ini': '[main]\nport=25\n' })
     const h = await loader.load('smtp.ini', smtp)

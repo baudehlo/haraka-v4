@@ -311,7 +311,7 @@ class Loader implements ConfigLoader {
   }
 
   #watch(dir: string): boolean {
-    if (this.#watchers.has(dir)) return false
+    if (this.#closed || this.#watchers.has(dir)) return false
     // FSEvents starts delivering a moment after fs.watch returns, and drops what happens in between: look again once
     // the stream is surely live.
     this.#later(() => {
