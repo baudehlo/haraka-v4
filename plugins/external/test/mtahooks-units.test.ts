@@ -190,6 +190,18 @@ describe('patch validation (§6.2)', () => {
         'data',
         /envelope\/from is not an address/,
       ],
+      [
+        [{ op: 'replace', path: '/envelope/from/address', value: 'a@b..test' }],
+        {},
+        'data',
+        /envelope\/from is not an address/,
+      ],
+      [
+        [{ op: 'replace', path: '/envelope/to/0/address', value: 'c@-x.test' }],
+        {},
+        'data',
+        /recipient 0 is not an address/,
+      ],
       [[{ op: 'add', path: '/message/headers/0', value: { name: 'Bad Name', value: ' x' } }], {}, 'data', /malformed/],
       [
         [{ op: 'add', path: '/rawMessage', value: 'not base64!' }],

@@ -1,3 +1,4 @@
+import { Address } from '@haraka/email-address'
 import type { TimeZoneSource } from '../codec.ts'
 import type { JCal, JCalComponent, JCalParameters, JCalProperty, JCalValue } from '../content-line.ts'
 import type {
@@ -94,13 +95,22 @@ const CUTYPE: Readonly<Record<string, string>> = {
 const CLASS: Readonly<Record<string, string>> = { PUBLIC: 'public', PRIVATE: 'private', CONFIDENTIAL: 'secret' }
 const LINK_REL: Readonly<Record<string, string>> = { attach: 'enclosure', image: 'icon', url: 'describedby' }
 
+/** `s` is exactly one RFC 5321 mailbox (`user@domain`, no angle brackets). */
+const isMailbox = (s: string): boolean => {
+  try {
+    return new Address(s).address === s
+  } catch {
+    return false
+  }
+}
+
 /** RFC 6068 mailto with one addr-spec and no headers → the decoded address (§2.3.4); null otherwise. */
 export function mailtoAddress(uri: string): string | null {
   const m = /^mailto:([^?,]+)$/i.exec(uri)
   if (!m) return null
   try {
     const addr = decodeURIComponent(m[1] as string)
-    return /^[^@\s]+@[^@\s]+$/.test(addr) ? addr : null
+    return isMailbox(addr) ? addr : null
   } catch {
     return null
   }

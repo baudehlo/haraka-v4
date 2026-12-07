@@ -120,10 +120,10 @@ HTTP listener.
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `config`, `wire`, `smtp`, `queue`, `store`, `store-sqlite`, `store-postgres`, `blob-fs`,
+- Depends on: `@haraka/core`, `settings`, `wire`, `smtp`, `queue`, `store`, `store-sqlite`, `store-postgres`, `blob-fs`,
   `blob-pack`, `blob-s3`, `search-fts5`, `search-postgres`, `message-index`, `groupware`, `dav`, `deliver`, `outbound`, `auth`, `ban`, `sieve`, `legacy`,
   `mailauth`, `rspamd`, `clamav`, `external`, `plugin-bundled`, `imap` (hook types), `bundle` (quickstart); v3's
-  `haraka-config`, `haraka-constants`, `haraka-notes`, `haraka-results`.
+  `haraka-config`, `haraka-constants`, `haraka-notes`, and `@haraka/results`, `@haraka/net-utils`.
 - Used by: every service package imports its service types (`imap`, `pop3`, `managesieve`, `jmap`, `dav`, `webmail`,
   `outbound`, `autoconfig`, `onboard`, `admin-ui`, `bundle`).
 

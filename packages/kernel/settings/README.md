@@ -9,7 +9,8 @@ shape with `schema()`.
 - Compiles a shape (`{ port: 'int=25', mode: 'enum:a|b', key: 'secret?' }`) into a `ConfigSchema`: coerces ini
   strings, applies defaults, enforces bounds, freezes the value and lists `secret` paths for redaction.
 - Field types: `string`, `int`, `number`, `bool`, `duration` (`250ms`, `30s`, `5m`, `2h`, `90d` or seconds → ms),
-  `bytes` (`64KB`, `25MB`, `1GiB` → bytes), `secret`, `ip`, `cidr`, `host`, `email`, `url`, `path`, `list`,
+  `bytes` (`64KB`, `25MB`, `1GiB` → bytes), `secret`, `ip`, `cidr`, `host`, `email` (one RFC 5321
+  mailbox, as `@haraka/email-address` parses it), `url`, `path`, `list`,
   `list<type>`, `enum:a|b`. `type=default` sets a default; `type?` makes the field optional (null).
 - Reads ini (the haraka-config dialect, including `key[] =` appends, `\` continuations and `[policy]`
   `finding=value` rules), JSON, YAML, line lists, single values and binary files.
@@ -47,7 +48,8 @@ None of its own. A missing file means schema defaults unless `load(..., { option
 
 ## Depends on / used by
 
-- Depends on: no workspace package; `@standard-schema/spec` (types only), `yaml`.
+- Depends on: no workspace package; `@standard-schema/spec` (types only), `yaml`, `@haraka/email-address` (the
+  `email` field).
 - Used by: `haraka`, `admin-ui`, `auth`, `autoconfig`, `ban`, `blob-pack`, `bundle`, `clamav`, `dav`, `external`,
   `imap`, `jmap`, `mailauth`, `managesieve`, `onboard`, `outbound`, `pop3`, `rspamd`, `store`, `webmail`.
 

@@ -67,6 +67,13 @@ describe('EmailSubmission envelope', () => {
       rcptTo: [{ email: 'dave\0@remote.example', parameters: null }],
     })
     assert.deepEqual(nul.notCreated?.s?.invalidRecipients, ['dave\0@remote.example'])
+    const malformed = await submit({
+      mailFrom: { email: 'alice@example.com', parameters: null },
+      rcptTo: [{ email: 'dave@remote..example', parameters: null }],
+    })
+    assert.deepEqual(malformed.notCreated?.s?.invalidRecipients, ['dave@remote..example'])
+    const badFrom = await submit({ mailFrom: { email: 'alice.@example.com', parameters: null }, rcptTo: rcpt })
+    assert.equal(badFrom.notCreated?.s?.type, 'invalidProperties')
     assert.equal(queue.items.length, before)
   })
 

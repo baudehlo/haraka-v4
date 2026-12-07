@@ -13,6 +13,7 @@ import {
   UidConflictError,
 } from '@haraka/groupware'
 import { HarakaError } from '@haraka/core'
+import { mailtoAddress } from '../src/codec/jscal-in.ts'
 
 const bytes = (s: string) => new TextEncoder().encode(s)
 
@@ -91,5 +92,21 @@ describe('service refs', () => {
     assert.equal(groupwareServiceRef.id, 'groupware.service')
     assert.equal(imipServiceRef.id, 'groupware.imip')
     assert.equal(groupwareServiceRef.scope, 'root')
+  })
+})
+
+describe('mailtoAddress', () => {
+  it('takes one RFC 5321 mailbox, percent-decoded', () => {
+    assert.equal(mailtoAddress('mailto:a@example.com'), 'a@example.com')
+    assert.equal(mailtoAddress('MAILTO:%22a%20b%22@example.com'), '"a b"@example.com')
+    for (const uri of [
+      'mailto:a@b..example',
+      'mailto:a.@example.com',
+      'mailto:a@-x.example',
+      'mailto:%3Ca@x.example%3E',
+    ])
+      assert.equal(mailtoAddress(uri), null, uri)
+    assert.equal(mailtoAddress('mailto:a@x.example?subject=x'), null)
+    assert.equal(mailtoAddress('mailto:%E0%A4%A'), null)
   })
 })
