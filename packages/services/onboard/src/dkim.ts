@@ -1,7 +1,7 @@
 import { createPublicKey, generateKeyPairSync, type KeyObject } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { dkimKey } from '@haraka/outbound'
+import { type DkimKey, type DkimKeyStore, dkimKey, fileKeyStore } from '@haraka/outbound'
 
 export type DkimAlgorithm = 'rsa-sha256' | 'ed25519-sha256'
 export type DkimKeyState = 'active' | 'pending' | 'retired'
@@ -43,15 +43,27 @@ export function dkimRecordValue(algorithm: DkimAlgorithm, publicKey: string): st
 /**
  * The key directory s-outbound's `fileKeyStore` signs from: `<dir>/<domain>/<selector>.pem` are the active keys,
  * each of which signs every message. Keys waiting for their DNS record live in `pending/`, replaced keys in `retired/`
- * (their record stays published until messages signed with them have been verified).
+ * (their record stays published until messages signed with them have been verified). As a `DkimKeyStore` it serves
+ * the active keys to the signers; a change made through it applies to the next message.
  */
-export class DkimKeyDirectory {
+export class DkimKeyDirectory implements DkimKeyStore {
   readonly dir: string
   readonly #now: () => number
+  #active: DkimKeyStore
 
   constructor(dir: string, now: () => number = Date.now) {
     this.dir = dir
     this.#now = now
+    this.#active = fileKeyStore(dir)
+  }
+
+  /** The active keys of a domain, RSA first. */
+  keys(domain: string): Promise<readonly DkimKey[]> {
+    return this.#active.keys(domain)
+  }
+
+  #changed(): void {
+    this.#active = fileKeyStore(this.dir)
   }
 
   #domainDir(domain: string): string {
@@ -96,6 +108,7 @@ export class DkimKeyDirectory {
     const tmp = `${file}.${process.pid}.tmp`
     await writeFile(tmp, pem, { mode: 0o600 })
     await rename(tmp, file)
+    this.#changed()
     return describe(domain.toLowerCase(), selector, state, Buffer.from(pem), this.#now())
   }
 
@@ -112,6 +125,7 @@ export class DkimKeyDirectory {
     for (const old of keys.filter((k) => k.state === 'active' && k.algorithm === key.algorithm))
       await rename(this.#file(domain, 'active', old.selector), this.#file(domain, 'retired', old.selector))
     await rename(this.#file(domain, key.state, selector), this.#file(domain, 'active', selector))
+    this.#changed()
     return this.list(domain)
   }
 

@@ -69,6 +69,8 @@ export interface QuickstartResult {
 
 const SERVICES = [
   '@haraka/auth',
+  // the DKIM keys deliver (ARC), outbound (DSNs) and dkim_sign sign with
+  '@haraka/onboard/dkim',
   'store',
   'smtp',
   '@haraka/managesieve',

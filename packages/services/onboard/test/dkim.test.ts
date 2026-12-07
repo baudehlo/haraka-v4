@@ -3,9 +3,17 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, describe, test } from 'node:test'
-import { fileKeyStore, signMessage } from '@haraka/outbound'
+import { dkimKeyStoreRef, fileKeyStore, signMessage } from '@haraka/outbound'
+import { createServer } from 'haraka'
 import { dkimVerify } from 'mailauth/lib/dkim/verify.js'
-import { DkimKeyDirectory, DkimKeyError, type DkimKeyFile, dkimRecordValue, nextSelector } from '../src/index.ts'
+import {
+  DkimKeyDirectory,
+  DkimKeyError,
+  type DkimKeyFile,
+  dkimKeysRef,
+  dkimRecordValue,
+  nextSelector,
+} from '../src/index.ts'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-onboard-dkim-'))
 after(() => fs.rmSync(tmp, { recursive: true, force: true }))
@@ -110,6 +118,32 @@ describe('DKIM key directory', () => {
     await assert.rejects(keys.generate('example..test'), DkimKeyError)
     assert.deepEqual(await keys.list('unknown.test'), [])
   })
+})
+
+test('the @haraka/onboard/dkim service: one key directory for the signers and onboard; a switch applies at once', async () => {
+  const dir = path.join(tmp, 'service-keys')
+  const server = await createServer({
+    config: { services: ['@haraka/onboard/dkim'], me: 'mail.example.test', dkim_sign: { main: { keys_dir: dir } } },
+    log: { sinks: [{ format: 'json', write: () => {} }] },
+  })
+  try {
+    const keys = server.services.get(dkimKeysRef)
+    assert.equal(server.services.get(dkimKeyStoreRef), keys)
+    assert.equal(keys.dir, dir)
+    const first = await keys.generate('example.test', 'rsa-sha256', 1024)
+    assert.deepEqual(
+      (await keys.keys('Example.Test')).map((k) => k.selector),
+      [first.selector],
+    )
+    const next = await keys.generate('example.test', 'ed25519-sha256')
+    await keys.activate('example.test', next.selector)
+    assert.deepEqual(
+      (await keys.keys('example.test')).map((k) => `${k.selector} ${k.algorithm}`),
+      [`${first.selector} rsa-sha256`, `${next.selector} ed25519-sha256`],
+    )
+  } finally {
+    await server.close()
+  }
 })
 
 test('selectors are unique per day', () => {

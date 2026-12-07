@@ -6,8 +6,8 @@ import type { HarakaService, ServiceFactory } from 'haraka'
 import { outboundConfigSchema, type ServiceSettings, toSettings } from './config.ts'
 import type { Dialer } from './dial.ts'
 import { stubResolver } from './dns/client.ts'
-import { dkimKeyStoreRef } from './dkim/plugin.ts'
-import { signMessage } from './dkim/sign.ts'
+import { type DkimKeyStore, dkimKeyStoreRef } from './dkim/plugin.ts'
+import { type DkimKey, signMessage } from './dkim/sign.ts'
 import { dsnReporter, dsnReporterRef } from './dsn-queue.ts'
 import { httpsStsFetch, kvStsCache, memoryStsCache, type StsFetch, StsResolver } from './mta-sts.ts'
 import { ConnectionPool } from './pool.ts'
@@ -15,6 +15,19 @@ import { OutboundRunner } from './runner.ts'
 import { TlsReportCollector, tlsReportsServiceRef } from './tls-rpt.ts'
 import { sendTlsReports, untilUtcMidnight } from './tls-rpt-send.ts'
 import { SmtpTransport } from './transport.ts'
+
+/**
+ * The keys of `host`, else of its nearest parent domain that has keys: a quickstart install's key is for the mail
+ * domain, while MAILER-DAEMON@<host> sends the reports, and a parent's signature is aligned under DMARC's relaxed
+ * mode (RFC 7489 §3.1.1).
+ */
+async function domainKeys(store: DkimKeyStore, host: string): Promise<readonly DkimKey[]> {
+  for (let d = host; d.includes('.'); d = d.slice(d.indexOf('.') + 1)) {
+    const found = await store.keys(d)
+    if (found.length) return found
+  }
+  return []
+}
 
 export interface OutboundServiceOptions {
   /** Transports besides the built-in `smtp` and `lmtp` (an ESP API, the local store). */
@@ -100,9 +113,13 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       ...(clock && { clock }),
     })
     const keys = ctx.services.find(dkimKeyStoreRef)
+    if (!keys)
+      ctx.log
+        .child({ scope: 'boot', origin: 'outbound' })
+        .warn('no DKIM key store: DSNs and TLS reports go unsigned (list @haraka/onboard/dkim before outbound)')
     const signDsn = keys
       ? async (message: Uint8Array) => {
-          const found = await keys.keys(settings.me)
+          const found = await domainKeys(keys, settings.me)
           const sigs = signMessage(message, found)
           return Buffer.concat([Buffer.from(sigs.map((s) => `DKIM-Signature:${s}\r\n`).join('')), message])
         }

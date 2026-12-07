@@ -5,13 +5,13 @@ import { webAuthServiceRef, directoryServiceRef, problem, type VerifiedRequest }
 import { loadClientSettings, mtaStsPolicy } from '@haraka/autoconfig'
 import { schema } from '@haraka/settings'
 import { type DnsResolver, dnsServiceRef, type PrincipalId } from '@haraka/core'
-import { dkimSignConfigShape } from '@haraka/outbound'
 import { adminTokenRef, configDirOf, readSmtpConfig } from 'haraka'
 import type { HarakaService, HttpMount, ServiceContext, ServiceFactory } from 'haraka'
 import { createAcmeManager } from './acme/index.ts'
 import type { AcmeManagerLike } from './certificates.ts'
 import { type OnboardConfig, onboardConfigShape } from './config.ts'
-import { DkimKeyDirectory, type DkimKeyFile } from './dkim.ts'
+import type { DkimKeyFile } from './dkim.ts'
+import { dkimKeysRef, openDkimKeys } from './dkim-service.ts'
 import { type PolicyFetcher, type RedirectFetcher, runDoctor } from './doctor.ts'
 import { domainRecords, mxHosts } from './records.ts'
 import { listenForChallenges, type ResponderListener } from './responder-listener.ts'
@@ -98,8 +98,7 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
     const handle = await ctx.config.load('onboard.ini', schema(onboardConfigShape))
     const cfg = () => handle.current().value as OnboardConfig
     const client = await loadClientSettings(ctx)
-    const signCfg = (await ctx.config.load('dkim_sign.ini', schema(dkimSignConfigShape))).current().value
-    const keys = new DkimKeyDirectory(path.resolve(configDir, cfg().dkim.dir || signCfg.main.keys_dir), opts.now)
+    const keys = ctx.services.find(dkimKeysRef) ?? (await openDkimKeys(ctx, opts.now))
     const dns = () => opts.dns ?? ctx.services.get(dnsServiceRef)
     const log = ctx.log.child({ scope: 'admin', origin: 'onboard' })
     const directory = ctx.services.find(directoryServiceRef)

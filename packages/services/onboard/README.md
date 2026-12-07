@@ -3,6 +3,9 @@
 Everything needed to put a mail domain on the internet: the DNS records to publish, a DNS doctor that checks them,
 DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboard` service (`config/services` line
 `@haraka/onboard`, after `@haraka/auth`) runs in the server process; the admin UI's onboarding wizard is its client.
+The `dkim` service (`config/services` line `@haraka/onboard/dkim`, before `deliver` and `outbound`) holds each
+domain's DKIM keys: `dkim_sign` (relayed mail), outbound's DSNs and TLS reports and deliver's ARC sealer sign with
+them, and onboard manages them. Without it each of those reads the key directory on its own and DSNs go unsigned.
 
 ## What it does
 
@@ -34,11 +37,15 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
 ## Public API
 
 - Service: `service` (`onboardService()`), `onboardService({ dns?, fetchPolicy?, fetchRedirect?, acme?, now? })`. Uses
-  `dnsServiceRef`, `webAuthServiceRef` (required for the API), `directoryServiceRef` and `adminTokenRef`. HTTP mounts:
-  `/api/v1/onboard`, and the ACME HTTP-01 responder when ACME is on. Provides a cert store for the server's TLS
-  listeners when ACME is on. Health: `onboard`.
-- `domainRecords`, `mxHosts`, `runDoctor`, `DkimKeyDirectory`, `onboardMount`, `listenForChallenges`, `configDirOf`,
-  `serviceHosts(domain)` (the client host names ACME orders), `uncovered(acme, names)`.
+  `dnsServiceRef`, `webAuthServiceRef` (required for the API), `directoryServiceRef`, `adminTokenRef` and
+  `dkimKeysRef`. HTTP mounts: `/api/v1/onboard`, and the ACME HTTP-01 responder when ACME is on. Provides a cert
+  store for the server's TLS listeners when ACME is on. Health: `onboard`.
+- `@haraka/onboard/dkim`: `service` (`dkimKeysService({ now? })`). Provides `dkimKeyStoreRef` and `dkimKeysRef`, one
+  `DkimKeyDirectory` (`openDkimKeys(ctx)`: `[dkim] dir`, else `dkim_sign.ini keys_dir`); the onboard service manages
+  that directory when the service is composed. A key activated through it signs the next message.
+- `domainRecords`, `mxHosts`, `runDoctor`, `DkimKeyDirectory` (also a `DkimKeyStore` of the active keys, RSA
+  first), `onboardMount`, `listenForChallenges`, `configDirOf`, `serviceHosts(domain)` (the client host names ACME
+  orders), `uncovered(acme, names)`.
 - ACME: `createAcmeManager`, `AcmeClient`, `AcmeError`, `AcmeProblemError`, `selfSignedCertificate`,
   `buildCertificate`, the CSR, JWS and DER helpers.
 - `onboardConfigShape`, `OnboardConfig`.
