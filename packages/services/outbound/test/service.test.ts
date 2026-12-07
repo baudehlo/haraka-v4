@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { generateKeyPairSync } from 'node:crypto'
+import { generateKeyPairSync, X509Certificate } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -171,6 +171,42 @@ describe('outboundService', () => {
       [[...own.tlsHosts.verify.names], own.tls.verifyDomains, own.tls.noTlsDomains, [...own.tlsHosts.noTls.names]],
       [['mx.own.test'], ['bank.test'], [], ['old.test']],
     )
+  })
+
+  it('presents the tls.ini [outbound] client certificate to an MX that asks; outbound.ini [tls] key, cert win', async () => {
+    const s = await startSink({
+      tls: { key: testCerts.key, cert: testCerts.cert },
+      implicitTls: true,
+      requestClientCert: true,
+    })
+    sinks.push(s)
+    const dir = configDir(
+      `[main]\nme=out.test\nlocal_mx_ok=true\npoll=50ms\n[tls]\nca=$DIR/ca.pem\n[relay]\nhost=relay.test\nport=${s.port}\nimplicit_tls=true\n`,
+    )
+    fs.writeFileSync(path.join(dir, 'client.key'), testCerts.selfKey)
+    fs.writeFileSync(path.join(dir, 'client.pem'), testCerts.selfCert)
+    fs.writeFileSync(
+      path.join(dir, 'tls.ini'),
+      '[main]\nkey=tls_key.pem\n[outbound]\nkey=client.key\ncert=client.pem\n',
+    )
+    const { ctx, store, config } = context(dir)
+    const svc = await outboundService()(ctx)
+    await svc.start?.()
+    await enqueue(store, { to: ['x@example.test'] })
+    await waitFor(() => store.size === 0, 'delivery')
+    assert.equal(s.messages[0]?.clientCert, new X509Certificate(testCerts.selfCert).fingerprint256)
+    await svc.drain?.(100)
+    await config.close()
+
+    fs.writeFileSync(path.join(dir, 'outbound.ini'), '[tls]\nkey=missing.key\ncert=client.pem\n')
+    const again = context(dir)
+    await assert.rejects(async () => outboundService()(again.ctx), /outbound client certificate: no missing\.key/)
+    await again.config.close()
+    fs.writeFileSync(path.join(dir, 'outbound.ini'), '[tls]\ncert=client.pem\n')
+    fs.rmSync(path.join(dir, 'tls.ini'))
+    const half = context(dir)
+    await assert.rejects(async () => outboundService()(half.ctx), /set both key and cert/)
+    await half.config.close()
   })
 
   it('delivers through the configured smarthost with AUTH and STARTTLS verify, and drains', async () => {

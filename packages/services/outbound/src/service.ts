@@ -1,8 +1,15 @@
 import { readFile } from 'node:fs/promises'
-import { clockServiceRef, dnsServiceRef, type HookKernel, kvServiceRef, metricsServiceRef } from '@haraka/core'
+import {
+  clockServiceRef,
+  dnsServiceRef,
+  HarakaError,
+  type HookKernel,
+  kvServiceRef,
+  metricsServiceRef,
+} from '@haraka/core'
 import { type OutboundHooks, type OutboundTransport, queueStoreRef } from '@haraka/queue'
 import { directoryServiceRef } from '@haraka/auth'
-import type { HarakaService, ServiceFactory } from 'haraka'
+import type { HarakaService, ServiceContext, ServiceFactory } from 'haraka'
 import { outboundConfigSchema, type ServiceSettings, toSettings, v3TlsIniSchema } from './config.ts'
 import type { Dialer } from './dial.ts'
 import { stubResolver } from './dns/client.ts'
@@ -25,6 +32,13 @@ export interface OutboundServiceOptions {
   readonly ca?: readonly (string | Uint8Array)[]
   /** For `main.me` when unset; the server's name (config/me) by default. */
   readonly hostname?: string
+}
+
+/** A PEM file in config/, as v3 read tls.ini's `key` and `cert`. */
+async function configPem(ctx: ServiceContext, file: string): Promise<Uint8Array> {
+  const pem = await ctx.config.raw(file, 'binary')
+  if (!(pem instanceof Uint8Array)) throw new HarakaError('CONFIG_INVALID', `outbound client certificate: no ${file}`)
+  return pem
 }
 
 /**
@@ -64,6 +78,10 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
     const kv = ctx.services.find(kvServiceRef)
     const clock = ctx.services.find(clockServiceRef)
     const caFile = settings.caFile ? [await readFile(settings.caFile, 'utf8')] : []
+    const clientCert = settings.clientCert && {
+      key: await configPem(ctx, settings.clientCert.key),
+      cert: await configPem(ctx, settings.clientCert.cert),
+    }
     const ca = opts.ca || caFile.length ? [...(opts.ca ?? []), ...caFile] : undefined
     const pool = new ConnectionPool({
       maxMessages: settings.pool.maxMessages,
@@ -84,6 +102,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
         mxAddressLimit: settings.mxAddressLimit,
         timeouts: settings.timeouts,
         ...(ca && { ca }),
+        ...(clientCert && { clientCert }),
         ...(clock && { now: () => clock.now() }),
         ...(dane && { dane }),
         tlsHosts: () => settings.tlsHosts,

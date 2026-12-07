@@ -1,4 +1,5 @@
 import os from 'node:os'
+import { HarakaError } from '@haraka/core'
 import { type Infer, preprocess, schema, v3True } from '@haraka/settings'
 import { parseDuration, parseSchedule } from './classify.ts'
 import type { AddressPreference } from './mx.ts'
@@ -76,6 +77,9 @@ export const outboundConfigShape = {
     min_version: 'enum:TLSv1.2|TLSv1.3=TLSv1.2',
     /** Extra CA bundle (PEM) trusted next to the system roots. */
     ca: 'path?',
+    /** Client certificate (PEM files in config/), sent when an MX asks for one (v3 tls.ini `[outbound] key`, `cert`). */
+    key: 'string?',
+    cert: 'string?',
   },
   /** RFC 8460 reports to the domains that publish `_smtp._tls`, sent after each UTC day. */
   tls_rpt: {
@@ -107,7 +111,7 @@ export type OutboundConfig = Infer<typeof outboundConfigShape>
  */
 export const v3TlsIniShape = {
   main: { force_tls_hosts: 'list?' },
-  outbound: { no_tls_hosts: 'list=', force_tls_hosts: 'list?' },
+  outbound: { no_tls_hosts: 'list=', force_tls_hosts: 'list?', key: 'string?', cert: 'string?' },
 } as const
 
 export type V3TlsIni = Infer<typeof v3TlsIniShape>
@@ -175,6 +179,8 @@ export interface ServiceSettings extends RunnerSettings {
   readonly pool: { readonly maxMessages: number; readonly idleMs: number }
   readonly timeouts: { connectMs: number; greetingMs: number; commandMs: number; dataEndMs: number }
   readonly caFile: string | null
+  /** Client certificate files in config/. */
+  readonly clientCert: { readonly key: string; readonly cert: string } | null
   readonly daneResolver: { readonly host: string; readonly port: number } | null
   readonly tlsRpt: { readonly enabled: boolean; readonly org: string; readonly contact: string; readonly from: string }
   readonly tlsHosts: TlsHostLists
@@ -184,6 +190,13 @@ export interface ServiceSettings extends RunnerSettings {
 export function hostPort(text: string, port: number): { readonly host: string; readonly port: number } {
   const m = /^\[([^\]]+)\](?::(\d+))?$/.exec(text) ?? /^([^:]+)(?::(\d+))?$/.exec(text)
   return m ? { host: m[1] as string, port: m[2] ? Number(m[2]) : port } : { host: text, port }
+}
+
+function clientCertFiles(key: string | null, cert: string | null): ServiceSettings['clientCert'] {
+  if (key === null && cert === null) return null
+  if (key === null || cert === null)
+    throw new HarakaError('CONFIG_INVALID', 'outbound client certificate: set both key and cert')
+  return { key, cert }
 }
 
 export function toSettings(
@@ -238,6 +251,7 @@ export function toSettings(
       dataEndMs: c.timeouts.data_end,
     },
     caFile: c.tls.ca,
+    clientCert: clientCertFiles(c.tls.key ?? tlsIni?.outbound.key ?? null, c.tls.cert ?? tlsIni?.outbound.cert ?? null),
     tlsHosts: { verify: hostList(c.tls.verify_hosts ?? verify), noTls: hostList(c.tls.no_tls_hosts ?? noTls) },
     daneResolver: c.tls.dane && c.tls.dane_resolver ? hostPort(c.tls.dane_resolver, 53) : null,
     tlsRpt: {

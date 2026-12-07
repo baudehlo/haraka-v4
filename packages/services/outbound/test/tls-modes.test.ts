@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { X509Certificate } from 'node:crypto'
 import { after, describe, it } from 'node:test'
 import { definePluginFor } from '@haraka/core'
 import type { MxHost, OutboundHooks, QueueItem, QueueStore } from '@haraka/queue'
@@ -156,6 +157,42 @@ describe("a get_mx answer's tls (v3 #3677 mx.tls)", () => {
     h.runner.start()
     await waitFor(() => tls.messages.length === 1, 'delivered')
     assert.equal(tls.messages[0]?.tls, false)
+    await h.close()
+  })
+})
+
+describe('outbound client certificate (v3 tls.ini [outbound] key, cert)', () => {
+  it('presents the configured certificate when the MX asks for one', async () => {
+    // implicit TLS: the sink's connection info holds the handshake's peer certificate from the start
+    const s = await sink({
+      tls: { key: testCerts.key, cert: testCerts.cert },
+      implicitTls: true,
+      requestClientCert: true,
+    })
+    const h = harness({
+      zone: twoMx,
+      ports: { '*': s.port },
+      implicitTls: true,
+      clientCert: { key: testCerts.selfKey, cert: testCerts.selfCert },
+    })
+    await enqueue(h.store, { to: ['a@two.test'] })
+    h.runner.start()
+    await waitFor(() => s.messages.length === 1, 'delivered')
+    assert.equal(s.messages[0]?.clientCert, new X509Certificate(testCerts.selfCert).fingerprint256)
+    await h.close()
+  })
+
+  it('presents none without one', async () => {
+    const s = await sink({
+      tls: { key: testCerts.key, cert: testCerts.cert },
+      implicitTls: true,
+      requestClientCert: true,
+    })
+    const h = harness({ zone: twoMx, ports: { '*': s.port }, implicitTls: true })
+    await enqueue(h.store, { to: ['a@two.test'] })
+    h.runner.start()
+    await waitFor(() => s.messages.length === 1, 'delivered')
+    assert.deepEqual([s.messages[0]?.tls, s.messages[0]?.clientCert], [true, null])
     await h.close()
   })
 })

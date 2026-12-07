@@ -832,6 +832,10 @@ export async function upgrade(raw: net.Socket, side: Side, handshakeTimeoutMs = 
       ...(side.servername && !net.isIP(side.servername) && { servername: side.servername }),
       rejectUnauthorized: false,
       ...(opts.ca && { ca: opts.ca as (string | Buffer)[] }),
+      ...(opts.clientCert && {
+        key: opts.clientCert.key as string | Buffer,
+        cert: opts.clientCert.cert as string | Buffer,
+      }),
       ...(opts.minVersion && { minVersion: opts.minVersion }),
       ...alpn,
     })

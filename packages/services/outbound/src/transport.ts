@@ -43,6 +43,8 @@ export interface SmtpTransportOptions {
   readonly dane?: DnsResolver
   /** Hosts spoken to with implicit TLS (RFC 8314, a relay on 465) instead of STARTTLS. */
   readonly implicitTls?: (host: MxHost) => boolean
+  /** Sent when an MX asks for a client certificate (v3 tls.ini `[outbound] key`, `cert`). */
+  readonly clientCert?: TlsOptions['clientCert']
   /** TLS host lists by MX name or address (outbound.ini `[tls] verify_hosts`, `no_tls_hosts`), read per attempt. */
   readonly tlsHosts?: () => TlsHostLists
 }
@@ -226,6 +228,7 @@ export class SmtpTransport implements OutboundTransport {
       mode: this.#o.implicitTls?.(host) ? 'implicit' : 'starttls',
       certStore: NO_CERTS,
       ...(this.#o.ca && { ca: this.#o.ca }),
+      ...(this.#o.clientCert && { clientCert: this.#o.clientCert }),
       ...(policy.minVersion && { minVersion: policy.minVersion }),
       handshakeTimeoutMs: this.#o.timeouts.commandMs,
     }

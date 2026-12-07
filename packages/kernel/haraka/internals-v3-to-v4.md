@@ -357,6 +357,7 @@ The v3 keys of outbound.ini itself are read for their v4 key when that is unset 
 | `always_split`, `received_header` | none |
 | `tls.ini [outbound]` `no_tls_hosts`, `force_tls_hosts` | `[tls] no_tls_domains` + `no_tls_hosts`, `verify_domains` + `verify_hosts` (read from tls.ini when unset) |
 | `tls.ini [outbound]` `minVersion`, `ca` | `[tls] min_version`, `ca` |
+| `tls.ini [outbound]` `key`, `cert` (inherited from `[main]`), `[main] mutual_tls`, `[mutual_auth_hosts]` | `[tls] key`, `cert` (read from `[outbound]` when unset; no inheritance, no per-host certificates, N42) |
 | `tls.ini [redis] disable_for_failed_hosts` | none |
 | none | `[main] me`, `lease` (10m), `poll` (5s); `[pool]`; `[dsn] ret`, `max_full`; `[tls] mta_sts`, `dane`, `dane_resolver`; `[tls_rpt]`; `[relay]` |
 

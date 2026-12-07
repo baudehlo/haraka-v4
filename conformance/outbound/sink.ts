@@ -44,6 +44,8 @@ export interface SinkMessage {
   readonly connection: number
   readonly tls: boolean
   readonly authUser: string | null
+  /** SHA-256 fingerprint of the certificate the client presented (`requestClientCert`). */
+  readonly clientCert: string | null
 }
 
 export interface SinkOptions {
@@ -55,6 +57,8 @@ export interface SinkOptions {
   readonly tls?: { readonly key: string; readonly cert: string } | null
   /** Offer STARTTLS without a certificate, so every handshake fails. */
   readonly brokenTls?: boolean
+  /** Ask the client for a certificate during the TLS handshake. */
+  readonly requestClientCert?: boolean
   /** TLS from the first byte (RFC 8314) with `tls`; no STARTTLS then. */
   readonly implicitTls?: boolean
   readonly pipelining?: boolean
@@ -148,6 +152,7 @@ export async function startSink(opts: SinkOptions = {}): Promise<Sink> {
         connection: s.n,
         tls: s.tls,
         authUser: s.user,
+        clientCert: conn.info.tls?.peer?.fingerprint256 ?? null,
       }
       messages.push(msg)
       if (opts.mode === 'lmtp') {
@@ -229,6 +234,7 @@ export async function startSink(opts: SinkOptions = {}): Promise<Sink> {
           mode: opts.implicitTls ? 'implicit' : creds || opts.brokenTls ? 'starttls' : 'none',
           certStore,
           handshakeTimeoutMs: 5000,
+          requestClientCert: opts.requestClientCert === true,
         },
         proxy: { enabled: false, versions: [1, 2], trusted: [], headerTimeoutMs: 30_000 },
         timeouts: { idleMs: 60_000, writeStallMs: 30_000 },
