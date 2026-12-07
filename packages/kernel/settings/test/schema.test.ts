@@ -234,6 +234,14 @@ describe('schema() metadata', () => {
       main: { valueOf: null },
     })
   })
+
+  it('an optional enum exports null among its values', () => {
+    assert.deepEqual(schema({ mode: 'enum:a|b?' }).toJSONSchema().properties?.mode, {
+      type: ['string', 'null'],
+      enum: ['a', 'b', null],
+    })
+    assert.equal((value({ mode: 'enum:a|b?' }, {}) as { mode: unknown }).mode, null)
+  })
 })
 
 describe('preprocess()', () => {

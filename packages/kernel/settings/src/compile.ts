@@ -268,6 +268,7 @@ function fieldJson(field: CompiledField): JsonSchema {
   if (field.optional) {
     const t = schema.type as JsonType | readonly JsonType[]
     schema = { ...schema, type: typeof t === 'string' ? [t, 'null'] : [...t, 'null'] }
+    if (schema.enum) schema = { ...schema, enum: [...schema.enum, null] }
   }
   const raw = type === 'duration' || type === 'bytes'
   return {
