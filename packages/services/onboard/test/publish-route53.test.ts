@@ -97,7 +97,10 @@ test('refusals become plain errors: credentials, permissions, the zone', async (
 })
 
 test("role mode uses the machine's credentials (the SDK's default chain; here the environment)", async () => {
-  const saved = { id: process.env.AWS_ACCESS_KEY_ID, secret: process.env.AWS_SECRET_ACCESS_KEY }
+  // the SDK skips environment keys when a profile is named, so a developer's AWS_PROFILE must not leak in
+  const names = ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AWS_PROFILE'] as const
+  const saved = Object.fromEntries(names.map((k) => [k, process.env[k]]))
+  for (const k of names) delete process.env[k]
   process.env.AWS_ACCESS_KEY_ID = KEY
   process.env.AWS_SECRET_ACCESS_KEY = 'from-the-environment'
   const p = route53Provider({ provider: 'route53', mode: 'role' }, fake.url)
@@ -105,12 +108,9 @@ test("role mode uses the machine's credentials (the SDK's default chain; here th
     await p.verify('example.com')
   } finally {
     p.close()
-    for (const [k, v] of [
-      ['AWS_ACCESS_KEY_ID', saved.id],
-      ['AWS_SECRET_ACCESS_KEY', saved.secret],
-    ] as const)
-      if (v === undefined) delete process.env[k]
-      else process.env[k] = v
+    for (const k of names)
+      if (saved[k] === undefined) delete process.env[k]
+      else process.env[k] = saved[k]
   }
 })
 
