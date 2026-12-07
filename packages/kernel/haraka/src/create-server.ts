@@ -7,7 +7,7 @@ import { BlockList, isIPv6 } from 'node:net'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { directoryServiceRef, saslServiceRef, webAuthServiceRef } from '@haraka/auth'
-import { type ConfigLoader, createConfigLoader, pluginConfig, schema } from '@haraka/config'
+import { type ConfigLoader, createConfigLoader, schema } from '@haraka/config'
 import {
   type AnyPluginDefinition,
   type CertStore,
@@ -87,6 +87,7 @@ import { bundledPlugins } from '@haraka/plugin-bundled'
 import { queueSender } from './legacy/outbound.ts'
 import { bindLegacy, legacyPluginDefinition, loadLegacyPlugin } from './legacy/plugins.ts'
 import { Registry, subscribeMetrics } from './metrics.ts'
+import { pluginConfig } from './plugin-config.ts'
 import { defaultEnqueue } from './queue-default.ts'
 import {
   adminRoutesExtensionPoint,

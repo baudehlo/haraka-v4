@@ -31,8 +31,6 @@ shape with `schema()`.
   haraka-config's truth test for v3 boolean keys.
 - `createConfigLoader(source, log, seams?)` → `ConfigLoader` (`load`, `raw`, `reload`, `close`); `fsWatchDir` is the
   default `WatchDir` seam.
-- `pluginConfig(loader)`: the plugin loader's config callback (definition's file plus its `[policy]` section).
-- `followConfig(loader, plugin)`: keeps a kernel binding on its latest snapshot.
 - `parseIni`, `parseList`, `envName`.
 - `ConfigError` (codes `CONFIG_NOT_FOUND`, `CONFIG_PARSE`, `CONFIG_INVALID`, `CONFIG_REF_UNRESOLVED`,
   `CONFIG_SCHEMA`; also `temporary` (false) and `issues`), which `instanceof HarakaError` accepts, and the types `Shape`, `Infer`, `ConfigSnapshot`, `ConfigHandle`, `ReloadResult`,

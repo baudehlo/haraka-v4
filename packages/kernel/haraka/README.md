@@ -9,7 +9,9 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
 - `createServer(options)`: loads config (a directory with watching, or plain objects in library mode), `log.ini`, the
   service registry (injected services, metrics, DNS, clock, the queue store), plugins (native by value or by name,
   v3 plain and npm plugins through `@haraka/legacy`), native `setup()`, the kernel over `HarakaHooks`,
-  `init_master`/`init_child`, then the services listed in `config/services`, in order.
+  `init_master`/`init_child`, then the services listed in `config/services`, in order. A plugin's config is its
+  definition's file through its schema plus the ini's `[policy]` rules (`pluginConfig` in `src/plugin-config.ts`);
+  `followConfig` keeps a kernel binding on the file's latest snapshot.
 - Built-in services: `smtp` (the SMTP listeners), `store` (`store.ini`: mail store, blob store, search index,
   change notifier, groupware store and the sharing service `sharingServiceRef` (`haraka store verify [--repair]` checks accounts and the share index over `POST /api/v1/store/verify`) with `store.ini [sharing]`, its share index in `sharing.sqlite` on SQLite; Postgres + S3 for a cluster), `deliver` (the local delivery step, optional LMTP-in) and `outbound` (`@haraka/outbound`). Any other
   `config/services` line names a package whose `service` (or default) export is a `ServiceFactory`.
