@@ -4,6 +4,7 @@ import { type DomainStatus, dnsCounts } from '../src/dns-status.ts'
 import { allowed, home, type Section, sections } from '../src/nav.ts'
 import { formatRoute, parseRoute, type Route, type View as SectionView } from '../src/routes.ts'
 import type { AdminSession } from '../src/session.ts'
+import { webmailLink } from '../src/webmail-link.ts'
 import { AccountDetail, Accounts } from './accounts.tsx'
 import { Aliases } from './aliases.tsx'
 import { Bans } from './bans.tsx'
@@ -50,13 +51,21 @@ function initials(name: string): string {
   return clean.slice(0, 2).toUpperCase()
 }
 
-export function Root({ session, title }: { session: AdminSession; title: string }): JSX.Element {
+export function Root({
+  session,
+  title,
+  webmailUrl,
+}: {
+  session: AdminSession
+  title: string
+  webmailUrl: string
+}): JSX.Element {
   const status = useStore(session.store, (s) => s.status)
   const state = session.store.get()
   if (status === 'loading') return <div class="boot">Loading…</div>
   if (status === 'signed-out') return <Login session={session} title={title} />
   if (status === 'totp') return <TotpStep session={session} title={title} />
-  return <Shell key={state.principal?.id} session={session} title={title} />
+  return <Shell key={state.principal?.id} session={session} title={title} webmailUrl={webmailUrl} />
 }
 
 function useRoute(): Route | null {
@@ -69,7 +78,15 @@ function useRoute(): Route | null {
   return parseRoute(hash)
 }
 
-function Shell({ session, title }: { session: AdminSession; title: string }): JSX.Element {
+function Shell({
+  session,
+  title,
+  webmailUrl,
+}: {
+  session: AdminSession
+  title: string
+  webmailUrl: string
+}): JSX.Element {
   const principal = useStore(session.store, (s) => s.principal)
   const access = useStore(session.store, (s) => s.access)
   const route = useRoute()
@@ -78,6 +95,10 @@ function Shell({ session, title }: { session: AdminSession; title: string }): JS
   const [theme, setThemeState] = useState<Theme>(() => getTheme())
   const [dns, setDns] = useState<readonly DomainStatus[] | null>(null)
   const [dnsTick, setDnsTick] = useState(0)
+  const [webmail, setWebmail] = useState<string | null>(null)
+  useEffect(() => {
+    void webmailLink(webmailUrl).then(setWebmail)
+  }, [webmailUrl])
   const watchesDns = access !== null && (access.operator || access.tenantAdmin)
   useEffect(() => {
     if (!watchesDns) return
@@ -181,6 +202,12 @@ function Shell({ session, title }: { session: AdminSession; title: string }): JS
               </span>
               <span class="who-name">{displayName}</span>
             </span>
+            {webmail !== null ? (
+              <a class="button ghost small" href={webmail} title="Back to webmail">
+                <Icon name="mail" />
+                <span class="topbar-label">Back to webmail</span>
+              </a>
+            ) : null}
             <button type="button" class="ghost small" onClick={() => session.signOut()}>
               <Icon name="logout" />
               <span>Sign out</span>

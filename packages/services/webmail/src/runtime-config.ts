@@ -5,4 +5,6 @@ export interface RuntimeConfig {
   readonly authUrl: string
   readonly auth: 'cookie' | 'basic'
   readonly undoSendMs: number
+  /** The admin UI (`webmail.ini [main] admin_url`); empty = none. */
+  readonly adminUrl: string
 }

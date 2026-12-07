@@ -131,6 +131,7 @@ describe('webmail service', () => {
       authUrl: '/auth',
       auth: 'cookie',
       undoSendMs: 5000,
+      adminUrl: '/admin/',
     })
     await writeFile(path.join(confDir, 'webmail.ini'), `[main]\nassets=${missing}\ntitle=Renamed\n`)
     await config.reload('webmail.ini')
@@ -315,10 +316,25 @@ test('pickEncoding follows q-values and what the asset has', () => {
 
 test('config helpers', () => {
   const c = {
-    main: { title: 'T', session_url: '/s', auth_url: '/a', auth: 'basic' as const, undo_send: 0, assets: '' },
+    main: {
+      title: 'T',
+      session_url: '/s',
+      auth_url: '/a',
+      auth: 'basic' as const,
+      undo_send: 0,
+      admin_url: '',
+      assets: '',
+    },
     csp: { connect: [] as string[] },
   }
-  assert.deepEqual(runtimeConfig(c), { title: 'T', sessionUrl: '/s', authUrl: '/a', auth: 'basic', undoSendMs: 0 })
+  assert.deepEqual(runtimeConfig(c), {
+    title: 'T',
+    sessionUrl: '/s',
+    authUrl: '/a',
+    auth: 'basic',
+    undoSendMs: 0,
+    adminUrl: '',
+  })
   assert.match(appCsp(c), /connect-src 'self';/)
   assert.ok('main' in webmailConfigShape)
 })

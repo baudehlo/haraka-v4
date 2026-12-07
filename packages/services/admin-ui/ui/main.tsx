@@ -14,7 +14,7 @@ async function boot(): Promise<void> {
     const session = new AdminSession(config)
     await session.boot()
     root.textContent = ''
-    render(<Root session={session} title={config.title} />, root)
+    render(<Root session={session} title={config.title} webmailUrl={config.webmailUrl} />, root)
   } catch (err) {
     root.textContent = `The admin UI could not start: ${(err as Error).message}`
   }

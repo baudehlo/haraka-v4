@@ -57,6 +57,9 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
   groups, plain-word levels); share notifications with a link that subscribes; Settings > Delegation (Mail,
   Calendars, Contacts levels and send as / on behalf); the From picker offers addresses the user may send from; the
   company directory as a read-only, searchable address book.
+- Account menu: "Admin panel" (to `admin_url`) for an `operator` or `tenant-admin`, when the admin UI answers there;
+  the roles come from the admin UI's API (`GET <apiUrl>/me` with the shared `/auth` cookie), so the admin UI opens
+  signed in.
 - Settings: identities, VacationResponse, connected apps (OAuth/MCP clients, with Disconnect), sign out everywhere (every session, connected app and app password), appearance (dark mode), shortcuts, and a Sieve filter editor (rules ↔
   Sieve through JMAP Sieve, with a raw editor).
 - Security: DOMPurify plus a sandboxed `srcdoc` frame with its own CSP, remote images blocked until allowed, `cid:`
@@ -83,6 +86,7 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
 | `[main] auth_url` | `/auth` |
 | `[main] auth` | `cookie` (sign in through `auth_url`), or `basic` (HTTP Basic straight to JMAP) |
 | `[main] undo_send` | `10s` (0–60 s) |
+| `[main] admin_url` | `/admin/` (empty = no "Admin panel" link) |
 | `[main] assets` | empty = this package's `ui-dist` |
 | `[csp] connect` | extra `connect-src` origins |
 

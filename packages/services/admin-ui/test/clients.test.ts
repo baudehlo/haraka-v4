@@ -35,7 +35,7 @@ after(async () => {
   fs.rmSync(assets, { recursive: true, force: true })
 })
 
-const config = () => ({ title: 'T', authUrl: `${suite.url}/auth`, apiUrl: `${suite.url}/api/v1` })
+const config = () => ({ authUrl: `${suite.url}/auth`, apiUrl: `${suite.url}/api/v1` })
 
 async function signedIn(username = OPERATOR.username, password = OPERATOR.password): Promise<AdminSession> {
   const s = new AdminSession(config(), cookieFetch(suite.url))
@@ -76,7 +76,7 @@ describe('session', () => {
 
   test('boot reports an unreachable sign-in service', async () => {
     const down = `http://127.0.0.1:${await closedPort()}`
-    const s = new AdminSession({ title: 'T', authUrl: `${down}/auth`, apiUrl: `${down}/api/v1` })
+    const s = new AdminSession({ authUrl: `${down}/auth`, apiUrl: `${down}/api/v1` })
     await s.boot()
     assert.equal(s.state.status, 'signed-out')
     assert.ok(s.state.error)
@@ -511,7 +511,7 @@ test('with an http.ini admin token the core routes take the operator session; wi
   const locked = await startSuite({ assets: dir, adminToken: 'sekret-token' })
   try {
     const s = new AdminSession(
-      { title: 'T', authUrl: `${locked.url}/auth`, apiUrl: `${locked.url}/api/v1` },
+      { authUrl: `${locked.url}/auth`, apiUrl: `${locked.url}/api/v1` },
       cookieFetch(locked.url),
     )
     await s.signIn(OPERATOR.username, OPERATOR.password)
@@ -521,7 +521,7 @@ test('with an http.ini admin token the core routes take the operator session; wi
     assert.ok((await s.server.metrics()).includes('haraka_sessions_total'))
     assert.equal(s.state.status, 'ready')
     const anonymous = new AdminSession(
-      { title: 'T', authUrl: `${locked.url}/auth`, apiUrl: `${locked.url}/api/v1` },
+      { authUrl: `${locked.url}/auth`, apiUrl: `${locked.url}/api/v1` },
       cookieFetch(locked.url),
     )
     await assert.rejects(anonymous.server.queue(), (e: ApiError) => e.type === OPERATOR_REQUIRED && e.status === 401)
@@ -533,7 +533,7 @@ test('with an http.ini admin token the core routes take the operator session; wi
 
 test('readyz while not ready answers the report; other errors propagate', async () => {
   const notReady = new AdminSession(
-    { title: 'T', authUrl: '/auth', apiUrl: 'http://x/api/v1' },
+    { authUrl: '/auth', apiUrl: 'http://x/api/v1' },
     async () => new Response('booting', { status: 503 }),
   )
   assert.deepEqual(await notReady.server.readyz(), {
@@ -542,7 +542,7 @@ test('readyz while not ready answers the report; other errors propagate', async 
     checks: [{ name: 'server', ok: false, detail: 'booting' }],
   })
   const broken = new AdminSession(
-    { title: 'T', authUrl: '/auth', apiUrl: 'http://x/api/v1' },
+    { authUrl: '/auth', apiUrl: 'http://x/api/v1' },
     async () => new Response('boom', { status: 500 }),
   )
   await assert.rejects(broken.server.readyz(), (e: ApiError) => e.status === 500)

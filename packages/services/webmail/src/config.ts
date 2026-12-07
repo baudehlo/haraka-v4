@@ -14,6 +14,8 @@ export const webmailConfigShape = {
     /** `cookie`: sign in through `auth_url`; `basic`: HTTP Basic straight to JMAP (DECISIONS.md D19). */
     auth: 'enum:cookie|basic=cookie',
     undo_send: { type: 'duration', default: '10s', min: 0, max: 60_000 },
+    /** The admin UI, linked from the account menu for operators and tenant admins; empty = no link. */
+    admin_url: 'string=/admin/',
     /** The built app; empty = this package's `ui-dist`, built at start when missing. */
     assets: 'string=',
   },
@@ -32,6 +34,7 @@ export function runtimeConfig(c: WebmailConfig): RuntimeConfig {
     authUrl: c.main.auth_url,
     auth: c.main.auth,
     undoSendMs: c.main.undo_send,
+    adminUrl: c.main.admin_url,
   }
 }
 

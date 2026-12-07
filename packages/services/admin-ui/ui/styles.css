@@ -1549,7 +1549,8 @@ td.value {
     padding: 14px 16px;
   }
 
-  .who {
+  .who,
+  .topbar-label {
     display: none;
   }
 }

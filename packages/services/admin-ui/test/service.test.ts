@@ -112,7 +112,7 @@ describe('admin UI service', () => {
     assert.equal(app.status, 503)
     assert.match(app.headers.get('content-security-policy') ?? '', /connect-src 'self' https:\/\/api.example/)
     const c = await (await get('/admin/config.json')).json()
-    assert.deepEqual(c, { title: 'Example Admin', authUrl: '/auth', apiUrl: '/api/v2' })
+    assert.deepEqual(c, { title: 'Example Admin', authUrl: '/auth', apiUrl: '/api/v2', webmailUrl: '/webmail/' })
     await writeFile(path.join(confDir, 'admin.ini'), `[main]\nassets=${missing}\ntitle=Renamed\n`)
     await config.reload('admin.ini')
     assert.equal(((await (await get('/admin/config.json')).json()) as { title: string }).title, 'Renamed')
@@ -210,8 +210,11 @@ test('pickEncoding follows q-values and what the asset has', () => {
 })
 
 test('config helpers', () => {
-  const c = { main: { title: 'T', auth_url: '/a', api_url: '/api', assets: '' }, csp: { connect: [] as string[] } }
-  assert.deepEqual(runtimeConfig(c), { title: 'T', authUrl: '/a', apiUrl: '/api' })
+  const c = {
+    main: { title: 'T', auth_url: '/a', api_url: '/api', webmail_url: '', assets: '' },
+    csp: { connect: [] as string[] },
+  }
+  assert.deepEqual(runtimeConfig(c), { title: 'T', authUrl: '/a', apiUrl: '/api', webmailUrl: '' })
   const csp = appCsp(c)
   assert.match(csp, /connect-src 'self';/)
   assert.match(csp, /style-src 'self';/)

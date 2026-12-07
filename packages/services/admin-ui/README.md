@@ -18,6 +18,8 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
   build fails (the server cannot write to the checkout) the health detail and the 503 say what to run as which user
   (`haraka quickstart` builds the apps beforehand for the user running it).
 - Sign-in through `/auth` (cookie and in-memory CSRF token), TOTP step, passkey sign-in, sign-out, session expiry.
+  The webmail signs in through the same `/auth` cookie, so either app opens the other already signed in.
+- "Back to webmail" in the header when the webmail answers at `webmail_url` (its `config.json`).
 - Role-based navigation: `operator` sees everything; `tenant-admin` its tenant's domains (DNS records, the check and
   publishing with the tenant's own DNS host credentials; read-only DKIM),
   accounts, groups and aliases; every user their own password, app passwords, two-step sign-in and passkeys.
@@ -63,6 +65,7 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
 | `[main] title` | `Haraka Admin` |
 | `[main] auth_url` | `/auth` |
 | `[main] api_url` | `/api/v1` |
+| `[main] webmail_url` | `/webmail/` (empty = no "Back to webmail" link) |
 | `[main] assets` | empty = this package's `ui-dist`, built at start in a checkout |
 | `[csp] connect` | extra `connect-src` origins |
 

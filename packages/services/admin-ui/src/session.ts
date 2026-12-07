@@ -41,7 +41,7 @@ export class AdminSession {
   })
   #pending: { username: string; password: string } | null = null
 
-  constructor(config: RuntimeConfig, fetchImpl?: FetchLike) {
+  constructor(config: Pick<RuntimeConfig, 'authUrl' | 'apiUrl'>, fetchImpl?: FetchLike) {
     this.auth = new AuthClient(config.authUrl, fetchImpl)
     this.api = new ApiClient({
       base: config.apiUrl,
