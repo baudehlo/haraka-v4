@@ -1,4 +1,4 @@
-import { createConfigLoader } from '@haraka/config'
+import { createConfigLoader } from '@haraka/settings'
 import { createLogger, type LogRecord } from '@haraka/core'
 import type { ServiceContext } from 'haraka'
 import { webmailService } from '../../src/service.ts'

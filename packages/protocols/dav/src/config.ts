@@ -1,4 +1,4 @@
-import type { Infer, Shape } from '@haraka/config'
+import type { Infer, Shape } from '@haraka/settings'
 
 /** `dav.ini`. */
 export const davConfigShape = {

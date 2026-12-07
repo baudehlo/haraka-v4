@@ -14,7 +14,7 @@ import {
   clockServiceRef,
   ServiceRegistry,
 } from '@haraka/core'
-import { createConfigLoader, schema } from '@haraka/config'
+import { createConfigLoader, schema } from '@haraka/settings'
 import { type OutboundHooks, queueStoreRef } from '@haraka/queue'
 import type { ServiceContext } from 'haraka'
 import { type Zone, zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'

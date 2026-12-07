@@ -12,10 +12,10 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@haraka/config": "*",
     "@haraka/core": "*",
     "@haraka/groupware": "*",
-    "@haraka/message-index": "*"
+    "@haraka/message-index": "*",
+    "@haraka/settings": "*"
   },
   "devDependencies": {
     "@haraka/testing": "*"

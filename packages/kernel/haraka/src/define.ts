@@ -1,4 +1,4 @@
-import { schema, type Infer, type Shape } from '@haraka/config'
+import { schema, type Infer, type Shape } from '@haraka/settings'
 import {
   type CheckDefinition,
   type CheckPhase,

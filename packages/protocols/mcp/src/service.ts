@@ -1,5 +1,5 @@
 import { oauthServiceRef, type Principal, webAuthServiceRef } from '@haraka/auth'
-import { schema } from '@haraka/config'
+import { schema } from '@haraka/settings'
 import { clockServiceRef } from '@haraka/core'
 import { jmapServerRef } from '@haraka/jmap'
 import { type HarakaService, type HttpMount, httpDispatchRef, type ServiceFactory } from 'haraka'

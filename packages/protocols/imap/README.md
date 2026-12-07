@@ -89,7 +89,7 @@ hook crash is a tagged `NO [UNAVAILABLE]`), 5092 (IMAP URLs).
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@haraka/config`, `@haraka/wire`, `@haraka/store`, `@haraka/message-index`,
+- Depends on: `@haraka/core`, `@haraka/settings`, `@haraka/wire`, `@haraka/store`, `@haraka/message-index`,
   `@haraka/auth`, `@haraka/ban`, `haraka` (service types).
 - Used by: `haraka` (the `ImapHooks` in `HarakaHooks`; loaded through `config/services`).
 

@@ -21,11 +21,11 @@
     "shots": "node src/build.ts && playwright test -c e2e/shots/playwright.config.ts"
   },
   "dependencies": {
-    "@haraka/config": "*",
     "@haraka/core": "*",
+    "@haraka/settings": "*",
     "dompurify": "^3.5.0",
-    "preact": "^11.2.0",
-    "haraka": "*"
+    "haraka": "*",
+    "preact": "^11.2.0"
   },
   "devDependencies": {
     "@haraka/testing": "*",

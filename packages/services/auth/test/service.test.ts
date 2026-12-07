@@ -16,7 +16,7 @@ import {
   webAuthServiceRef,
 } from '@haraka/auth'
 import { banServiceRef, createMemoryKv } from '@haraka/ban'
-import { createConfigLoader } from '@haraka/config'
+import { createConfigLoader } from '@haraka/settings'
 import { clockServiceRef, kvServiceRef, ServiceRegistry } from '@haraka/core'
 import type { ServiceFactory } from 'haraka'
 import { ctx as saslCtx, testLog } from './support.ts'

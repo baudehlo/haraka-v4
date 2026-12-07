@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { ConfigError, preprocess, schema, type Shape, v3True } from '@haraka/config'
+import { ConfigError, preprocess, schema, type Shape, v3True } from '@haraka/settings'
 
 const validate = (shape: Shape, input: unknown) => schema(shape)['~standard'].validate(input)
 const value = (shape: Shape, input: unknown) => {

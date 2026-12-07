@@ -13,8 +13,8 @@
   },
   "dependencies": {
     "@haraka/ban": "*",
-    "@haraka/config": "*",
     "@haraka/core": "*",
+    "@haraka/settings": "*",
     "@haraka/store": "*",
     "jose": "^6.2.18",
     "ldapts": "^9.3.6",

@@ -1,4 +1,4 @@
-import type { Infer, Shape } from '@haraka/config'
+import type { Infer, Shape } from '@haraka/settings'
 
 /** `imap.ini` (08 §3, §7). Listener sections are `[listener:<name>]` in the daemon; library mode passes an array. */
 export const imapConfigShape = {

@@ -7,7 +7,7 @@ import { BlockList, isIPv6 } from 'node:net'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { directoryServiceRef, saslServiceRef, webAuthServiceRef } from '@haraka/auth'
-import { type ConfigLoader, createConfigLoader, schema } from '@haraka/config'
+import { type ConfigLoader, createConfigLoader, schema } from '@haraka/settings'
 import {
   type AnyPluginDefinition,
   type CertStore,

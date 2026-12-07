@@ -12,10 +12,10 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@haraka/config": "*",
     "@haraka/core": "*",
     "@haraka/deliver": "*",
     "@haraka/queue": "*",
+    "@haraka/settings": "*",
     "@haraka/smtp": "*",
     "mailauth": "8.1.0"
   },

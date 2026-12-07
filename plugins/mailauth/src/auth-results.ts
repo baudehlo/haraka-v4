@@ -1,5 +1,5 @@
 import { definePolicyFor, type MessageBody } from '@haraka/core'
-import { type Infer, schema } from '@haraka/config'
+import { type Infer, schema } from '@haraka/settings'
 import type { SmtpHooks } from '@haraka/smtp'
 import { skipForRelay, skipShape } from './checks.ts'
 import { verificationsOf } from './verify.ts'

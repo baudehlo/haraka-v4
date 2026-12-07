@@ -5,7 +5,7 @@ import {
   type Principal,
   webAuthServiceRef,
 } from '@haraka/auth'
-import { schema } from '@haraka/config'
+import { schema } from '@haraka/settings'
 import {
   type AccountId,
   type Cancellable,

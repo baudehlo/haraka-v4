@@ -46,7 +46,7 @@ The Rspamd HTTP protocol (`/checkv2`, `/learnspam`, `/learnham`).
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@haraka/config`, `@haraka/smtp`, `@haraka/store`.
+- Depends on: `@haraka/core`, `@haraka/settings`, `@haraka/smtp`, `@haraka/store`.
 - Used by: `haraka` (built-in plugins).
 
 ## Tests

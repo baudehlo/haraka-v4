@@ -2,7 +2,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { directoryServiceRef } from '@haraka/auth'
 import { dnsServiceRef } from '@haraka/core'
-import { schema } from '@haraka/config'
+import { schema } from '@haraka/settings'
 import {
   createDeliverService,
   createLmtpHandler,

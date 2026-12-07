@@ -282,7 +282,7 @@ function nodeJson(node: Node): JsonSchema {
 }
 
 /**
- * Compiles a DSL shape into a Standard Schema (the `schema` of `@haraka/config` and `haraka`). Validation coerces ini
+ * Compiles a DSL shape into a Standard Schema (the `schema` of `@haraka/settings` and `haraka`). Validation coerces ini
  * strings to the declared types, fills defaults, and returns frozen values. A malformed shape throws `CONFIG_SCHEMA`
  * here, at definition time, not on the first config load.
  */

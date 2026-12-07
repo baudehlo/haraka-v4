@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util'
 import { runAuthCli } from '@haraka/auth'
 import { packCli } from '@haraka/blob-pack'
 import { bundledPluginsDir, renameV3Plugins } from '@haraka/legacy'
-import { createConfigLoader, type ConfigLoader } from '@haraka/config'
+import { createConfigLoader, type ConfigLoader } from '@haraka/settings'
 import {
   createLogger,
   type Logger,

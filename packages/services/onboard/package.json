@@ -14,9 +14,9 @@
   "dependencies": {
     "@haraka/auth": "*",
     "@haraka/autoconfig": "*",
-    "@haraka/config": "*",
     "@haraka/core": "*",
     "@haraka/outbound": "*",
+    "@haraka/settings": "*",
     "@haraka/wire": "*",
     "haraka": "*"
   },

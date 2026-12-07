@@ -13,11 +13,11 @@
   },
   "dependencies": {
     "@haraka/auth": "*",
-    "@haraka/config": "*",
     "@haraka/core": "*",
     "@haraka/message-index": "*",
     "@haraka/outbound": "*",
     "@haraka/queue": "*",
+    "@haraka/settings": "*",
     "@haraka/smtp": "*",
     "haraka-tld": "^1.3.7"
   },

@@ -75,7 +75,7 @@ draft-pot-webdav-resource-sharing-04, Apple CalendarServer caldav-sharing and ca
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@haraka/config`, `@haraka/groupware`, `@haraka/auth`, `haraka` (service types).
+- Depends on: `@haraka/core`, `@haraka/settings`, `@haraka/groupware`, `@haraka/auth`, `haraka` (service types).
 - Used by: `haraka` (its `store` service reads `davConfigShape`), `bundle` (quickstart).
 
 ## Tests

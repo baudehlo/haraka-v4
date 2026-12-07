@@ -1,7 +1,7 @@
 import { credentialEventsRef, directoryServiceRef, saslServiceRef } from '@haraka/auth'
 import { banServiceRef } from '@haraka/ban'
 import { clockServiceRef, type HookKernel } from '@haraka/core'
-import { schema } from '@haraka/config'
+import { schema } from '@haraka/settings'
 import { sharingServiceRef, storeServiceRef } from '@haraka/store'
 import type { HarakaService, ListenSpec, ServiceFactory } from 'haraka'
 import { type ImapConfig, imapConfigShape } from './config.ts'

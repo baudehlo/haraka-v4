@@ -1,4 +1,4 @@
-import type { createConfigLoader } from '@haraka/config'
+import type { createConfigLoader } from '@haraka/settings'
 
 export interface Line {
   readonly level: 'info' | 'warn' | 'error'

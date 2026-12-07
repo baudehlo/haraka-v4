@@ -1,4 +1,4 @@
-import type { Infer, Shape } from '@haraka/config'
+import type { Infer, Shape } from '@haraka/settings'
 
 /** `onboard.ini`: inputs to the DNS records and the doctor. Client host names and MTA-STS come from autoconfig.ini. */
 export const onboardConfigShape = {

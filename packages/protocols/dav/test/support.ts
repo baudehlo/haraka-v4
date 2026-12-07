@@ -1,5 +1,5 @@
 import { type AccountId, createLogger, type HookKernel, type PrincipalId, textSink } from '@haraka/core'
-import { schema } from '@haraka/config'
+import { schema } from '@haraka/settings'
 import type { DirectoryBackend } from '@haraka/auth'
 import {
   type GroupwareService,

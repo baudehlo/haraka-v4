@@ -15,7 +15,7 @@ import {
   sessionContext,
   type Verdict,
 } from '@haraka/core'
-import { createConfigLoader, schema } from '@haraka/config'
+import { createConfigLoader, schema } from '@haraka/settings'
 import { HookRunner } from '@haraka/legacy'
 import type { MicroRow } from '../micro/harness.ts'
 

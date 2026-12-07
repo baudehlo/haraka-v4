@@ -56,7 +56,7 @@ None; blob ids are SHA-256 hex.
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@haraka/config`, `@haraka/store`.
+- Depends on: `@haraka/core`, `@haraka/settings`, `@haraka/store`.
 - Used by: `haraka` (the `store` service).
 
 ## Tests

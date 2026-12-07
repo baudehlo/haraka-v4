@@ -64,7 +64,7 @@ None of its own; the records and settings it writes follow `@haraka/onboard` and
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@haraka/config`, `@haraka/auth`, `@haraka/autoconfig`, `@haraka/onboard`, `haraka`;
+- Depends on: `@haraka/core`, `@haraka/settings`, `@haraka/auth`, `@haraka/autoconfig`, `@haraka/onboard`, `haraka`;
   the install it writes also uses `@haraka/dav`, `@haraka/mailauth` and `@haraka/pop3`.
 - Used by: `haraka` (`haraka quickstart`).
 
