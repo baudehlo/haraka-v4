@@ -123,7 +123,7 @@ export async function tryDirectLocal(
   }
   let outcomes: ReadonlyMap<string, RecipientOutcome>
   try {
-    outcomes = await direct.deliver.deliver(item, body.stream(), signal)
+    outcomes = await direct.deliver.deliver(item, { open: async () => body.stream() }, signal)
   } catch (err) {
     if (signal.aborted) throw err
     return { kind: 'fallback', remaining: null }

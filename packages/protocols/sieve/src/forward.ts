@@ -118,13 +118,20 @@ export function createQueueForward(
     const rewritten =
       opts.srs && sender && !(await opts.srs.local?.(domain)) ? srsForward(sender, opts.srs, verified) : sender
     const mark = req.reason === 'redirect' && req.account ? `${REDIRECT_HEADER}: ${req.account}\r\n` : ''
-    const outgoing = () => (mark ? prefixed(mark, req.body()) : req.body())
+    // a fresh reader on each call: a large message is re-read from its source (docs/stream ST7)
+    const outgoing = async () => {
+      const body = await req.body()
+      return mark ? prefixed(mark, body) : body
+    }
     // the seal covers the message as it goes out, mark included, and goes on top of it; a sealer that throws is a
     // bug, and the forward still goes on
-    const seal = opts.seal ? await opts.seal({ item: req.item, body: outgoing(), signal }).catch(() => null) : null
+    const seal = opts.seal
+      ? await opts.seal({ item: req.item, body: await outgoing(), signal }).catch(() => null)
+      : null
     const { notify, ret } = effectiveRedirectDsn(req, verified)
     const mailParams = ret ? { ...req.item.mailParams, RET: ret } : req.item.mailParams
     const dsn = ret ? { ...req.item.dsn, ret } : req.item.dsn
+    const body = await outgoing()
     const items = await queueOf(opts).enqueue(
       {
         traceId: req.item.traceId,
@@ -141,7 +148,7 @@ export function createQueueForward(
         notes: { ...req.item.notes, forward: { reason: req.reason, from: req.item.id, account: req.account } },
         origin: req.item.origin,
         dsn,
-        body: seal ? prefixed(seal, outgoing()) : outgoing(),
+        body: seal ? prefixed(seal, body) : body,
       },
       signal,
     )

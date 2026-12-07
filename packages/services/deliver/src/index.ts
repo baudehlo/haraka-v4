@@ -100,7 +100,8 @@ export interface SieveInput {
   readonly log: Logger
   readonly envelope: { readonly from: Address; readonly to: Address }
   readonly index: MessageIndex
-  readonly body: (signal?: Cancellable) => ReadableStream<Uint8Array>
+  /** A fresh reader of the whole message; a large one is read from its source, so this may take a moment. */
+  readonly body: (signal?: Cancellable) => ReadableStream<Uint8Array> | Promise<ReadableStream<Uint8Array>>
   readonly findings: Readonly<Record<string, unknown>>
   /** False: automatic replies to the envelope sender are off (unverified sender); vacation sends nothing. */
   readonly autoReply?: boolean
@@ -139,20 +140,32 @@ export interface LmtpStoreTarget {
   readonly pipelining: boolean
 }
 
-/** A message the SMTP session has received but not yet accepted. */
-export interface PendingMessage {
+/**
+ * Where deliver reads a message's bytes: a stream, read once (a message small enough to stay in memory is; a larger
+ * one is copied to the encrypted spool first), or `open()`, which hands out a fresh reader on every call (a queue
+ * file, the SMTP session's body, a spool).
+ */
+export type MessageSource = ReadableStream<Uint8Array> | { readonly open: () => Promise<ReadableStream<Uint8Array>> }
+
+/**
+ * A message the SMTP session has received but not yet accepted: in memory (`chunks`), or too large for that and
+ * re-opened for each pass of the check (`open`, with `size` for the quota).
+ */
+export type PendingMessage = {
   readonly mailFrom: Address
-  readonly chunks: readonly Uint8Array[]
   /** The transaction notes, as the queue item will carry them (Sieve `spamtest` reads them). */
   readonly notes: Readonly<Record<string, unknown>>
-}
+} & (
+  | { readonly chunks: readonly Uint8Array[] }
+  | { readonly size: number; readonly open: () => Promise<ReadableStream<Uint8Array>> }
+)
 
 export interface DeliverService {
-  deliver(
-    item: QueueItem,
-    body: ReadableStream<Uint8Array>,
-    signal?: Cancellable,
-  ): Promise<ReadonlyMap<string, RecipientOutcome>>
+  /**
+   * Delivers `item`'s message. Up to `max_in_memory` bytes it is held in memory and stored through `appendRaw`; a
+   * larger one is re-read from `body` for each pass that needs it (the index, Sieve, the blob write, redirects).
+   */
+  deliver(item: QueueItem, body: MessageSource, signal?: Cancellable): Promise<ReadonlyMap<string, RecipientOutcome>>
   /**
    * The refusal delivery would certainly give `rcpt`, found before the SMTP session accepts it: a disabled mailbox
    * or an alias loop, a full mailbox, and with the message also its size against the quota and the account's Sieve

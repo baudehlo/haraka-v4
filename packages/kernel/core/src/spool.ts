@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
+import diagnostics_channel from 'node:diagnostics_channel'
 import type { FileHandle } from 'node:fs/promises'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
@@ -13,6 +14,10 @@ const TAG = 16
 const SLOT = FRAME + TAG
 /** One write carries at most this many frames. */
 const BATCH = 16
+/** Plaintext bytes waiting for the disk past which a reader of the network stops reading; it reads again below half. */
+export const SPOOL_WINDOW = 1 << 20
+
+const pauseChannel = diagnostics_channel.channel('haraka:spool:pause')
 
 /** Creates the file and unlinks it at once: from then on only this descriptor reaches the bytes. */
 async function openAnonymous(dir: string): Promise<FileHandle> {
@@ -34,10 +39,11 @@ const nonce = (frame: number): Buffer => {
 /**
  * A message body on disk (v3 `spool_after`), unreadable to anyone but this process: the file is unlinked as soon as
  * it is open, and every 64 KiB frame is sealed with AES-256-GCM under a key that lives only in this object, with the
- * frame number as nonce. A crash leaves no file, and the blocks it used hold only ciphertext (decision ST1).
+ * frame number as nonce. A crash leaves no file, and the blocks it used hold only ciphertext (docs/stream ST1). The
+ * SMTP session and LMTP-in (deliver) spill bodies to it; deliver copies a body it cannot re-read to it.
  *
  * `write` never waits: frames queue in memory and one writer drains them; `backlog` is what is still in memory, and
- * the caller stops reading its socket while it is large (`drained`).
+ * the caller stops reading its socket while it is large (`SpoolPause`, `drained`).
  */
 export class Spool {
   readonly #key = randomBytes(32)
@@ -110,6 +116,21 @@ export class Spool {
       const to = Math.min(plain.length, end - f * FRAME)
       if (to > from) yield plain.subarray(from, to)
     }
+  }
+
+  /** The plaintext of `[start, end)` as a stream; each call is an independent reader. */
+  stream(start = 0, end = this.#size): ReadableStream<Uint8Array> {
+    const parts: AsyncIterator<Buffer> = this.read(start, end)
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        const next = await parts.next()
+        if (next.done) controller.close()
+        else controller.enqueue(next.value)
+      },
+      async cancel() {
+        await parts.return?.()
+      },
+    })
   }
 
   async close(): Promise<void> {
@@ -187,6 +208,42 @@ export class Spool {
       if (backlog > w.below && this.#error === null && !this.#closed) return true
       w.resolve()
       return false
+    })
+  }
+}
+
+/** Submits the wire driver's `pause-reading`/`resume-reading` and carries the connection's id for the channel. */
+export interface SpoolReader {
+  readonly id: string
+  submit(input: { readonly type: 'pause-reading' } | { readonly type: 'resume-reading' }): void
+}
+
+/**
+ * Socket backpressure for a spool (docs/stream ST3): `check` stops the connection's reader while more than
+ * `SPOOL_WINDOW` bytes wait for the disk, and resumes it once half of that is left. Memory per message stays bounded
+ * whatever the disk does.
+ */
+export class SpoolPause {
+  readonly #conn: SpoolReader
+  #paused = false
+
+  constructor(conn: SpoolReader) {
+    this.#conn = conn
+  }
+
+  /** True while the reader is stopped. */
+  get paused(): boolean {
+    return this.#paused
+  }
+
+  check(spool: Spool | null): void {
+    if (spool === null || this.#paused || spool.backlog <= SPOOL_WINDOW) return
+    this.#paused = true
+    this.#conn.submit({ type: 'pause-reading' })
+    if (pauseChannel.hasSubscribers) pauseChannel.publish({ session: this.#conn.id })
+    void spool.drained(SPOOL_WINDOW / 2).then(() => {
+      this.#paused = false
+      this.#conn.submit({ type: 'resume-reading' })
     })
   }
 }

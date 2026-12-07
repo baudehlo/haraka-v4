@@ -1,6 +1,6 @@
 # Streaming message bodies: design
 
-Status: reviewed 2026-12-04. Matt narrowed the scope: no live readers and no spool as the queue file; the spool is v3's, encrypted. What was built is in DECISIONS.md (ST1–ST6). The rest of this file is the proposal as reviewed.
+Status: reviewed 2026-12-04. Matt narrowed the scope: no live readers and no spool as the queue file; the spool is v3's, encrypted. What was built is in DECISIONS.md (ST1–ST6 on the first branch; ST7–ST9, item 6 below, on the `t-stream` branch). The rest of this file is the proposal as reviewed.
 
 ## Requirements
 
@@ -138,9 +138,9 @@ it. Encrypted spills are anonymous files, so nothing needs sweeping.
 
 ## Out of scope (ask before fixing)
 
-- deliver reads the whole message into RAM (`deliver/src/service.ts:394`), and so does the at-DATA refusal check
-  (`session.ts:623`): large local deliveries are not flat.
-- The LMTP server buffers up to 50 MB per message (`deliver/src/lmtp.ts:149`).
+- ~~deliver reads the whole message into RAM (`deliver/src/service.ts:394`), and so does the at-DATA refusal check
+  (`session.ts:623`): large local deliveries are not flat.~~ Built on `t-stream` (ST7, ST8).
+- ~~The LMTP server buffers up to 50 MB per message (`deliver/src/lmtp.ts:149`).~~ Built on `t-stream` (ST9).
 
 ## Files that change
 

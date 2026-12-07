@@ -1,3 +1,6 @@
+import fs from 'node:fs'
+import fsp from 'node:fs/promises'
+import path from 'node:path'
 import {
   createLogger,
   createNotes,
@@ -23,6 +26,8 @@ import {
   type TransformSpec,
   type Verdict,
 } from '@haraka/core'
+import type { FileHandle } from 'node:fs/promises'
+import { spoolFiles } from '../src/spool.ts'
 
 /** A hook map for kernel tests: one hook of each kind and context. */
 export interface TestHooks {
@@ -100,3 +105,51 @@ export function makeTxn(session: Session, log: Logger, opts: { relaying?: boolea
 }
 
 export const server: ServerInfo = { name: 'test', notes: createNotes('server'), listeners: [], worker: 0 }
+
+/** A fresh directory under `tmp`. */
+export const dir = (tmp: string): string => fs.mkdtempSync(path.join(tmp, 'd-'))
+
+/** The bytes of a stream, read to its end. */
+export const text = async (s: ReadableStream<Uint8Array>): Promise<Buffer> => {
+  const parts: Uint8Array[] = []
+  for await (const c of s) parts.push(c)
+  return Buffer.concat(parts)
+}
+
+/** Swaps the spool's file seam for one test. */
+export async function withOpen<T>(open: typeof spoolFiles.open, fn: () => Promise<T>): Promise<T> {
+  const real = spoolFiles.open
+  spoolFiles.open = open
+  try {
+    return await fn()
+  } finally {
+    spoolFiles.open = real
+  }
+}
+
+/** A file kept under its name, so a test can read and damage what the spool wrote. */
+export const visible = (name: string) => () => fsp.open(name, 'w+')
+
+/** The real file, with every write held until `release()`. */
+export function gated() {
+  const realOpen = spoolFiles.open
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const open: typeof spoolFiles.open = async (d) => {
+    const real = await realOpen(d)
+    return new Proxy(real, {
+      get(target, prop, receiver) {
+        if (prop === 'writev')
+          return async (...args: Parameters<FileHandle['writev']>) => {
+            await gate
+            return target.writev(...args)
+          }
+        const v = Reflect.get(target, prop, receiver)
+        return typeof v === 'function' ? v.bind(target) : v
+      },
+    })
+  }
+  return { open, release: () => release() }
+}

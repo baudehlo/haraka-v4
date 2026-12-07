@@ -18,6 +18,7 @@ import type {
   TlsInfo,
 } from '@haraka/core'
 import type { Kernel } from '@haraka/core'
+import { SpoolPause } from '@haraka/core/spool'
 import type { SaslExchange, SaslService } from '@haraka/auth'
 import { banServiceRef } from '@haraka/ban'
 import { Address as EmailAddress } from '@haraka/email-address'
@@ -120,9 +121,6 @@ export interface SmtpRuntime {
   readonly spool: SpoolSettings
 }
 
-/** Spool bytes waiting for the disk past which the session stops reading its socket; it reads again below half. */
-export const SPOOL_WINDOW = 1 << 20
-
 const channels = {
   sessionStart: diagnostics_channel.channel('haraka:session:start'),
   sessionEnd: diagnostics_channel.channel('haraka:session:end'),
@@ -131,8 +129,6 @@ const channels = {
   decision: diagnostics_channel.channel('haraka:decision'),
   /** `{ session, txn, bytes, outcome }`: a message's size once its data is in. */
   message: diagnostics_channel.channel('haraka:message'),
-  /** `{ session }`: the session stopped reading while its spool caught up. */
-  spoolPause: diagnostics_channel.channel('haraka:spool:pause'),
 }
 
 const r = (code: number, enhanced: Reply['enhanced'] | undefined, ...lines: string[]): Reply =>
@@ -178,12 +174,13 @@ export class SessionDriver implements CompatHost {
   #submitter: Promise<Submitter> | null = null
   /** The budget refused a chunk: the transaction ends with 452. */
   #noRoom = false
-  /** Reading is paused until the spool catches up. */
-  #paused = false
+  /** Stops reading the socket while the transaction's spool is behind. */
+  readonly #spoolPause: SpoolPause
 
   constructor(rt: SmtpRuntime, conn: DriverConnection<SmtpServerInput>) {
     this.#rt = rt
     this.#conn = conn
+    this.#spoolPause = new SpoolPause(conn)
     const info = conn.info
     this.session = new SmtpSession(conn.id, {
       protocol: 'smtp',
@@ -648,10 +645,12 @@ export class SessionDriver implements CompatHost {
     if ((await this.#rt.rules.domain(String(rcpt.address.host).toLowerCase(), this.#conn.signal)) !== 'local')
       return false
     const body = txn.body as MessageBody
+    // the check reads the message through the body's stream (in memory or spooled), never a buffered copy (ST8)
     const loadMessage = async (): Promise<PendingMessage> => ({
       mailFrom: txn.mailFrom as Address,
-      chunks: [await body.bytes()],
       notes: jsonNotes(txn.notes.legacy),
+      size: body.size,
+      open: async () => body.stream(),
     })
     const refused = await this.#refusal(rcpt.address, loadMessage, body.size)
     if (refused === null) return false
@@ -709,15 +708,8 @@ export class SessionDriver implements CompatHost {
       )
       return
     }
-    if (this.#paused || body.backlog <= SPOOL_WINDOW) return
     // the disk is slower than the client: stop reading until the spool has written half its window
-    this.#paused = true
-    this.#conn.submit({ type: 'pause-reading' })
-    if (channels.spoolPause.hasSubscribers) channels.spoolPause.publish({ session: this.session.id })
-    void body.drained(SPOOL_WINDOW / 2).then(() => {
-      this.#paused = false
-      this.#conn.submit({ type: 'resume-reading' })
-    })
+    this.#spoolPause.check(body.spool)
   }
 
   async #endOfData(txn: SmtpTransaction): Promise<void> {

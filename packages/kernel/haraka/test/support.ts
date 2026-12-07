@@ -129,6 +129,8 @@ export function recordSink(): LogSink & { records: LogRecord[]; text(): string }
 export interface Started {
   server: Server
   port: number
+  /** Every listener's port by name (`mx`, `lmtp`, ...). */
+  ports: Readonly<Record<string, number>>
   http: number
   log: ReturnType<typeof recordSink>
   stop(): Promise<void>
@@ -159,6 +161,7 @@ export async function start(
   return {
     server,
     port: listeners[0]?.info.port ?? 0,
+    ports: Object.fromEntries(listeners.map((l) => [l.info.name, l.info.port])),
     http: http?.port ?? 0,
     log,
     stop: () => server.close(),

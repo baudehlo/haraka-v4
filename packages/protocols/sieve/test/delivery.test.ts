@@ -1,9 +1,13 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: Sieve scripts write variables as ${name}
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { after, describe, it } from 'node:test'
 import type { AccountId, JsonValue, QueueId } from '@haraka/core'
 import { createDeliverService, type RecipientOutcome } from '@haraka/deliver'
 import type { QueueItem } from '@haraka/queue'
+import { uidRange } from '@haraka/store'
 import { memoryDirectory } from '../../../services/deliver/test/support/directory.ts'
 import { counts, logger, makeItem, memoryStore, stored } from '../../../services/deliver/test/support/harness.ts'
 import { memoryQueue } from '../../../services/deliver/test/support/memory-queue.ts'
@@ -24,6 +28,7 @@ function setup(
   extra: Partial<Parameters<typeof createSieveRunner>[0]> = {},
   seal?: ForwardSeal,
   aliases: Record<string, readonly string[]> = {},
+  deliverOpts: Partial<Parameters<typeof createDeliverService>[0]> = {},
 ) {
   const store = memoryStore()
   const queue = memoryQueue()
@@ -59,6 +64,7 @@ function setup(
       ...(seal && { seal }),
     }),
     now,
+    ...deliverOpts,
   })
   const deliver = async (
     text: string,
@@ -78,6 +84,7 @@ function setup(
   return {
     store,
     scripts,
+    deliverer,
     deliver,
     queued,
     lines,
@@ -191,6 +198,35 @@ if header :matches "subject" "*?" { addflag "\\\\Flagged"; fileinto :create "Foo
         ['sender@remote.example', false],
       ],
     )
+  })
+
+  it('seals a forward of a message past max_in_memory, spooled or re-opened, over the whole message', async () => {
+    const big = mail({}, 'y'.repeat(78).concat('\r\n').repeat(1024))
+    const seen: string[] = []
+    const seal: ForwardSeal = async ({ body }) => {
+      seen.push(await new Response(body).text())
+      return 'ARC-Seal: i=1; d=example.com\r\n'
+    }
+    const spoolDir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-sieve-seal-'))
+    try {
+      for (const reopen of [false, true]) {
+        seen.length = 0
+        const s = setup({}, seal, { 'team@example.com': ['far@elsewhere.example'] }, { maxInMemory: 4096, spoolDir })
+        await s.activate('redirect "alice@elsewhere.example";')
+        const source = () => (reopen ? { open: async () => body(big) } : body(big))
+        await s.deliverer.deliver({ ...makeItem(['alice@example.com']), size: big.length }, source())
+        await s.deliverer.deliver({ ...makeItem(['team@example.com']), size: big.length }, source())
+        const marked = `X-Haraka-Sieve-Redirect: alice\r\n${big}`
+        assert.deepEqual(seen, [marked, big])
+        assert.deepEqual(
+          (await s.queued()).map((q) => q.text),
+          [`ARC-Seal: i=1; d=example.com\r\n${marked}`, `ARC-Seal: i=1; d=example.com\r\n${big}`],
+        )
+      }
+      assert.deepEqual(fs.readdirSync(spoolDir), [])
+    } finally {
+      fs.rmSync(spoolDir, { recursive: true, force: true })
+    }
   })
 
   it('a sealer that returns null, or throws, leaves the forward as it was', async () => {
@@ -336,6 +372,56 @@ if header :matches "subject" "*?" { addflag "\\\\Flagged"; fileinto :create "Foo
     await s.deliver(mail())
     assert.equal(await stored(s.store, 'alice', 'INBOX'), mail())
     assert.equal(typeof ('Q' as QueueId), 'string')
+  })
+})
+
+describe('the same Sieve results for a message held in memory and one streamed past max_in_memory', () => {
+  const spoolDir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-sieve-stream-'))
+  after(() => fs.rmSync(spoolDir, { recursive: true, force: true }))
+
+  const attachment = Buffer.alloc(48 * 1024, 'attachment bytes ')
+    .toString('base64')
+    .replace(/.{76}/g, '$&\r\n')
+  const large = mail(
+    { Subject: 'Quarterly report', 'Content-Type': 'multipart/mixed; boundary="b1"', 'MIME-Version': '1.0' },
+    `--b1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nThe needle is =\r\nhere.\r\n--b1\r\nContent-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\n\r\n${attachment}\r\n--b1--\r\n`,
+  )
+  const script = `require ["fileinto", "mailbox", "body", "copy", "imap4flags", "editheader", "relational", "comparator-i;ascii-numeric"];
+addheader "X-Filtered" "yes";
+if body :text :contains "needle is here" { addflag "\\\\Flagged"; fileinto :create "Found"; }
+if header :contains "subject" "report" { redirect :copy "boss@elsewhere.example"; }
+if size :over 40K { fileinto :create "Big"; }
+if body :raw :contains "--b1--" { keep; }`
+
+  /** Everything the delivery produced: outcomes, each mailbox's bytes, the redirected copies. */
+  async function run(deliverOpts: Partial<Parameters<typeof createDeliverService>[0]>, reopen: boolean) {
+    const s = setup({}, undefined, {}, deliverOpts)
+    await s.activate(script)
+    const bytes = new TextEncoder().encode(large)
+    const source = reopen ? { open: async () => body(large) } : body(large)
+    const outcomes = await s.deliverer.deliver({ ...makeItem(['alice@example.com']), size: bytes.length }, source)
+    const boxes = await counts(s.store, 'alice')
+    const mailboxes: Record<string, string> = {}
+    for (const name of Object.keys(boxes)) mailboxes[name] = await stored(s.store, 'alice', name)
+    const flags: Record<string, unknown> = {}
+    const account = await s.store.open('alice' as AccountId)
+    for (const mb of await account.mailboxes())
+      for await (const page of account.fetchMeta(mb.id, uidRange(1, 100), ['flags'], {}))
+        flags[mb.name] = page.map((m) => m.flags)
+    await account.close()
+    const queued = (await s.queued()).map((q) => ({ to: q.item.rcpts.map((r) => r.address.address), text: q.text }))
+    return { outcomes: [...outcomes], boxes, mailboxes, flags, queued }
+  }
+
+  it('files, flags, edits and redirects alike below and above the threshold', async () => {
+    const memory = await run({ maxInMemory: 1 << 20 }, false)
+    assert.deepEqual(memory.boxes, { Found: 1, Big: 1, INBOX: 1 })
+    assert.equal(memory.queued.length, 1)
+    assert.deepEqual(memory.flags.Found, [['\\Flagged']])
+    assert.match(memory.mailboxes.INBOX ?? '', /^X-Filtered: yes\r\n/)
+    assert.deepEqual(await run({ maxInMemory: 4096, spoolDir }, false), memory, 'spooled')
+    assert.deepEqual(await run({ maxInMemory: 4096, spoolDir }, true), memory, 're-opened from its source')
+    assert.deepEqual(fs.readdirSync(spoolDir), [])
   })
 })
 

@@ -811,7 +811,9 @@ export function createStoreClient(opts: StoreClientOptions): StoreClient {
   const shardBlobStore = (conn: Connection): BlobStore => ({
     name: 'pack',
     writer(signal?: Cancellable): BlobWriter {
-      let chunks: Buffer[] = []
+      /** Writes wait for the store process in frames of about `STREAM_THRESHOLD`, whatever size they come in. */
+      let buffered: Buffer[] = []
+      let bufferedBytes = 0
       let size = 0
       let writerId: number | null = null
       let state: 'open' | 'done' = 'open'
@@ -820,33 +822,34 @@ export function createStoreClient(opts: StoreClientOptions): StoreClient {
       }
       const abort = async () => {
         state = 'done'
-        chunks = []
+        buffered = []
         if (writerId !== null) {
           const id = writerId
           writerId = null
           await call(conn, null, 'blob.abort', [id]).catch(() => undefined)
         }
       }
+      /** One frame of what is buffered, starting the stream first when the blob is past the threshold. */
+      const send = async (s: Cancellable | undefined) => {
+        if (bufferedBytes === 0) return
+        const payload = buffered.length === 1 ? (buffered[0] as Buffer) : Buffer.concat(buffered, bufferedBytes)
+        buffered = []
+        bufferedBytes = 0
+        if (writerId === null) {
+          const id = conn.newId()
+          result((await conn.request(null, 'blob.begin', [], id)).reply)
+          writerId = id
+        }
+        await call(conn, null, 'blob.chunk', [writerId], s, payload)
+      }
       return {
         async write(chunk) {
           open()
           signal?.throwIfAborted()
-          const buf = Buffer.from(chunk)
-          if (writerId !== null) {
-            await call(conn, null, 'blob.chunk', [writerId], signal, buf)
-            size += buf.length
-            return
-          }
-          chunks.push(buf)
-          size += buf.length
-          if (size > STREAM_THRESHOLD) {
-            const id = conn.newId()
-            result((await conn.request(null, 'blob.begin', [], id)).reply)
-            writerId = id
-            const initial = chunks.length === 1 ? (chunks[0] as Buffer) : Buffer.concat(chunks, size)
-            chunks = []
-            await call(conn, null, 'blob.chunk', [writerId], signal, initial)
-          }
+          buffered.push(Buffer.from(chunk))
+          bufferedBytes += chunk.byteLength
+          size += chunk.byteLength
+          if (size > STREAM_THRESHOLD && bufferedBytes >= STREAM_THRESHOLD) await send(signal)
         },
         async commit(commitSignal?: Cancellable): Promise<BlobWriteResult> {
           open()
@@ -858,18 +861,20 @@ export function createStoreClient(opts: StoreClientOptions): StoreClient {
             throw reason
           }
           state = 'done'
+          if (writerId !== null || size > STREAM_THRESHOLD) await send(commitSignal)
           if (writerId !== null) {
             const id = writerId
             writerId = null
             return call(conn, null, 'blob.commit', [id], commitSignal)
           }
-          const payload = chunks.length === 1 ? (chunks[0] as Buffer) : Buffer.concat(chunks, size)
-          chunks = []
+          const payload = buffered.length === 1 ? (buffered[0] as Buffer) : Buffer.concat(buffered, size)
+          buffered = []
           return call(conn, null, 'blob.put', [], commitSignal, payload)
         },
         abort,
       }
     },
+
     get: (id, range, signal) => blobGetStream(conn, id, range, signal),
     has: (id, signal) => call(conn, null, 'blob.has', [id], signal),
     size: (id, signal) => call(conn, null, 'blob.size', [id], signal),

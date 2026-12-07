@@ -21,9 +21,16 @@ the server process and, when configured, an LMTP listener for an external MTA.
   decision a spam verdict in the notes (`spam`, SpamAssassin, Rspamd) files the copy in Junk (`\Junk`, else `Junk`,
   created if missing).
 - Store: creates the account on first delivery, checks the principal's quota (552 5.2.2), runs `deliver_encrypt`,
-  and uses `AccountStore.appendRaw` (one binary RPC) when available, falling back to `blobWriter` + `append`.
-  Caches open account handles and mailbox lists per worker (invalidated immediately on mailbox `ChangeBeacon`s;
-  released by `close()`). Store errors map to 552 5.2.2, 552 5.3.4 or 550 5.7.1; anything else defers 451 4.3.0.
+  and uses `AccountStore.appendRaw` (one binary RPC) for a message held in memory, falling back to `blobWriter` +
+  `append`. Caches open account handles and mailbox lists per worker (invalidated immediately on mailbox
+  `ChangeBeacon`s; released by `close()`). Store errors map to 552 5.2.2, 552 5.3.4 or 550 5.7.1; anything else
+  defers 451 4.3.0.
+- Memory: a message up to `max_in_memory` is held in memory (`chunks`) and takes the `appendRaw` path. A larger one is
+  re-read from its source for each pass that needs it (the MIME index, Sieve `body()`, `deliver_encrypt` and the blob
+  write, redirects): the queue file through `queue.body(id)`, the SMTP session's body (`direct_local`), or LMTP-in's
+  spool. A stream that cannot be re-read is first copied to the encrypted spool (`connection.ini spool_dir`). So
+  the worker's memory per delivery stays bounded whatever the message size; the Sieve interpreter itself still reads
+  the whole message (`SieveMessage`).
 - Worker (`startLocalDelivery`): leases `local` destinations, wakes on `onReady` and one timer (never polls), maps
   outcomes to `delivered`/`bounced`/`deferred`, retries on `LOCAL_RETRY_SCHEDULE`, bounces 550 5.4.7 past it.
   `report` gets the attempt's final recipients before the queue records them; the server's `deliver` service passes
@@ -32,13 +39,17 @@ the server process and, when configured, an LMTP listener for an external MTA.
   delivery would certainly refuse, found without side effects. At RCPT (no message): a disabled mailbox, an alias
   loop, a mailbox at its message limit or with no byte left (552 5.2.2). At end of DATA (with the message): the size
   against the quota and the account's Sieve `reject`/`ereject` (550 5.7.1 with the reason when it is printable ASCII,
-  RFC 5429 §2.1.1). An address reaching several accounts is refused only when all refuse; forwards, unknown branches
-  and `deliver_resolve` plugins (they need a queue item) mean no refusal.
+  RFC 5429 §2.1.1); the session hands over its body as `open()` (in memory or spooled), which the check reads once
+  for the index and once for the script, never buffering a copy. An address reaching several accounts is refused only
+  when all refuse; forwards, unknown branches and `deliver_resolve` plugins (they need a queue item) mean no refusal.
 - Unverified senders (docs/x-backscatter): `senderAuth`, `senderVerified` and `mayReply` decide from the queue item's
   `sender_auth` note; with `unverified = drop` (the option, default) the Sieve run gets `autoReply: false`, so no
   vacation response goes to an unverified sender.
 - LMTP-in (`createLmtpHandler`): an RFC 2033 listener straight into the delivery step, one reply per recipient,
-  nothing queued.
+  nothing queued. A message past `max_in_memory` is spooled (encrypted, unlinked; connection.ini `spool_dir`) as it
+  arrives, as the SMTP session does past `spool_after`: while more than 1 MiB waits for the disk the listener stops
+  reading, and a spool that cannot be written answers 452 4.3.1 per recipient. Delivery then re-reads it from the
+  spool.
 - LMTP-out (`createLmtpStoreTransport`): an `OutboundTransport` handing mail to an external store over LMTP.
 - Log lines carry `queue_id`, `trace_id`, `txn_id`, `tenant` and `account`; `haraka:delivery:start`/`end` diagnostics
   channels mark each delivery, the end one with every recipient's outcome and the timings (docs/METRICS.md).
@@ -47,16 +58,20 @@ the server process and, when configured, an LMTP listener for an external MTA.
 
 - `createDeliverService(options)` → `DeliverService` (`deliver(item, body, signal)`, `refusal({ rcpt, message, log,
   signal })`); options include `directory`, `store`, `log`, `kernel`, `sieve`, `forward`, `junk`, `shared`,
-  `unverified` (`() => 'drop' | 'send'`, default `drop`).
+  `unverified` (`() => 'drop' | 'send'`, default `drop`), `maxInMemory` (bytes, default 1 MiB) and `spoolDir`.
+- `MessageSource`: what `deliver` reads a message from. A `ReadableStream` (read once; a large one is spooled first)
+  or `{ open() }`, a fresh reader on every call.
 - `recipientCheckRef` (service ref for `refusal`), `directDeliverRef` (`DirectDeliverHandle` for `direct_local`),
-  `PendingMessage`.
+  `PendingMessage` (in memory as `chunks`, or `open()` with `size` for a message the session streams).
+- `SieveInput.body()` and `ForwardRequest.body()` may return a promise: a large message is opened from its source.
 - Sender verdict: `SENDER_AUTH_NOTE` (`sender_auth`), `SenderAuth`, `senderAuth`, `senderVerified`, `mayReply`,
   `dkimAligned`, `unverifiedReason`, `UnverifiedPolicy`.
 - `sharedFolders({ sharing, directory, namespaces? })` → `SharedFolders` (`target(principal, name)`: a `PostTarget`,
   `personal`, or null).
 - `startLocalDelivery({ queue, deliver, log, concurrency?, leaseMs?, retrySchedule?, classes?, report?, onAttemptEnd? })`,
   `LOCAL_RETRY_SCHEDULE`.
-- `createLmtpHandler({ deliver, me, maxMessageBytes?, checkRcpt? })`, `createLmtpStoreTransport({ target, me, name? })`.
+- `createLmtpHandler({ deliver, me, maxMessageBytes?, maxInMemory?, spoolDir?, checkRcpt? })`,
+  `createLmtpStoreTransport({ target, me, name? })`.
 - `deliverHookTable`, `localDeliveryContext`, `deliveryLogContext`, `toAddress`, `splitDetail`, `junkReason`.
 - Types: `DeliverHooks` (`deliver_resolve`, `deliver_sieve`, `deliver_classify`, `deliver_encrypt`,
   `delivered_local`), `SieveRunner`, `SieveAction`, `SieveInput`, `Classification`, `RecipientOutcome`,
@@ -68,8 +83,9 @@ the server process and, when configured, an LMTP listener for an external MTA.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `[main] concurrency` | `32` | local deliveries in flight per process; each holds its message in memory |
+| `[main] concurrency` | `32` | local deliveries in flight per process; each holds up to `max_in_memory` bytes of its message |
 | `[main] direct_local` | `false` | deliver local-only non-relaying SMTP mail straight to the store at end of DATA instead of writing a queue file first; falls back to the queue on deferral or transient errors |
+| `[main] max_in_memory` | `1MB` | messages up to this size are held in memory and stored through `appendRaw`; larger ones are re-read for each pass and streamed to the store (`blobWriter`), so memory stays bounded. LMTP-in keeps the same amount in memory and spools the rest (connection.ini `spool_dir`) |
 | `[main] max_expansion` | `10000` | addresses and principals one recipient may expand to through aliases, lists and groups; more refuses it with 550 5.4.6. Each address counts once |
 | `[srs] secret` | unset | SRS for Sieve redirects and forwards; unset keeps the original sender |
 | `[vacation] unverified` | `inherit` | vacation replies to unverified senders: `inherit` (follows `outbound.ini [dsn] unverified`, default `drop`), `drop`, or `send` |
@@ -82,8 +98,9 @@ fields), 6154 (`\Junk`).
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@haraka/auth`, `@haraka/store`, `@haraka/queue`, `@haraka/smtp`, `@haraka/wire`,
-  `@haraka/message-index`, `@haraka/imap/namespace` (mailbox names of other accounts).
+- Depends on: `@haraka/core` (and `@haraka/core/spool`, the encrypted body spool), `@haraka/auth`, `@haraka/store`,
+  `@haraka/queue`, `@haraka/smtp`, `@haraka/wire`, `@haraka/message-index`, `@haraka/imap/namespace` (mailbox names
+  of other accounts).
 - Used by: `haraka` (the `deliver` service and `DeliverHooks`), `sieve` (implements its seams), `mailauth` (Junk
   classification).
 

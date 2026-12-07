@@ -54,6 +54,11 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
   checked on the address the socket connects to, so DNS rebinding cannot pass; redirects returned, never followed),
   `publicLookup`, `publicOnly`, `isPublicAddress` (IANA special-purpose blocks, embedded IPv4 included) and
   `addressList` (CIDRs an operator opens); refusals throw `NON_PUBLIC_ADDRESS`.
+- The encrypted body spool (`@haraka/core/spool`, docs/stream ST1): `Spool` (a body on an unlinked file sealed with
+  AES-256-GCM per 64 KiB frame; `write`, `read`/`stream`, `end`, `close`, `backlog`, `drained`, `error`),
+  `SpoolPause` (stops a connection's reader while more than `SPOOL_WINDOW` bytes wait for the disk, ST3),
+  `openSpoolBytes` (the `haraka_spool_bytes` gauge) and the `spoolFiles.open` seam. The SMTP session and LMTP-in
+  spill to it; deliver copies a body it cannot re-read to it.
 - External plugin types: MTA Hooks request, response, registration and discovery objects, `MilterSpec`,
   `PolicyDelegationSpec`, `HARAKA_EXT` (`com.harakamail`).
 - Sharing rights (`rights.ts`, docs/s0-share/DESIGN.md §1): `Right`, `Rights`, `ShareKind`, `Grantee`,

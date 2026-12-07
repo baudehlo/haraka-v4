@@ -121,8 +121,39 @@ describe('refusal before acceptance (end of DATA)', () => {
     assert.equal(input.envelope.from.address, 'sender@example.net')
     assert.equal(input.envelope.to.address, 'alice@example.com')
     assert.deepEqual(input.findings, { rspamd: { score: 1 } })
-    assert.equal(new TextDecoder().decode(await new Response(input.body()).arrayBuffer()), MESSAGE)
+    assert.equal(new TextDecoder().decode(await new Response(await input.body()).arrayBuffer()), MESSAGE)
     assert.equal(input.index.size, MESSAGE.length)
+  })
+
+  it('a message the session streams (`open`, no chunks) is indexed from one pass and re-opened for the script', async () => {
+    const inputs: SieveInput[] = []
+    // the runner reads the body once for the script, as the real interpreter does
+    const { refusal } = setup({
+      sieve: {
+        ...sieve({}),
+        refusal: async (_script, input) => {
+          inputs.push(input)
+          await new Response(await input.body()).arrayBuffer()
+          return { action: 'reject', reason: 'no' }
+        },
+      },
+    })
+    let opens = 0
+    const streamed: PendingMessage = {
+      mailFrom: toAddress('sender@example.net'),
+      notes: { rspamd: { score: 1 } },
+      size: MESSAGE.length,
+      open: async () => {
+        opens++
+        return new Blob([MESSAGE]).stream()
+      },
+    }
+    assert.equal(await refusal('alice@example.com', streamed), '550 5.7.1 no')
+    assert.equal(opens, 2, 'one pass for the index, one for the script')
+    const input = inputs[0] as SieveInput
+    assert.equal(new TextDecoder().decode(await new Response(await input.body()).arrayBuffer()), MESSAGE)
+    assert.equal(input.index.size, MESSAGE.length)
+    assert.deepEqual(input.findings, { rspamd: { score: 1 } })
   })
 
   it('a reason SMTP cannot carry gives way to the default text', async () => {

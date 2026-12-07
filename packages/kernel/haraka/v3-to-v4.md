@@ -120,7 +120,7 @@ reading: `true`, `yes`, `ok`, `enabled`, `on` and `1` are true, anything else is
 | `config/<name>.timeout` (s) | read as before: that plugin's deadline (`timeout_ms=` on its config/plugins line wins) |
 | `config/host_list` | read by `rcpt_to.in_host_list` as before; without that plugin, `smtp.ini [main] host_list` or the directory's domains |
 | `config/xclient.hosts` | read as before, beside `smtp.ini [xclient] hosts` |
-| `connection.ini [main] spool_after`, `spool_dir` | read as before (default 25 MiB, -1 never, as haraka-message-stream 2.x); the spool file is encrypted and has no name on disk |
+| `connection.ini [main] spool_after`, `spool_dir` | read as before (default 25 MiB, -1 never, as haraka-message-stream 2.x); the spool file is encrypted and has no name on disk. `spool_dir` is also where LMTP-in spools messages past `deliver.ini max_in_memory` and where deliver copies a body it cannot re-read (v3's LMTP plugin buffered whole messages in memory) |
 | `connection.ini [max] bytes` | read as `smtp.ini [main] max_message_bytes` (`25MB`; 0 no limit) when that is unset |
 | `connection.ini [max] line_length`, `data_line_length` | read as before (512, 992): a longer command line gets `521` and a close; a longer DATA line is wrapped. `line_length` must be 512 to 65536: the line is held in memory |
 | `connection.ini [headers] add_received`, `clean_auth_results`, `max_received` | read as `smtp.ini [headers] add_received`, `clean_auth_results`, `[main] max_received` when those are unset |

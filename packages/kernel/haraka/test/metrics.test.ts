@@ -4,10 +4,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
+import { openSpoolBytes, Spool } from '@haraka/core/spool'
 import { definePlugin, metricsServiceRef, reject } from 'haraka'
 import { Registry, renderSnapshot, subscribeMetrics } from '../src/metrics.ts'
 import { collectProcessMetrics } from '../src/process-metrics.ts'
-import { openSpoolBytes, Spool } from '../src/smtp/spool.ts'
 import { Client, memoryQueue, start, tlsCert, tlsKey } from './support.ts'
 
 const probe = definePlugin({

@@ -5,10 +5,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
 import { bounded, waitFor } from '@haraka/testing'
+import { SPOOL_WINDOW, spoolFiles } from '@haraka/core/spool'
 import { definePlugin } from 'haraka'
 import type { MessageBody } from '../src/smtp/body.ts'
-import { SPOOL_WINDOW } from '../src/smtp/session.ts'
-import { spoolFiles } from '../src/smtp/spool.ts'
 import { Client, start } from './support.ts'
 
 describe('listener connection caps (smtp.ini [listener:*])', () => {
@@ -202,7 +201,8 @@ describe('message spool (connection.ini spool_after, spool_dir)', () => {
       }, 'the body to stop growing')
       const body = txn?.body as MessageBody
       assert.ok(body.size < 4 << 20, `read ${body.size} of ${total} bytes`)
-      assert.ok(body.backlog <= SPOOL_WINDOW + (256 << 10), `backlog ${body.backlog}`)
+      const backlog = body.spool?.backlog ?? 0
+      assert.ok(backlog <= SPOOL_WINDOW + (256 << 10), `backlog ${backlog}`)
       release()
       assert.equal(await reply, '250 2.0.0 queued spooled')
       assert.deepEqual(sizes.splice(0), [total])

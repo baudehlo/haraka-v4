@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { directoryServiceRef } from '@haraka/auth'
 import { type AccountId, dnsServiceRef } from '@haraka/core'
+import { type PendingMessage, recipientCheckRef } from '@haraka/deliver'
 import type { QueueItem } from '@haraka/queue'
 import { metadataScriptStore, srsForward } from '@haraka/sieve'
 import { storeServiceRef } from '@haraka/store'
@@ -17,7 +21,11 @@ const SRS_SECRET = 'backscatter-srs'
  * O1 (docs/sec-web/FINDINGS.md, docs/x-backscatter): mail from a forged, unverified sender never makes this server
  * send mail to that sender after the 250. Senders: `forged.test` fails SPF for 127.0.0.1, `good.test` passes.
  */
-function setup(dsn: Record<string, string> = {}, vacation: Record<string, string> = {}) {
+function setup(
+  dsn: Record<string, string> = {},
+  vacation: Record<string, string> = {},
+  config: Record<string, unknown> = {},
+) {
   const queue = memoryQueue()
   const directory = memoryDirectory({
     principals: [
@@ -49,6 +57,7 @@ function setup(dsn: Record<string, string> = {}, vacation: Record<string, string
           outbound: { main: { enabled: false }, dsn },
           deliver: { srs: { secret: SRS_SECRET }, ...(Object.keys(vacation).length ? { vacation } : {}) },
           plugins: 'spf',
+          ...config,
         },
         {
           queue,
@@ -251,4 +260,74 @@ describe('backscatter: deliver.ini [vacation] unverified', () => {
       await t.s.stop()
     }
   })
+})
+
+describe('end of DATA: the refusal check reads the body through its stream (docs/stream ST8)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-refusal-stream-'))
+  after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const body = `${'a'.repeat(98)}\r\n`.repeat(3000)
+  const sent = `Subject: s\r\n\r\n${body}`
+  const text = async (s: ReadableStream<Uint8Array>) => Buffer.from(await new Response(s).arrayBuffer()).toString()
+
+  it("a spooled message's Sieve reject is the SMTP reply, with its reason, as for one in memory", async () => {
+    const t = setup({}, {}, { connection: { main: { spool_after: 0, spool_dir: tmp } } })
+    await t.start()
+    try {
+      await t.sieve('bob', 'require "reject";\r\nreject "Not wanted here.";')
+      const out = await t.send('x@forged.test', ['bob@local.test'])
+      assert.equal(out.at(-1), '550 5.7.1 Not wanted here.')
+    } finally {
+      await t.s.stop()
+    }
+  })
+
+  for (const [name, connection] of [
+    ['in memory', {}],
+    ['spooled', { main: { spool_after: 0, spool_dir: tmp } }],
+  ] as const) {
+    it(`a body held ${name} reaches the check as open(): whole, on every call, with the size`, async () => {
+      const seen: { reopen: boolean; chunks: unknown; size: number | undefined; passes: string[] }[] = []
+      const check = {
+        async refusal(req: { readonly message: PendingMessage | (() => Promise<PendingMessage>) | null }) {
+          if (req.message === null) return null
+          const m = typeof req.message === 'function' ? await req.message() : req.message
+          const reopen = 'open' in m
+          const entry = {
+            reopen,
+            chunks: reopen ? undefined : m.chunks,
+            size: reopen ? m.size : undefined,
+            passes: [] as string[],
+          }
+          seen.push(entry)
+          // the body is read during the check, before the session ends and disposes of it
+          if ('open' in m) for (let i = 0; i < 2; i++) entry.passes.push(await text(await m.open()))
+          return { code: 550, enhanced: '5.7.1', lines: ['checked by the test'] }
+        },
+      }
+      const s = await start({ services: ['smtp'], connection }, { services: [{ ref: recipientCheckRef, impl: check }] })
+      try {
+        const c = await Client.connect(s.port)
+        await c.read()
+        await c.send('EHLO c.test')
+        await c.send('MAIL FROM:<x@forged.test>')
+        assert.match(await c.send('RCPT TO:<alice@example.com>'), /^250/)
+        await c.send('DATA')
+        c.write(`${sent}.\r\n`)
+        assert.equal(await c.read(), '550 5.7.1 checked by the test')
+        c.close()
+      } finally {
+        await s.stop()
+      }
+      const m = seen[0] as (typeof seen)[number]
+      assert.equal(m.reopen, true, 'the check gets a body it re-opens, not a buffered copy')
+      assert.equal(m.chunks, undefined)
+      assert.equal(m.size, sent.length, 'the size as received')
+      assert.equal(m.passes.length, 2)
+      for (const pass of m.passes) {
+        // the session's trace headers precede the message as sent
+        assert.match(pass, /^Received: /)
+        assert.ok(pass.endsWith(sent))
+      }
+    })
+  }
 })
