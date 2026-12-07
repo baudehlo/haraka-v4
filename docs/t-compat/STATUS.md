@@ -1,0 +1,24 @@
+# t-compat STATUS
+
+v3-compat and protocol leftovers (branch `t-compat`, from main 9505c0a0). One commit per item, each with a test that
+failed before the fix.
+
+## Done
+
+1. **Legacy header folds.** `LegacyHeader.add`/`add_end` (`packages/kernel/haraka/src/legacy/compat.ts`) unfolded the
+   value before storing it, so a v3 plugin that re-added a header it had read with `get()` wrote it on one line, and
+   the trailing `\n` of that value became a stray fold. Now it does what v3 `Header.add` did (`trimNewlines`,
+   `foldContinuations`): the folds stay, trailing line breaks go, a bare CR/LF becomes a fold (still one field: the
+   bare-CR injection test in units.test.ts stays green). Also aligned with the v3 `Header` (a parity test in
+   units.test.ts now compares the views against the real haraka-email-message `Header` for the same lines and
+   edits): `get_decoded`/`headers_decoded` have no trailing `\n` (v3 `decode_header` strips the line breaks and
+   appends nothing), and `get`/`headers` drop a fold that starts right after the colon (`\s*` in v3's parse).
+   The message as written already kept the folds it arrived with (`Headers.render()`); legacy.test.ts now proves
+   it end to end, with a plugin edit in the middle. Docs: v3-to-v4.md, internals-v3-to-v4.md.
+   Not changed (surfaced): v3 `Header.add` Q-encodes a non-ASCII value (`libmime.encodeWords`); the compat passes it
+   through as UTF-8. A plugin that adds a folded value with `\r\n` and reads it back sees `\n` in the compat view.
+2. **IMAP date-time with a bare one-digit day.** `DATE_TIME` (`packages/protocols/imap/src/parser/values.ts`)
+   required `SP DIGIT` or `2DIGIT`, so `APPEND "6-Dec-2026 01:02:03 +0000"` got `BAD … Invalid date-time`. The day
+   is now `6`, `06` or ` 6` in both `DATE_TIME` (APPEND) and `DATE` (SEARCH dates), which is the lenient union of
+   RFC 9051 `date-day` and `date-day-fixed`. Two spaces or three digits stay BAD. Tests: parser.test.ts (both
+   forms, padded and bare, plus the rejects) and an end-to-end APPEND in session-edges.test.ts. README: parser bullet.

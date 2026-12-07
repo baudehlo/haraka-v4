@@ -97,6 +97,12 @@ install iconv` at startup, when haraka-email-message loaded. v4 loads that modul
 line comes once per process with the first message; `haraka --version`, `--help`, `config check` and the queue flags
 print nothing of the sort.
 
+**Header folds stay as v3 kept them.** A message keeps the header folds it arrived with, unless a plugin replaces that
+field. `transaction.header.get()` and `headers` give a v3 plugin the value as v3 did: folds as `\n` + WSP, ending in
+`\n`; `get_decoded()` and `headers_decoded` have the line breaks removed and nothing appended, as in v3. A header a
+plugin adds with `add_header`/`add_leading_header` keeps the folds it was given (a line break that is not a fold
+becomes one, trailing line breaks go, as v3's `Header.add`).
+
 ## Config mapping
 
 A v4 key set in its file or by a `HARAKA_*` env override wins over the v3 key mapped to it. v3 booleans keep v3's

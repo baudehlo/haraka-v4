@@ -4,13 +4,26 @@ import type { Reply } from '@haraka/core'
 import { decodeWords } from '@haraka/message-index'
 import { Connection as LegacyConnection, Transaction } from '@haraka/legacy'
 import type { MessageBody } from '../smtp/body.ts'
-import { type Headers, unfold } from '../smtp/headers.ts'
+import type { Headers } from '../smtp/headers.ts'
 
-/** A v3 value as one field: what is left of its line breaks (CR, LF or CRLF) after unfolding becomes a fold. */
-const foldBreaks = (value: string) => unfold(value).replace(/\r\n|\r|\n/g, '\r\n ')
+/**
+ * A value a v3 plugin adds, as v3 `Header.add`/`add_end` left it (`trimNewlines`, `foldContinuations`): trailing line
+ * breaks go, a line break before WSP stays a fold, and any other line break becomes one, so the value stays one field.
+ */
+function v3Added(value: string): string {
+  let end = value.length
+  while (end > 0 && value.charCodeAt(end - 1) === 0x0a) end -= value.charCodeAt(end - 2) === 0x0d ? 2 : 1
+  return value.slice(0, end).replace(/\r\n(?![ \t])|\r(?![\n \t])|\n(?![ \t])/g, '\r\n ')
+}
 
-/** v3 header values keep their line ending: plugins `.trim()` them (haraka-email-message). */
-const v3Value = (raw: string) => `${raw.replace(/^[ \t]+/, '').replace(/\r\n/g, '\n')}\n`
+/**
+ * A v3 header value (haraka-email-message `Header.parse`): the whitespace after the colon is gone (a fold may start
+ * there), the folds stay as `\n` + WSP, and the trailing `\n` stays: plugins `.trim()` them.
+ */
+const v3Value = (raw: string) => `${raw.replace(/^\s+/, '').replace(/\r\n/g, '\n')}\n`
+
+/** v3 `decode_header`: the line breaks of a v3 value go, the WSP after each fold stays. */
+const v3Decoded = (value: string) => decodeWords(value.replace(/\r?\n/g, ''))
 
 /**
  * haraka-email-message's `Header` API over the v4 header list, so legacy and native edits land in one list (00 §5.3).
@@ -34,10 +47,8 @@ export class LegacyHeader {
 
   get headers_decoded(): Record<string, string[]> {
     const out: Record<string, string[]> = Object.create(null)
-    for (const f of this.#headers().fields()) {
-      const name = f.name.toLowerCase()
-      out[name] ??= []
-      out[name].push(`${decodeWords(unfold(f.raw))}\n`)
+    for (const [name, values] of Object.entries(this.headers)) {
+      out[name] = values.map((v) => v3Decoded(v))
     }
     return out
   }
@@ -55,10 +66,7 @@ export class LegacyHeader {
   }
 
   get_decoded(key: string): string {
-    return this.#headers()
-      .decoded(key)
-      .map((v) => `${v}\n`)
-      .join('\n')
+    return (this.headers_decoded[key.toLowerCase()] ?? []).join('\n')
   }
 
   lines(): string[] {
@@ -68,11 +76,11 @@ export class LegacyHeader {
   }
 
   add(key: string, value: string): void {
-    this.#headers().prepend(key, foldBreaks(value))
+    this.#headers().prepend(key, v3Added(value))
   }
 
   add_end(key: string, value: string): void {
-    this.#headers().add(key, foldBreaks(value))
+    this.#headers().add(key, v3Added(value))
   }
 
   remove(key: string): void {
