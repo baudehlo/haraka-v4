@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- test(bundle): isolate quickstart UI assets
+- feat(webmail): show source from list menu
 - feat(webmail): show message source
 - feat(webmail): filter by custom headers
 - fix(jmap): keep one header block for empty Cc/Bcc
