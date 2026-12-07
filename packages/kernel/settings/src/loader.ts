@@ -151,7 +151,10 @@ class Loader implements ConfigLoader {
       let bytes: Buffer
       try {
         bytes = fs.readFileSync(path.join(dir, file))
-      } catch {
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue
+        found = true
+        issues.push({ file, path: [], message: `cannot read ${path.join(dir, file)}: ${(err as Error).message}` })
         continue
       }
       found = true

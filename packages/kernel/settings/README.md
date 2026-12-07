@@ -39,7 +39,8 @@ shape with `schema()`.
 
 ## Configuration
 
-None of its own. A missing file means schema defaults unless `load(..., { optional: false })`.
+None of its own. A missing file means schema defaults unless `load(..., { optional: false })`; a file that exists
+but cannot be read is `CONFIG_PARSE`, and a reload keeps the old snapshot.
 
 ## Standards
 
