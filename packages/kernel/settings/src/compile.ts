@@ -38,7 +38,8 @@ const TRUE = new Set(['true', 'yes', 'on', '1'])
 const FALSE = new Set(['false', 'no', 'off', '0'])
 const DURATION = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)?$/
 const DURATION_MS: Readonly<Record<string, number>> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }
-const BYTES = /^(\d+(?:\.\d+)?)\s*([kmgt]?)(?:i?b)?$/i
+/** No `i` flag: the source is exported as a JSON Schema pattern. */
+const BYTES = /^(\d+(?:\.\d+)?)\s*([kKmMgGtT]?)(?:[iI]?[bB])?$/
 const HOST_LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/i
 
 /** `s` is exactly one RFC 5321 mailbox (`user@domain`, no angle brackets). */
@@ -231,7 +232,9 @@ function validateNode(node: Node, input: unknown, path: Path, issues: StandardSc
     return undefined
   }
   const out: Record<string, unknown> = {}
-  for (const [key, child] of node.entries) out[key] = validateNode(child, source[key], [...path, key], issues)
+  for (const [key, child] of node.entries) {
+    out[key] = validateNode(child, Object.hasOwn(source, key) ? source[key] : undefined, [...path, key], issues)
+  }
   return Object.freeze(out)
 }
 
@@ -266,6 +269,7 @@ function fieldJson(field: CompiledField): JsonSchema {
   if (field.optional) {
     const t = schema.type as JsonType | readonly JsonType[]
     schema = { ...schema, type: typeof t === 'string' ? [t, 'null'] : [...t, 'null'] }
+    if (schema.enum) schema = { ...schema, enum: [...schema.enum, null] }
   }
   const raw = type === 'duration' || type === 'bytes'
   return {
@@ -285,8 +289,11 @@ function nodeJson(node: Node): JsonSchema {
   const properties: Record<string, JsonSchema> = {}
   const required: string[] = []
   for (const [key, child] of node.entries) {
-    properties[key] = nodeJson(child)
-    if (child.kind === 'field' && !child.field.optional && !child.field.hasDefault) required.push(key)
+    const json = nodeJson(child)
+    properties[key] = json
+    const needed =
+      child.kind === 'field' ? !child.field.optional && !child.field.hasDefault : json.required !== undefined
+    if (needed) required.push(key)
   }
   return { type: 'object', properties, additionalProperties: true, ...(required.length ? { required } : {}) }
 }

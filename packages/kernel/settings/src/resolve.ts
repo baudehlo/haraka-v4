@@ -28,10 +28,13 @@ export interface RefContext {
   readonly readFile: (path: string) => string
   readonly refs: ResolvedRef[]
   readonly issues: ConfigIssue[]
+  /** Dotted paths an env override replaces: left as written. */
+  readonly skip?: ReadonlySet<string>
 }
 
 /** Replaces whole-value `${env:…}` / `${file:…}` strings (decisions-needed #4); returns a new tree. */
 export function resolveRefs(value: unknown, ctx: RefContext, path: readonly string[] = []): unknown {
+  if (ctx.skip?.has(path.join('.'))) return value
   if (typeof value === 'string') return resolveRef(value, ctx, path)
   if (Array.isArray(value)) return value.map((v, i) => resolveRefs(v, ctx, [...path, String(i)]))
   if (!isRecord(value)) return value
@@ -120,7 +123,7 @@ export function setPath(target: Record<string, unknown>, path: readonly string[]
 
 export function getPath(value: unknown, path: readonly string[]): unknown {
   let node = value
-  for (const key of path) node = isRecord(node) ? node[key] : undefined
+  for (const key of path) node = isRecord(node) && Object.hasOwn(node, key) ? node[key] : undefined
   return node
 }
 
@@ -151,6 +154,25 @@ export function changedPaths(a: unknown, b: unknown, path: readonly string[] = [
   }
   if (JSON.stringify(a) !== JSON.stringify(b)) out.push(path.join('.'))
   return out
+}
+
+/** The path to the first value that contains its own ancestor (a yaml alias cycle), or undefined. */
+export function cycleAt(
+  value: unknown,
+  path: readonly string[] = [],
+  open = new Set<object>(),
+  done = new WeakSet<object>(),
+): readonly string[] | undefined {
+  if (typeof value !== 'object' || value === null || Buffer.isBuffer(value) || done.has(value)) return undefined
+  if (open.has(value)) return path
+  open.add(value)
+  for (const [k, v] of Object.entries(value)) {
+    const found = cycleAt(v, [...path, k], open, done)
+    if (found) return found
+  }
+  open.delete(value)
+  done.add(value)
+  return undefined
 }
 
 /** Freezes a tree in place. */

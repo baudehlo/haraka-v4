@@ -262,6 +262,74 @@ describe('loader: directory', () => {
     assert.equal(r?.status, 'swapped')
   })
 
+  it('a reload keeps the old config when the file exists but cannot be read', async () => {
+    const dir = tmpDir('cfg')
+    writeTree(dir, { 'smtp.ini': '[main]\nport=26\n' })
+    const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, logger().log, { env: {} })
+    const h = await loader.load('smtp.ini', smtp)
+    fs.rmSync(path.join(dir, 'smtp.ini'))
+    fs.mkdirSync(path.join(dir, 'smtp.ini'))
+    const [r] = await loader.reload('smtp.ini')
+    assert.equal(r?.status, 'kept-old')
+    assert.match((r as { issues: readonly { message: string }[] }).issues[0]?.message ?? '', /EISDIR/)
+    assert.equal(h.current().value.main.port, 26)
+  })
+
+  it('an env override replaces a file value whose ref cannot resolve; env values are not refs', async () => {
+    const dir = tmpDir('cfg')
+    writeTree(dir, { 'smtp.ini': '[main]\nsecret=${env:MISSING}\nlisten=${file:/nonexistent/x}\n' })
+    const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, logger().log, {
+      env: { HARAKA_SMTP__MAIN__SECRET: 's3cret', HARAKA_SMTP__MAIN__LISTEN: '${env:A}', A: 'no' },
+    })
+    const snap = (await loader.load('smtp.ini', smtp)).current()
+    assert.deepEqual([snap.value.main.secret, snap.value.main.listen], ['s3cret', ['${env:A}']])
+    assert.equal(snap.sources.get('main.secret'), 'env')
+    assert.deepEqual(snap.refs, [])
+  })
+
+  it('a snapshot cannot be modified through current()', async () => {
+    const loader = createConfigLoader({ kind: 'objects', objects: { smtp: {} }, env: false }, logger().log, {})
+    const h = await loader.load('smtp.ini', smtp)
+    const snap = h.current() as unknown as { version: number; refs: unknown[] }
+    assert.throws(() => {
+      snap.version = 9
+    }, TypeError)
+    assert.throws(() => snap.refs.push({}), TypeError)
+    assert.equal(h.current().version, 1)
+  })
+
+  it('a yaml alias cycle fails as CONFIG_PARSE; a shared alias loads', async () => {
+    const dir = tmpDir('cfg')
+    writeTree(dir, { 'c.yaml': 'a: &x\n  self: *x\n', 'd.yaml': 'a: &x\n  k: 1\nb: *x\n' })
+    const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, logger().log, { env: {} })
+    const passthrough: StandardSchemaV1<unknown, unknown> = {
+      '~standard': { version: 1, vendor: 't', validate: (value) => ({ value }) },
+    }
+    await assert.rejects(
+      loader.load('c.yaml', passthrough as never),
+      (e: { code: string; issues: { path: string[] }[] }) => {
+        assert.equal(e.code, 'CONFIG_PARSE')
+        assert.deepEqual(e.issues[0]?.path, ['a', 'self'])
+        return true
+      },
+    )
+    const h = await loader.load('d.yaml', passthrough)
+    assert.deepEqual(h.current().value, { a: { k: 1 }, b: { k: 1 } })
+    writeTree(dir, { 'd.yaml': 'a: &x\n  self: *x\n' })
+    assert.equal((await loader.reload('d.yaml'))[0]?.status, 'kept-old')
+  })
+
+  it('a restart field under a dotted section keeps its old value in that section', async () => {
+    const dir = tmpDir('cfg')
+    writeTree(dir, { 'd.ini': '[foo.com]\nport=25\n' })
+    const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, logger().log, { env: {} })
+    const s = schema({ 'foo.com': { port: 'int=25', nodes: { type: 'int', default: 1, restart: true } } })
+    const h = await loader.load('d.ini', s)
+    writeTree(dir, { 'd.ini': '[foo.com]\nport=26\nnodes=8\n' })
+    assert.equal((await loader.reload('d.ini'))[0]?.status, 'swapped')
+    assert.deepEqual(h.current().value, { 'foo.com': { port: 26, nodes: 1 } })
+  })
+
   // Real fs.watch, so timing belongs to the OS: generous timeouts, behaviour only. Branches are covered in watch.test.ts.
   it('fs.watch: an editor-style atomic rename-replace of the file is picked up', async () => {
     const dir = tmpDir('cfg')
@@ -318,6 +386,12 @@ describe('loader: library mode', () => {
     await assert.rejects(on.load('missing.ini', smtp, { optional: false }), { code: 'CONFIG_NOT_FOUND' })
     const json = schema({ a: 'int=1' }).toJSONSchema()
     assert.equal(json.type, 'object')
+  })
+
+  it('an absent field named like an Object.prototype member is sourced from the default', async () => {
+    const loader = createConfigLoader({ kind: 'objects', objects: { t: {} }, env: false }, logger().log, {})
+    const h = await loader.load('t.ini', schema({ toString: 'string=fallback' }))
+    assert.equal(h.current().sources.get('toString'), 'default')
   })
 
   it('ignores prototype-polluting keys in merge, resolveRefs and setPath', () => {

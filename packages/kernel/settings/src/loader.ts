@@ -6,6 +6,7 @@ import { formatOf, parse } from './formats.ts'
 import type { ResolvedRef, ValueSource } from './refs.ts'
 import {
   changedPaths,
+  cycleAt,
   deepFreeze,
   type Env,
   type FieldInfo,
@@ -17,7 +18,7 @@ import {
   setPath,
   sourcesOf,
 } from './resolve.ts'
-import type { ConfigSchema } from './schema.ts'
+import type { Shape } from './schema.ts'
 import {
   ConfigError,
   type ConfigErrorCode,
@@ -55,6 +56,9 @@ export interface LoaderSeams {
   readonly watch?: WatchDir
 }
 
+/** A DSL schema carries its `shape`; any other Standard Schema has none. */
+type AnySchema = StandardSchemaV1<unknown, unknown> & { readonly shape?: Shape }
+
 type Built =
   | {
       readonly ok: true
@@ -84,11 +88,13 @@ class Handle<T> implements ConfigHandle<T> {
 
 interface Loaded {
   readonly file: string
-  readonly schema: ConfigSchema<unknown>
+  readonly schema: AnySchema
   readonly opts: LoadOptions
   readonly handle: Handle<unknown>
   /** Reloads of one handle run one after another, so an older read never swaps in after a newer one. */
   queue: Promise<unknown>
+  /** The refs of the last good build, so a moved or removed `${file:…}` target is unwatched. */
+  refs: readonly ResolvedRef[]
 }
 
 const issuePath = (issue: StandardSchemaV1.Issue): string[] =>
@@ -112,9 +118,9 @@ class Loader implements ConfigLoader {
   /** One pending reload per watched directory. */
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>()
   /** Directories of `${file:…}` targets, mapped to the config files that read them. */
-  readonly #refDirs = new Map<string, Set<string>>()
+  #refDirs = new Map<string, Set<string>>()
   /** The `${file:…}` targets in each watched directory, for the poll. */
-  readonly #refPaths = new Map<string, Set<string>>()
+  #refPaths = new Map<string, Set<string>>()
   /** Per held path: `mtime:size:inode` at the last poll, or `missing`. */
   readonly #stats = new Map<string, string>()
   #poll: ReturnType<typeof setTimeout> | undefined
@@ -151,24 +157,32 @@ class Loader implements ConfigLoader {
       let bytes: Buffer
       try {
         bytes = fs.readFileSync(path.join(dir, file))
-      } catch {
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue
+        found = true
+        issues.push({ file, path: [], message: `cannot read ${path.join(dir, file)}: ${(err as Error).message}` })
         continue
       }
       found = true
       const parsed = parse(file, format, bytes)
       issues.push(...parsed.issues)
-      value = merge(value, parsed.value)
+      // Every walk of a load (merge, refs, env, freeze) would overflow on a cycle.
+      const cycle = cycleAt(parsed.value)
+      if (cycle) issues.push({ file, path: cycle, message: 'a yaml alias contains itself' })
+      else value = merge(value, parsed.value)
     }
     return { value, issues, found }
   }
 
-  async #build(file: string, schema: ConfigSchema<unknown>, opts: LoadOptions): Promise<Built> {
+  async #build(file: string, schema: AnySchema, opts: LoadOptions): Promise<Built> {
     const format = opts.format ?? formatOf(file)
     const read = this.#read(file, format, opts)
     if (!read.found && opts.optional === false) {
       return { ok: false, code: 'CONFIG_NOT_FOUND', issues: [{ file, path: [], message: 'file not found' }] }
     }
     if (read.issues.length) return { ok: false, code: 'CONFIG_PARSE', issues: read.issues }
+    const overrides = this.#envOverrides(file, schema, read.value)
+    const envPaths = new Set(overrides.map((o) => o.path.join('.')))
     const refs: ResolvedRef[] = []
     const refIssues: ConfigIssue[] = []
     const given = resolveRefs(read.value, {
@@ -177,10 +191,12 @@ class Loader implements ConfigLoader {
       readFile: (p) => fs.readFileSync(p, 'utf8'),
       refs,
       issues: refIssues,
+      skip: envPaths,
     })
     if (refIssues.length) return { ok: false, code: 'CONFIG_REF_UNRESOLVED', issues: refIssues }
-    const withEnv = this.#applyEnv(file, schema, given)
-    const result = await schema['~standard'].validate(withEnv.value)
+    const withEnv = overrides.length ? merge({}, given) : given
+    for (const o of overrides) setPath(withEnv as Record<string, unknown>, o.path, o.value)
+    const result = await schema['~standard'].validate(withEnv)
     if (result.issues) {
       return {
         ok: false,
@@ -190,48 +206,49 @@ class Loader implements ConfigLoader {
     }
     const value = deepFreeze(result.value)
     const origin: ValueSource = this.#source.kind === 'objects' ? 'object' : 'file'
-    return { ok: true, value, sources: sourcesOf(value, given, withEnv.paths, origin), refs }
+    return { ok: true, value, sources: sourcesOf(value, given, envPaths, origin), refs }
   }
 
-  #envEnabled(): boolean {
-    return this.#source.kind === 'directory' || this.#source.env
-  }
-
-  #applyEnv(file: string, schema: ConfigSchema<unknown>, given: unknown): { value: unknown; paths: Set<string> } {
-    const paths = new Set<string>()
-    if (!this.#envEnabled()) return { value: given, paths }
-    const fields: FieldInfo[] = schema.shape === undefined ? leavesOf(file, given) : fieldsOf(file, schema.shape)
-    let value = given
-    for (const field of fields) {
-      const v = this.#env[field.env]
-      if (v === undefined) continue
-      if (paths.size === 0) value = merge({}, given)
-      setPath(value as Record<string, unknown>, field.path, v)
-      paths.add(field.path.join('.'))
-    }
-    return { value, paths }
+  #envOverrides(
+    file: string,
+    schema: AnySchema,
+    value: unknown,
+  ): { readonly path: readonly string[]; readonly value: string }[] {
+    if (this.#source.kind === 'objects' && !this.#source.env) return []
+    const fields: FieldInfo[] = schema.shape === undefined ? leavesOf(file, value) : fieldsOf(file, schema.shape)
+    return fields.flatMap((f) => {
+      const v = this.#env[f.env]
+      return v === undefined ? [] : [{ path: f.path, value: v }]
+    })
   }
 
   #snapshot(file: string, built: Built & { ok: true }, version: number): ConfigSnapshot<unknown> {
-    return {
+    return Object.freeze({
       name: file,
       value: built.value as Readonly<unknown>,
       version,
       loadedAt: this.#now(),
       sources: built.sources,
-      refs: built.refs,
-    }
+      refs: deepFreeze(built.refs),
+    })
   }
 
-  async load<T>(file: string, schema: ConfigSchema<T>, opts: LoadOptions = {}): Promise<ConfigHandle<T>> {
-    const built = await this.#build(file, schema as ConfigSchema<unknown>, opts)
+  async load<T>(file: string, schema: StandardSchemaV1<unknown, T>, opts: LoadOptions = {}): Promise<ConfigHandle<T>> {
+    const built = await this.#build(file, schema, opts)
     if (!built.ok)
       throw new ConfigError(built.code, `${file}: ${built.issues.map((i) => i.message).join('; ')}`, built.issues)
     const handle = new Handle(this.#snapshot(file, built, 1))
     const list = this.#loaded.get(file) ?? []
-    list.push({ file, schema: schema as ConfigSchema<unknown>, opts, handle, queue: Promise.resolve() })
+    list.push({
+      file,
+      schema,
+      opts,
+      handle,
+      queue: Promise.resolve(),
+      refs: built.refs,
+    })
     this.#loaded.set(file, list)
-    this.#watchRefs(file, built.refs)
+    this.#syncRefs()
     return handle as unknown as ConfigHandle<T>
   }
 
@@ -272,14 +289,16 @@ class Loader implements ConfigLoader {
       }
       return { status: 'kept-old', snapshot: prev, issues: built.issues }
     }
+    loaded.refs = built.refs
+    this.#syncRefs()
     const changed = changedPaths(prev.value, built.value)
     if (changed.length === 0) return { status: 'unchanged', snapshot: prev }
-    const restart = new Set(
+    const restart = new Map(
       schema.shape === undefined
         ? []
         : fieldsOf(file, schema.shape)
             .filter((f) => f.restart)
-            .map((f) => f.path.join('.')),
+            .map((f) => [f.path.join('.'), f.path] as const),
     )
     const needRestart = changed.filter((p) => restart.has(p))
     if (needRestart.length) this.#log.warn(`${file}: ${needRestart.join(', ')} change on restart`)
@@ -288,21 +307,28 @@ class Loader implements ConfigLoader {
     let value = built.value
     if (needRestart.length) {
       value = structuredClone(value)
-      for (const p of needRestart)
-        setPath(value as Record<string, unknown>, p.split('.'), getPath(prev.value, p.split('.')))
+      for (const p of needRestart) {
+        const at = restart.get(p) as readonly string[]
+        setPath(value as Record<string, unknown>, at, getPath(prev.value, at))
+      }
       deepFreeze(value)
     }
     const next = this.#snapshot(file, { ...built, value }, prev.version + 1)
     handle.snapshot = next
-    this.#watchRefs(file, built.refs)
-    for (const fn of handle.subscribers) fn(next, prev)
+    for (const fn of handle.subscribers) {
+      try {
+        fn(next, prev)
+      } catch (err) {
+        this.#log.error(`${file}: subscriber failed: ${(err as Error).message}`)
+      }
+    }
     const applied = changed.filter((p) => !restart.has(p))
     this.#log.info(`${file}: reloaded (${applied.join(', ')})`)
     return { status: 'swapped', snapshot: next, changed: applied }
   }
 
   #watch(dir: string): boolean {
-    if (this.#watchers.has(dir)) return false
+    if (this.#closed || this.#watchers.has(dir)) return false
     // FSEvents starts delivering a moment after fs.watch returns, and drops what happens in between: look again once
     // the stream is surely live.
     this.#later(() => {
@@ -329,21 +355,31 @@ class Loader implements ConfigLoader {
     }
   }
 
-  #watchRefs(file: string, refs: readonly ResolvedRef[]): void {
+  /** Watches the directory of each `${file:…}` target read by the last good build of a held config; closes the rest. */
+  #syncRefs(): void {
     if (this.#source.kind !== 'directory' || !this.#source.watch) return
-    for (const ref of refs) {
-      if (!ref.watched) continue
-      const target = path.resolve(ref.target)
-      const dir = path.dirname(target)
-      const owners = this.#refDirs.get(dir) ?? new Set()
-      owners.add(file)
-      this.#refDirs.set(dir, owners)
-      const paths = this.#refPaths.get(dir) ?? new Set()
-      paths.add(target)
-      this.#refPaths.set(dir, paths)
-      // The target was read before this watch existed: a change in between would be lost, so check once now.
-      if (this.#watch(dir)) this.#changed(dir)
+    const owners = new Map<string, Set<string>>()
+    const targets = new Map<string, Set<string>>()
+    for (const { file, refs } of [...this.#loaded.values()].flat()) {
+      for (const ref of refs) {
+        if (!ref.watched) continue
+        const target = path.resolve(ref.target)
+        const dir = path.dirname(target)
+        owners.set(dir, (owners.get(dir) ?? new Set()).add(file))
+        targets.set(dir, (targets.get(dir) ?? new Set()).add(target))
+      }
     }
+    const sourceDir = path.resolve(this.#source.dir)
+    for (const [dir, watcher] of this.#watchers) {
+      if (dir === sourceDir || owners.has(dir)) continue
+      watcher.close()
+      this.#watchers.delete(dir)
+      for (const p of this.#refPaths.get(dir) as Set<string>) this.#stats.delete(p)
+    }
+    this.#refDirs = owners
+    this.#refPaths = targets
+    // A target was read before its watch existed: a change in between would be lost, so check once now.
+    for (const dir of owners.keys()) if (this.#watch(dir)) this.#changed(dir)
   }
 
   /** Files held from `dir`: config files of the source dir, and config files with a `${file:}` target there. */

@@ -17,12 +17,15 @@ shape with `schema()`.
 - Resolves `${env:NAME}`, `${env:NAME:-fallback}` and `${file:/path}` references; an unresolvable reference fails
   validation (`CONFIG_REF_UNRESOLVED`).
 - Applies precedence env > file > schema default. The derived env name is `HARAKA_<FILE>__<SECTION>__<KEY>`
-  (`smtp.ini [main] max_bytes` → `HARAKA_SMTP__MAIN__MAX_BYTES`); a field's `env` option replaces it.
-- Merges a plugin's own defaults file under the install's file, key by key.
+  (`smtp.ini [main] max_bytes` → `HARAKA_SMTP__MAIN__MAX_BYTES`); a field's `env` option replaces it. An env value
+  replaces the file value before its reference is resolved, and is never itself a reference.
+- Merges a plugin's own defaults file under the install's file, key by key. That file is re-read on each reload but
+  not watched.
 - Watches the config directory and every `${file:}` target's directory; any event re-reads the held files of that
   directory after a debounce, and a stat poll (default every 10 s) catches dropped events.
 - Reloads to one of `swapped`, `unchanged`, `kept-old` (the new file is invalid; the old snapshot stays live) or
-  `restart-required` (only `restart: true` fields changed).
+  `restart-required` (only `restart: true` fields changed). A subscriber that throws is logged and does not stop the
+  others or later reloads.
 - Library mode: plain objects per file name instead of a directory; env overrides only when enabled.
 
 ## Public API
@@ -30,7 +33,8 @@ shape with `schema()`.
 - `schema(shape)` → `ConfigSchema<Infer<shape>>`, a Standard Schema with `toJSONSchema()`.
 - `preprocess(schema, map)`: the schema validating `map(input)`, to read a v3 key under its v4 name; `v3True(value)`:
   haraka-config's truth test for v3 boolean keys.
-- `createConfigLoader(source, log, seams?)` → `ConfigLoader` (`load`, `raw`, `reload`, `close`); `fsWatchDir` is the
+- `createConfigLoader(source, log, seams?)` → `ConfigLoader` (`load`, `raw`, `reload`, `close`; `load` takes any
+  Standard Schema, and a schema without a `shape` has no restart fields); `fsWatchDir` is the
   default `WatchDir` seam. `log` is a `ConfigLogger` (`child`, `info`, `warn`, `error`); core's `Logger` is one.
 - `parseIni`, `parseList`, `envName`.
 - `ConfigError` (codes `CONFIG_NOT_FOUND`, `CONFIG_PARSE`, `CONFIG_INVALID`, `CONFIG_REF_UNRESOLVED`,
@@ -39,7 +43,8 @@ shape with `schema()`.
 
 ## Configuration
 
-None of its own. A missing file means schema defaults unless `load(..., { optional: false })`.
+None of its own. A missing file means schema defaults unless `load(..., { optional: false })`; a file that exists
+but cannot be read, or holds a yaml alias cycle, is `CONFIG_PARSE`, and a reload keeps the old snapshot.
 
 ## Standards
 

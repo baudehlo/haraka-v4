@@ -134,6 +134,91 @@ describe('config watch (fake watcher)', () => {
     await loader.close()
   })
 
+  it('a ${file:} ref moved to another directory with the same content is watched there', async () => {
+    const one = tmpDir('watch-secret')
+    const two = tmpDir('watch-secret')
+    writeTree(one, { pw: 'same' })
+    writeTree(two, { pw: 'same' })
+    const { dir, loader, fire } = setup(
+      { 'smtp.ini': `[main]\nsecret=\${file:${path.join(one, 'pw')}}\n` },
+      { debounceMs: 5 },
+    )
+    const h = await loader.load('smtp.ini', smtp)
+    writeTree(dir, { 'smtp.ini': `[main]\nsecret=\${file:${path.join(two, 'pw')}}\n` })
+    assert.equal((await loader.reload('smtp.ini'))[0]?.status, 'unchanged')
+    mock.timers.tick(5)
+    await settle()
+    writeTree(two, { pw: 'rotated' })
+    fire(two)
+    mock.timers.tick(5)
+    await settle()
+    assert.equal(h.current().value.main.secret, 'rotated')
+    await loader.close()
+  })
+
+  it('a throwing subscriber is logged; other subscribers and later reloads still run', async () => {
+    const { dir, loader, fire, records } = setup({ 'smtp.ini': '[main]\nport=25\n' }, { debounceMs: 5 })
+    const h = await loader.load('smtp.ini', smtp)
+    const seen: unknown[] = []
+    h.subscribe(() => {
+      throw new Error('boom')
+    })
+    h.subscribe((next) => seen.push(next.value.main.port))
+    writeTree(dir, { 'smtp.ini': '[main]\nport=26\n' })
+    fire(dir)
+    mock.timers.tick(5)
+    await settle()
+    writeTree(dir, { 'smtp.ini': '[main]\nport=27\n' })
+    assert.equal((await loader.reload('smtp.ini'))[0]?.status, 'swapped')
+    assert.deepEqual(seen, [26, 27])
+    assert.ok(records.some((r) => r.level === 'error' && /smtp\.ini: subscriber failed: boom/.test(r.msg)))
+    await loader.close()
+  })
+
+  it('a load that finishes after close arms no watch', async () => {
+    const secrets = tmpDir('watch-secret')
+    writeTree(secrets, { pw: 'one' })
+    const { loader, dirs } = setup({ 'smtp.ini': `[main]\nsecret=\${file:${path.join(secrets, 'pw')}}\n` })
+    let release = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const slow = {
+      ...smtp,
+      '~standard': {
+        ...smtp['~standard'],
+        validate: async (v: unknown) => {
+          await gate
+          return smtp['~standard'].validate(v)
+        },
+      },
+    }
+    const loading = loader.load('smtp.ini', slow)
+    await loader.close()
+    release()
+    await loading
+    assert.ok([...dirs.values()].every((w) => w.closed))
+  })
+
+  it('a ${file:} directory no config file reads any more is unwatched', async () => {
+    const one = tmpDir('watch-secret')
+    const two = tmpDir('watch-secret')
+    writeTree(one, { pw: 'one' })
+    writeTree(two, { pw: 'two' })
+    const ref = (d: string) => `[main]\nsecret=\${file:${path.join(d, 'pw')}}\n`
+    const { dir, loader, dirs } = setup({ 'a.ini': ref(one), 'b.ini': ref(one) })
+    await loader.load('a.ini', smtp)
+    await loader.load('b.ini', smtp)
+    writeTree(dir, { 'a.ini': ref(two) })
+    await loader.reload('a.ini')
+    assert.equal(dirs.get(path.resolve(one))?.closed, false)
+    writeTree(dir, { 'b.ini': '[main]\n' })
+    await loader.reload('b.ini')
+    assert.equal(dirs.get(path.resolve(one))?.closed, true)
+    assert.equal(dirs.get(path.resolve(two))?.closed, false)
+    await loader.close()
+  })
+
   it('close drops a pending reload and ignores later events', async () => {
     const { dir, loader, fire, dirs } = setup({ 'smtp.ini': '[main]\nport=25\n' })
     const h = await loader.load('smtp.ini', smtp)

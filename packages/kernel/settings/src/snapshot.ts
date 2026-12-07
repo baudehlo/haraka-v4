@@ -1,4 +1,4 @@
-import type { ConfigSchema } from './schema.ts'
+import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { ResolvedRef, ValueSource } from './refs.ts'
 
 export type ConfigFormat = 'ini' | 'json' | 'yaml' | 'list' | 'value' | 'binary'
@@ -61,7 +61,7 @@ export type ReloadResult<T> =
 
 export interface ConfigHandle<T> {
   current(): ConfigSnapshot<T>
-  /** Called after each swap, never for kept-old. Returns an unsubscribe function. */
+  /** Called after each swap, never for kept-old; a throw is logged. Returns an unsubscribe function. */
   subscribe(onSwap: (next: ConfigSnapshot<T>, prev: ConfigSnapshot<T>) => void): () => void
 }
 
@@ -69,7 +69,10 @@ export interface LoadOptions {
   readonly format?: ConfigFormat
   /** Missing file = schema defaults. Default true; false makes a missing file CONFIG_NOT_FOUND. */
   readonly optional?: boolean
-  /** The plugin's own config dir: its file is the base the install's file is merged over, key by key. */
+  /**
+   * The plugin's own config dir: its file is the base the install's file is merged over, key by key. It is re-read
+   * on each reload, not watched: it changes with the plugin package, which needs a restart.
+   */
   readonly defaultsDir?: string
 }
 
@@ -96,7 +99,11 @@ export type LibraryConfig = Readonly<Record<string, unknown>>
 
 export interface ConfigLoader {
   /** Fails with ConfigError at boot; later reloads use keep-old-on-invalid. */
-  load<T>(file: string, schema: ConfigSchema<T>, opts?: LoadOptions): Promise<ConfigHandle<T>>
+  /**
+   * Takes any Standard Schema. One without a DSL `shape` has no restart fields, and env overrides apply to the leaves
+   * present in the file.
+   */
+  load<T>(file: string, schema: StandardSchemaV1<unknown, T>, opts?: LoadOptions): Promise<ConfigHandle<T>>
   /** Raw, schema-less reads for legacy `this.config.get()`. Same files, same watcher. */
   raw(file: string, format: ConfigFormat): Promise<unknown>
   reload(file?: string): Promise<readonly ReloadResult<unknown>[]>

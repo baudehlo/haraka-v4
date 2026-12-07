@@ -227,6 +227,48 @@ describe('schema() metadata', () => {
       additionalProperties: true,
     })
   })
+
+  it('an absent field named like an Object.prototype member gets its default', () => {
+    assert.deepEqual(value({ toString: 'string=fallback', main: { valueOf: 'int?' } } as unknown as Shape, {}), {
+      toString: 'fallback',
+      main: { valueOf: null },
+    })
+  })
+
+  it('an optional enum exports null among its values', () => {
+    assert.deepEqual(schema({ mode: 'enum:a|b?' }).toJSONSchema().properties?.mode, {
+      type: ['string', 'null'],
+      enum: ['a', 'b', null],
+    })
+    assert.equal((value({ mode: 'enum:a|b?' }, {}) as { mode: unknown }).mode, null)
+  })
+
+  it('a section with a required field is required in its parent', () => {
+    const shape = { main: { port: 'int' }, outer: { inner: { host: 'host' } }, opt: { a: 'int=1' } } as const
+    const js = schema(shape).toJSONSchema()
+    assert.deepEqual(js.required, ['main', 'outer'])
+    assert.deepEqual(js.properties?.outer?.required, ['inner'])
+    assert.deepEqual(issues(shape, {}), ['main.port: required', 'outer.inner.host: required'])
+  })
+
+  it('a validated list is readonly in its type and frozen at runtime', () => {
+    const r = schema({ l: 'list<ip>', s: 'list' })['~standard'].validate({ l: '::1', s: 'a' })
+    if (r instanceof Promise || r.issues) return assert.fail('expected a value')
+    const v = r.value
+    // @ts-expect-error a validated list is frozen
+    assert.throws(() => v.l.push('::2'), TypeError)
+    // @ts-expect-error a validated list is frozen
+    assert.throws(() => v.s.push('b'), TypeError)
+  })
+
+  it('the exported bytes pattern accepts what validation accepts', () => {
+    const shape = { size: 'bytes' } as const
+    const pattern = new RegExp(schema(shape).toJSONSchema().properties?.size?.pattern ?? '', 'u')
+    for (const size of ['512', '64KB', '25mb', '1GiB', '512k']) {
+      assert.ok(pattern.test(size), size)
+      value(shape, { size })
+    }
+  })
 })
 
 describe('preprocess()', () => {
