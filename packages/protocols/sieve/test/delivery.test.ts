@@ -410,7 +410,9 @@ if body :raw :contains "--b1--" { keep; }`
         flags[mb.name] = page.map((m) => m.flags)
     await account.close()
     const queued = (await s.queued()).map((q) => ({ to: q.item.rcpts.map((r) => r.address.address), text: q.text }))
-    return { outcomes: [...outcomes], boxes, mailboxes, flags, queued }
+    // a mailbox created by fileinto takes its UIDVALIDITY from the clock: compare the rest
+    const sameAcrossRuns = JSON.parse(JSON.stringify(outcomes, (k, v) => (k === 'uidValidity' ? undefined : v)))
+    return { outcomes: sameAcrossRuns, boxes, mailboxes, flags, queued }
   }
 
   it('files, flags, edits and redirects alike below and above the threshold', async () => {
