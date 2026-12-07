@@ -196,7 +196,12 @@ class Loader implements ConfigLoader {
     if (refIssues.length) return { ok: false, code: 'CONFIG_REF_UNRESOLVED', issues: refIssues }
     const withEnv = overrides.length ? merge({}, given) : given
     for (const o of overrides) setPath(withEnv as Record<string, unknown>, o.path, o.value)
-    const result = await schema['~standard'].validate(withEnv)
+    let result: StandardSchemaV1.Result<unknown>
+    try {
+      result = await schema['~standard'].validate(withEnv)
+    } catch (err) {
+      return { ok: false, code: 'CONFIG_INVALID', issues: [{ file, path: [], message: (err as Error).message }] }
+    }
     if (result.issues) {
       return {
         ok: false,
