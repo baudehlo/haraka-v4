@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { directoryServiceRef } from '@haraka/auth'
 import type { AccountId } from '@haraka/core'
-import { clockServiceRef, ServiceRegistry } from '@haraka/core'
+import { clockServiceRef, type QueueId, ServiceRegistry } from '@haraka/core'
 import { createDeliverService, type RecipientOutcome } from '@haraka/deliver'
 import { queueStoreRef } from '@haraka/queue'
 import { storeServiceRef } from '@haraka/store'
@@ -61,6 +61,37 @@ test('sieveDeliverySeams wires the runner and forward from services', async () =
     items
       .filter((i) => i.rcpts[0]?.address.address === 'x@other.example')
       .every((i) => i.destination.class === 'remote'),
+  )
+})
+
+test('sieveDeliverySeams hands the seal to the forward: an alias copy goes out sealed', async () => {
+  const services = new ServiceRegistry()
+  const store = memoryStore()
+  const queue = memoryQueue()
+  const directory = memoryDirectory({
+    principals: [{ name: 'alice', emails: ['alice@example.com'] }],
+    aliases: { 'team@example.com': ['alice@example.com', 'far@other.example'] },
+    domains: [{ name: 'example.com' }],
+  })
+  services.provide(storeServiceRef, store)
+  services.provide(queueStoreRef, queue)
+  services.provide(directoryServiceRef, directory)
+  services.provide(sieveScriptStoreRef, metadataScriptStore(store))
+  const { log } = logger()
+  const seams = sieveDeliverySeams({ services, me: 'mx.example.com', log, seal: async () => 'ARC-Seal: i=1\r\n' })
+  const deliver = createDeliverService({ directory, store, log, sieve: seams.sieve, forward: seams.forward })
+  const out = await deliver.deliver(
+    makeItem(['team@example.com'], { from: 'bob@remote.example' }),
+    body('From: bob@remote.example\r\nTo: team@example.com\r\nSubject: hi\r\n\r\nx\r\n'),
+  )
+  assert.equal(out.get('team@example.com')?.outcome, 'stored')
+  const [item] = (await queue.list({ class: 'remote' }, { limit: 5 })).items
+  assert.deepEqual(
+    [item?.rcpts[0]?.address.address, await new Response(await queue.body(item?.id as QueueId)).text()],
+    [
+      'far@other.example',
+      'ARC-Seal: i=1\r\nFrom: bob@remote.example\r\nTo: team@example.com\r\nSubject: hi\r\n\r\nx\r\n',
+    ],
   )
 })
 

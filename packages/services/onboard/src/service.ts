@@ -1,5 +1,4 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { webAuthServiceRef, directoryServiceRef, problem, type VerifiedRequest } from '@haraka/auth'
@@ -7,7 +6,7 @@ import { loadClientSettings, mtaStsPolicy } from '@haraka/autoconfig'
 import { schema } from '@haraka/config'
 import { type DnsResolver, dnsServiceRef, type PrincipalId } from '@haraka/core'
 import { dkimSignConfigShape } from '@haraka/outbound'
-import { adminTokenRef, readSmtpConfig } from 'haraka'
+import { adminTokenRef, configDirOf, readSmtpConfig } from 'haraka'
 import type { HarakaService, HttpMount, ServiceContext, ServiceFactory } from 'haraka'
 import { createAcmeManager } from './acme/index.ts'
 import type { AcmeManagerLike } from './certificates.ts'
@@ -28,12 +27,7 @@ export interface OnboardServiceOptions {
   readonly now?: () => number
 }
 
-/** The directory the server reads config from: `<root>/config`, or the root itself (s-server S20); library mode: `./config`. */
-export function configDirOf(root: string | null): string {
-  if (root === null) return path.resolve('config')
-  const sub = path.join(root, 'config')
-  return existsSync(sub) ? sub : root
-}
+export { configDirOf } from 'haraka'
 
 async function readPem(file: string): Promise<string | null> {
   return readFile(file, 'utf8').catch(() => null)

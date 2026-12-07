@@ -1,7 +1,16 @@
+import { existsSync } from 'node:fs'
 import { isIPv6 } from 'node:net'
 import os from 'node:os'
+import path from 'node:path'
 import { type ConfigLoader, type Infer, preprocess, schema, v3True } from '@haraka/config'
 import { HarakaError, type ListenerName, type LogFormat, type LogLevel } from '@haraka/core'
+
+/** The directory the server reads config from: `<root>/config`, or the root itself (s-server S20); library mode: `./config`. */
+export function configDirOf(root: string | null): string {
+  if (root === null) return path.resolve('config')
+  const sub = path.join(root, 'config')
+  return existsSync(sub) ? sub : root
+}
 
 /** `smtp.ini [main]` and the sections every listener shares (00 §3.2.6, v3 smtp.ini + connection.ini). */
 export const smtpShape = {

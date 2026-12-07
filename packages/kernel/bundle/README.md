@@ -15,6 +15,8 @@ dispatches `haraka quickstart` to it.
     AUTH required), IMAP 143/993, POP3 110/995, ManageSieve 4190, HTTPS 443.
   - Store: SQLite accounts with blob-pack (`--blob pack`, the default) or blob-fs, FTS5 search, all under `data/`; the
     queue under `queue/`; an SRS secret and an auth `secret_key`, written with restricted file modes.
+  - `config/arc.ini`: `[seal] domain=<domain>`, so mail the install forwards (aliases, groups, Sieve redirects) is
+    sealed with ARC as the domain, signed with its DKIM key (no new DNS record).
   - The first operator (`admin@<domain>` by default, password generated and printed once; `--password-file <path>`
     writes it to a file with mode 0600 instead, for unattended installs whose output ends up in logs) and a
     postmaster alias in a new SQLite directory.
