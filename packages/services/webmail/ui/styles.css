@@ -74,6 +74,12 @@ body {
   color: var(--fg);
 }
 
+html {
+  /* iOS enlarges text in landscape without this */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 #app {
   height: 100%;
 }
@@ -340,6 +346,8 @@ time,
   grid-template-columns: var(--rail) var(--side) minmax(320px, 420px) 1fr;
   grid-template-rows: 52px 1fr;
   grid-template-areas: "rail top top top" "rail side list reader";
+  /* viewport-fit=cover draws under the notch, the home indicator and the browser's bottom bar */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   background: var(--page);
 }
 
@@ -505,6 +513,10 @@ time,
 
 .search input::placeholder {
   color: var(--muted);
+}
+
+.top-compose {
+  display: none;
 }
 
 .top-actions {
@@ -1964,7 +1976,7 @@ time,
 .toast {
   position: fixed;
   left: 50%;
-  bottom: 20px;
+  bottom: calc(20px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   background: #14171f;
   color: #f8fafc;
@@ -3491,7 +3503,8 @@ a.button:hover {
     top: 0;
     bottom: 0;
     left: 0;
-    width: var(--rail);
+    width: calc(var(--rail) + env(safe-area-inset-left));
+    padding: calc(11px + env(safe-area-inset-top)) 0 calc(12px + env(safe-area-inset-bottom)) env(safe-area-inset-left);
     z-index: 10;
     background: var(--page);
     transform: translateX(-100vw);
@@ -3502,9 +3515,10 @@ a.button:hover {
     position: fixed;
     top: 0;
     bottom: 0;
-    left: var(--rail);
+    left: calc(var(--rail) + env(safe-area-inset-left));
     width: 244px;
-    padding-top: 12px;
+    padding-top: calc(12px + env(safe-area-inset-top));
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
     z-index: 10;
     background: var(--page);
     transform: translateX(-100vw);
@@ -3548,6 +3562,22 @@ a.button:hover {
   .app.side-hidden {
     grid-template-columns: 1fr;
     grid-template-areas: "top" "list";
+  }
+
+  /* Phones: 44px touch targets (WCAG 2.5.5) */
+  .app {
+    --h-md: 44px;
+    --h-lg: 44px;
+  }
+
+  button.link,
+  .tool,
+  .tab,
+  .thread-nav .icon-btn,
+  .card-tools .icon-btn,
+  .rich-tools .icon-btn {
+    height: 44px;
+    min-width: 44px;
   }
 
   .app-name {
@@ -3603,7 +3633,7 @@ a.button:hover {
   .settings-tabs {
     width: auto;
     flex-direction: row;
-    overflow-x: auto;
+    flex-wrap: wrap;
     border-right: 0;
     border-bottom: 1px solid var(--line);
     padding: 8px;
@@ -3623,6 +3653,98 @@ a.button:hover {
 
   .row-actions {
     display: none;
+  }
+
+  .topbar {
+    gap: 4px;
+    padding: 0 8px 0 4px;
+  }
+
+  .menu {
+    margin-left: 0;
+  }
+
+  .search {
+    height: 46px;
+    margin: 0;
+  }
+
+  .search-kbd,
+  .list-head > .icon-btn,
+  .select-all {
+    display: none;
+  }
+
+  .top-compose {
+    display: inline-flex;
+  }
+
+  /* 32px avatars inside 44px targets */
+  .account,
+  .row .avatar {
+    width: 44px;
+    height: 44px;
+    border: 6px solid transparent;
+    background-clip: padding-box;
+  }
+
+  .row .avatar {
+    margin: -6px;
+  }
+
+  /* Reading and writing take the whole screen; their bars have Back and Close. */
+  .app.has-open:has(> .reader-col) {
+    grid-template-rows: 0 1fr;
+  }
+
+  .app.has-open:has(> .reader-col) > .topbar {
+    display: none;
+  }
+
+  .reader-bar .tool-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .thread-subject {
+    overflow-wrap: anywhere;
+  }
+
+  /* the sender keeps the card's width; Flag, Reply and Actions go below */
+  .message-top {
+    flex-wrap: wrap;
+  }
+
+  .message-head {
+    flex-basis: 100%;
+  }
+
+  .card-tools {
+    margin-left: auto;
+  }
+
+  .compose {
+    padding: 8px 12px 12px;
+  }
+
+  .compose-head .icon-btn {
+    order: -1;
+  }
+
+  /* help is a keyboard feature; settings are in the account menu */
+  .top-actions > .icon-btn:not(.share-bell) {
+    display: none;
+  }
+}
+
+/* iOS zooms the page in on focus of a field under 16px and leaves it zoomed (issue #7). */
+@media (max-width: 700px), (pointer: coarse) {
+  :root :is(input, textarea, select, [contenteditable]) {
+    font-size: 16px;
   }
 }
 
