@@ -15,6 +15,8 @@ dispatches `haraka quickstart` to it.
     AUTH required), IMAP 143/993, POP3 110/995, ManageSieve 4190, HTTPS 443.
   - Store: SQLite accounts with blob-pack (`--blob pack`, the default) or blob-fs, FTS5 search, all under `data/`; the
     queue under `queue/`; an SRS secret and an auth `secret_key`, written with restricted file modes.
+  - `config/arc.ini`: `[seal] domain=<domain>`, so mail the install forwards (aliases, groups, Sieve redirects) is
+    sealed with ARC as the domain, signed with its DKIM key (no new DNS record).
   - The first operator (`admin@<domain>` by default, password generated and printed once; `--password-file <path>`
     writes it to a file with mode 0600 instead, for unattended installs whose output ends up in logs) and a
     postmaster alias in a new SQLite directory.
@@ -30,8 +32,11 @@ dispatches `haraka quickstart` to it.
   packages to `dist/*.js`, builds the webmail and admin-ui bundles, rewrites workspace `exports`/`bin` to `dist/*.js`,
   and strips `src/` (`tools/dist-stage.ts`) so the runtime image executes compiled JS with no runtime TypeScript
   stripping. `entrypoint.sh` runs `packages/kernel/bundle/dist/cli.js quickstart` into `/data` on first start
-  (`HARAKA_DOMAIN`, `HARAKA_HOST`, `HARAKA_ADMIN`, `HARAKA_ADMIN_PASSWORD`, `HARAKA_PUBLIC_IPS`), then
-  `packages/kernel/haraka/dist/cli.js -c /data`.
+  (`HARAKA_DOMAIN`, `HARAKA_HOST`, `HARAKA_ADMIN`, `HARAKA_PUBLIC_IPS`), then `packages/kernel/haraka/dist/cli.js
+  -c /data`. The admin password is generated and written to `/data/admin.password` in the volume (mode 0600,
+  `--password-file`): a password on a command line is readable by every process of the host while quickstart runs.
+  Read it with `docker compose -f packages/kernel/bundle/docker/compose.yaml exec haraka cat /data/admin.password`,
+  then change it in the admin UI.
 - `docker/compose.yaml`: the suite with all capabilities dropped and a named volume; a `filter` profile adds Rspamd and
   Valkey.
 
@@ -75,7 +80,8 @@ docker build -f packages/kernel/bundle/docker/Dockerfile -t haraka:4 . && node c
 from a written install and checks SMTP submission, local delivery, IMAPS SEARCH, HTTPS webmail and admin, the JMAP
 session, autoconfig, the onboard API and DAV discovery (well-known redirect, principal, default calendar and address
 book, the Apple profile), `--password-file`, and the UI build notices. `docker-smoke.test.ts` checks the smoke
-runner's hardened run arguments; the container run itself is manual.
+runner's hardened run arguments and the entrypoint's command lines (a stub `node` records them); the container run
+itself is manual.
 
 ## Limits and gaps
 

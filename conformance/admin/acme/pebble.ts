@@ -128,7 +128,7 @@ export async function runPebble(names = ['host.docker.internal']): Promise<Pebbl
       log,
     })
     await manager.start()
-    const order = await manager.order(names)
+    const [order] = await manager.order(names)
     let o = manager.getOrder(order.id)
     while (o && (o.status === 'pending' || o.status === 'ready')) {
       await new Promise((r) => setTimeout(r, 200))

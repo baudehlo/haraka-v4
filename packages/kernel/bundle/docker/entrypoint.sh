@@ -3,10 +3,11 @@
 set -eu
 if [ ! -f /data/config/services ]; then
   : "${HARAKA_DOMAIN:?set HARAKA_DOMAIN (the mail domain) for the first start}"
-  set -- --dir /data
+  # The admin password is generated and written to /data/admin.password (mode 0600): a password on a command
+  # line is readable by every process of the host while quickstart runs.
+  set -- --dir /data --password-file /data/admin.password
   [ -n "${HARAKA_HOST:-}" ] && set -- "$@" --host "$HARAKA_HOST"
   [ -n "${HARAKA_ADMIN:-}" ] && set -- "$@" --admin "$HARAKA_ADMIN"
-  [ -n "${HARAKA_ADMIN_PASSWORD:-}" ] && set -- "$@" --password "$HARAKA_ADMIN_PASSWORD"
   for ip in ${HARAKA_PUBLIC_IPS:-}; do set -- "$@" --ip "$ip"; done
   node /app/packages/kernel/bundle/dist/cli.js quickstart "$HARAKA_DOMAIN" "$@"
 fi

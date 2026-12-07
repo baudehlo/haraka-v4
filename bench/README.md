@@ -44,9 +44,9 @@ node bench/suite.ts [--reps 5] [--areas smtp,outbound,mailbox,imap,imaptest] [--
   with the 05 §8.4 verdict (fails on a v4/v3 ratio below 1.0).
 - `node bench/outbound/run.ts [--messages 2000] [--size 4096] [--concurrency 10] [--queue fs|memory] [--only v3|v4]`.
 - `node bench/mailbox/run.ts [--accounts 1] [--duration 10] [--conns 50] [--size 4096] [--store-processes 2]
-  [--deliver-concurrency n] [--queue-fsync false] [--nodes n] [--port 40700]` — one JSON line: SMTP msg/s, delivered msg/s, CPU ms per delivered
+  [--deliver-concurrency n] [--queue-fsync false] [--nodes n] [--port 24700]` — one JSON line: SMTP msg/s, delivered msg/s, CPU ms per delivered
   message (server and its store processes), drain time.
-- `node bench/smtpgen/cli.ts port=40525 conns=50 msgs=100 size=2048 duration=10 procs=4 [pipe=1] [rcpts=8]` — the
+- `node bench/smtpgen/cli.ts port=24525 conns=50 msgs=100 size=2048 duration=10 procs=4 [pipe=1] [rcpts=8]` — the
   load generator on its own.
 - `npm run bench:micro`, `npm run bench:kernel`, `npm run bench:smtp`, `npm run bench:store` — micro and component
   benchmarks.
@@ -64,8 +64,10 @@ environment.
 
 ## Ports
 
-v3 instances listen on 40525–40528, v4 instances on 40500–40503, the mailbox bench on 40700, the IMAP perf server on
-40600. Everything else binds port 0.
+v3 instances listen on 24525–24528, v4 instances on 24500–24503, the mailbox bench on 24700, the IMAP perf server on
+24600 (`bench/lib/ports.ts`). Everything else binds port 0. The fixed ports stay below 32768, the start of Linux's
+ephemeral port range: inside it a load generator's source port can take a server's port and the bind fails with
+`EADDRINUSE`. A `compare.sh local` run picks its `PORT_BASE` by hand; keep it below 32768 too.
 
 ## Reading the numbers
 

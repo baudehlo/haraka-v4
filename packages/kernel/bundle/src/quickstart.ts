@@ -269,6 +269,7 @@ export function quickstartFiles(o: Required<Pick<QuickstartOptions, 'domain' | '
       acme: { enabled: false, email: `postmaster@${o.domain}`, listen: ports.http === 443 ? `${ip6}:80` : '' },
     }),
     'config/dkim_sign.ini': ini({ main: { keys_dir: path.join(root, 'config', 'dkim') } }),
+    'config/arc.ini': ini({ seal: { domain: o.domain } }),
   }
   return files
 }

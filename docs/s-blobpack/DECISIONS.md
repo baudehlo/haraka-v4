@@ -106,3 +106,21 @@ once S1 was in (2,514 vs 2,265 msg/s through a store process, same run), and sto
 until a SearchIndex is wired (s-search). The frame format is unchanged; no changes.md row.
 
 - **Alternative:** move `text` to the SearchIndex path only (s-search's call; it changes what the store persists).
+
+## P7. A process drops its cached read handle of a segment another process retired
+
+Each process keeps up to 16 read-only segment handles open (LRU). A compacting process unlinks a retired segment
+file, but the kernel frees its blocks only when every handle in every process is closed. A process that read
+nothing new kept its handle (and the disk space) until the LRU evicted it, that is until it had read 16 other
+segments.
+
+- **Why:** the catalog is the one thing every process already polls. SQLite's `PRAGMA data_version` (one prepared
+  statement, about 4 µs) says whether another connection committed since the last read; only then is it worth
+  looking up the cached segments' rows (`dead`, or the row gone: retired elsewhere).
+- **Decision:** before a read takes a cached handle or opens a segment, the store checks `Catalog.changed()` and
+  drops the retired segments' handles; an unref'd 60 s timer does the same in a process that reads nothing.
+- **Alternative:** `fs.watch` on `segments/` (platform-dependent events, another handle to close); an inode check
+  per cached handle on each read (two syscalls per read, and a retired segment's handle is never reused: no row
+  points into it any more).
+- **Change:** `sweepRetired` and `RETIRED_SWEEP_MS` in `src/store.ts`, `changed()` in `src/catalog.ts`; the test
+  `test/read-cache.test.ts` runs a second process.

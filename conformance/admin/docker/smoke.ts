@@ -9,7 +9,6 @@ import { parsePublishedPort } from '../acme/pebble.ts'
  * answers SMTP submission (implicit TLS, AUTH), IMAPS and HTTPS /admin from a read-only root file system as `node`.
  *   docker build -f packages/kernel/bundle/docker/Dockerfile -t haraka:4 . && node conformance/admin/docker/smoke.ts haraka:4
  */
-export const SMOKE_PASSWORD = 'smoke-admin-password-1'
 export const SMOKE_PORTS = [465, 993, 443] as const
 
 export function smokeRunArgs(image: string, volume: string): string[] {
@@ -25,8 +24,6 @@ export function smokeRunArgs(image: string, volume: string): string[] {
     `${volume}:/data`,
     '-e',
     'HARAKA_DOMAIN=example.test',
-    '-e',
-    `HARAKA_ADMIN_PASSWORD=${SMOKE_PASSWORD}`,
     ...SMOKE_PORTS.flatMap((p) => ['-p', `127.0.0.1::${p}`]),
     image,
   ]
@@ -92,7 +89,15 @@ export async function runSmoke(image: string): Promise<SmokeStep[]> {
       }
       throw new Error('no "listening" line within 60 s')
     })
-    const auth = Buffer.from(`\0admin@example.test\0${SMOKE_PASSWORD}`).toString('base64')
+    let password = ''
+    await step('the admin password is in /data/admin.password (0600)', async () => {
+      password = (await docker(['exec', container.name, 'cat', '/data/admin.password'])).trim()
+      const mode = (await docker(['exec', container.name, 'stat', '-c', '%a', '/data/admin.password'])).trim()
+      // generatedPassword(): 20 characters of its alphabet, which has no l
+      if (mode !== '600' || !/^[a-km-z2-9]{20}$/.test(password)) throw new Error(`mode ${mode}`)
+      return mode
+    })
+    const auth = Buffer.from(`\0admin@example.test\0${password}`).toString('base64')
     await step('SMTP submission 465: AUTH PLAIN, message to postmaster', async () => {
       await dialog(
         await port(465),
@@ -116,7 +121,7 @@ export async function runSmoke(image: string): Promise<SmokeStep[]> {
         const out = await dialog(
           await port(993),
           [
-            [`a LOGIN admin@example.test ${SMOKE_PASSWORD}`, /^a OK/m],
+            [`a LOGIN admin@example.test ${password}`, /^a OK/m],
             ['b SELECT INBOX', /^b OK/m],
             ['c SEARCH SUBJECT "docker smoke"', /^c OK/m],
           ],

@@ -49,8 +49,12 @@ export interface AcmeManagerOptions {
 export interface AcmeManager {
   readonly responder: HttpMount
   readonly certStore: CertStore
-  /** Starts an order in the background; an order already running for the same names is returned instead. */
-  order(names: readonly string[], signal?: AbortSignal): Promise<AcmeOrder>
+  /**
+   * Starts an order in the background for every certificate `names` needs (at most `MAX_NAMES_PER_CERTIFICATE` names
+   * each, a domain's names together), one after the other; an order already running for the same names is returned
+   * instead. The first element is the order of the first chunk.
+   */
+  order(names: readonly string[], signal?: AbortSignal): Promise<readonly [AcmeOrder, ...AcmeOrder[]]>
   getOrder(id: string): AcmeOrder | null
   orders(): readonly AcmeOrder[]
   certificates(): Promise<readonly Certificate[]>
@@ -80,6 +84,44 @@ export function normaliseNames(names: readonly string[]): string[] {
 
 const sameNames = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((n) => b.includes(n))
+
+/** Let's Encrypt puts at most this many names in one certificate; larger orders are refused. */
+export const MAX_NAMES_PER_CERTIFICATE = 100
+
+/** A name's domain as far as the manager can tell without a public suffix list: its last two labels. */
+const domainOf = (name: string): string => name.split('.').slice(-2).join('.')
+
+/**
+ * The certificates `names` needs: at most `max` names each, in input order, and the names of one domain never apart
+ * unless the domain has more names than one certificate holds.
+ */
+export function chunkNames(names: readonly string[], max = MAX_NAMES_PER_CERTIFICATE): string[][] {
+  const groups = new Map<string, string[]>()
+  for (const name of names) {
+    const domain = domainOf(name)
+    groups.set(domain, [...(groups.get(domain) ?? []), name])
+  }
+  const chunks: string[][] = []
+  let current: string[] = []
+  const flush = () => {
+    if (current.length) chunks.push(current)
+    current = []
+  }
+  for (const group of groups.values()) {
+    if (group.length > max) {
+      flush()
+      const whole = Math.floor(group.length / max)
+      for (let i = 0; i < whole; i++) chunks.push(group.slice(i * max, (i + 1) * max))
+      // the rest is an open chunk the following domains may share
+      current = group.slice(whole * max)
+      continue
+    }
+    if (current.length + group.length > max) flush()
+    current.push(...group)
+  }
+  flush()
+  return chunks
+}
 
 export function createAcmeManager(o: AcmeManagerOptions): AcmeManager {
   const log = o.log.child({ scope: 'admin', origin: 'acme' })
@@ -165,8 +207,20 @@ export function createAcmeManager(o: AcmeManagerOptions): AcmeManager {
 
   const copy = (r: AcmeOrder): AcmeOrder => ({ ...r, names: [...r.names] })
 
-  async function order(names: readonly string[], signal?: AbortSignal): Promise<AcmeOrder> {
-    const wanted = normaliseNames(names)
+  async function order(names: readonly string[], signal?: AbortSignal): Promise<readonly [AcmeOrder, ...AcmeOrder[]]> {
+    const started: AcmeOrder[] = []
+    // the certificates go one after the other: an order's challenges are already validated in parallel
+    let after: Promise<void> = Promise.resolve()
+    for (const chunk of chunkNames(normaliseNames(names))) {
+      const record = await orderOne(chunk, signal, after)
+      started.push(copy(record))
+      after = running.get(record.id) ?? after
+    }
+    return started as [AcmeOrder, ...AcmeOrder[]]
+  }
+
+  /** One order; an order already running for the same names is returned instead. It runs once `after` settled. */
+  async function orderOne(wanted: string[], signal?: AbortSignal, after = Promise.resolve()): Promise<AcmeOrder> {
     for (const id of running.keys()) {
       const r = orders.get(id) as AcmeOrder
       if (sameNames(r.names, wanted)) return copy(r)
@@ -182,7 +236,8 @@ export function createAcmeManager(o: AcmeManagerOptions): AcmeManager {
     const both = signal ? AbortSignal.any([signal, stopping.signal]) : stopping.signal
     running.set(
       record.id,
-      run(record, both)
+      after
+        .then(() => run(record, both))
         // run() records its own failures; this catch only keeps a bug there from becoming an unhandled rejection
         // node:coverage ignore next
         .catch((err) => fail(record, err))
@@ -196,7 +251,7 @@ export function createAcmeManager(o: AcmeManagerOptions): AcmeManager {
     const started: AcmeOrder[] = []
     for (const c of due) {
       log.info(`renewing ${c.names.join(',')}: notAfter=${new Date(c.notAfter).toISOString()}`)
-      started.push(await order(c.names, signal))
+      started.push(...(await order(c.names, signal)))
     }
     return started
   }
