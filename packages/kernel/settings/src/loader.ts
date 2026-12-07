@@ -273,6 +273,7 @@ class Loader implements ConfigLoader {
       }
       return { status: 'kept-old', snapshot: prev, issues: built.issues }
     }
+    this.#watchRefs(file, built.refs)
     const changed = changedPaths(prev.value, built.value)
     if (changed.length === 0) return { status: 'unchanged', snapshot: prev }
     const restart = new Map(
@@ -297,7 +298,6 @@ class Loader implements ConfigLoader {
     }
     const next = this.#snapshot(file, { ...built, value }, prev.version + 1)
     handle.snapshot = next
-    this.#watchRefs(file, built.refs)
     for (const fn of handle.subscribers) fn(next, prev)
     const applied = changed.filter((p) => !restart.has(p))
     this.#log.info(`${file}: reloaded (${applied.join(', ')})`)
