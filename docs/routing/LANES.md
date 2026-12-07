@@ -5,7 +5,8 @@ Matt Simerson's proposal ([haraka/Haraka#3706](https://github.com/haraka/Haraka/
 resolve the hop on every attempt; retire `queue.wants`, `queue.next_hop` and `notes.discard`.
 
 This note says where Haraka v4 already is, where it differs, and what we want: **lanes as v4's native routing model,
-with v3 plugins mapped onto them**.
+with v3 plugins mapped onto them**. Delivery controls after routing (MX-site grouping, IP pools,
+shaping, KumoMTA-class bulk sending) are in [docs/bulk-outbound/PLAN.md](../bulk-outbound/PLAN.md).
 
 ## Where v4 is today
 
