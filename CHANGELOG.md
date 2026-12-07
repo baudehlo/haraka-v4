@@ -4,6 +4,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(onboard): detect the DNS host of a domain
+- feat(onboard): publish records to Route 53
+- feat(onboard): publish records to Cloudflare
+- feat(onboard): check DNS of every domain hourly
+- feat(onboard): haraka_dns_checks metric
+- feat(admin-ui): DNS warning banner and badges
+- feat(onboard): plain-language DNS fixes, traps
 - fix(smtp): collapse CR runs before LF (normalise)
 - feat(outbound): tls=required mode
 - feat(outbound): TLS host lists by MX name or IP
