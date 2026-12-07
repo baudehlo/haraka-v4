@@ -114,7 +114,7 @@ end of DATA → data_post → queue/queue_outbound (provide) → plugin receipt,
 - DATA: `#scan` finds line starts with `Buffer.indexOf`, unstuffs dots and hands on subarrays of the input. v3 ran
   `accumulate_data:1601` once per line. BDAT/CHUNKING is new.
 - Smuggling defences (v3 had some of them): bare LF/CR in a command → 500 5.5.2 (B2; `bare_lf = normalise` relaxes
-  it); in DATA, `reject` answers 451 and closes, `normalise` turns it into CRLF and only a real `CRLF.CRLF` ends
+  it); in DATA, `reject` answers 451 and closes, `normalise` turns it (and a CR run before LF) into CRLF and only a real `CRLF.CRLF` ends
   DATA. Commands sent after end-of-DATA, before its reply, get one 503 each (B1); a TLS ClientHello on a plaintext
   port gets 501 and a close.
 - A second MAIL in a transaction is 503 (B3); v3 reset silently.

@@ -75,6 +75,7 @@ promise, DSN objects refuse reply codes over three digits, `results.push()` onto
 |---|---|---|
 | Commands sent after the end of DATA, before the reply | refused 503 | the same; pipelined commands run only after `BDAT n LAST` (B1) |
 | A command line ending in a bare LF | accepted | `500 5.5.2` (B2); `smtp.ini [main] bare_lf=normalise` accepts it |
+| A DATA line ending in CR CR LF (sSMTP + PHP 8) | one line end (#3682); `.<CR><CR><LF>` ends DATA | `451` and close; `bare_lf=normalise` makes a CR run before LF one line end, and `.<CR><CR><LF>` stays a content line `.` |
 | A second MAIL inside a transaction | silently reset | `503` (B3) |
 | Unknown MAIL/RCPT parameters | ignored | `555` (B4); a plugin that adds a parameter registers an SMTP extension |
 | Replies | no enhanced status codes | RFC 3463 codes (`250 2.1.0 …`); the 250 after DATA no longer carries the queue id in parentheses |

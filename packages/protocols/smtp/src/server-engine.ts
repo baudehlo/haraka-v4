@@ -787,6 +787,26 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
           this.#close()
           return -1
         }
+        // a run of CRs before LF is one line end (sSMTP with PHP 8 doubles the CR); the run counts against the line
+        // limit, which also bounds the carry
+        if (b[bare] === CR) {
+          let run = bare + 1
+          while (run < len && b[run] === CR) run++
+          if (this.#lineLen + run - pos <= maxContent && (run === len || b[run] === LF)) {
+            this.#emit(b.subarray(seg, bare))
+            if (run === len) {
+              this.#lineLen += bare - pos
+              this.#carry = Buffer.from(b.subarray(bare))
+              return -1
+            }
+            this.#emit(CRLF)
+            seg = run + 1
+            pos = run + 1
+            this.#lineStart = true
+            this.#lineLen = 0
+            continue
+          }
+        }
         this.#emit(b.subarray(seg, bare))
         this.#emit(CRLF)
         seg = bare + 1
