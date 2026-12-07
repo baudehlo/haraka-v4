@@ -19,7 +19,8 @@ shape with `schema()`.
 - Applies precedence env > file > schema default. The derived env name is `HARAKA_<FILE>__<SECTION>__<KEY>`
   (`smtp.ini [main] max_bytes` → `HARAKA_SMTP__MAIN__MAX_BYTES`); a field's `env` option replaces it. An env value
   replaces the file value before its reference is resolved, and is never itself a reference.
-- Merges a plugin's own defaults file under the install's file, key by key.
+- Merges a plugin's own defaults file under the install's file, key by key. That file is re-read on each reload but
+  not watched.
 - Watches the config directory and every `${file:}` target's directory; any event re-reads the held files of that
   directory after a debounce, and a stat poll (default every 10 s) catches dropped events.
 - Reloads to one of `swapped`, `unchanged`, `kept-old` (the new file is invalid; the old snapshot stays live) or
