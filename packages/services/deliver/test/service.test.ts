@@ -397,7 +397,7 @@ describe('createDeliverService: sieve', () => {
     const edited = new TextEncoder().encode('X-Edited: yes\r\nSubject: hello\r\n\r\nHi there.\r\n')
     const s = setup({
       sieve: runner([
-        { action: 'edit', message: edited },
+        { action: 'edit', size: edited.length, open: async () => bodyOf(new TextDecoder().decode(edited)) },
         { action: 'redirect', address: 'x@elsewhere.test', copy: true },
         { action: 'keep' },
       ]),

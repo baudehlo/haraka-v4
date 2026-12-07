@@ -336,7 +336,7 @@ export function createImapSieveRunner(opts: ImapSieveOptions): ImapSieveRunner {
             const keptAction = result.actions.find((a) => a.action === 'keep')
             if (keptAction) keepFlags = keptAction.flags
 
-            const editedBytes = result.edited
+            const editedBytes = result.edited && (await readAll(result.edited.open()))
             const internalDate = meta.internalDate ?? t
 
             for (const a of result.actions) {

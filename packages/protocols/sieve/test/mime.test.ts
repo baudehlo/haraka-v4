@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { compile, includedScripts, run, sendingCommands, SieveMessage } from '../src/index.ts'
 import { parseMimeHeader } from '../src/mime.ts'
+import { editedText } from './support.ts'
 
 const raw = (text: string) => new SieveMessage(new TextEncoder().encode(text.replace(/\r?\n/g, '\r\n')))
 const env = { from: 'sender@example.com', to: 'user@example.com' }
@@ -192,8 +193,7 @@ describe('RFC 5703 mime tests and foreverypart execution', () => {
       }
     `)
     assert.equal(r.error, null)
-    assert.ok(r.edited)
-    const out = new TextDecoder().decode(r.edited)
+    const out = await editedText(r)
     assert.ok(out.includes('Attachment stripped.'))
     assert.ok(!out.includes('JVBERi0xLjQ='))
     assert.ok(out.includes('Hello world from text part.'))
@@ -213,7 +213,7 @@ Content-Type: text/html; charset=utf-8
       }
     `)
     assert.equal(rMime.error, null)
-    const outMime = new TextDecoder().decode(rMime.edited as Uint8Array)
+    const outMime = await editedText(rMime)
     assert.ok(outMime.includes('Content-Type: text/html; charset=utf-8\r\n\r\n<b>Removed</b>'))
   })
 
@@ -223,7 +223,7 @@ Content-Type: text/html; charset=utf-8
       replace :subject "Sanitised" :from "postmaster@example.com" "Body replaced.";
     `)
     assert.equal(r.error, null)
-    const out = new TextDecoder().decode(r.edited as Uint8Array)
+    const out = await editedText(r)
     assert.ok(out.includes('From: postmaster@example.com\r\n'))
     assert.ok(out.includes('Subject: Sanitised\r\n'))
     assert.ok(out.includes('Content-Type: text/plain; charset=utf-8\r\n\r\nBody replaced.'))
@@ -239,7 +239,7 @@ Content-Type: text/html
 ;
     `)
     assert.equal(rMime.error, null)
-    const outMime = new TextDecoder().decode(rMime.edited as Uint8Array)
+    const outMime = await editedText(rMime)
     assert.ok(outMime.includes('Content-Type: text/html\r\n\r\n<p>Hi</p>'))
   })
 
@@ -256,8 +256,7 @@ Content-Type: text/html
       enclose :subject "Warning: modified" :headers ["X-Warning: stripped", "Bad Header", "X-Bad: a\nb"] "See attached.";
     `)
     assert.equal(r.error, null)
-    assert.ok(r.edited)
-    const out = new TextDecoder().decode(r.edited)
+    const out = await editedText(r)
     assert.ok(out.includes('Subject: Warning: modified\r\n'))
     assert.ok(out.includes('X-Warning: stripped\r\n'))
     assert.ok(!out.includes('X-Bad:'))
@@ -268,10 +267,7 @@ Content-Type: text/html
     assert.ok(out.includes('PDF removed.'))
     assert.ok(!out.includes('JVBERi0xLjQ='))
 
-    // Also cover SieveMessage.withHeaders directly and nested part replacement superseding child
-    const withH = MULTIPART.withHeaders([{ name: 'Subject', raw: 'Subject: Changed' }])
-    assert.ok(new TextDecoder().decode(withH).startsWith('Subject: Changed\r\n\r\n'))
-
+    // a nested part replacement superseded by its enclosing one
     const rOverlap = await exec(`
       require ["foreverypart", "mime", "replace"];
       foreverypart {
@@ -284,7 +280,7 @@ Content-Type: text/html
       }
     `)
     assert.equal(rOverlap.error, null)
-    const outOverlap = new TextDecoder().decode(rOverlap.edited as Uint8Array)
+    const outOverlap = await editedText(rOverlap)
     assert.ok(outOverlap.includes('Embedded message removed.'))
     assert.ok(outOverlap.includes('Text replaced.'))
     assert.ok(!outOverlap.includes('Inner message body.'))
@@ -299,8 +295,7 @@ Content-Type: text/html
       environment: { host: 'mail.example.com' },
     })
     assert.equal(r.error, null)
-    assert.ok(r.edited)
-    const out = new TextDecoder().decode(r.edited)
+    const out = await editedText(r)
     const outerHeaders = out.slice(0, out.indexOf('\r\n\r\n'))
     const innerStart = out.indexOf('Content-Type: message/rfc822\r\n\r\n')
     assert.ok(innerStart > 0)
@@ -315,7 +310,7 @@ Content-Type: text/html
     const c2 = compile('require "enclose"; enclose :headers ["Message-ID: <custom@example.com>"] "Wrapped.";')
     assert.equal(c2.ok, true)
     const r2 = await run(c2.script, { message: MULTIPART, envelope: env })
-    const out2 = new TextDecoder().decode(r2.edited as Uint8Array)
+    const out2 = await editedText(r2)
     const outer2 = out2.slice(0, out2.indexOf('\r\n\r\n'))
     assert.deepEqual(outer2.match(/^Message-ID:/gim), ['Message-ID:'])
     assert.ok(outer2.includes('Message-ID: <custom@example.com>'))

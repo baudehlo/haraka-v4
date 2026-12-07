@@ -232,7 +232,10 @@ describe('deliver: a message too large for memory', () => {
     const edited = Buffer.from('Subject: edited\r\n\r\nsmall again\r\n')
     const sieve: SieveRunner = {
       script: async () => ({ id: 'main', source: 'edit' }),
-      run: async (): Promise<readonly SieveAction[]> => [{ action: 'edit', message: edited }, { action: 'keep' }],
+      run: async (): Promise<readonly SieveAction[]> => [
+        { action: 'edit', size: edited.length, open: async () => new Blob([edited]).stream() },
+        { action: 'keep' },
+      ],
     }
     const { service, store, forwards } = setup({ maxInMemory: MIB, spoolDir: tmp, sieve })
     const out = await service.deliver(itemOf(bytes.length), sourceOf(bytes))
