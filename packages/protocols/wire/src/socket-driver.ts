@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import diagnostics_channel from 'node:diagnostics_channel'
+import { EventEmitter } from 'node:events'
 import net from 'node:net'
 import type { Writable } from 'node:stream'
 import tls from 'node:tls'
@@ -797,6 +798,26 @@ const handshakeFailed = (side: 'inbound' | 'outbound', err: Error | string, star
 }
 
 /**
+ * Node asks a server socket's `server` for the OCSP response to staple (`OCSPRequest`), and reads the context a client
+ * without SNI gets from its `_sharedCreds`, as a tls.Server holds it.
+ */
+function ocspServer(staple: NonNullable<TlsOptions['ocsp']>, defaultContext: tls.SecureContext): net.Server {
+  const server = Object.assign(new EventEmitter(), { _sharedCreds: defaultContext })
+  server.on('OCSPRequest', ocspListener(staple))
+  return server as unknown as net.Server
+}
+
+/** A tls.Server `OCSPRequest` listener: the handshake goes on without a staple when `staple` finds none or fails. */
+export function ocspListener(staple: NonNullable<TlsOptions['ocsp']>) {
+  return (cert: Buffer, issuer: Buffer | null, done: (err: null, response?: Buffer) => void): void => {
+    staple(cert, issuer).then(
+      (res) => done(null, res ? Buffer.from(res) : undefined),
+      () => done(null),
+    )
+  }
+}
+
+/**
  * Wraps `raw` in TLS as server or client and resolves after the handshake. `raw` must be paused: a flowing socket
  * without a 'data' listener drops what arrives while the certificate loads (a ClientHello), and the handshake times
  * out. Bytes a paused socket buffered are handed to the TLS layer when it starts reading.
@@ -817,6 +838,7 @@ export async function upgrade(raw: net.Socket, side: Side, handshakeTimeoutMs = 
       requestCert: opts.requestClientCert ?? false,
       rejectUnauthorized: false,
       ...alpn,
+      ...(opts.ocsp && { server: ocspServer(opts.ocsp, secureContext) }),
       SNICallback: (name, cb) => {
         contexts.get(name).then(
           (ctx) => cb(null, ctx ?? secureContext),

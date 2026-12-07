@@ -64,6 +64,7 @@ import { createWireDriver, offersPqKeyExchange, type RunningListener, workerReus
 import { adminCoreRoutes, adminMount, PROBES } from './admin.ts'
 import { ensureAdminToken } from './admin-token.ts'
 import { layeredCertStore } from './cert-stores.ts'
+import { ocspStapler } from './ocsp.ts'
 import {
   connectionSchema,
   httpSchema,
@@ -371,6 +372,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   const creds: TlsCredentials | null = key && cert ? { key, cert, names: [me], notAfter: notAfter(cert) } : null
   const certStores: CertStore[] = []
   const certStore = layeredCertStore(certStores, creds)
+  const ocsp = tlsCfg.ocsp_stapling ? ocspStapler({ log: log.child({ scope, origin: 'ocsp' }) }) : null
   if (!offersPqKeyExchange() && firstProcess())
     boot.warn(`OpenSSL ${process.versions.openssl} has no ML-KEM: TLS runs without post-quantum key exchange`)
 
@@ -694,7 +696,13 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
                     port,
                     implicitTls: spec.tls === 'implicit',
                   },
-                  tls: { mode: spec.tls, certStore, handshakeTimeoutMs: 10_000, minVersion: tlsCfg.min_version },
+                  tls: {
+                    mode: spec.tls,
+                    certStore,
+                    handshakeTimeoutMs: 10_000,
+                    minVersion: tlsCfg.min_version,
+                    ...(ocsp && { ocsp }),
+                  },
                   proxy: {
                     enabled: (spec.proxyTrusted?.length ?? 0) > 0,
                     versions: [1, 2],
@@ -726,7 +734,15 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
           host: httpCfg.main.host,
           port: httpCfg.main.port,
           ...(httpCfg.main.tls && creds
-            ? { tls: { key: creds.key, cert: creds.cert, certStore, minVersion: tlsCfg.min_version } }
+            ? {
+                tls: {
+                  key: creds.key,
+                  cert: creds.cert,
+                  certStore,
+                  minVersion: tlsCfg.min_version,
+                  ...(ocsp && { ocsp }),
+                },
+              }
             : {}),
           mounts,
           authorize,

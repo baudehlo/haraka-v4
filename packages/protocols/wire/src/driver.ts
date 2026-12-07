@@ -9,6 +9,8 @@ export interface TlsOptions {
   readonly ciphers?: string
   readonly requestClientCert?: boolean
   readonly ca?: readonly (string | Uint8Array)[]
+  /** Server side: the OCSP response to staple for a certificate and its issuer (DER), or null. */
+  readonly ocsp?: (cert: Uint8Array, issuer: Uint8Array | null) => Promise<Uint8Array | null>
   /** A client's certificate (PEM), sent when the server asks for one. */
   readonly clientCert?: { readonly key: string | Uint8Array; readonly cert: string | Uint8Array }
   readonly alpn?: readonly string[]
