@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import net from 'node:net'
-import { describe, it } from 'node:test'
+import os from 'node:os'
+import path from 'node:path'
+import { after, describe, it } from 'node:test'
+import { openSpoolBytes, spoolFiles } from '@haraka/core/spool'
 import type { ListenerName, Logger, SessionId } from '@haraka/core'
+import { StoreError } from '@haraka/store'
 import { createWireDriver, type ProtocolHandler, type RunningListener } from '@haraka/wire'
+import { waitFor } from '@haraka/testing'
 import { lmtpSend } from '../../../../conformance/clients/lmtp.ts'
 import { assertLogIds, LogCapture, writerSource } from '../../../../tools/log-ids/index.ts'
 import { createDeliverService, createLmtpHandler, type DeliverService, type LmtpHandlerOptions } from '../src/index.ts'
@@ -33,6 +39,50 @@ async function serve(
   )
   return Object.assign(listener, { port: listener.info.port })
 }
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-lmtp-test-'))
+after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+
+/** Swaps the spool's file seam for one test. */
+async function withOpen<T>(open: typeof spoolFiles.open, fn: () => Promise<T>): Promise<T> {
+  const real = spoolFiles.open
+  spoolFiles.open = open
+  try {
+    return await fn()
+  } finally {
+    spoolFiles.open = real
+  }
+}
+
+/** A spool file kept under its name, so the test can read what was written. */
+const visible = (name: string) => () => fs.promises.open(name, 'w+')
+
+/** The real spool file, with every write held until `release()`. */
+function gated() {
+  const realOpen = spoolFiles.open
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const open: typeof spoolFiles.open = async (d) => {
+    const real = await realOpen(d)
+    return new Proxy(real, {
+      get(target, prop, receiver) {
+        if (prop === 'writev')
+          return async (...args: Parameters<typeof real.writev>) => {
+            await gate
+            return target.writev(...args)
+          }
+        const v = Reflect.get(target, prop, receiver)
+        return typeof v === 'function' ? v.bind(target) : v
+      },
+    })
+  }
+  return { open, release: () => release() }
+}
+
+/** `n` bytes of body lines. */
+const lines = (n: number) => `${'b'.repeat(98)}\r\n`.repeat(Math.floor(n / 100))
 
 function setup(extra: Partial<LmtpHandlerOptions> = {}, onLine?: (l: string) => void) {
   const directory = memoryDirectory({
@@ -222,5 +272,132 @@ describe('LMTP-in', () => {
     capture.stop()
     assert.ok(capture.lines.some((l) => l.includes('"queue_id":"L1.1"') && l.includes('"txn_id":"L1.1"')))
     assertLogIds(capture)
+  })
+  describe('spools like SMTP past max_in_memory', () => {
+    it('a message over the limit goes to the encrypted spool, is stored byte for byte, and the spool file holds no plaintext', async () => {
+      const name = path.join(tmp, 'kept')
+      const s = setup({ maxInMemory: 4096, spoolDir: tmp })
+      const server = await serve(s.handler, s.log)
+      const big = `${MESSAGE}${lines(200_000)}`
+      try {
+        await withOpen(visible(name), async () => {
+          assert.deepEqual(await lmtpSend(server.port, ['alice@example.com'], big), [
+            '250 2.0.0 <alice@example.com> delivered',
+          ])
+          const raw = fs.readFileSync(name)
+          assert.ok(raw.length >= big.length + 3 * 16, `spool file of ${raw.length} bytes`)
+          assert.equal(raw.includes(Buffer.from('Hi there.')), false, 'no plaintext on disk')
+          // a message within the limit never opens a spool file
+          fs.rmSync(name)
+          assert.deepEqual(await lmtpSend(server.port, ['bob@example.com'], MESSAGE), [
+            '250 2.0.0 <bob@example.com> delivered',
+          ])
+          assert.equal(fs.existsSync(name), false)
+        })
+        assert.equal(await stored(s.store, 'alice', 'INBOX'), big)
+        assert.equal(await stored(s.store, 'bob', 'INBOX'), MESSAGE)
+      } finally {
+        await server.drain(100)
+      }
+    })
+
+    it('answers 452 4.3.1 per recipient when the spool cannot be written, storing nothing', async () => {
+      const s = setup({ maxInMemory: 4096, spoolDir: path.join(tmp, 'missing') })
+      const server = await serve(s.handler, s.log)
+      try {
+        const replies = await lmtpSend(
+          server.port,
+          ['alice@example.com', 'bob@example.com'],
+          `${MESSAGE}${lines(10_000)}`,
+        )
+        assert.deepEqual(replies, [
+          '452 4.3.1 Insufficient system storage, try again later',
+          '452 4.3.1 Insufficient system storage, try again later',
+        ])
+        // nothing reached the store: the account was never created
+        await assert.rejects(
+          s.store.open('alice' as never),
+          (err: unknown) => err instanceof StoreError && err.code === 'STORE_NO_MAILBOX',
+        )
+        assert.match(s.lines.join('\n'), /message spool failed: ENOENT/)
+      } finally {
+        await server.drain(100)
+      }
+    })
+
+    it('releases the spool of a message that will not finish: RSET between BDAT chunks, or a dropped connection', async () => {
+      const s = setup({ maxInMemory: 4096, spoolDir: tmp })
+      const server = await serve(s.handler, s.log)
+      const until = async (socket: net.Socket, re: RegExp) => {
+        let text = ''
+        socket.on('data', (d: Buffer) => {
+          text += d.toString('latin1')
+        })
+        for (let i = 0; i < 500 && !re.test(text); i++) await new Promise((r) => setTimeout(r, 10))
+        assert.match(text, re)
+      }
+      /** A transaction with a spooled, unfinished chunk (RFC 3030 CHUNKING keeps commands between chunks). */
+      const start = async () => {
+        const socket = net.connect(server.port, '127.0.0.1')
+        await until(socket, /LMTP ready/)
+        socket.write('LHLO c\r\nMAIL FROM:<s@example.net>\r\nRCPT TO:<alice@example.com>\r\n')
+        await until(socket, /250 2\.1\.5 /)
+        const chunk = lines(200_000)
+        socket.write(`BDAT ${chunk.length}\r\n${chunk}`)
+        await until(socket, /250 2\.0\.0 200000 octets received/)
+        await waitFor(() => openSpoolBytes() > 0, 'the spool to open')
+        return socket
+      }
+      try {
+        const reset = await start()
+        reset.write('RSET\r\n')
+        await until(reset, /250 2\.0\.0 OK/)
+        reset.write('MAIL FROM:<s@example.net>\r\nRSET\r\nQUIT\r\n')
+        await until(reset, /221 /)
+        reset.destroy()
+        const dropped = await start()
+        dropped.destroy()
+        await waitFor(() => openSpoolBytes() === 0, 'the spools of unfinished messages to close')
+        await assert.rejects(s.store.open('alice' as never), (err: unknown) => err instanceof StoreError)
+      } finally {
+        await server.drain(100)
+      }
+    })
+
+    it('stops reading the socket while the spool is behind, then takes the rest and delivers it whole', async () => {
+      const g = gated()
+      await withOpen(g.open, async () => {
+        const s = setup({ maxInMemory: 4096, spoolDir: tmp })
+        const server = await serve(s.handler, s.log)
+        const socket = net.connect(server.port, '127.0.0.1')
+        let text = ''
+        socket.on('data', (d: Buffer) => {
+          text += d.toString('latin1')
+        })
+        const until = async (re: RegExp) => {
+          for (let i = 0; i < 500 && !re.test(text); i++) await new Promise((r) => setTimeout(r, 10))
+          assert.match(text, re)
+        }
+        try {
+          await until(/LMTP ready/)
+          socket.write('LHLO c\r\nMAIL FROM:<s@example.net>\r\nRCPT TO:<alice@example.com>\r\nDATA\r\n')
+          await until(/354 /)
+          // the kernel socket buffers take some MB however slowly the server reads; the rest stays with the client
+          const body = lines(32 << 20)
+          socket.write(`${body}.\r\n`)
+          await new Promise((r) => setTimeout(r, 400))
+          const queued = socket.writableLength
+          assert.ok(queued > 4 << 20, `client still holds ${queued >> 20} MiB: the server stopped reading`)
+          g.release()
+          await until(/250 2\.0\.0 <alice@example\.com> delivered/)
+          assert.equal(socket.writableLength, 0)
+          socket.end()
+          assert.equal((await stored(s.store, 'alice', 'INBOX')).length, body.length)
+        } finally {
+          socket.destroy()
+          await server.drain(100)
+        }
+      })
+    })
   })
 })

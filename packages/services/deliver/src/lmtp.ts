@@ -1,4 +1,6 @@
+import os from 'node:os'
 import type { Address, EsmtpParams, QueueId, Reply, Session, TraceId, TransactionId } from '@haraka/core'
+import { Spool, SpoolPause } from '@haraka/core/spool'
 import type { QueueItem } from '@haraka/queue'
 import {
   advertise,
@@ -16,7 +18,8 @@ import {
 } from '@haraka/smtp'
 import type { DriverConnection, ProtocolHandler } from '@haraka/wire'
 import { toAddress } from './address.ts'
-import type { DeliverService, RecipientOutcome } from './index.ts'
+import type { DeliverService, MessageSource, RecipientOutcome } from './index.ts'
+import { streamOf } from './message.ts'
 import { reply } from './replies.ts'
 import { SENDER_AUTH_NOTE } from './sender.ts'
 
@@ -26,6 +29,13 @@ export interface LmtpHandlerOptions {
   readonly me: string
   /** Default 50 MiB. */
   readonly maxMessageBytes?: number
+  /**
+   * Bytes of a message kept in memory (deliver.ini `max_in_memory`, default 1 MiB); the rest goes to the encrypted
+   * spool while it arrives, as the SMTP session does past `spool_after`.
+   */
+  readonly maxInMemory?: number
+  /** Where to spool (connection.ini `spool_dir`); default the OS temp directory. */
+  readonly spoolDir?: string
   /** RCPT-time check (RFC 2033 §4.2 lets the server refuse a recipient early); null accepts. Default: accept all. */
   readonly checkRcpt?: (rcpt: Address, signal: AbortSignal) => Promise<Reply | null>
   readonly now?: () => number
@@ -36,8 +46,13 @@ interface Txn {
   readonly from: Address
   readonly params: EsmtpParams
   readonly rcpts: { readonly address: Address; readonly params: EsmtpParams }[]
+  /** The message so far: in memory up to `maxInMemory`, then in the encrypted spool. */
   readonly chunks: Uint8Array[]
+  spool: Spool | null
+  size: number
   tooLarge: boolean
+  /** Stops reading the socket while the spool is behind. */
+  readonly pause: SpoolPause
 }
 
 interface State {
@@ -53,13 +68,18 @@ const lmtpReply = (rcpt: Address, o: RecipientOutcome | undefined): Reply => {
   return reply(250, '2.0.0', `<${rcpt.address}> delivered`)
 }
 
+const SPOOL_FAILED = reply(452, '4.3.1', 'Insufficient system storage, try again later')
+
 /**
  * LMTP-in (RFC 2033): the SMTP engine in `lmtp` mode, delivering each message straight through the DeliverService
  * and answering one reply per accepted recipient after the data. Nothing is queued: a deferred recipient gets its
- * 4xx and the LMTP client retries.
+ * 4xx and the LMTP client retries. A message past `maxInMemory` is spooled (encrypted, unlinked) as it arrives, so
+ * memory per connection stays bounded (docs/stream ST9).
  */
 export function createLmtpHandler(opts: LmtpHandlerOptions): ProtocolHandler<SmtpServerInput, SmtpServerEvent> {
   const maxBytes = opts.maxMessageBytes ?? 50 * 1024 * 1024
+  const maxInMemory = opts.maxInMemory ?? 1 << 20
+  const spoolDir = opts.spoolDir ?? os.tmpdir()
   const now = opts.now ?? Date.now
   const extensions = createExtensionRegistry([
     pipelining,
@@ -71,11 +91,41 @@ export function createLmtpHandler(opts: LmtpHandlerOptions): ProtocolHandler<Smt
   ])
   const states = new WeakMap<Conn, State>()
   const send = (conn: Conn, r: Reply) => conn.submit({ type: 'reply', reply: r })
+  /** A transaction that will not finish (LHLO, MAIL, RSET, a close): its spool is released. */
+  const discard = (s: State) => {
+    const txn = s.txn
+    s.txn = null
+    void txn?.spool?.close()
+  }
+
+  /** One chunk of the data: memory up to `maxInMemory`, then the spool; the reader stops while the disk is behind. */
+  function receive(txn: Txn, bytes: Uint8Array): void {
+    if (txn.spool === null && txn.size + bytes.byteLength > maxInMemory) {
+      txn.spool = new Spool(spoolDir)
+      for (const c of txn.chunks) txn.spool.write(c)
+      txn.chunks.length = 0
+    }
+    if (txn.spool !== null) {
+      txn.spool.write(bytes)
+      txn.pause.check(txn.spool)
+    } else txn.chunks.push(bytes)
+    txn.size += bytes.byteLength
+  }
 
   async function finish(conn: Conn, txn: Txn): Promise<void> {
+    const { spool, rcpts } = txn
     if (txn.tooLarge) {
-      conn.submit({ type: 'lmtp-replies', replies: txn.rcpts.map(() => reply(552, '5.3.4', 'Message too big')) })
+      conn.submit({ type: 'lmtp-replies', replies: rcpts.map(() => reply(552, '5.3.4', 'Message too big')) })
       return
+    }
+    if (spool !== null) {
+      try {
+        await spool.end()
+      } catch (err) {
+        conn.log.error(`message spool failed: ${(err as Error).message}`, err as Error)
+        conn.submit({ type: 'lmtp-replies', replies: rcpts.map(() => SPOOL_FAILED) })
+        return
+      }
     }
     const item: QueueItem = {
       id: txn.id as string as QueueId,
@@ -84,11 +134,11 @@ export function createLmtpHandler(opts: LmtpHandlerOptions): ProtocolHandler<Smt
       destination: { class: 'local', domain: 'lmtp', transport: 'lmtp-in', relay: null },
       mailFrom: txn.from,
       mailParams: txn.params,
-      rcpts: txn.rcpts.map((r) => ({ address: r.address, params: r.params, status: 'pending', attempts: 0 })),
+      rcpts: rcpts.map((r) => ({ address: r.address, params: r.params, status: 'pending', attempts: 0 })),
       // the front MTA is a trusted relay: it accepted the mail and owns the backscatter policy (docs/x-backscatter D8)
       notes: { [SENDER_AUTH_NOTE]: { verified: true, by: 'relay', spf: null } },
       origin: { session: conn.id, txn: txn.id, remoteIp: conn.info.remote.ip, auth: null },
-      size: txn.chunks.reduce((n, c) => n + c.byteLength, 0),
+      size: txn.size,
       queuedAt: now(),
       nextAttemptAt: now(),
       attempts: 0,
@@ -97,12 +147,9 @@ export function createLmtpHandler(opts: LmtpHandlerOptions): ProtocolHandler<Smt
       dsn: {},
       priority: 0,
     }
-    const body = new ReadableStream<Uint8Array>({
-      start(c) {
-        for (const chunk of txn.chunks) c.enqueue(chunk)
-        c.close()
-      },
-    })
+    // deliver re-reads the message for each pass: from the spool, or from the chunks held in memory
+    const body: MessageSource =
+      spool !== null ? { open: async () => spool.stream() } : { open: async () => streamOf(txn.chunks) }
     let outcomes: ReadonlyMap<string, RecipientOutcome> = new Map()
     try {
       outcomes = await opts.deliver.deliver(item, body, conn.signal)
@@ -112,7 +159,7 @@ export function createLmtpHandler(opts: LmtpHandlerOptions): ProtocolHandler<Smt
     }
     conn.submit({
       type: 'lmtp-replies',
-      replies: txn.rcpts.map((r) => lmtpReply(r.address, outcomes.get(r.address.address))),
+      replies: rcpts.map((r) => lmtpReply(r.address, outcomes.get(r.address.address))),
     })
   }
 
@@ -142,20 +189,22 @@ export function createLmtpHandler(opts: LmtpHandlerOptions): ProtocolHandler<Smt
           conn.log.info(`protocol error ${ev.error}`)
           return
         case 'closed':
+          void s.txn?.spool?.close()
+          return
         case 'auth-response':
           return
         case 'data': {
           const txn = s.txn as Txn
-          if (!txn.tooLarge) txn.chunks.push(ev.bytes)
+          if (!txn.tooLarge) receive(txn, ev.bytes)
           if (!ev.last) return
           s.txn = null
-          return finish(conn, txn)
+          return finish(conn, txn).finally(() => txn.spool?.close())
         }
       }
       const c = ev.command
       switch (c.verb) {
         case 'LHLO':
-          s.txn = null
+          discard(s)
           return send(
             conn,
             reply(250, '2.0.0', [opts.me, ...advertise(extensions, { tls: conn.info.tls } as unknown as Session)]),
@@ -163,7 +212,18 @@ export function createLmtpHandler(opts: LmtpHandlerOptions): ProtocolHandler<Smt
         case 'MAIL': {
           const id = `${conn.id}.${++s.count}` as TransactionId
           conn.rebind({ txn_id: id })
-          s.txn = { id, from: toAddress(c.from.raw), params: c.params, rcpts: [], chunks: [], tooLarge: false }
+          discard(s)
+          s.txn = {
+            id,
+            from: toAddress(c.from.raw),
+            params: c.params,
+            rcpts: [],
+            chunks: [],
+            spool: null,
+            size: 0,
+            tooLarge: false,
+            pause: new SpoolPause(conn),
+          }
           return send(conn, reply(250, '2.1.0', `<${c.from.raw}> sender ok`))
         }
         case 'RCPT': {
@@ -179,7 +239,7 @@ export function createLmtpHandler(opts: LmtpHandlerOptions): ProtocolHandler<Smt
           if (!c.last) return send(conn, reply(250, '2.0.0', `${c.size} octets received`))
           return
         case 'RSET':
-          s.txn = null
+          discard(s)
           return send(conn, reply(250, '2.0.0', 'OK'))
         case 'NOOP':
           return send(conn, reply(250, '2.0.0', 'OK'))

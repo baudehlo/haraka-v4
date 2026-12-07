@@ -46,7 +46,10 @@ the server process and, when configured, an LMTP listener for an external MTA.
   `sender_auth` note; with `unverified = drop` (the option, default) the Sieve run gets `autoReply: false`, so no
   vacation response goes to an unverified sender.
 - LMTP-in (`createLmtpHandler`): an RFC 2033 listener straight into the delivery step, one reply per recipient,
-  nothing queued.
+  nothing queued. A message past `max_in_memory` is spooled (encrypted, unlinked; connection.ini `spool_dir`) as it
+  arrives, as the SMTP session does past `spool_after`: while more than 1 MiB waits for the disk the listener stops
+  reading, and a spool that cannot be written answers 452 4.3.1 per recipient. Delivery then re-reads it from the
+  spool.
 - LMTP-out (`createLmtpStoreTransport`): an `OutboundTransport` handing mail to an external store over LMTP.
 - Log lines carry `queue_id`, `trace_id`, `txn_id`, `tenant` and `account`; `haraka:delivery:start`/`end` diagnostics
   channels mark each delivery, the end one with every recipient's outcome and the timings (docs/METRICS.md).
@@ -67,7 +70,8 @@ the server process and, when configured, an LMTP listener for an external MTA.
   `personal`, or null).
 - `startLocalDelivery({ queue, deliver, log, concurrency?, leaseMs?, retrySchedule?, classes?, report?, onAttemptEnd? })`,
   `LOCAL_RETRY_SCHEDULE`.
-- `createLmtpHandler({ deliver, me, maxMessageBytes?, checkRcpt? })`, `createLmtpStoreTransport({ target, me, name? })`.
+- `createLmtpHandler({ deliver, me, maxMessageBytes?, maxInMemory?, spoolDir?, checkRcpt? })`,
+  `createLmtpStoreTransport({ target, me, name? })`.
 - `deliverHookTable`, `localDeliveryContext`, `deliveryLogContext`, `toAddress`, `splitDetail`, `junkReason`.
 - Types: `DeliverHooks` (`deliver_resolve`, `deliver_sieve`, `deliver_classify`, `deliver_encrypt`,
   `delivered_local`), `SieveRunner`, `SieveAction`, `SieveInput`, `Classification`, `RecipientOutcome`,

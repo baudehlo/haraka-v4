@@ -66,14 +66,15 @@ async function rpcMethods(fn: () => Promise<void>): Promise<string[]> {
   return methods
 }
 
+const directory = memoryDirectory({
+  principals: [{ name: 'alice', emails: ['alice@example.com'] }],
+  domains: [{ name: 'example.com' }],
+})
+
 describe('local delivery streams messages over deliver.ini max_in_memory (store-sqlite + blob-pack)', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-deliver-stream-'))
   after(() => fs.rmSync(dir, { recursive: true, force: true }))
   let s: Started
-  const directory = memoryDirectory({
-    principals: [{ name: 'alice', emails: ['alice@example.com'] }],
-    domains: [{ name: 'example.com' }],
-  })
   before(async () => {
     s = await start(
       {
@@ -144,5 +145,45 @@ describe('local delivery streams messages over deliver.ini max_in_memory (store-
     assert.match(out.at(-1) ?? '', /^250 /)
     const stored = await waitFor(async () => (await inbox(s, 'alice', 'Big'))[0], 'the message in Big')
     assert.equal(stored.subarray(stored.length - big.length).equals(big), true)
+  })
+})
+
+describe('LMTP-in through the server (deliver.ini [listener:lmtp])', () => {
+  let lmtp: Started
+  before(async () => {
+    lmtp = await start(
+      {
+        services: ['store', 'smtp', 'deliver'],
+        store: { main: { driver: 'memory', blob: 'memory', search: 'none' } },
+        deliver: { main: { max_in_memory: '4KB' }, 'listener:lmtp': { host: '127.0.0.1', port: 0 } },
+      },
+      { services: [{ ref: directoryServiceRef, impl: directory }] },
+    )
+  })
+  after(() => lmtp.stop())
+
+  async function lmtpSend(port: number, rcpts: readonly string[], bytes: Buffer): Promise<string[]> {
+    const c = await Client.connect(port)
+    try {
+      await c.read()
+      await c.send('LHLO client.test')
+      await c.send('MAIL FROM:<sender@good.test>')
+      for (const r of rcpts) await c.send(`RCPT TO:<${r}>`)
+      await c.send('DATA')
+      c.write(Buffer.concat([bytes, Buffer.from('.\r\n')]))
+      const reply = await c.read()
+      return reply.split('\n').map((l) => l.trim())
+    } finally {
+      c.close()
+    }
+  }
+
+  it('spools a message past max_in_memory as it arrives and stores it byte for byte', async () => {
+    const big = message(512 * 1024, 'over lmtp')
+    const replies = await lmtpSend(lmtp.ports.lmtp ?? 0, ['alice@example.com'], big)
+    assert.deepEqual(replies, ['250 2.0.0 <alice@example.com> delivered'])
+    const stored = await waitFor(async () => (await inbox(lmtp, 'alice', 'INBOX'))[0], 'the message in INBOX')
+    assert.equal(stored.equals(big), true, 'LMTP adds no trace header')
+    assert.equal(stored.length, big.length)
   })
 })

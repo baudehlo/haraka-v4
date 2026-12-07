@@ -67,7 +67,9 @@ export async function deliverService(ctx: ServiceContext): Promise<HarakaService
   const all = live.current().value
   const cfg = all.main
   const raw = ((await ctx.config.raw('deliver.ini', 'ini')) ?? {}) as Record<string, unknown>
-  const spoolDir = (await ctx.config.load('connection.ini', connectionSchema)).current().value.main.spool_dir
+  // the encrypted spool SMTP uses (connection.ini `spool_dir`): deliver copies to it, LMTP-in spills to it
+  const spoolSetting = (await ctx.config.load('connection.ini', connectionSchema)).current().value.main.spool_dir
+  const spoolDir = path.resolve(ctx.root ?? process.cwd(), spoolSetting ?? os.tmpdir())
   const queue = ctx.services.find(queueStoreRef)
   const directory = ctx.services.get(directoryServiceRef)
   // SH36: Sieve names other accounts' mailboxes with the IMAP namespace prefixes
@@ -97,8 +99,8 @@ export async function deliverService(ctx: ServiceContext): Promise<HarakaService
     shared,
     maxExpansion: cfg.max_expansion,
     maxInMemory: cfg.max_in_memory,
-    // a body deliver cannot re-read is copied to the encrypted spool (connection.ini `spool_dir`)
-    spoolDir: path.resolve(ctx.root ?? process.cwd(), spoolDir ?? os.tmpdir()),
+    // a body deliver cannot re-read is copied to the encrypted spool
+    spoolDir,
     unverified: () => {
       const policy = live.current().value.vacation.unverified
       return policy === 'inherit' ? (ctx.services.find(dsnReporterRef)?.unverified ?? 'drop') : policy
@@ -108,7 +110,12 @@ export async function deliverService(ctx: ServiceContext): Promise<HarakaService
   const tcp: TcpMount[] =
     raw['listener:lmtp'] === undefined
       ? []
-      : [{ listener: 'lmtp', handler: createLmtpHandler({ deliver, me: ctx.me }) }]
+      : [
+          {
+            listener: 'lmtp',
+            handler: createLmtpHandler({ deliver, me: ctx.me, maxInMemory: cfg.max_in_memory, spoolDir }),
+          },
+        ]
   return {
     name: 'deliver',
     tcp,
