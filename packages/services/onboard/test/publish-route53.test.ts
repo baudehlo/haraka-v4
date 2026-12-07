@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { type FakeRoute53, type FakeZone, startFakeRoute53 } from '../../../../conformance/admin/dns/route53.ts'
-import { PublishError, route53Provider } from '../src/index.ts'
+import { joinTxt, PublishError, route53Provider } from '../src/index.ts'
 
 const KEY = 'AKIAFAKEFAKEFAKE1234'
 const keys = { provider: 'route53', mode: 'keys', accessKeyId: KEY, secretAccessKey: 'secret/secret+secret=' } as const
@@ -112,4 +112,14 @@ test("role mode uses the machine's credentials (the SDK's default chain; here th
       if (v === undefined) delete process.env[k]
       else process.env[k] = v
   }
+})
+
+test('TXT character-strings: joined, escapes read, one pass over hostile input', () => {
+  assert.equal(joinTxt('"a\\"b" "c\\\\d" "\\059x"'), 'a"bc\\d;x')
+  assert.equal(joinTxt('no quotes'), 'no quotes')
+  assert.equal(joinTxt('"trailing\\'), 'trailing\\')
+  const hostile = `\x00\\"\\`.repeat(30_000)
+  const started = performance.now()
+  joinTxt(hostile)
+  assert.ok(performance.now() - started < 2000)
 })

@@ -21,10 +21,25 @@ const absolute = (name: string) => (name.endsWith('.') ? name : `${name}.`)
 const unescapeName = (name: string) =>
   lower(name.replace(/\\(\d{3})/g, (_m, oct: string) => String.fromCharCode(Number.parseInt(oct, 8))))
 
-/** `"part one" "part two"` → `part onepart two` (RFC 1035 §5.1 character-strings). */
+/**
+ * `"part one" "part two"` → `part onepart two` (RFC 1035 §5.1 character-strings, with `\\X` and `\\DDD` escapes). A
+ * value without quotes is returned as it is. One pass: the answer comes from outside.
+ */
 export function joinTxt(wire: string): string {
-  const parts = [...wire.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => (m[1] as string).replace(/\\(.)/g, '$1'))
-  return parts.length ? parts.join('') : wire
+  if (!wire.includes('"')) return wire
+  let out = ''
+  let inside = false
+  for (let i = 0; i < wire.length; i++) {
+    const ch = wire[i] as string
+    if (ch === '"') inside = !inside
+    else if (!inside) continue
+    else if (ch !== '\\' || i + 1 === wire.length) out += ch
+    else if (/^\d{3}$/.test(wire.slice(i + 1, i + 4))) {
+      out += String.fromCharCode(Number(wire.slice(i + 1, i + 4)))
+      i += 3
+    } else out += wire[++i]
+  }
+  return out
 }
 
 /** Types whose values end in a host name. */
