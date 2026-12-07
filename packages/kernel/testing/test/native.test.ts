@@ -120,4 +120,22 @@ describe('native test kit', () => {
     assert.equal(txn.relaying, true)
     assert.equal(kit.transaction(session).id, `${session.id}.2`)
   })
+
+  it('results behave as in production: a caller order, scalar has(), emit logs once', () => {
+    const kit = createTestKernel<Hooks>({
+      hooks: { helo: { kind: 'decide', context: sessionContext } } as never,
+      plugins: [],
+    })
+    const session = kit.session()
+    const results = kit.transaction(session).results
+    results.add('p', { pass: 'a', fail: 'b', order: ['fail', 'pass'], listed: true, score: 3 })
+    assert.equal(results.collate('p'), 'listed: true, score: 3, fail:b, pass:a')
+    assert.equal(results.has('p', 'listed', true), true)
+    assert.equal(results.has('p', 'score', 3), true)
+    session.results.add('q', { msg: 'hi', emit: true })
+    assert.equal(kit.lines.filter((l) => l.includes('msg:hi')).length, 1)
+    assert.match(kit.lines.find((l) => l.includes('msg:hi')) as string, new RegExp(`"conn_id":"${session.id}"`))
+    results.add({ name: 'r' } as never, { err: new Error('bad') })
+    assert.match(kit.lines.find((l) => l.includes('r: bad')) as string, /"level":"error"/)
+  })
 })

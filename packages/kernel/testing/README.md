@@ -7,7 +7,7 @@ The test kit, built on the real core and compat layer: `createTestKernel` for na
 
 - `createTestKernel`: a kernel over a hook table and plugin definitions with real chains, policy, deadlines and
   `on_error`; in-memory sessions and transactions in the core shapes; injected services (DNS, clocks, stores); every
-  log line captured as JSON for `tools/log-ids`.
+  log line captured as JSON for `tools/log-ids`. Their results stores are haraka-results, as in production.
 - `haraka-test-fixtures/`: a drop-in for `haraka-test-fixtures` 1.7.2 (every export: `connection`, `transaction`,
   `plugin`, `logger`, `dns`, `helpers`, `hooks`, `assertions`, `line_socket`, `stub`, `util_hmailitem`, `results`)
   on `@haraka/legacy`'s `Connection`, `Transaction`, `Plugin` and logger. Symlink it into a plugin's `node_modules` to
@@ -22,6 +22,7 @@ The test kit, built on the real core and compat layer: `createTestKernel` for na
 - `bounded(promise, what, timeoutMs?)`, `waitFor(check, what, { timeoutMs, intervalMs }?)`,
   `waitForEvent(emitter, event, timeoutMs?)`: waits whose deadline is only the failure bound (default 15 s); a
   timeout rejects naming `what`.
+- `createResultStore(log)`: a haraka-results store logging through a core `Logger`.
 - `closedPort()`: a released loopback port, for connection-refused cases.
 - Types: `TestKernelOptions`, `KitPlugin`, `SessionOptions`, `WaitOptions`.
 - `haraka-test-fixtures/index.cjs`: the CommonJS fixtures entry.
@@ -36,7 +37,7 @@ The `haraka-test-fixtures` 1.7.2 API.
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@haraka/legacy`, `@haraka/wire`, `@haraka/email-address`, `haraka-constants`, `haraka-results`,
+- Depends on: `@haraka/core`, `@haraka/legacy`, `@haraka/wire`, `@haraka/email-address`, `haraka-constants`, `@haraka/results`,
   `ipaddr.js`.
 - Used by (tests only): `deliver`, `legacy`, `mailauth`, `outbound`, `rspamd`.
 

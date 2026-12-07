@@ -4,7 +4,6 @@ import path from 'node:path'
 import {
   createLogger,
   createNotes,
-  createResultStore,
   type DecideSpec,
   type LifecycleSpec,
   type ListenerName,
@@ -26,6 +25,7 @@ import {
   type TransformSpec,
   type Verdict,
 } from '@haraka/core'
+import { createResultStore } from '@haraka/testing'
 import type { FileHandle } from 'node:fs/promises'
 import { spoolFiles } from '../src/spool.ts'
 

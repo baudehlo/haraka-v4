@@ -134,7 +134,13 @@
   "@hapi/topo": [
     "BSD-3-Clause"
   ],
+  "@haraka/config": [
+    "MIT"
+  ],
   "@haraka/email-address": [
+    "MIT"
+  ],
+  "@haraka/results": [
     "MIT"
   ],
   "@hono/node-server": [
@@ -474,9 +480,6 @@
     "MIT"
   ],
   "haraka-notes": [
-    "MIT"
-  ],
-  "haraka-results": [
     "MIT"
   ],
   "haraka-tld": [

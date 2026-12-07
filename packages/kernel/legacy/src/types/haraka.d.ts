@@ -47,16 +47,6 @@ declare module 'haraka-notes' {
   export default Notes
 }
 
-declare module 'haraka-results' {
-  class ResultStore {
-    constructor(conn: object)
-    add(plugin: object, obj: object): unknown
-    get(plugin: object | string): Record<string, unknown> | undefined
-    [k: string]: unknown
-  }
-  export default ResultStore
-}
-
 declare module 'haraka-config' {
   const config: {
     get(...args: unknown[]): any

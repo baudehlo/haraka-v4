@@ -44,7 +44,8 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
   `clockServiceRef`, `certStoresExtensionPoint`.
 - Plugin loading: `parsePluginsFile`, `resolvePlugin`, `loadPlugins`.
 - Runtime: `createLogger`, `createScopedLogger`, `logScope`, `textSink`, `jsonSink`, `logfmtSink`, `createNotes`,
-  `defineNote`, `createResultStore`, `bindResults`.
+  `defineNote`, `bindResults` (a store with the calling plugin bound; the store is haraka-results, `createResultStore` in
+  `@haraka/testing` for tests).
 - Errors: `HarakaError`, `AbortError`, `PluginError`, `DEFAULT_ON_ERROR`. `instanceof HarakaError` is also true for
   any Error with a string `code` and a boolean `temporary` (`@haraka/settings`'s `ConfigError`).
 - `retryBusy(fn)`: SQLite setup (the WAL switch, the schema) retried on SQLITE_BUSY, which SQLite returns at once

@@ -6,7 +6,6 @@ import {
   createExtensionPoint,
   createLogger,
   createNotes,
-  createResultStore,
   createScopedLogger,
   createServiceRef,
   defineNote,
@@ -20,6 +19,7 @@ import {
   textSink,
   textTraceIds,
 } from '@haraka/core'
+import { createResultStore } from '@haraka/testing'
 
 const capture = () => {
   const lines: string[] = []
@@ -160,46 +160,16 @@ describe('notes', () => {
 })
 
 describe('results', () => {
-  it('haraka-results semantics', () => {
-    const records: LogRecord[] = []
-    const log = createLogger({ sinks: [{ format: 'json', write: (r) => records.push(r) }] }, { conn_id: 'C' as never })
-    const store = createResultStore(log)
-    store.add('p', { pass: 'a', fail: ['b', 'c'], msg: 'm', score: 3, nested: { x: 1 }, emit: true, skip: undefined })
-    store.add('p', { err: new Error('boom'), ...JSON.parse('{"__proto__":1}'), empty: [] })
-    store.add('p', { err: 'plain' })
-    store.incr('p', { score: 2, n: 1, ...JSON.parse('{"__proto__":1}') })
-    store.incr('p', { score: 1 })
-    store.push('p', JSON.parse('{"list":"x","__proto__":1}'))
-    store.push('p', { list: ['y', 'z'], fresh: 1 })
-    const e = store.get('p')
-    assert.deepEqual(e?.pass, ['a'])
-    assert.deepEqual(e?.fail, ['b', 'c'])
-    assert.deepEqual(e?.err, ['boom', 'plain'])
-    assert.equal(e?.score, 6)
-    assert.deepEqual(e?.list, ['x', 'y', 'z'])
-    assert.equal(store.has('p', 'pass', 'a'), true)
-    assert.equal(store.has('p', 'fail', /c/), true)
-    assert.equal(store.has('p', 'msg', 'nope'), false)
-    store.add('q', { str: 'value' })
-    assert.equal(store.has('q', 'str', /val/), true)
-    assert.equal(store.has('q', 'missing', 'x'), false)
-    assert.equal(store.has('none', 'pass', 'x'), false)
-    assert.equal(store.collate('none'), '')
-    assert.equal(store.collate('p'), 'score: 6, n: 1, list: x,y,z, fresh: 1, msg:m, pass:a, fail:b, c, err:boom, plain')
-    assert.deepEqual(
-      records.map((r) => [r.level, r.msg]),
-      [
-        ['info', 'p: score: 3, msg:m, pass:a, fail:b, c'],
-        ['error', 'p: boom'],
-        ['error', 'p: plain'],
-      ],
-    )
+  it('bindResults binds the calling plugin', () => {
+    const store = createResultStore(createLogger({ sinks: [] }, { scope: 'boot' }))
+    store.add('p', { score: 6 })
     const bound = bindResults(store, 'b')
     bound.add({ pass: 'ok' })
     bound.incr({ n: 1 })
     bound.push({ l: 1 })
     assert.equal(bound.has('pass', 'ok'), true)
     assert.equal(bound.get()?.n, 1)
+    assert.deepEqual(bound.get()?.l, [1])
     assert.equal(bound.of('p')?.score, 6)
   })
 })

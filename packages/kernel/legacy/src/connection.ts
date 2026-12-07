@@ -2,8 +2,8 @@
 import { createRequire } from 'node:module'
 import path from 'node:path'
 
+import ResultStore from '@haraka/results'
 import constants from 'haraka-constants'
-import ResultStore from 'haraka-results'
 import utils from 'haraka-utils'
 
 import { memoizeConfigReads } from './config-memo.ts'
@@ -18,7 +18,7 @@ const normalizeIp = (ip: string): string => ip.replace(/^::ffff:(?=\d+\.\d+\.\d+
 
 const here = createRequire(import.meta.url)
 // haraka-results reads results.ini through its own haraka-config on every `new ResultStore()` (each transaction)
-memoizeConfigReads(createRequire(here.resolve('haraka-results'))('haraka-config'))
+memoizeConfigReads(createRequire(here.resolve('@haraka/results'))('@haraka/config'))
 
 type Client = Record<string, any>
 type Server = Record<string, any>

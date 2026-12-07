@@ -3,7 +3,6 @@ import {
   createKernel,
   createLogger,
   createNotes,
-  createResultStore,
   type HookMapShape,
   type HookTable,
   jsonSink,
@@ -23,6 +22,8 @@ import {
   type Transaction,
   type TransactionId,
 } from '@haraka/core'
+
+import { createResultStore } from './results.ts'
 
 export interface KitPlugin {
   readonly definition: AnyPluginDefinition

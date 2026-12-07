@@ -5,7 +5,6 @@ import {
   createKernel,
   createLogger,
   createNotes,
-  createResultStore,
   type HookTable,
   jsonSink,
   type MessageBody,
@@ -15,6 +14,7 @@ import {
   type Transaction,
   transactionContext,
 } from '@haraka/core'
+import { createResultStore } from '@haraka/testing'
 import { clamavCheck } from '@haraka/clamav'
 import { learn, rspamdCheck } from '@haraka/rspamd'
 import type { SmtpHooks } from '@haraka/smtp'
