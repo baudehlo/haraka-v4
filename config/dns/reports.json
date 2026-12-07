@@ -1,0 +1,437 @@
+{
+  "reports": [
+    {
+      "domain": "example.test",
+      "checkedAt": "2026-12-07T19:52:18.090Z",
+      "ok": true,
+      "checks": [
+        {
+          "id": "mx",
+          "expected": {
+            "id": "mx",
+            "type": "MX",
+            "name": "example.test",
+            "value": "10 mail.example.test",
+            "purpose": "Delivers mail for the domain to this server",
+            "required": true,
+            "ttl": 3600
+          },
+          "required": true,
+          "status": "ok",
+          "found": [
+            "10 mail.example.test"
+          ],
+          "message": ""
+        },
+        {
+          "id": "a:mail.example.test:192.0.2.1",
+          "expected": {
+            "id": "a:mail.example.test:192.0.2.1",
+            "type": "A",
+            "name": "mail.example.test",
+            "value": "192.0.2.1",
+            "purpose": "Address of mail.example.test",
+            "required": true,
+            "ttl": 3600
+          },
+          "required": true,
+          "status": "ok",
+          "found": [
+            "192.0.2.1"
+          ],
+          "message": ""
+        },
+        {
+          "id": "spf",
+          "expected": {
+            "id": "spf",
+            "type": "TXT",
+            "name": "example.test",
+            "value": "v=spf1 ip4:192.0.2.1 -all",
+            "purpose": "SPF: which hosts may send as the domain",
+            "required": true,
+            "ttl": 3600
+          },
+          "required": true,
+          "status": "ok",
+          "found": [
+            "v=spf1 ip4:192.0.2.1 -all"
+          ],
+          "message": ""
+        },
+        {
+          "id": "dkim:r20261207",
+          "expected": {
+            "id": "dkim:r20261207",
+            "type": "TXT",
+            "name": "r20261207._domainkey.example.test",
+            "value": "v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC6T2q92jgwTcAFMpbQkWqKJXkWWKENvtNj+w7On8M5FnnZotFz09sJUV1klXje+s1Mq94Z/LNyjm3jtGMzt2IMm9/nXmOG+zb9e4hqOVytEXyPY1L16BWxxsNFtxABzuqrU9I9iqgw+vZw3p93bs3fUKwuhrsdtSBI+qsCCS2jBQIDAQAB",
+            "purpose": "DKIM public key of the signing key",
+            "required": true,
+            "ttl": 3600
+          },
+          "required": true,
+          "status": "ok",
+          "found": [
+            "v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC6T2q92jgwTcAFMpbQkWqKJXkWWKENvtNj+w7On8M5FnnZotFz09sJUV1klXje+s1Mq94Z/LNyjm3jtGMzt2IMm9/nXmOG+zb9e4hqOVytEXyPY1L16BWxxsNFtxABzuqrU9I9iqgw+vZw3p93bs3fUKwuhrsdtSBI+qsCCS2jBQIDAQAB"
+          ],
+          "message": ""
+        },
+        {
+          "id": "dmarc",
+          "expected": {
+            "id": "dmarc",
+            "type": "TXT",
+            "name": "_dmarc.example.test",
+            "value": "v=DMARC1; p=quarantine; adkim=r; aspf=r; rua=mailto:postmaster@example.test",
+            "purpose": "DMARC: what receivers do with mail that fails SPF and DKIM alignment",
+            "required": true,
+            "ttl": 3600
+          },
+          "required": true,
+          "status": "ok",
+          "found": [
+            "v=DMARC1; p=quarantine; adkim=r; aspf=r; rua=mailto:postmaster@example.test"
+          ],
+          "message": ""
+        },
+        {
+          "id": "mta-sts",
+          "expected": {
+            "id": "mta-sts",
+            "type": "TXT",
+            "name": "_mta-sts.example.test",
+            "value": "v=STSv1; id=42cd25c14e55a3a9fa02",
+            "purpose": "MTA-STS: senders must use verified TLS to the MX hosts",
+            "required": false,
+            "ttl": 3600
+          },
+          "required": false,
+          "status": "ok",
+          "found": [
+            "v=STSv1; id=42cd25c14e55a3a9fa02"
+          ],
+          "message": ""
+        },
+        {
+          "id": "mta-sts-host",
+          "expected": {
+            "id": "mta-sts-host",
+            "type": "CNAME",
+            "name": "mta-sts.example.test",
+            "value": "mail.example.test",
+            "purpose": "Serves the MTA-STS policy over HTTPS (the certificate must name this host)",
+            "required": false,
+            "ttl": 3600
+          },
+          "required": false,
+          "status": "ok",
+          "found": [
+            "mail.example.test"
+          ],
+          "message": ""
+        },
+        {
+          "id": "tls-rpt",
+          "expected": {
+            "id": "tls-rpt",
+            "type": "TXT",
+            "name": "_smtp._tls.example.test",
+            "value": "v=TLSRPTv1; rua=mailto:postmaster@example.test",
+            "purpose": "TLS-RPT: where senders report TLS failures",
+            "required": false,
+            "ttl": 3600
+          },
+          "required": false,
+          "status": "ok",
+          "found": [
+            "v=TLSRPTv1; rua=mailto:postmaster@example.test"
+          ],
+          "message": ""
+        },
+        {
+          "id": "srv:submissions",
+          "expected": {
+            "id": "srv:submissions",
+            "type": "SRV",
+            "name": "_submissions._tcp.example.test",
+            "value": "0 1 465 mail.example.test",
+            "purpose": "Mail clients: submission over TLS",
+            "required": false,
+            "ttl": 3600
+          },
+          "required": false,
+          "status": "ok",
+          "found": [
+            "0 1 465 mail.example.test"
+          ],
+          "message": ""
+        },
+        {
+          "id": "srv:submission",
+          "expected": {
+            "id": "srv:submission",
+            "type": "SRV",
+            "name": "_submission._tcp.example.test",
+            "value": "0 1 587 mail.example.test",
+            "purpose": "Mail clients: submission with STARTTLS",
+            "required": false,
+            "ttl": 3600
+          },
+          "required": false,
+          "status": "ok",
+          "found": [
+            "0 1 587 mail.example.test"
+          ],
+          "message": ""
+        },
+        {
+          "id": "srv:imaps",
+          "expected": {
+            "id": "srv:imaps",
+            "type": "SRV",
+            "name": "_imaps._tcp.example.test",
+            "value": "0 1 993 mail.example.test",
+            "purpose": "Mail clients: IMAP over TLS",
+            "required": false,
+            "ttl": 3600
+          },
+          "required": false,
+          "status": "ok",
+          "found": [
+            "0 1 993 mail.example.test"
+          ],
+          "message": ""
+        },
+        {
+          "id": "srv:imap",
+          "expected": {
+            "id": "srv:imap",
+            "type": "SRV",
+            "name": "_imap._tcp.example.test",
+            "value": "0 0 0 .",
+            "purpose": "Mail clients: no cleartext IMAP",
+            "required": false,
+            "ttl": 3600
+          },
+          "required": false,
+          "status": "ok",
+          "found": [
+            "0 0 0 ."
+          ],
+          "message": ""
+        },
+        {
+          "id": "srv:jmap",
+          "expected": {
+            "id": "srv:jmap",
+            "type": "SRV",
+            "name": "_jmap._tcp.example.test",
+            "value": "0 1 443 mail.example.test",
+            "purpose": "JMAP clients (RFC 8620 §2.2)",
+            "required": false,
+            "ttl": 3600
+          },
+          "required": false,
+          "status": "ok",
+          "found": [
+            "0 1 443 mail.example.test"
+          ],
+          "message": ""
+        },
+        {
+          "id": "srv:caldavs",
+          "expected": {
+            "id": "srv:caldavs",
+            "type": "SRV",
+            "name": "_caldavs._tcp.example.test",
+            "value": "0 1 443 mail.example.test",
+            "purpose": "Calendar clients (CalDAV), RFC 6764",
+            "required": false,
+            "ttl": 3600
+          },
+          "required": false,
+          "status": "ok",
+          "found": [
+            "0 1 443 mail.example.test"
+          ],
+          "message": ""
+        },
+        {
+          "id": "txt:caldavs",
+          "expected": {
+            "id": "txt:caldavs",
+            "type": "TXT",
+            "name": "_caldavs._tcp.example.test",
+            "value": "path=/dav/",
+            "purpose": "Calendar clients (CalDAV): the context path",
+            "required": false,
+            "ttl": 3600
+          },
+          "required": false,
+          "status": "ok",
+          "found": [
+            "path=/dav/"
+          ],
+          "message": ""
+        },
+        {
+          "id": "srv:caldav",
+          "expected": {
+            "id": "srv:caldav",
+            "type": "SRV",
+            "name": "_caldav._tcp.example.test",
+            "value": "0 0 0 .",
+            "purpose": "Calendar clients (CalDAV): no cleartext CalDAV",
+            "required": false,
+            "ttl": 3600
+          },
+          "required": false,
+          "status": "ok",
+          "found": [
+            "0 0 0 ."
+          ],
+          "message": ""
+        },
+        {
+          "id": "srv:carddavs",
+          "expected": {
+            "id": "srv:carddavs",
+            "type": "SRV",
+            "name": "_carddavs._tcp.example.test",
+            "value": "0 1 443 mail.example.test",
+            "purpose": "Contacts clients (CardDAV), RFC 6764",
+            "required": false,
+            "ttl": 3600
+          },
+          "required": false,
+          "status": "ok",
+          "found": [
+            "0 1 443 mail.example.test"
+          ],
+          "message": ""
+        },
+        {
+          "id": "txt:carddavs",
+          "expected": {
+            "id": "txt:carddavs",
+            "type": "TXT",
+            "name": "_carddavs._tcp.example.test",
+            "value": "path=/dav/",
+            "purpose": "Contacts clients (CardDAV): the context path",
+            "required": false,
+            "ttl": 3600
+          },
+          "required": false,
+          "status": "ok",
+          "found": [
+            "path=/dav/"
+          ],
+          "message": ""
+        },
+        {
+          "id": "srv:carddav",
+          "expected": {
+            "id": "srv:carddav",
+            "type": "SRV",
+            "name": "_carddav._tcp.example.test",
+            "value": "0 0 0 .",
+            "purpose": "Contacts clients (CardDAV): no cleartext CardDAV",
+            "required": false,
+            "ttl": 3600
+          },
+          "required": false,
+          "status": "ok",
+          "found": [
+            "0 0 0 ."
+          ],
+          "message": ""
+        },
+        {
+          "id": "autoconfig",
+          "expected": {
+            "id": "autoconfig",
+            "type": "CNAME",
+            "name": "autoconfig.example.test",
+            "value": "mail.example.test",
+            "purpose": "Thunderbird autoconfiguration",
+            "required": false,
+            "ttl": 3600
+          },
+          "required": false,
+          "status": "ok",
+          "found": [
+            "mail.example.test"
+          ],
+          "message": ""
+        },
+        {
+          "id": "autodiscover",
+          "expected": {
+            "id": "autodiscover",
+            "type": "CNAME",
+            "name": "autodiscover.example.test",
+            "value": "mail.example.test",
+            "purpose": "Outlook Autodiscover",
+            "required": false,
+            "ttl": 3600
+          },
+          "required": false,
+          "status": "ok",
+          "found": [
+            "mail.example.test"
+          ],
+          "message": ""
+        },
+        {
+          "id": "srv:autodiscover",
+          "expected": {
+            "id": "srv:autodiscover",
+            "type": "SRV",
+            "name": "_autodiscover._tcp.example.test",
+            "value": "0 1 443 mail.example.test",
+            "purpose": "Outlook Autodiscover",
+            "required": false,
+            "ttl": 3600
+          },
+          "required": false,
+          "status": "ok",
+          "found": [
+            "0 1 443 mail.example.test"
+          ],
+          "message": ""
+        },
+        {
+          "id": "ptr:192.0.2.1",
+          "required": true,
+          "status": "ok",
+          "found": [
+            "mail.example.test"
+          ],
+          "message": ""
+        },
+        {
+          "id": "mta-sts-policy",
+          "required": false,
+          "status": "error",
+          "found": [],
+          "message": "https://mta-sts.example.test/.well-known/mta-sts.txt is not reachable over verified HTTPS"
+        },
+        {
+          "id": "well-known:caldav",
+          "required": false,
+          "status": "error",
+          "found": [],
+          "message": "https://mail.example.test/.well-known/caldav is not reachable over verified HTTPS"
+        },
+        {
+          "id": "well-known:carddav",
+          "required": false,
+          "status": "error",
+          "found": [],
+          "message": "https://mail.example.test/.well-known/carddav is not reachable over verified HTTPS"
+        }
+      ]
+    }
+  ]
+}

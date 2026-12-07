@@ -234,6 +234,45 @@ test('preview, then publish: conflicts stay as they are unless accepted', async 
   assert.ok(ledger['acme.test'].includes(`TXT acme.test ${spf.value}`))
 })
 
+test('the latest reports: scoped per tenant, kept on disk, counted in the metrics without domain names', async () => {
+  for (const d of ['acme.test', 'beta.test', 'op.test'])
+    assert.equal((await op('GET', `/domains/${d}/doctor`)).status, 200)
+  const status = async (call: typeof op) => {
+    const r = await call('GET', '/dns-status')
+    assert.equal(r.status, 200, r.text)
+    return r.body.domains.map((d: { domain: string; tenant: string | null }) => `${d.domain}:${d.tenant}`)
+  }
+  assert.deepEqual(await status(acme), ['acme.test:acme'])
+  assert.deepEqual(await status(beta), ['beta.test:beta'])
+  assert.deepEqual(await status(op), ['acme.test:acme', 'beta.test:beta', 'op.test:null'])
+  const all = (await op('GET', '/dns-status')).body.domains
+  assert.ok(
+    all.every((d: { ok: boolean; checks: { status: string }[] }) => !d.ok && d.checks.every((c) => c.status !== 'ok')),
+  )
+  assert.equal((await acme('GET', '/domains/beta.test/report')).status, 404)
+  const report = await beta('GET', '/domains/beta.test/report')
+  assert.equal(report.body.report.domain, 'beta.test')
+  assert.equal((await op('GET', '/domains/daddy.test/report')).body.report, null)
+  const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'dns', 'reports.json'), 'utf8'))
+  assert.ok(saved.reports.some((r: { domain: string }) => r.domain === 'beta.test'))
+  const metrics = await (await fetch(`${base}/api/v1/metrics`)).text()
+  const missing = Number(/^haraka_dns_checks\{status="missing"\} (\d+)$/m.exec(metrics)?.[1])
+  assert.ok(
+    missing > 0,
+    metrics
+      .split('\n')
+      .filter((l) => l.includes('dns'))
+      .join('\n'),
+  )
+  assert.doesNotMatch(
+    metrics
+      .split('\n')
+      .filter((l) => l.startsWith('haraka_dns'))
+      .join('\n'),
+    /acme|beta|domain=/,
+  )
+})
+
 test('hosts without an API, and forgetting credentials', async () => {
   const daddy = await op('POST', '/domains/daddy.test/publish/preview')
   assert.deepEqual([daddy.status, daddy.body.type], [409, 'publish-unsupported'])

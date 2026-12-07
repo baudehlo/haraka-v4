@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { seal, unseal } from '@haraka/auth'
+import type { DoctorReport } from '../doctor.ts'
 import { credentialSummary, type ProviderCredentials, type ProviderId, PublishError } from './provider.ts'
 
 interface StoredCredentials {
@@ -17,8 +18,8 @@ type LedgerFile = Record<string, string[]>
 const ownerOf = (tenant: string | null) => (tenant === null ? 'operator' : `tenant:${tenant}`)
 
 /**
- * DNS provider credentials, sealed with AES-256-GCM under the install's secret (auth.ini `[main] secret_key`), and the
- * ledger of what this server published per domain. Files are mode 0600 in a 0700 directory, written by rename; writes
+ * The DNS state of the install. DNS provider credentials, sealed with AES-256-GCM under the install's secret (auth.ini `[main] secret_key`), and the
+ * ledger of what this server published per domain, the latest DNS reports. Files are mode 0600 in a 0700 directory, written by rename; writes
  * are serialized.
  */
 export class PublishStore {
@@ -88,6 +89,17 @@ export class PublishStore {
   async removeCredentials(tenant: string | null, provider: ProviderId): Promise<void> {
     await this.#update<CredentialsFile>('credentials.json', (data) => {
       delete data[ownerOf(tenant)]?.[provider]
+    })
+  }
+
+  /** The latest DNS check of each domain (the monitor's). */
+  async reports(): Promise<DoctorReport[]> {
+    return (await this.#read<{ reports?: DoctorReport[] }>('reports.json')).reports ?? []
+  }
+
+  async saveReports(reports: readonly DoctorReport[]): Promise<void> {
+    await this.#update<{ reports?: readonly DoctorReport[] }>('reports.json', (data) => {
+      data.reports = reports
     })
   }
 

@@ -13,7 +13,11 @@ import type { DnsRecord } from './records.ts'
 /** What the routes need from the service; the service builds it from config, the key directory and DNS. */
 export interface Onboarding {
   records(domain: string): Promise<DnsRecord[]>
-  doctor(domain: string, signal: Cancellable): Promise<DoctorReport>
+  /** Runs the doctor and keeps the report as the domain's latest; `published`: the records just changed. */
+  doctor(domain: string, signal: Cancellable, published?: boolean): Promise<DoctorReport>
+  /** The latest report of the scheduled checks (or of a manual run). */
+  latest(domain: string): DoctorReport | null
+  reports(): DoctorReport[]
   dnsHost(domain: string, signal: Cancellable): Promise<DnsHost>
   keys(domain: string): Promise<DkimKeyFile[]>
   generateKey(domain: string, algorithm?: DkimAlgorithm, bits?: number): Promise<DkimKeyFile>
@@ -51,8 +55,11 @@ interface Route {
   readonly method: string
   readonly pattern: RegExp
   readonly names: readonly string[]
-  /** `tenant`: operators, and tenant admins for their own domains. */
-  readonly scope: 'operator' | 'tenant'
+  /**
+   * `tenant`: operators, and tenant admins for their own domains. `tenants`: operators and tenant admins, for a list
+   * the handler scopes to the caller's tenant.
+   */
+  readonly scope: 'operator' | 'tenant' | 'tenants'
   readonly handle: Handler
 }
 
@@ -142,7 +149,19 @@ export function onboardMount(opts: OnboardRoutesOptions): HttpMount {
         throw new HttpError(400, 'invalid-request', 'accept must be a list of record ids')
       const domain = params.domain as string
       const result = await o.publisher.publish(domain, accept as string[], signal)
-      return json({ ...result, report: await o.doctor(domain, signal) })
+      return json({ ...result, report: await o.doctor(domain, signal, true) })
+    }),
+    route('GET', '/domains/:domain/report', 'tenant', async ({ params }) =>
+      json({ report: o.latest(params.domain as string) }),
+    ),
+    route('GET', '/dns-status', 'tenants', async ({ caller, signal }) => {
+      const domains = []
+      for (const r of o.reports()) {
+        const tenant = (await opts.directory?.domain(r.domain, signal))?.tenant ?? null
+        if (!caller.operator && tenant !== caller.tenant) continue
+        domains.push({ ...r, tenant, checks: r.checks.filter((c) => c.status !== 'ok') })
+      }
+      return json({ domains: domains.sort((a, b) => a.domain.localeCompare(b.domain)) })
     }),
     route('GET', '/domains/:domain/dkim', 'tenant', async ({ params }) =>
       json({ keys: await domainKeys(params.domain as string) }),
@@ -243,7 +262,8 @@ export function onboardMount(opts: OnboardRoutesOptions): HttpMount {
         const caller = callerOf(verified)
         if (!caller.operator) {
           if (r.scope === 'operator' || caller.tenant === null) return problem(403, 'forbidden')
-          if (!(params.domain && (await mayRead(caller, params.domain, signal)))) return problem(404, 'not-found')
+          if (r.scope === 'tenant' && !(params.domain && (await mayRead(caller, params.domain, signal))))
+            return problem(404, 'not-found')
         }
         if (params.domain !== undefined && !DNS_NAME.test(params.domain)) return problem(400, 'invalid-domain')
         const response = await run(r, request, params, caller, signal)

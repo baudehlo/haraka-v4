@@ -212,6 +212,8 @@ describe('onboard API', () => {
     assert.equal((await boss.get('/api/v1/onboard/certificates')).status, 403)
     const worker = client(await token('worker@acme.test', 'a-long-password'))
     assert.equal((await worker.get('/api/v1/onboard/domains/acme.test/records')).status, 403)
+    assert.equal((await worker.get('/api/v1/onboard/dns-status')).status, 403)
+    assert.equal((await boss.get('/api/v1/onboard/dns-status')).status, 200)
     const anon = await fetch(`${base}/api/v1/onboard/domains/acme.test/records`)
     assert.equal(anon.status, 401)
   })

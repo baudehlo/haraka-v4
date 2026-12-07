@@ -26,6 +26,11 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
   values at a name (other TXT records), never deletes anything else, then runs the doctor. Route 53 credentials need
   the IAM policy `route53Policy()` prints: `GetHostedZone`, `ListResourceRecordSets`, `ChangeResourceRecordSets` on
   the hosted zone, plus `ListHostedZonesByName` on `*` when no hosted zone id is given.
+- Monitor: runs the doctor for every hosted domain every `[monitor] interval` (1 h, ± 10 % jitter, first checks
+  spread over the jitter window after start; one TTL after a publish) and keeps each domain's latest report, also
+  across restarts (`<publish dir>/reports.json`); a manual check or a publish replaces it. The gauge
+  `haraka_dns_checks{status}` counts the checks of the latest reports. A domain list the directory cannot answer
+  keeps the old reports.
 - DKIM keys in `@haraka/outbound`'s signer layout (`<keys_dir>/<domain>/<selector>.pem`), RSA or Ed25519, with
   pending → active → retired rotation; activation checks that the TXT record resolves (or is forced).
 - ACME (RFC 8555) HTTP-01 client and manager: account key, CSR, order, challenge responder on the shared listener (or
@@ -40,18 +45,20 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
   (`Authorization: Bearer <http.ini [admin] token or admin.token>`, an operator, as on `/api/v1`):
   `domains/:domain/records`, `domains/:domain/doctor`, `domains/:domain/dns-host`, `domains/:domain/publish` (host,
   credentials summary, IAM policy), `publish/credentials` (PUT, DELETE), `publish/preview` and `publish` (POST
-  `{ accept: [record ids] }`; tenant admins for their own domains), `domains/:domain/dkim` (list, generate, activate, delete),
+  `{ accept: [record ids] }`; tenant admins for their own domains), `domains/:domain/report` (the latest report),
+  `dns-status` (the latest report of every domain with the failing and warning checks and the domain's tenant;
+  tenant admins see their tenant's domains only), `domains/:domain/dkim` (list, generate, activate, delete),
   `certificates` (list, order), `certificates/orders/:id`.
 - The ACME certificate store lists its certificates (`certStore.list()`), so the metrics report days to expiry per
   certificate (docs/METRICS.md).
 
 ## Public API
 
-- Service: `service` (`onboardService()`), `onboardService({ dns?, fetchPolicy?, fetchRedirect?, acme?, now? })`. Uses
+- Service: `service` (`onboardService()`), `onboardService({ dns?, fetchPolicy?, fetchRedirect?, acme?, now?, wait? })`. Uses
   `dnsServiceRef`, `webAuthServiceRef` (required for the API), `directoryServiceRef` and `adminTokenRef`. HTTP mounts:
   `/api/v1/onboard`, and the ACME HTTP-01 responder when ACME is on. Provides a cert store for the server's TLS
   listeners when ACME is on. Health: `onboard`.
-- `domainRecords`, `mxHosts`, `runDoctor`, `detectDnsHost`, `dnsHostOf`, `planChanges`, `applyPlan`, `mergeSpf`,
+- `domainRecords`, `mxHosts`, `runDoctor`, `DnsMonitor`, `detectDnsHost`, `dnsHostOf`, `planChanges`, `applyPlan`, `mergeSpf`,
   `createPublisher`, `PublishStore`, `route53Provider`, `cloudflareProvider`, `route53Policy`, `parseCredentials`,
   `dnsProvidersRef` (a `ProviderFactory`; default `defaultProviders`, the real APIs), `DkimKeyDirectory`, `onboardMount`, `listenForChallenges`, `configDirOf`,
   `serviceHosts(domain)` (the client host names ACME orders), `uncovered(acme, names)`.
@@ -72,6 +79,7 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
 | `[dkim]` | `algorithm` (`rsa-sha256`; `ed25519-sha256`), `bits` (2048), `dir` |
 | `[dane]` | `enabled` (false; needs DNSSEC on the zone) |
 | `[doctor]` | `timeout` (5s) |
+| `[monitor]` | `enabled` (true), `interval` (1h, at least 5m) |
 | `[publish]` | `dir` (empty = `<config>/dns`: sealed credentials and the ledger of published records) |
 | `[acme]` | `enabled` (false), `directory_url` (Let's Encrypt production), `email`, `dir` (empty = `<config>/acme`), `listen` (empty = no standalone responder), `renew_before_days` (30) |
 

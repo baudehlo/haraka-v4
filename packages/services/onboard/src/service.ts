@@ -11,7 +11,7 @@ import {
 } from '@haraka/auth'
 import { loadClientSettings, mtaStsPolicy } from '@haraka/autoconfig'
 import { schema } from '@haraka/settings'
-import { type DnsResolver, dnsServiceRef, type PrincipalId } from '@haraka/core'
+import { type Cancellable, type DnsResolver, dnsServiceRef, metricsServiceRef, type PrincipalId } from '@haraka/core'
 import { dkimSignConfigShape } from '@haraka/outbound'
 import { adminTokenRef, configDirOf, readSmtpConfig } from 'haraka'
 import type { HarakaService, HttpMount, ServiceContext, ServiceFactory } from 'haraka'
@@ -20,6 +20,7 @@ import type { AcmeManagerLike } from './certificates.ts'
 import { type OnboardConfig, onboardConfigShape } from './config.ts'
 import { DkimKeyDirectory, type DkimKeyFile } from './dkim.ts'
 import { detectDnsHost } from './dns-host.ts'
+import { DnsMonitor } from './monitor.ts'
 import { type PolicyFetcher, type RedirectFetcher, runDoctor } from './doctor.ts'
 import { dnsProvidersRef } from './publish/provider.ts'
 import { createPublisher, defaultProviders } from './publish/publisher.ts'
@@ -36,6 +37,8 @@ export interface OnboardServiceOptions {
   /** Builds the ACME manager when `[acme] enabled`; default `createAcmeManager` from the `[acme]` settings. */
   readonly acme?: (cfg: OnboardConfig['acme'] & { dir: string }, ctx: ServiceContext) => AcmeManagerLike
   readonly now?: () => number
+  /** The monitor's sleep between rounds (tests). */
+  readonly wait?: (ms: number, signal: AbortSignal) => Promise<void>
 }
 
 export { configDirOf } from 'haraka'
@@ -146,10 +149,13 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
       })
     }
     /** The domains this server hosts mail for: the directory's local ones, else smtp.ini `host_list` (no directory). */
-    const hostedDomains = async (): Promise<readonly string[]> => {
+    const listHosted = async (): Promise<readonly string[]> => {
       if (!directory?.admin) return (await readSmtpConfig(ctx.config)).main.host_list
+      return (await directory.admin.listDomains({})).flatMap((d) => (d.kind === 'local' ? [d.name] : []))
+    }
+    const hostedDomains = async (): Promise<readonly string[]> => {
       try {
-        return (await directory.admin.listDomains({})).flatMap((d) => (d.kind === 'local' ? [d.name] : []))
+        return await listHosted()
       } catch (err) {
         log.warn(`acme: cannot list the hosted domains: ${(err as Error).message}; ordering for ${ctx.me} only`)
         return []
@@ -165,11 +171,12 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
     })
 
     const secret = (await ctx.config.load('auth.ini', schema(authConfigShape))).current().value.main.secret_key
+    const store = new PublishStore(
+      path.resolve(configDir, cfg().publish.dir || 'dns'),
+      secret ? sealKey(`onboard-dns:${secret}`) : null,
+    )
     const publisher = createPublisher({
-      store: new PublishStore(
-        path.resolve(configDir, cfg().publish.dir || 'dns'),
-        secret ? sealKey(`onboard-dns:${secret}`) : null,
-      ),
+      store,
       providers: ctx.services.find(dnsProvidersRef) ?? defaultProviders,
       host: (domain, signal) => detectDnsHost(domain, dns(), signal),
       records: (domain) => records(domain),
@@ -177,24 +184,48 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
       now: opts.now ?? Date.now,
     })
 
+    const check = async (domain: string, signal: Cancellable) => {
+      const c = cfg()
+      return runDoctor(
+        {
+          domain,
+          records: await records(domain),
+          mxHosts: mxHosts({ config: c, me: ctx.me }),
+          addresses: [...c.main.ipv4, ...c.main.ipv6],
+          mtaStsPolicy: mtaStsPolicy(client().mtaSts),
+          davUrl: client().dav?.url ?? null,
+        },
+        doctorOptions(),
+        signal,
+      )
+    }
+    const monitor = new DnsMonitor({
+      domains: () => listHosted(),
+      check,
+      now: opts.now ?? Date.now,
+      intervalMs: cfg().monitor.interval,
+      persist: { load: () => store.reports(), save: (reports) => store.saveReports(reports) },
+      ...(ctx.services.find(metricsServiceRef) && {
+        gauge: ctx.services
+          .get(metricsServiceRef)
+          .gauge('dns_checks', 'Checks in the latest DNS report of every domain, by status', ['status']),
+      }),
+      log,
+      ...(opts.wait ? { wait: opts.wait } : {}),
+    })
+    const stopMonitor = new AbortController()
+    let monitoring: Promise<void> | undefined
+
     const onboarding: Onboarding = {
       publisher,
       records: (domain) => records(domain),
-      doctor: async (domain, signal) => {
-        const c = cfg()
-        return runDoctor(
-          {
-            domain,
-            records: await records(domain),
-            mxHosts: mxHosts({ config: c, me: ctx.me }),
-            addresses: [...c.main.ipv4, ...c.main.ipv6],
-            mtaStsPolicy: mtaStsPolicy(client().mtaSts),
-            davUrl: client().dav?.url ?? null,
-          },
-          doctorOptions(),
-          signal,
-        )
+      doctor: async (domain, signal, published) => {
+        const report = await check(domain, signal)
+        await monitor.record(report, published ? cfg().main.ttl * 1000 : undefined)
+        return report
       },
+      latest: (domain) => monitor.latest(domain),
+      reports: () => monitor.reports(),
       dnsHost: (domain, signal) => detectDnsHost(domain, dns(), signal),
       keys: (domain) => keys.list(domain),
       generateKey: (domain, algorithm, bits) =>
@@ -236,6 +267,8 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
       http,
       ...(acme ? { certStores: [acme.certStore] } : {}),
       start: async () => {
+        await monitor.load()
+        if (cfg().monitor.enabled) monitoring = monitor.run(stopMonitor.signal)
         if (!acme) return
         await acme.start()
         if (acmeCfg.listen) {
@@ -251,6 +284,8 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
         }
       },
       drain: async () => {
+        stopMonitor.abort()
+        await monitoring
         await challenges?.close()
         await acme?.stop()
       },
