@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { V3_PORT_BASE } from './ports.ts'
 
 export interface Instance {
   name: string
@@ -16,12 +17,12 @@ export const noopCount = 50
 /** bench/ec2 sets 0.0.0.0, so a load generator on another host reaches the servers */
 export const listenHost = () => process.env.BENCH_LISTEN_HOST ?? '127.0.0.1'
 
-/** the plugin sets of 05 §8.4 item 2; config as in 05 §1 */
+/** the plugin sets of 05 §8.4 item 2; config as in 05 §1. Fixed ports (bench/lib/ports.ts), one per instance. */
 export const instances: Instance[] = [
-  { name: 'none', port: 40525, plugins: ['perfstats', 'rcpt_to.in_host_list', 'queue_drain'] },
+  { name: 'none', port: V3_PORT_BASE, plugins: ['perfstats', 'rcpt_to.in_host_list', 'queue_drain'] },
   {
     name: 'real',
-    port: 40526,
+    port: V3_PORT_BASE + 1,
     plugins: [
       'perfstats',
       'process_title',
@@ -42,7 +43,7 @@ export const instances: Instance[] = [
   },
   {
     name: 'noop50',
-    port: 40527,
+    port: V3_PORT_BASE + 2,
     plugins: [
       'perfstats',
       ...Array.from({ length: noopCount }, (_, i) => `noop_${i}`),
@@ -50,7 +51,12 @@ export const instances: Instance[] = [
       'queue_drain',
     ],
   },
-  { name: 'tls', port: 40528, plugins: ['perfstats', 'tls', 'rcpt_to.in_host_list', 'queue_drain'], tls: true },
+  {
+    name: 'tls',
+    port: V3_PORT_BASE + 3,
+    plugins: ['perfstats', 'tls', 'rcpt_to.in_host_list', 'queue_drain'],
+    tls: true,
+  },
 ]
 
 export const v3Dir = path.join(import.meta.dirname, '..', 'v3')

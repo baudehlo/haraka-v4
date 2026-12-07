@@ -18,8 +18,8 @@ cat >/etc/sysctl.d/90-bench.conf <<EOF
 net.core.somaxconn = 65535
 net.ipv4.tcp_max_syn_backlog = 65535
 net.ipv4.ip_local_port_range = 10000 65535
-# the bench's fixed ports (servers 1143-2601, 8080, 40500-40999) never become ephemeral source ports
-net.ipv4.ip_local_reserved_ports = 40000-40999
+# the bench's fixed ports (servers 1143-2601, 8080, 24500-24999) never become ephemeral source ports
+net.ipv4.ip_local_reserved_ports = 24500-24999
 net.ipv4.tcp_tw_reuse = 1
 fs.file-max = 2097152
 EOF
