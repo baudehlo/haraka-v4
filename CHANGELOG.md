@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(core): use @standard-schema/spec types
+- feat(config): own ConfigError, no core import
+- refactor: move pluginConfig to haraka
+- feat(config): take any logger with child/info
 - refactor(core): share the encrypted spool as core/spool
 - feat(deliver): stream messages over max_in_memory
 - feat(smtp): refusal check reads the body stream
