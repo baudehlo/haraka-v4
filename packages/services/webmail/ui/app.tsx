@@ -13,6 +13,7 @@ import { ContactsModel } from '../src/state/contacts.ts'
 import { ComposeController } from '../src/state/compose.ts'
 import { MailModel } from '../src/state/mail.ts'
 import { SharingModel } from '../src/state/sharing.ts'
+import { PUSH_PING } from '../src/jmap/client.ts'
 import type { Id } from '../src/jmap/types.ts'
 import { CalendarAlerts } from './calendar-alerts.tsx'
 import { CalendarScreen } from './calendar.tsx'
@@ -24,6 +25,7 @@ import { errorText } from '../src/state/mail.ts'
 import { MessageList } from './list.tsx'
 import { type ReplyMode, replyTo } from './mail-menus.tsx'
 import { MenuHost } from './menu.tsx'
+import { onReturn } from './page-return.ts'
 import { Reader, Toolbar } from './reader.tsx'
 import { ScheduledView } from './scheduled.tsx'
 import { Settings } from './settings.tsx'
@@ -201,7 +203,12 @@ export function App({
         )
         .catch(() => {})
     })
-    return () => ac.abort()
+    // back from the back-forward cache the connection is gone; back from a tab switch it may be, if a ping is overdue
+    const stop = onReturn((fromCache) => model.client.wakePush(fromCache ? 0 : (PUSH_PING + 5) * 1000))
+    return () => {
+      ac.abort()
+      stop()
+    }
   }, [model, calendar, contacts, sharing, scoped])
 
   // Subscribing to a shared account brings it into the session, and with a send right its addresses (SH12, SH24).

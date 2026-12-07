@@ -230,7 +230,11 @@ describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
     ])
     const byId = Object.fromEntries(res.map((r) => [r[2], r]))
     assert.equal(byId.c[1].created.length, 2)
-    const [revoked, granted] = byId.g[1].list
+    // both events can fall in one millisecond, where the id breaks the tie
+    const list = byId.g[1].list as Json[]
+    assert.ok(list[0].created >= list[1].created)
+    const granted = list.find((n) => n.newRights !== null)
+    const revoked = list.find((n) => n.newRights === null)
     assert.deepEqual(granted.changedBy, { name: o.displayName, email: o.emails[0], principalId: pid(o) })
     assert.equal(granted.objectId, mailbox)
     assert.equal(granted.oldRights, null)

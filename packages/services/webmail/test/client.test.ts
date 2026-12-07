@@ -274,6 +274,84 @@ test('concurrent connects share one load; upload connects first; an empty event 
   assert.equal(streams, 2)
 })
 
+/** A client whose event stream answers with `stream(n)` on the n-th connection (1-based). */
+function streamingClient(stream: (n: number) => ReadableStream<Uint8Array> | null) {
+  let streams = 0
+  return new JmapClient({
+    sessionUrl: 'http://x/s',
+    fetch: async (url) => {
+      if (url === 'http://x/s')
+        return Response.json({
+          capabilities: { 'urn:ietf:params:jmap:core': {} },
+          accounts: {},
+          primaryAccounts: { 'urn:ietf:params:jmap:mail': 'A' },
+          apiUrl: '/api',
+          downloadUrl: '/d',
+          uploadUrl: '/u',
+          eventSourceUrl: '/e',
+          state: '1',
+          username: 'u',
+        })
+      return new Response(stream(++streams))
+    },
+  })
+}
+
+const silent = () => new ReadableStream<Uint8Array>()
+const pinged = () =>
+  new ReadableStream<Uint8Array>({
+    start: (c) => c.enqueue(new TextEncoder().encode('event: ping\ndata: {}\n\n')),
+  })
+
+test('push drops a silent stream after idleMs and reconnects without backing off', async () => {
+  const ac = new AbortController()
+  let opens = 0
+  const client = streamingClient(silent)
+  const onOpen = () => {
+    if (++opens === 2) ac.abort()
+  }
+  await bounded(
+    client.push(() => {}, ac.signal, { idleMs: 20, backoffMs: 60_000, onOpen }),
+    'the reconnect',
+  )
+  assert.equal(opens, 2)
+})
+
+test('wakePush reconnects at once, with quietMs only a stream quiet that long', async () => {
+  const ac = new AbortController()
+  let opens = 0
+  const client = streamingClient(pinged)
+  client.wakePush()
+  const onOpen = () => {
+    if (++opens === 2) return ac.abort()
+    client.wakePush(60_000)
+    setTimeout(() => {
+      assert.equal(opens, 1)
+      client.wakePush()
+    }, 20)
+  }
+  await bounded(
+    client.push(() => {}, ac.signal, { backoffMs: 60_000, onOpen }),
+    'the reconnect',
+  )
+  assert.equal(opens, 2)
+})
+
+test('wakePush cuts the backoff after an ended stream short', async () => {
+  const ac = new AbortController()
+  let opens = 0
+  const client = streamingClient(() => null)
+  const onOpen = () => {
+    if (++opens === 2) return ac.abort()
+    setTimeout(() => client.wakePush(), 20)
+  }
+  await bounded(
+    client.push(() => {}, ac.signal, { backoffMs: 60_000, onOpen }),
+    'the reconnect',
+  )
+  assert.equal(opens, 2)
+})
+
 test('problem details: title, bare status, empty body', async () => {
   const answer = (body: string) =>
     new JmapClient({ sessionUrl: 'http://x/s', fetch: async () => new Response(body, { status: 400 }) }).connect()
