@@ -1,4 +1,3 @@
-import type { Logger } from '@haraka/core'
 import type { ConfigSchema } from './schema.ts'
 import type { ResolvedRef, ValueSource } from './refs.ts'
 
@@ -21,7 +20,7 @@ export type ConfigErrorCode =
   | 'CONFIG_SCHEMA'
 
 /**
- * Carries the fields of `@haraka/core`'s `HarakaError` (`code`, `temporary`), which recognises an error by them: this
+ * Carries the fields of Haraka core's `HarakaError` (`code`, `temporary`), which recognises an error by them: this
  * package imports nothing from Haraka, so it can stand alone.
  */
 export class ConfigError extends Error {
@@ -104,4 +103,12 @@ export interface ConfigLoader {
   close(): Promise<void>
 }
 
-export type ConfigLoaderFactory = (source: ConfigSourceSpec, log: Logger) => ConfigLoader
+/** The logger calls the loader makes; Haraka core's `Logger` has them. */
+export interface ConfigLogger {
+  child(context: { readonly scope: 'config'; readonly origin: 'config' }): ConfigLogger
+  info(msg: string): void
+  warn(msg: string): void
+  error(msg: string): void
+}
+
+export type ConfigLoaderFactory = (source: ConfigSourceSpec, log: ConfigLogger) => ConfigLoader

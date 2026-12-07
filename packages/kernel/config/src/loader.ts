@@ -1,7 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import type { Logger } from '@haraka/core'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { formatOf, parse } from './formats.ts'
 import type { ResolvedRef, ValueSource } from './refs.ts'
@@ -26,6 +25,7 @@ import {
   type ConfigHandle,
   type ConfigIssue,
   type ConfigLoader,
+  type ConfigLogger,
   type ConfigSnapshot,
   type ConfigSourceSpec,
   type LoadOptions,
@@ -102,7 +102,7 @@ const issuePath = (issue: StandardSchemaV1.Issue): string[] =>
  */
 class Loader implements ConfigLoader {
   readonly #source: ConfigSourceSpec
-  readonly #log: Logger
+  readonly #log: ConfigLogger
   readonly #env: Env
   readonly #now: () => number
   readonly #loaded = new Map<string, Loaded[]>()
@@ -120,7 +120,7 @@ class Loader implements ConfigLoader {
   #poll: ReturnType<typeof setTimeout> | undefined
   #closed = false
 
-  constructor(source: ConfigSourceSpec, log: Logger, seams: LoaderSeams) {
+  constructor(source: ConfigSourceSpec, log: ConfigLogger, seams: LoaderSeams) {
     this.#source = source
     this.#log = log.child({ scope: 'config', origin: 'config' })
     this.#env = seams.env ?? process.env
@@ -415,6 +415,6 @@ class Loader implements ConfigLoader {
   }
 }
 
-export function createConfigLoader(source: ConfigSourceSpec, log: Logger, seams: LoaderSeams = {}): ConfigLoader {
+export function createConfigLoader(source: ConfigSourceSpec, log: ConfigLogger, seams: LoaderSeams = {}): ConfigLoader {
   return new Loader(source, log, seams)
 }

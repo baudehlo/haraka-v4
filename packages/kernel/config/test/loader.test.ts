@@ -6,18 +6,13 @@ import { after, describe, it } from 'node:test'
 
 import { type ConfigSnapshot, createConfigLoader, envName, parseIni, parseList, schema } from '@haraka/config'
 import { merge, resolveRefs, setPath } from '../src/resolve.ts'
-import { createLogger, type LogRecord, type StandardSchemaV1 } from '@haraka/core'
+import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { tmpDir, writeTree } from '../../../../test/support/tmp.ts'
+import { type Line, recordingLog } from './log.ts'
 
 const logger = () => {
-  const records: LogRecord[] = []
-  return {
-    records,
-    log: createLogger(
-      { sinks: [{ format: 'json', write: (r) => records.push(r) }], level: 'debug' },
-      { scope: 'boot' },
-    ),
-  }
+  const records: Line[] = []
+  return { records, log: recordingLog(records) }
 }
 
 const smtp = schema({

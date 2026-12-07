@@ -30,7 +30,7 @@ shape with `schema()`.
 - `preprocess(schema, map)`: the schema validating `map(input)`, to read a v3 key under its v4 name; `v3True(value)`:
   haraka-config's truth test for v3 boolean keys.
 - `createConfigLoader(source, log, seams?)` → `ConfigLoader` (`load`, `raw`, `reload`, `close`); `fsWatchDir` is the
-  default `WatchDir` seam.
+  default `WatchDir` seam. `log` is a `ConfigLogger` (`child`, `info`, `warn`, `error`); core's `Logger` is one.
 - `parseIni`, `parseList`, `envName`.
 - `ConfigError` (codes `CONFIG_NOT_FOUND`, `CONFIG_PARSE`, `CONFIG_INVALID`, `CONFIG_REF_UNRESOLVED`,
   `CONFIG_SCHEMA`; also `temporary` (false) and `issues`), which `instanceof HarakaError` accepts, and the types `Shape`, `Infer`, `ConfigSnapshot`, `ConfigHandle`, `ReloadResult`,
@@ -47,7 +47,7 @@ None of its own. A missing file means schema defaults unless `load(..., { option
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@standard-schema/spec` (types only), `yaml`.
+- Depends on: no workspace package; `@standard-schema/spec` (types only), `yaml`.
 - Used by: `haraka`, `admin-ui`, `auth`, `autoconfig`, `ban`, `blob-pack`, `bundle`, `clamav`, `dav`, `external`,
   `imap`, `jmap`, `mailauth`, `managesieve`, `onboard`, `outbound`, `pop3`, `rspamd`, `store`, `webmail`.
 
