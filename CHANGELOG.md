@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(webmail): redirect / to /webmail/
+- feat(webmail): Admin panel link for admins
+- feat(admin-ui): Back to webmail link
 - feat(onboard): detect the DNS host of a domain
 - feat(onboard): publish records to Route 53
 - feat(onboard): publish records to Cloudflare
