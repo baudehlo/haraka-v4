@@ -95,6 +95,35 @@ test('usage errors exit 2', async () => {
   }
 })
 
+test('a bad command prints the usage before the directory is opened or made', async () => {
+  const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-auth-cli-fresh-'))
+  try {
+    for (const bad of [
+      'frobnicate',
+      '',
+      'user',
+      'user frobnicate',
+      'user add',
+      'user passwd bob',
+      'user role bob --add superuser',
+      'alias add a@example.com',
+      'app-password',
+    ]) {
+      const errs: string[] = []
+      const code = await runAuthCli(['-c', fresh, ...bad.split(' ').filter(Boolean)], {
+        out: () => {},
+        err: (t) => void errs.push(t),
+        stdin: async () => '',
+      })
+      assert.equal(code, 2, bad)
+      assert.match(errs.join(''), /usage: haraka-auth/, bad)
+      assert.deepEqual(fs.readdirSync(fresh), [], bad)
+    }
+  } finally {
+    fs.rmSync(fresh, { recursive: true, force: true })
+  }
+})
+
 test('a read-only directory refuses writes', async () => {
   const ro = fs.mkdtempSync(path.join(root, 'ldap-'))
   fs.writeFileSync(
