@@ -120,7 +120,7 @@ export function setPath(target: Record<string, unknown>, path: readonly string[]
 
 export function getPath(value: unknown, path: readonly string[]): unknown {
   let node = value
-  for (const key of path) node = isRecord(node) ? node[key] : undefined
+  for (const key of path) node = isRecord(node) && Object.hasOwn(node, key) ? node[key] : undefined
   return node
 }
 

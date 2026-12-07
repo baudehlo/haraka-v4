@@ -227,6 +227,13 @@ describe('schema() metadata', () => {
       additionalProperties: true,
     })
   })
+
+  it('an absent field named like an Object.prototype member gets its default', () => {
+    assert.deepEqual(value({ toString: 'string=fallback', main: { valueOf: 'int?' } }, {}), {
+      toString: 'fallback',
+      main: { valueOf: null },
+    })
+  })
 })
 
 describe('preprocess()', () => {

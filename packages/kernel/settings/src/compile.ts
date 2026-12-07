@@ -231,7 +231,9 @@ function validateNode(node: Node, input: unknown, path: Path, issues: StandardSc
     return undefined
   }
   const out: Record<string, unknown> = {}
-  for (const [key, child] of node.entries) out[key] = validateNode(child, source[key], [...path, key], issues)
+  for (const [key, child] of node.entries) {
+    out[key] = validateNode(child, Object.hasOwn(source, key) ? source[key] : undefined, [...path, key], issues)
+  }
   return Object.freeze(out)
 }
 
