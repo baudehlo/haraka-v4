@@ -35,7 +35,7 @@ shape with `schema()`.
 - `followConfig(loader, plugin)`: keeps a kernel binding on its latest snapshot.
 - `parseIni`, `parseList`, `envName`.
 - `ConfigError` (codes `CONFIG_NOT_FOUND`, `CONFIG_PARSE`, `CONFIG_INVALID`, `CONFIG_REF_UNRESOLVED`,
-  `CONFIG_SCHEMA`) and the types `Shape`, `Infer`, `ConfigSnapshot`, `ConfigHandle`, `ReloadResult`,
+  `CONFIG_SCHEMA`; also `temporary` (false) and `issues`), which `instanceof HarakaError` accepts, and the types `Shape`, `Infer`, `ConfigSnapshot`, `ConfigHandle`, `ReloadResult`,
   `ConfigSourceSpec`, `LibraryConfig`, `JsonSchema`.
 
 ## Configuration

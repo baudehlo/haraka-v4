@@ -18,6 +18,20 @@ export class HarakaError<Code extends string = string> extends Error {
     this.code = code
     this.temporary = options.temporary ?? false
   }
+
+  /**
+   * An Error with the same fields from a package that does not import core (`@haraka/config`'s `ConfigError`) is a
+   * HarakaError too, so every `instanceof HarakaError` check treats it as one. Subclasses keep the prototype check.
+   */
+  static override [Symbol.hasInstance](value: unknown): boolean {
+    // biome-ignore lint/complexity/noThisInStatic: the class right of instanceof; a subclass keeps the prototype check
+    if (this !== HarakaError) return Function.prototype[Symbol.hasInstance].call(this, value)
+    return (
+      value instanceof Error &&
+      typeof (value as { code?: unknown }).code === 'string' &&
+      typeof (value as { temporary?: unknown }).temporary === 'boolean'
+    )
+  }
 }
 
 export type AbortCode = 'ABORT_TIMEOUT' | 'ABORT_DISCONNECT' | 'ABORT_DRAIN' | 'ABORT_SHUTDOWN' | 'ABORT_CANCEL'

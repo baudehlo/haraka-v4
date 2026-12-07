@@ -45,7 +45,8 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
 - Plugin loading: `parsePluginsFile`, `resolvePlugin`, `loadPlugins`.
 - Runtime: `createLogger`, `createScopedLogger`, `logScope`, `textSink`, `jsonSink`, `logfmtSink`, `createNotes`,
   `defineNote`, `createResultStore`, `bindResults`.
-- Errors: `HarakaError`, `AbortError`, `PluginError`, `DEFAULT_ON_ERROR`.
+- Errors: `HarakaError`, `AbortError`, `PluginError`, `DEFAULT_ON_ERROR`. `instanceof HarakaError` is also true for
+  any Error with a string `code` and a boolean `temporary` (`@haraka/config`'s `ConfigError`).
 - `retryBusy(fn)`: SQLite setup (the WAL switch, the schema) retried on SQLITE_BUSY, which SQLite returns at once
   when several processes open one new file together.
 - Line safety (`line-safe.ts`): `hasControl`, `assertLineSafe` (untrusted text in a line protocol) and

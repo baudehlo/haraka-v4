@@ -68,4 +68,19 @@ describe('errors', () => {
     assert.equal(err.cause, cause)
     assert.deepEqual([err.plugin, err.hook, err.failure], ['spf', 'mail', 'reject'])
   })
+
+  it('HarakaError recognises an error of its shape from a package that does not import core', () => {
+    class ForeignError extends Error {
+      readonly code = 'CONFIG_INVALID'
+      readonly temporary = false
+    }
+    const foreign = new ForeignError('smtp.ini: bad')
+    assert.ok(foreign instanceof HarakaError)
+    assert.ok(!(foreign instanceof PluginError))
+    assert.ok(!(foreign instanceof AbortError))
+    assert.ok(!(Object.assign(new Error('enoent'), { code: 'ENOENT' }) instanceof HarakaError))
+    assert.ok(!({ code: 'X', temporary: false, message: 'x' } instanceof HarakaError))
+    assert.ok(new PluginError('p', 'mail', 'throw') instanceof HarakaError)
+    assert.ok(!(new HarakaError('X', 'x') instanceof PluginError))
+  })
 })

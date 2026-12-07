@@ -1,4 +1,4 @@
-import { HarakaError, type Logger } from '@haraka/core'
+import type { Logger } from '@haraka/core'
 import type { ConfigSchema } from './schema.ts'
 import type { ResolvedRef, ValueSource } from './refs.ts'
 
@@ -20,11 +20,19 @@ export type ConfigErrorCode =
   | 'CONFIG_REF_UNRESOLVED'
   | 'CONFIG_SCHEMA'
 
-export class ConfigError extends HarakaError<ConfigErrorCode> {
+/**
+ * Carries the fields of `@haraka/core`'s `HarakaError` (`code`, `temporary`), which recognises an error by them: this
+ * package imports nothing from Haraka, so it can stand alone.
+ */
+export class ConfigError extends Error {
+  readonly code: ConfigErrorCode
+  readonly temporary: boolean = false
   readonly issues: readonly ConfigIssue[]
 
   constructor(code: ConfigErrorCode, message: string, issues: readonly ConfigIssue[]) {
-    super(code, message)
+    super(message)
+    this.name = new.target.name
+    this.code = code
     this.issues = issues
   }
 }
