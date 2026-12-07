@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(sieve): run scripts on streamed messages
 - test(jmap): ShareNotification order in one ms
 - fix(webmail): show at most 1 MiB of a source
 - fix(webmail): fit the calendar on phones
