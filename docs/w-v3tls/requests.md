@@ -2,3 +2,5 @@
 
 - fix(smtp): collapse CR runs before LF (normalise)
 - feat(outbound): tls=required mode
+- feat(outbound): TLS host lists by MX name or IP
+- feat(outbound): honour a get_mx answer's tls

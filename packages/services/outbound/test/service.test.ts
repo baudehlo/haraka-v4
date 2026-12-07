@@ -14,6 +14,7 @@ import {
   clockServiceRef,
   ServiceRegistry,
 } from '@haraka/core'
+import { inAddressList } from '@haraka/core/public-net'
 import { createConfigLoader, schema } from '@haraka/settings'
 import { type OutboundHooks, queueStoreRef } from '@haraka/queue'
 import type { ServiceContext } from 'haraka'
@@ -32,6 +33,7 @@ import {
   type TlsReportCollector,
   tlsReportsServiceRef,
   toSettings,
+  v3TlsIniSchema,
 } from '../src/index.ts'
 import { waitFor } from '@haraka/testing'
 import { enqueue } from './support/harness.ts'
@@ -140,6 +142,37 @@ describe('outboundService', () => {
     await assert.rejects(settingsOf('tls=sometimes\n'), /expected one of none, opportunistic, required, verify/)
   })
 
+  it('reads v3 tls.ini [outbound] host lists for the domain and MX host lists; outbound.ini keys win', async () => {
+    const settingsOf = async (ini: string, tlsIni: string) => {
+      const dir = configDir(ini)
+      fs.writeFileSync(path.join(dir, 'tls.ini'), tlsIni)
+      const config = createConfigLoader({ kind: 'directory', dir, watch: false }, quietLog)
+      try {
+        const outbound = (await config.load('outbound.ini', outboundConfigSchema)).current().value
+        return toSettings(outbound, 'host.test', (await config.load('tls.ini', v3TlsIniSchema)).current().value)
+      } finally {
+        await config.close()
+      }
+    }
+    const v3 = await settingsOf(
+      '',
+      '[main]\nforce_tls_hosts[]=ignored.test\n[outbound]\nno_tls_hosts[]=10.0.0.0/8\nno_tls_hosts[]=Old.test\nforce_tls_hosts[]=bank.test\n',
+    )
+    assert.deepEqual([v3.tls.noTlsDomains, v3.tls.verifyDomains], [['10.0.0.0/8', 'old.test'], ['bank.test']])
+    assert.ok(inAddressList(v3.tlsHosts.noTls.addresses, '10.1.2.3'))
+    assert.deepEqual([...v3.tlsHosts.noTls.names, ...v3.tlsHosts.verify.names], ['old.test', 'bank.test'])
+    const inherited = await settingsOf('', '[main]\nforce_tls_hosts=mx.bank.test\n')
+    assert.deepEqual([...inherited.tlsHosts.verify.names], ['mx.bank.test'])
+    const own = await settingsOf(
+      '[tls]\nverify_hosts=mx.own.test\nno_tls_domains=\n',
+      '[outbound]\nno_tls_hosts[]=old.test\nforce_tls_hosts[]=bank.test\n',
+    )
+    assert.deepEqual(
+      [[...own.tlsHosts.verify.names], own.tls.verifyDomains, own.tls.noTlsDomains, [...own.tlsHosts.noTls.names]],
+      [['mx.own.test'], ['bank.test'], [], ['old.test']],
+    )
+  })
+
   it('delivers through the configured smarthost with AUTH and STARTTLS verify, and drains', async () => {
     const s = await startSink({ auth: { user: 'u', pass: 'p' }, tls: { key: testCerts.key, cert: testCerts.cert } })
     sinks.push(s)
@@ -163,6 +196,9 @@ describe('outboundService', () => {
     assert.ok(lines.some((l) => l.includes('outbound.ini reload ignored')))
     fs.writeFileSync(path.join(dir, 'outbound.ini'), '[main]\nme=new.test\n')
     await config.reload('outbound.ini')
+    fs.writeFileSync(path.join(dir, 'tls.ini'), '[outbound]\nno_tls_hosts[]=10.0.0.0/99\n')
+    await config.reload('tls.ini')
+    assert.ok(lines.some((l) => l.includes('tls.ini reload ignored')))
     await svc.drain?.(100)
     await config.close()
   })

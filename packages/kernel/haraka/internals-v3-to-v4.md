@@ -355,7 +355,8 @@ The v3 keys of outbound.ini itself are read for their v4 key when that is unset 
 | `connect_timeout` (30) | `[timeouts] connect` (30s), `greeting` (5m), `command` (5m), `data_end` (10m) |
 | `local_mx_ok` | `[main] local_mx_ok` |
 | `always_split`, `received_header` | none |
-| `tls.ini [outbound]` `no_tls_hosts`, `force_tls_hosts`, `minVersion`, `ca` | `[tls] no_tls_domains`, `verify_domains`, `min_version`, `ca` |
+| `tls.ini [outbound]` `no_tls_hosts`, `force_tls_hosts` | `[tls] no_tls_domains` + `no_tls_hosts`, `verify_domains` + `verify_hosts` (read from tls.ini when unset) |
+| `tls.ini [outbound]` `minVersion`, `ca` | `[tls] min_version`, `ca` |
 | `tls.ini [redis] disable_for_failed_hosts` | none |
 | none | `[main] me`, `lease` (10m), `poll` (5s); `[pool]`; `[dsn] ret`, `max_full`; `[tls] mta_sts`, `dane`, `dane_resolver`; `[tls_rpt]`; `[relay]` |
 

@@ -17,6 +17,7 @@ import { daneLookup, matchTlsa, usable } from './dane.ts'
 import { type ClientTimeouts, localReply, SmtpClient, SmtpFailure } from './client.ts'
 import { type Dialer, socketDialer } from './dial.ts'
 import { type AddressPreference, isLocalAddress, resolveHost } from './mx.ts'
+import { hostPolicy, type TlsHostLists } from './tls-policy.ts'
 import type { ConnectionPool } from './pool.ts'
 
 export interface SmtpTransportOptions {
@@ -42,6 +43,8 @@ export interface SmtpTransportOptions {
   readonly dane?: DnsResolver
   /** Hosts spoken to with implicit TLS (RFC 8314, a relay on 465) instead of STARTTLS. */
   readonly implicitTls?: (host: MxHost) => boolean
+  /** TLS host lists by MX name or address (outbound.ini `[tls] verify_hosts`, `no_tls_hosts`), read per attempt. */
+  readonly tlsHosts?: () => TlsHostLists
 }
 
 /** A recipient's outcome with the host that gave the reply, for a DSN's Remote-MTA. */
@@ -118,7 +121,7 @@ export class SmtpTransport implements OutboundTransport {
         log.info(`stop after ${looked} MX hosts and ${tried} addresses (mx_address_limit ${limit})`)
         break
       }
-      let hostPolicy = policy
+      let danePolicy: TlsPolicy | null = null
       if (dane && host.fromDns) {
         const state = await daneLookup(host.exchange, host.port, dane, mxSecure, signal)
         if (state.state === 'bogus') {
@@ -137,7 +140,7 @@ export class SmtpTransport implements OutboundTransport {
           continue
         }
         if (state.state === 'secure') {
-          hostPolicy = {
+          danePolicy = {
             ...policy,
             mode: 'dane',
             source: 'dane',
@@ -147,13 +150,15 @@ export class SmtpTransport implements OutboundTransport {
           tlsa.set(host.exchange, state.tlsa)
         }
       }
+      const lists = this.#o.tlsHosts?.()
+      const policyAt = (ip: string) => danePolicy ?? hostPolicy(policy, lists, host, ip)
       const key = this.#poolKey(host)
-      const pooled = await this.#takePooled(item, key, host, hostPolicy, log)
+      const pooled = await this.#takePooled(item, key, host, policyAt, log)
       if (pooled) {
         tried++
         const ip = pooled.target.ip
         try {
-          const result = await this.#send(pooled, item, pending, host, ip, hostPolicy, body, null)
+          const result = await this.#send(pooled, item, pending, host, ip, policyAt(ip), body, null)
           this.#o.pool.give(key, pooled)
           return { ...result, tlsAttempts: attempts, tlsa }
         } catch (err) {
@@ -184,10 +189,11 @@ export class SmtpTransport implements OutboundTransport {
         if ((signal as AbortSignal | undefined)?.aborted || (limit > 0 && tried >= limit)) break
         tried++
         let client: SmtpClient | null = null
+        const ipPolicy = policyAt(ip)
         try {
-          const session = await this.#session(item, ip, host, hostPolicy, attempts, log, signal)
+          const session = await this.#session(item, ip, host, ipPolicy, attempts, log, signal)
           client = session.client
-          const result = await this.#send(client, item, pending, host, ip, hostPolicy, body, session.attempt)
+          const result = await this.#send(client, item, pending, host, ip, ipPolicy, body, session.attempt)
           this.#o.pool.give(key, client)
           return { ...result, tlsAttempts: attempts, tlsa }
         } catch (err) {
@@ -276,14 +282,14 @@ export class SmtpTransport implements OutboundTransport {
     item: QueueItem,
     key: string,
     host: MxHost,
-    policy: TlsPolicy,
+    policyAt: (ip: string) => TlsPolicy,
     log: Logger,
   ): Promise<SmtpClient | null> {
     const pooled = await this.#o.pool.take(key)
     if (!pooled) return null
     if (
       (!this.#o.localMxOk && host.fromDns && isLocalAddress(pooled.target.ip)) ||
-      this.#step(policy, pooled, host).step !== 'proceed'
+      this.#step(policyAt(pooled.target.ip), pooled, host).step !== 'proceed'
     ) {
       void pooled.quit()
       return null

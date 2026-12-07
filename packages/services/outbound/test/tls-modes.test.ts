@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
-import type { QueueItem, QueueStore } from '@haraka/queue'
+import { definePluginFor } from '@haraka/core'
+import type { MxHost, OutboundHooks, QueueItem, QueueStore } from '@haraka/queue'
 import { waitFor } from '@haraka/testing'
 import { type Sink, startSink, testCerts } from '../../../../conformance/outbound/sink.ts'
+import { hostList } from '../src/index.ts'
 import { enqueue, harness } from './support/harness.ts'
 
 const sinks: Sink[] = []
@@ -77,6 +79,83 @@ describe('outbound tls=required (v3 #3677)', () => {
     h.runner.start()
     await waitFor(() => h.runner.counts.deferred === 1, 'deferred')
     assert.equal(plain.messages.length, 0)
+    await h.close()
+  })
+})
+
+const lists = (verify: string[], noTls: string[]) => ({ verify: hostList(verify), noTls: hostList(noTls) })
+const opportunistic = { ...required, mode: 'opportunistic' } as const
+
+describe('outbound TLS host lists by MX name or address (v3 tls.ini [outbound])', () => {
+  it('no_tls_hosts delivers in cleartext to a listed address under tls=required', async () => {
+    const plain = await sink()
+    const h = harness({
+      zone: twoMx,
+      ports: { '*': plain.port },
+      settings: { tls: required },
+      tlsHosts: lists([], ['127.0.0.0/8']),
+    })
+    await enqueue(h.store, { to: ['a@two.test'] })
+    h.runner.start()
+    await waitFor(() => plain.messages.length === 1, 'delivered in cleartext')
+    assert.equal(plain.messages[0]?.tls, false)
+    await h.close()
+  })
+
+  it('force_tls_hosts makes a listed MX name verify its certificate; the next MX takes the mail', async () => {
+    const self = await sink({ tls: selfSigned })
+    const plain = await sink()
+    const h = harness({
+      zone: twoMx,
+      ports: { 'mx1.two.test': self.port, 'mx2.two.test': plain.port },
+      settings: { tls: opportunistic },
+      tlsHosts: lists(['MX1.two.test'], []),
+    })
+    await enqueue(h.store, { to: ['a@two.test'] })
+    h.runner.start()
+    await waitFor(() => plain.messages.length === 1, 'delivered to mx2')
+    assert.equal(self.messages.length, 0)
+    await h.close()
+  })
+})
+
+describe("a get_mx answer's tls (v3 #3677 mx.tls)", () => {
+  const getMx = (hosts: (port: number) => MxHost[], port: number) =>
+    definePluginFor<OutboundHooks>()({ name: 'mx', hooks: { get_mx: () => hosts(port) } })
+  const relay = (port: number, tls: MxHost['tls']): MxHost => ({
+    exchange: '127.0.0.1',
+    priority: 0,
+    port,
+    lmtp: false,
+    fromDns: false,
+    ...(tls && { tls }),
+  })
+
+  it('tls=required on the MX defers a host without STARTTLS', async () => {
+    const plain = await sink()
+    const h = harness({
+      zone: twoMx,
+      plugins: [getMx((p) => [relay(p, 'required')], plain.port)],
+      settings: { tls: opportunistic, retryScheduleMs: [60_000] },
+    })
+    await enqueue(h.store, { to: ['a@two.test'] })
+    h.runner.start()
+    await waitFor(() => h.runner.counts.deferred === 1, 'deferred')
+    assert.equal(plain.messages.length, 0)
+    await h.close()
+  })
+
+  it('tls=none on the MX sends in cleartext under tls=required', async () => {
+    const tls = await sink({ tls: selfSigned })
+    const h = harness({
+      zone: twoMx,
+      plugins: [getMx((p) => [relay(p, 'none')], tls.port)],
+      settings: { tls: required },
+    })
+    await enqueue(h.store, { to: ['a@two.test'] })
+    h.runner.start()
+    await waitFor(() => tls.messages.length === 1, 'delivered')
+    assert.equal(tls.messages[0]?.tls, false)
     await h.close()
   })
 })

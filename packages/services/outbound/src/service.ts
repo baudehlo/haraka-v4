@@ -3,7 +3,7 @@ import { clockServiceRef, dnsServiceRef, type HookKernel, kvServiceRef, metricsS
 import { type OutboundHooks, type OutboundTransport, queueStoreRef } from '@haraka/queue'
 import { directoryServiceRef } from '@haraka/auth'
 import type { HarakaService, ServiceFactory } from 'haraka'
-import { outboundConfigSchema, type ServiceSettings, toSettings } from './config.ts'
+import { outboundConfigSchema, type ServiceSettings, toSettings, v3TlsIniSchema } from './config.ts'
 import type { Dialer } from './dial.ts'
 import { stubResolver } from './dns/client.ts'
 import { dkimKeyStoreRef } from './dkim/plugin.ts'
@@ -37,7 +37,9 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
   return async (ctx): Promise<HarakaService> => {
     const log = ctx.log.child({ origin: 'outbound' })
     const handle = await ctx.config.load('outbound.ini', outboundConfigSchema)
-    let settings: ServiceSettings = toSettings(handle.current().value, opts.hostname ?? ctx.me)
+    const tlsIni = await ctx.config.load('tls.ini', v3TlsIniSchema)
+    const read = () => toSettings(handle.current().value, opts.hostname ?? ctx.me, tlsIni.current().value)
+    let settings: ServiceSettings = read()
     // from start to drain, delivery follows `enabled` across reloads; null outside that window
     let delivering: boolean | null = null
     const applyEnabled = (live = delivering !== null) => {
@@ -47,14 +49,16 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       else runner.stop()
       log.info(`outbound delivery ${delivering ? 'enabled' : 'disabled'} (outbound.ini main.enabled=${delivering})`)
     }
-    handle.subscribe((next) => {
+    const reload = (file: string) => () => {
       try {
-        settings = toSettings(next.value, opts.hostname ?? ctx.me)
+        settings = read()
       } catch (err) {
-        log.error(`outbound.ini reload ignored: ${(err as Error).message}`)
+        log.error(`${file} reload ignored: ${(err as Error).message}`)
       }
       applyEnabled()
-    })
+    }
+    handle.subscribe(reload('outbound.ini'))
+    tlsIni.subscribe(reload('tls.ini'))
     const store = ctx.services.get(queueStoreRef)
     const dns = ctx.services.get(dnsServiceRef)
     const kv = ctx.services.find(kvServiceRef)
@@ -82,6 +86,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
         ...(ca && { ca }),
         ...(clock && { now: () => clock.now() }),
         ...(dane && { dane }),
+        tlsHosts: () => settings.tlsHosts,
         implicitTls: (host) =>
           settings.relay?.implicitTls === true &&
           host.exchange === settings.relay.host &&

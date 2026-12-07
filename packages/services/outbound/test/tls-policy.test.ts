@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { MxHost } from '@haraka/queue'
-import { basePolicy, filterMx, raiseTls, type StsPolicy, TlsReportCollector, type TlsSettings } from '../src/index.ts'
+import {
+  basePolicy,
+  filterMx,
+  hostList,
+  hostPolicy,
+  raiseTls,
+  type StsPolicy,
+  TlsReportCollector,
+  type TlsSettings,
+} from '../src/index.ts'
 
 const settings: TlsSettings = {
   mode: 'opportunistic',
@@ -27,9 +36,10 @@ describe('basePolicy: strictest wins (06 M9)', () => {
       [p.mode, p.fallbackToCleartext, p.source, p.minVersion],
       ['opportunistic', true, 'config:outbound.ini', 'TLSv1.2'],
     )
-    assert.equal(basePolicy('BANK.test', settings, null, false).mode, 'verify')
+    const bank = basePolicy('BANK.test', settings, null, false)
+    assert.deepEqual([bank.mode, bank.source], ['verify', 'config:verify_domains'])
     const none = basePolicy('old.test', settings, null, false)
-    assert.deepEqual([none.mode, none.fallbackToCleartext], ['none', false])
+    assert.deepEqual([none.mode, none.fallbackToCleartext, none.source], ['none', false, 'config:no_tls_domains'])
     assert.equal(basePolicy('x.test', { ...settings, minVersion: undefined }, null, false).minVersion, undefined)
   })
 
@@ -77,6 +87,63 @@ describe('basePolicy: strictest wins (06 M9)', () => {
     const p = basePolicy('old.test', settings, null, true)
     assert.deepEqual([p.mode, p.requireTls, p.source, p.fallbackToCleartext], ['verify', true, 'requiretls', false])
     assert.equal(basePolicy('x.test', settings, sts('enforce'), true).mode, 'mta-sts')
+  })
+})
+
+describe('hostPolicy: v3 tls.ini host lists and a get_mx tls, per MX address (v3 #3677)', () => {
+  const lists = { verify: hostList(['mx.bank.test', '192.0.2.0/24']), noTls: hostList(['Old.MX.test', '2001:db8::1']) }
+  const floor = basePolicy('x.test', settings, null, false)
+  const at = (host: MxHost, ip = '198.51.100.1', policy = floor) => hostPolicy(policy, lists, host, ip)
+
+  it('verify hosts match the MX name or address and raise any policy with fallback to verify', () => {
+    assert.deepEqual(
+      [at(mx('MX.bank.test')).mode, at(mx('mx.bank.test')).source, at(mx('a.test'), '192.0.2.7').mode],
+      ['verify', 'config:verify_hosts', 'verify'],
+    )
+    assert.equal(at(mx('mx.bank.test'), '1.1.1.1', basePolicy('old.test', settings, null, false)).mode, 'verify')
+    const enforce = basePolicy('x.test', settings, sts('enforce'), false)
+    assert.equal(at(mx('mx.bank.test'), '1.1.1.1', enforce), enforce)
+  })
+
+  it('no-TLS hosts lower only the outbound.ini floor; verify hosts win', () => {
+    const lowered = at(mx('old.mx.test'))
+    assert.deepEqual(
+      [lowered.mode, lowered.source, lowered.fallbackToCleartext],
+      ['none', 'config:no_tls_hosts', false],
+    )
+    assert.equal(at(mx('a.test'), '2001:db8::1').mode, 'none')
+    assert.equal(at(mx('old.mx.test'), '192.0.2.1').mode, 'verify')
+    for (const p of [
+      basePolicy('bank.test', settings, null, false),
+      basePolicy('x.test', settings, sts('testing'), false),
+      basePolicy('x.test', settings, null, true),
+    ]) {
+      assert.equal(at(mx('old.mx.test'), '1.1.1.1', p), p)
+    }
+  })
+
+  it("a get_mx answer's tls replaces the outbound.ini floor for that MX; the lists win over it", () => {
+    const withTls = (tls: NonNullable<MxHost['tls']>, exchange = 'a.test') => ({ ...mx(exchange), tls })
+    const required = at(withTls('required'))
+    assert.deepEqual([required.mode, required.source, required.fallbackToCleartext], ['required', 'get_mx', false])
+    assert.deepEqual(
+      [
+        at(withTls('opportunistic'), '1.1.1.1', basePolicy('x.test', { ...settings, mode: 'verify' }, null, false))
+          .fallbackToCleartext,
+      ],
+      [true],
+    )
+    assert.equal(at(withTls('none', 'mx.bank.test')).mode, 'verify')
+    assert.equal(at(withTls('required', 'old.mx.test')).mode, 'none')
+    assert.equal(at(withTls('opportunistic')), floor)
+    const bank = basePolicy('bank.test', settings, null, false)
+    assert.equal(at(withTls('none'), '1.1.1.1', bank), bank)
+    assert.equal(hostPolicy(floor, undefined, withTls('none'), '1.1.1.1').mode, 'none')
+  })
+
+  it('reads names case-insensitively and rejects a bad prefix', () => {
+    assert.ok(hostList(['MX.Example.TEST']).names.has('mx.example.test'))
+    assert.throws(() => hostList(['192.0.2.0/99']))
   })
 })
 
