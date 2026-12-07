@@ -1,7 +1,7 @@
 import type { BodyStreamOptions, Cancellable } from '@haraka/core'
+import { Spool } from '@haraka/core/spool'
 import { type MimeBody, type MimeTree, messageIndexer } from '@haraka/message-index'
 import { type HeaderChange, Headers } from './headers.ts'
-import { Spool } from './spool.ts'
 
 const CR = 0x0d
 const LF = 0x0a
@@ -100,13 +100,13 @@ export class MessageBody implements MimeBody {
     return this.#complete
   }
 
-  get spooled(): boolean {
-    return this.#spool !== null
+  /** The spool file the body moved to; null while it is in memory. */
+  get spool(): Spool | null {
+    return this.#spool
   }
 
-  /** Bytes the spool still holds in memory; the session stops reading while this is large. */
-  get backlog(): number {
-    return this.#spool?.backlog ?? 0
+  get spooled(): boolean {
+    return this.#spool !== null
   }
 
   /** The spool's write error: the message is incomplete and the transaction must fail. */
@@ -147,11 +147,6 @@ export class MessageBody implements MimeBody {
     this.#size += buf.length
     if (!this.#parsed && before < MAX_HEADER_BYTES) this.#findSeparator(before, buf)
     return true
-  }
-
-  /** Resolves when at most `below` bytes wait for the spool file. */
-  drained(below: number): Promise<void> {
-    return this.#spool?.drained(below) ?? Promise.resolve()
   }
 
   /** Marks the body complete; resolves once a spool has every byte on disk (else see `failed`). */
@@ -332,7 +327,7 @@ export class MessageBody implements MimeBody {
   mime(signal?: Cancellable): Promise<MimeTree> {
     this.#tree ??= messageIndexer.tree(
       (range) => {
-        if (this.#spool !== null) return pullFrom(this.#spool.read(range.start, range.end))
+        if (this.#spool !== null) return this.#spool.stream(range.start, range.end)
         const it = this.#range(range.start, range.end)
         return new ReadableStream<Uint8Array>({
           pull(controller) {

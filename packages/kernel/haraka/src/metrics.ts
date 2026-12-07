@@ -18,7 +18,7 @@ import type { DeliverChannels } from '@haraka/deliver'
 import type { WireChannels } from '@haraka/wire'
 import type { CertificateExpiry } from './cert-stores.ts'
 import type { DnsChannels } from './dns.ts'
-import { openSpoolBytes } from './smtp/spool.ts'
+import { openSpoolBytes } from '@haraka/core/spool'
 import { collectProcessMetrics } from './process-metrics.ts'
 
 const DEFAULT_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60]
