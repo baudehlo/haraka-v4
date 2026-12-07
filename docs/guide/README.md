@@ -32,6 +32,14 @@ volume on the install dir. The optional Rspamd + Valkey profile adds spam scorin
 docker compose -f packages/kernel/bundle/docker/compose.yaml up -d
 ```
 
+The first start writes the install into the volume (`HARAKA_DOMAIN` is required; `HARAKA_HOST`, `HARAKA_ADMIN` and
+`HARAKA_PUBLIC_IPS` are optional) and the admin password into `/data/admin.password` (mode 0600), never into the
+container log or a command line:
+
+```sh
+docker compose -f packages/kernel/bundle/docker/compose.yaml exec haraka cat /data/admin.password
+```
+
 ## Ports
 
 | Port | Use |
