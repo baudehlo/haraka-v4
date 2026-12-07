@@ -71,9 +71,13 @@ export function configDir(dir: string): string {
 
 const quietLog = (): Logger => createLogger({ sinks: [], level: 'emerg' }, { scope: 'config' })
 
+const noConfig = (dir: string) => `config directory ${dir} does not exist (haraka quickstart <domain> writes one)`
+
 /** Loads everything boot validates, without listening or loading plugins' code; returns the problems found. */
 export async function checkConfig(dir: string): Promise<string[]> {
-  if (!fs.existsSync(dir)) return [`config directory ${dir} does not exist (haraka quickstart <domain> writes one)`]
+  if (!fs.existsSync(dir)) return [noConfig(dir)]
+  if (!fs.readdirSync(dir, { withFileTypes: true }).some((f) => f.isFile() && !f.name.startsWith('.')))
+    return [`config directory ${dir} has no config files (haraka quickstart <domain> writes one)`]
   const problems: string[] = []
   const loader: ConfigLoader = createConfigLoader({ kind: 'directory', dir, watch: false }, quietLog())
   const step = async (what: string, fn: () => Promise<unknown>) => {
@@ -317,6 +321,11 @@ export async function main(argv: readonly string[], io: CliIo = defaultIo): Prom
   if (values.config === undefined) {
     io.err(`${USAGE}\n`)
     return 2
+  }
+  // a missing directory would boot on defaults and die at its first file (the admin token), after making the queue
+  if (!fs.existsSync(dir)) {
+    io.err(`${noConfig(dir)}\n`)
+    return 1
   }
   const log = createLogger({ sinks: [textSink((l) => io.out(`${l}\n`))], level: 'info' }, { scope: 'supervisor' })
   return runDaemon(dir, log, process.argv[1] ?? import.meta.filename)

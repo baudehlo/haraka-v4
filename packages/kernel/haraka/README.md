@@ -71,11 +71,11 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
 - CLI (`src/cli.ts`, bin `haraka`):
 
 ```
-haraka -c <dir>                 run the server (config in <dir>/config, else <dir>)
-haraka config check [-c <dir>]  validate the configuration
+haraka -c <dir>                 run the server (config in <dir>/config, else <dir>; a missing <dir> is an error)
+haraka config check [-c <dir>]  validate the configuration (a missing directory, or one without config files, fails)
 haraka explain <id> [-c <dir>]  every decision and change for a transaction or queue id
 haraka mcp [-c <dir>]           MCP operator tools over stdio (HARAKA_TOKEN, or HARAKA_USER/HARAKA_PASSWORD)
-haraka auth -c <dir> <command>  users, domains, aliases, passwords
+haraka auth -c <dir> <command>  users, domains, aliases, passwords (a bad command opens nothing)
 haraka blob verify|repair|rebuild <dir>
 haraka quickstart <domain>      write a working suite install (@haraka/bundle)
 haraka -l | -o | -p <name> | -t <plugin|all> | --qlist | --qstat | --qunstick [domain]   v3 compatibility
