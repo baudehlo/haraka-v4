@@ -6,6 +6,7 @@ import { JmapClient } from '../src/jmap/client.ts'
 import { MailModel } from '../src/state/mail.ts'
 import { App } from './app.tsx'
 import { Login } from './login.tsx'
+import { onReturn } from './page-return.ts'
 import { applyTheme } from './theme.ts'
 import './styles.css'
 
@@ -33,21 +34,36 @@ function Root({ config, auth, signedIn }: { config: RuntimeConfig; auth: AuthCli
   )
 }
 
+/** A start request unanswered this long is retried: Safari can resume a page holding a dead connection. */
+const START_TIMEOUT = 15_000
+
+let attempt = new AbortController()
+
 async function boot(): Promise<void> {
-  applyTheme()
+  attempt.abort()
+  const ac = new AbortController()
+  attempt = ac
+  const retry = setTimeout(boot, START_TIMEOUT)
   const root = document.getElementById('app') as HTMLElement
   try {
-    const config = (await (await fetch('./config.json', { credentials: 'same-origin' })).json()) as RuntimeConfig
+    const res = await fetch('./config.json', { credentials: 'same-origin', signal: ac.signal })
+    const config = (await res.json()) as RuntimeConfig
     document.title = config.title
     const auth = new AuthClient(config.authUrl, { mode: config.auth, sessionUrl: config.sessionUrl })
-    const session = await auth.session()
+    const session = await auth.session(ac.signal)
+    stopRetrying()
     root.textContent = ''
     render(<Root config={config} auth={auth} signedIn={session !== null} />, root)
   } catch (err) {
-    root.textContent = `The webmail could not start: ${(err as Error).message}`
+    if (!ac.signal.aborted) root.textContent = `The webmail could not start: ${(err as Error).message}`
+  } finally {
+    clearTimeout(retry)
   }
 }
 
+const stopRetrying = onReturn(() => void boot())
+
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js', { type: 'module' }).catch(() => {})
 
+applyTheme()
 boot()

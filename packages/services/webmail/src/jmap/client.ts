@@ -42,6 +42,9 @@ export class JmapError extends Error {
   }
 }
 
+/** The push ping interval asked of the server (RFC 8620 §7.3), in seconds: a longer silence is a dead stream. */
+export const PUSH_PING = 30
+
 const USING: Readonly<Record<string, readonly string[]>> = {
   Core: [],
   Mailbox: [CAPABILITY.mail],
@@ -136,6 +139,8 @@ export class JmapClient {
   #queue: PendingCall[] = []
   #flushScheduled = false
   #callSeq = 0
+  #pushHeard = 0
+  #pushDrop: (() => void) | undefined
 
   constructor(options: JmapClientOptions) {
     this.#options = options
@@ -339,39 +344,72 @@ export class JmapClient {
       readonly types?: readonly string[]
       readonly onOpen?: () => void
       readonly backoffMs?: number
+      /** Silence after which the connection counts as dead: by default two missed pings. */
+      readonly idleMs?: number
       /** Events other than `state`, e.g. `calendarAlert` (draft-35 §6.4), with their parsed data. */
       readonly onEvent?: (event: string, data: unknown) => void
     } = {},
   ): Promise<void> {
     const base = opts.backoffMs ?? 1000
+    const idle = opts.idleMs ?? (2 * PUSH_PING + 5) * 1000
     let delay = base
     while (!signal.aborted) {
+      // one connection: dropped by the caller's abort, `wakePush`, or a silence longer than `idleMs`
+      const conn = new AbortController()
+      const stop = (): void => conn.abort()
+      signal.addEventListener('abort', stop, { once: true })
+      this.#pushDrop = stop
+      let idleTimer: ReturnType<typeof setTimeout> | undefined
+      const heard = (): void => {
+        this.#pushHeard = Date.now()
+        clearTimeout(idleTimer)
+        idleTimer = setTimeout(stop, idle)
+      }
       try {
-        if (this.#session === undefined) await this.connect(signal)
+        heard()
+        if (this.#session === undefined) await this.connect(conn.signal)
         const url = expandTemplate(this.session.eventSourceUrl, {
           types: opts.types?.join(',') ?? '*',
           closeafter: 'no',
-          ping: '30',
+          ping: String(PUSH_PING),
         })
-        const res = await this.#http(url, { method: 'GET', headers: { accept: 'text/event-stream' }, signal })
+        const res = await this.#http(url, {
+          method: 'GET',
+          headers: { accept: 'text/event-stream' },
+          signal: conn.signal,
+        })
+        heard()
         opts.onOpen?.()
         delay = base
-        await readEvents(res, signal, (event, data) => {
+        await readEvents(res, conn.signal, heard, (event, data) => {
           if (event === 'state') onChange(JSON.parse(data) as StateChange)
           else if (opts.onEvent !== undefined && event !== 'ping') opts.onEvent(event, parseJson(data))
         })
       } catch (err) {
         if (signal.aborted || (err instanceof JmapError && err.type === 'unauthenticated')) return
+      } finally {
+        clearTimeout(idleTimer)
       }
-      await sleep(delay, signal)
+      // a dropped connection reconnects at once; a failed or ended one backs off
+      await sleep(delay, conn.signal)
+      signal.removeEventListener('abort', stop)
       delay = Math.min(delay * 2, 30 * base)
     }
+  }
+
+  /**
+   * Drops the push connection for an immediate reconnect (and the resync `onOpen` brings), if nothing arrived on
+   * it for `quietMs`: a page Safari froze can come back holding a dead connection that never errors.
+   */
+  wakePush(quietMs = 0): void {
+    if (Date.now() - this.#pushHeard >= quietMs) this.#pushDrop?.()
   }
 }
 
 async function readEvents(
   res: Response,
   signal: AbortSignal,
+  onBytes: () => void,
   onEvent: (event: string, data: string) => void,
 ): Promise<void> {
   if (res.body === null) return
@@ -382,10 +420,13 @@ async function readEvents(
     reader.cancel().catch(() => {})
   }
   signal.addEventListener('abort', cancel, { once: true })
+  // `onOpen` may have aborted already
+  if (signal.aborted) cancel()
   try {
     for (;;) {
       const { done, value } = await reader.read()
       if (done) return
+      onBytes()
       for (const ev of parser.push(decoder.decode(value, { stream: true }))) {
         onEvent(ev.event, ev.data)
       }
@@ -405,6 +446,7 @@ function parseJson(text: string): unknown {
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
+    if (signal.aborted) return resolve()
     const done = (): void => {
       clearTimeout(timer)
       resolve()

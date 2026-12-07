@@ -14,7 +14,9 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
   rename; when that build fails (the server cannot write to the checkout) the health detail and the 503 say what to
   run as which user (`haraka quickstart` builds the apps beforehand for the user running it).
 - JMAP client: session, per-microtask batching split by `maxCallsInRequest`, back-references, upload/download, push
-  over EventSource with reconnect and resync through `/changes` and `/queryChanges`.
+  over EventSource with reconnect and resync through `/changes` and `/queryChanges`; a stream silent for two pings,
+  or still open when Safari shows the page again (back-forward cache, tab switch), reconnects at once. A start
+  request unanswered for 15 s, or when the page is shown again, is retried.
 - Mail: folder tree with counts; conversation list (collapseThreads, paged on demand, virtual list), full width with
   the conversation opening in its place ("n of N", Back) or a remembered reading pane; tabs All, Unread, Flagged,
   VIPs (contacts with the `VIP` keyword); sort and grouping; message cards with folder chips and details; selection,

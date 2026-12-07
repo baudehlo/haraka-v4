@@ -158,6 +158,7 @@ test('AuthClient error statuses', async () => {
   await new AuthClient('/auth', { fetch: async () => Promise.reject(new Error('down')) }).logout()
   const real = new AuthClient(`http://127.0.0.1:${await closedPort()}/auth`)
   await assert.rejects(real.session())
+  await assert.rejects(real.session(AbortSignal.abort()), { name: 'AbortError' })
 })
 
 test('AuthClient basic mode checks the JMAP session and sends Basic on every request', async () => {
