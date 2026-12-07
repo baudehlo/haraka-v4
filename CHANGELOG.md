@@ -4,6 +4,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(legacy): keep header folds as v3 did
+- fix(imap): take a bare one-digit day in dates
+- fix(haraka): refuse a missing -c dir before boot
+- fix(haraka): config check names an empty dir
+- fix(auth): check the CLI usage before opening
 - test(bundle): isolate quickstart UI assets
 - feat(webmail): show source from list menu
 - feat(webmail): show message source
