@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { DirectoryBackend } from '@haraka/auth'
 import { assertLineSafe, createServiceRef } from '@haraka/core'
+import { date_to_str } from '@haraka/utils'
 import type {
   AccountId,
   Cancellable,
@@ -109,7 +110,7 @@ export function imipMail(o: {
       ...(o.sender ? [`Sender: <${o.sender}>`] : []),
       `To: <${o.to}>`,
       `Subject: ${encoded}`,
-      `Date: ${new Date(o.date).toUTCString()}`,
+      `Date: ${date_to_str(new Date(o.date))}`,
       `Message-ID: ${o.messageId}`,
       'MIME-Version: 1.0',
       `Content-Type: multipart/alternative; boundary="${boundary}"`,

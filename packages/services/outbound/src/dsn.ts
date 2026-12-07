@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { EnhancedStatus, Reply } from '@haraka/core'
+import { date_to_str } from '@haraka/utils'
 import { isUtf8 } from './address.ts'
 
 export type DsnAction = 'failed' | 'delayed' | 'delivered' | 'relayed'
@@ -36,9 +37,6 @@ export interface DsnInput {
 
 /** No CR, LF or other controls reach a header line (a remote reply text is attacker-controlled). */
 const clean = (text: string): string => text.replace(/\p{Cc}+/gu, ' ').trim()
-
-/** RFC 5322 date-time. */
-export const rfc5322Date = (ms: number): string => new Date(ms).toUTCString().replace(/GMT$/, '+0000')
 
 const addressType = (address: string) => (isUtf8(address) ? 'utf-8' : 'rfc822')
 
@@ -80,7 +78,7 @@ export function buildDsn(input: DsnInput): Uint8Array {
     `From: Mail Delivery System <MAILER-DAEMON@${input.reportingMta}>`,
     `To: <${clean(input.to)}>`,
     `Subject: ${SUBJECTS[kind]}`,
-    `Date: ${rfc5322Date(input.now)}`,
+    `Date: ${date_to_str(new Date(input.now))}`,
     `Message-ID: ${messageId}`,
     // RFC 3834 §5: an auto-reply must not provoke another one
     'Auto-Submitted: auto-replied',
@@ -112,7 +110,7 @@ export function buildDsn(input: DsnInput): Uint8Array {
     `Reporting-MTA: dns; ${input.reportingMta}`,
   )
   if (input.envid) lines.push(`Original-Envelope-Id: ${clean(input.envid)}`)
-  lines.push(`Arrival-Date: ${rfc5322Date(input.arrivalAt)}`)
+  lines.push(`Arrival-Date: ${date_to_str(new Date(input.arrivalAt))}`)
   for (const r of input.recipients) {
     lines.push('')
     if (r.orcpt) lines.push(`Original-Recipient: ${clean(r.orcpt.type)}; ${clean(r.orcpt.address)}`)
@@ -120,8 +118,8 @@ export function buildDsn(input: DsnInput): Uint8Array {
     lines.push(`Status: ${r.status}`)
     if (r.remoteMta) lines.push(`Remote-MTA: dns; ${clean(r.remoteMta)}`)
     if (r.diagnostic) lines.push(`Diagnostic-Code: ${diagnostic(r.diagnostic)}`)
-    if (r.lastAttemptAt !== undefined) lines.push(`Last-Attempt-Date: ${rfc5322Date(r.lastAttemptAt)}`)
-    if (r.willRetryUntil !== undefined) lines.push(`Will-Retry-Until: ${rfc5322Date(r.willRetryUntil)}`)
+    if (r.lastAttemptAt !== undefined) lines.push(`Last-Attempt-Date: ${date_to_str(new Date(r.lastAttemptAt))}`)
+    if (r.willRetryUntil !== undefined) lines.push(`Will-Retry-Until: ${date_to_str(new Date(r.willRetryUntil))}`)
   }
   const full = input.ret === 'FULL' && input.original.byteLength <= (input.maxFullBytes ?? 10 * 1024 * 1024)
   lines.push('', `--${boundary}`, full ? 'Content-Type: message/rfc822' : 'Content-Type: text/rfc822-headers', '', '')

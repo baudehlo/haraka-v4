@@ -36,6 +36,7 @@ import type { DriverConnection } from '@haraka/wire'
 import { directDeliverRef, type PendingMessage, recipientCheckRef } from '@haraka/deliver'
 import { dsnReporterRef } from '@haraka/outbound'
 import { srsLookup } from '@haraka/sieve'
+import { date_to_str } from '@haraka/utils'
 import constants from 'haraka-constants'
 import type { HarakaHooks } from '../hooks.ts'
 import type { CompatHost } from '../legacy/compat.ts'
@@ -145,7 +146,7 @@ function rfc5322Now(): string {
   const sec = Math.floor(now / 1000)
   if (sec !== cachedDateSec) {
     cachedDateSec = sec
-    cachedDateStr = new Date(sec * 1000).toUTCString().replace('GMT', '+0000')
+    cachedDateStr = date_to_str(new Date(sec * 1000))
   }
   return cachedDateStr
 }

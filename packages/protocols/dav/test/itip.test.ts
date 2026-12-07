@@ -176,6 +176,10 @@ describe('the scheduler edges', () => {
       )
     assert.match(mail('REQUEST', 'Café'), /Subject: =\?utf-8\?b\?/)
     assert.match(mail('PUBLISH', 'News'), /Subject: PUBLISH: News/)
+    // RFC 5322 §3.3 numeric zone; GMT is obsolete (§4.3)
+    const date = /^Date: (.*)\r$/m.exec(mail('PUBLISH', 'News'))?.[1] as string
+    assert.match(date, /^\w{3}, \d{2} \w{3} \d{4} \d{2}:\d{2}:\d{2} [+-]\d{4}$/)
+    assert.equal(Date.parse(date), 0)
   })
 
   it('refuses an address with a line break, and keeps a summary with one on its Subject line', () => {

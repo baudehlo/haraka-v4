@@ -3,8 +3,8 @@ import { gzipSync } from 'node:zlib'
 import type { Cancellable, DnsResolver, TraceId } from '@haraka/core'
 import { publicFetch } from '@haraka/core/public-net'
 import type { QueueStore } from '@haraka/queue'
+import { date_to_str } from '@haraka/utils'
 import { domainOf, envelopeAddress } from './address.ts'
-import { rfc5322Date } from './dsn.ts'
 import type { TlsReportCollector, TlsRptReport } from './tls-rpt.ts'
 
 /** RFC 8460 §3: the `rua` URIs of the one `v=TLSRPTv1` TXT record, or null. */
@@ -71,7 +71,7 @@ export function reportMessage(
     [
       `From: <${clean(o.from)}>`,
       `To: <${clean(o.to)}>`,
-      `Date: ${rfc5322Date(o.now)}`,
+      `Date: ${date_to_str(new Date(o.now))}`,
       `Message-ID: <${randomBytes(16).toString('hex')}@${clean(o.me)}>`,
       `Subject: Report Domain: ${safeDomain} Submitter: ${clean(o.me)} Report-ID: <${safeReportId}>`,
       `TLS-Report-Domain: ${safeDomain}`,

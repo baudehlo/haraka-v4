@@ -13,6 +13,7 @@ import {
   parsePluginsFile,
 } from '@haraka/core'
 import type { MimeBody, MimePart, MimeTree } from '@haraka/message-index'
+import { date_to_str } from '@haraka/utils'
 import { createServer } from './create-server.ts'
 import { definePlugin } from './define.ts'
 import type { V3Io } from './v3-cli.ts'
@@ -149,7 +150,7 @@ function defaultMessage(from: string, rcpts: readonly string[]): Buffer {
       `From: <${from}>`,
       `To: ${toHeader}`,
       'Subject: Haraka plugin test message',
-      `Date: ${new Date().toUTCString()}`,
+      `Date: ${date_to_str(new Date())}`,
       'Message-ID: <haraka-test@localhost>',
       'MIME-Version: 1.0',
       'Content-Type: text/plain; charset=utf-8',

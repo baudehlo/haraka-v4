@@ -19,6 +19,7 @@
     "@haraka/queue": "*",
     "@haraka/settings": "*",
     "@haraka/smtp": "*",
+    "@haraka/utils": "3.0.1",
     "@haraka/wire": "*",
     "haraka": "*"
   },

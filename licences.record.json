@@ -149,6 +149,9 @@
   "@haraka/tld": [
     "MIT"
   ],
+  "@haraka/utils": [
+    "MIT"
+  ],
   "@hono/node-server": [
     "MIT"
   ],

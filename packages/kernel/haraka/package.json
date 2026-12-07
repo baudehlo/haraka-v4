@@ -45,6 +45,7 @@
     "@haraka/store": "*",
     "@haraka/store-postgres": "*",
     "@haraka/store-sqlite": "*",
+    "@haraka/utils": "3.0.1",
     "@haraka/wire": "*",
     "haraka-config": "^1.8.0",
     "haraka-constants": "^1.0.8",
