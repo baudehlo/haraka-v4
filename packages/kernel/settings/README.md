@@ -32,7 +32,8 @@ shape with `schema()`.
 - `schema(shape)` → `ConfigSchema<Infer<shape>>`, a Standard Schema with `toJSONSchema()`.
 - `preprocess(schema, map)`: the schema validating `map(input)`, to read a v3 key under its v4 name; `v3True(value)`:
   haraka-config's truth test for v3 boolean keys.
-- `createConfigLoader(source, log, seams?)` → `ConfigLoader` (`load`, `raw`, `reload`, `close`); `fsWatchDir` is the
+- `createConfigLoader(source, log, seams?)` → `ConfigLoader` (`load`, `raw`, `reload`, `close`; `load` takes any
+  Standard Schema, and a schema without a `shape` has no restart fields); `fsWatchDir` is the
   default `WatchDir` seam. `log` is a `ConfigLogger` (`child`, `info`, `warn`, `error`); core's `Logger` is one.
 - `parseIni`, `parseList`, `envName`.
 - `ConfigError` (codes `CONFIG_NOT_FOUND`, `CONFIG_PARSE`, `CONFIG_INVALID`, `CONFIG_REF_UNRESOLVED`,

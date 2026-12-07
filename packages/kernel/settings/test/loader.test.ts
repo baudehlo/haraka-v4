@@ -313,7 +313,7 @@ describe('loader: directory', () => {
         return true
       },
     )
-    const h = await loader.load('d.yaml', passthrough as never)
+    const h = await loader.load('d.yaml', passthrough)
     assert.deepEqual(h.current().value, { a: { k: 1 }, b: { k: 1 } })
     writeTree(dir, { 'd.yaml': 'a: &x\n  self: *x\n' })
     assert.equal((await loader.reload('d.yaml'))[0]?.status, 'kept-old')

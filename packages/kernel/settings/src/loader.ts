@@ -18,7 +18,7 @@ import {
   setPath,
   sourcesOf,
 } from './resolve.ts'
-import type { ConfigSchema } from './schema.ts'
+import type { Shape } from './schema.ts'
 import {
   ConfigError,
   type ConfigErrorCode,
@@ -56,6 +56,9 @@ export interface LoaderSeams {
   readonly watch?: WatchDir
 }
 
+/** A DSL schema carries its `shape`; any other Standard Schema has none. */
+type AnySchema = StandardSchemaV1<unknown, unknown> & { readonly shape?: Shape }
+
 type Built =
   | {
       readonly ok: true
@@ -85,7 +88,7 @@ class Handle<T> implements ConfigHandle<T> {
 
 interface Loaded {
   readonly file: string
-  readonly schema: ConfigSchema<unknown>
+  readonly schema: AnySchema
   readonly opts: LoadOptions
   readonly handle: Handle<unknown>
   /** Reloads of one handle run one after another, so an older read never swaps in after a newer one. */
@@ -171,7 +174,7 @@ class Loader implements ConfigLoader {
     return { value, issues, found }
   }
 
-  async #build(file: string, schema: ConfigSchema<unknown>, opts: LoadOptions): Promise<Built> {
+  async #build(file: string, schema: AnySchema, opts: LoadOptions): Promise<Built> {
     const format = opts.format ?? formatOf(file)
     const read = this.#read(file, format, opts)
     if (!read.found && opts.optional === false) {
@@ -208,7 +211,7 @@ class Loader implements ConfigLoader {
 
   #envOverrides(
     file: string,
-    schema: ConfigSchema<unknown>,
+    schema: AnySchema,
     value: unknown,
   ): { readonly path: readonly string[]; readonly value: string }[] {
     if (this.#source.kind === 'objects' && !this.#source.env) return []
@@ -230,15 +233,15 @@ class Loader implements ConfigLoader {
     })
   }
 
-  async load<T>(file: string, schema: ConfigSchema<T>, opts: LoadOptions = {}): Promise<ConfigHandle<T>> {
-    const built = await this.#build(file, schema as ConfigSchema<unknown>, opts)
+  async load<T>(file: string, schema: StandardSchemaV1<unknown, T>, opts: LoadOptions = {}): Promise<ConfigHandle<T>> {
+    const built = await this.#build(file, schema, opts)
     if (!built.ok)
       throw new ConfigError(built.code, `${file}: ${built.issues.map((i) => i.message).join('; ')}`, built.issues)
     const handle = new Handle(this.#snapshot(file, built, 1))
     const list = this.#loaded.get(file) ?? []
     list.push({
       file,
-      schema: schema as ConfigSchema<unknown>,
+      schema,
       opts,
       handle,
       queue: Promise.resolve(),

@@ -1,4 +1,4 @@
-import type { ConfigSchema } from './schema.ts'
+import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { ResolvedRef, ValueSource } from './refs.ts'
 
 export type ConfigFormat = 'ini' | 'json' | 'yaml' | 'list' | 'value' | 'binary'
@@ -96,7 +96,11 @@ export type LibraryConfig = Readonly<Record<string, unknown>>
 
 export interface ConfigLoader {
   /** Fails with ConfigError at boot; later reloads use keep-old-on-invalid. */
-  load<T>(file: string, schema: ConfigSchema<T>, opts?: LoadOptions): Promise<ConfigHandle<T>>
+  /**
+   * Takes any Standard Schema. One without a DSL `shape` has no restart fields, and env overrides apply to the leaves
+   * present in the file.
+   */
+  load<T>(file: string, schema: StandardSchemaV1<unknown, T>, opts?: LoadOptions): Promise<ConfigHandle<T>>
   /** Raw, schema-less reads for legacy `this.config.get()`. Same files, same watcher. */
   raw(file: string, format: ConfigFormat): Promise<unknown>
   reload(file?: string): Promise<readonly ReloadResult<unknown>[]>
