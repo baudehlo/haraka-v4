@@ -75,7 +75,7 @@ v3's keys (top level or `[main]`) are read for the v4 key they map to when that 
 (`outboundConfigSchema`; the table is in packages/kernel/haraka/v3-to-v4.md). v3 tls.ini `[outbound] force_tls_hosts`
 (else `[main]`'s) and `no_tls_hosts` fill both the domain and the host lists when those are unset.
 
-Per MX address, strictest wins (`hostPolicy`, N38): a `verify_hosts` match raises the policy to at least `verify`; a
+Per MX address, strictest wins (`hostPolicy`, N41): a `verify_hosts` match raises the policy to at least `verify`; a
 `no_tls_hosts` match, else a `get_mx` answer's `tls` (v3 `mx.tls`), replaces `[tls] mode` for that MX, but never a
 policy a domain list, MTA-STS, REQUIRETLS, DANE or a `tls_policy` plugin set.
 
