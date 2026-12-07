@@ -131,6 +131,24 @@ describe('onboard API', () => {
     )
   })
 
+  test('the DNS host of a domain, from its zone’s SOA and NS', async () => {
+    dns.set({
+      'example.test': {
+        SOA: [{ nsname: 'art.ns.cloudflare.com', hostmaster: 'dns.cloudflare.com', serial: 1, minttl: 300 }],
+        NS: ['art.ns.cloudflare.com', 'bob.ns.cloudflare.com'],
+      },
+    })
+    const res = await op.get('/api/v1/onboard/domains/mail.example.test/dns-host')
+    assert.equal(res.status, 200)
+    assert.equal(res.body.zone, 'example.test')
+    assert.equal(res.body.provider.id, 'cloudflare')
+    assert.equal(res.body.provider.publish, true)
+    dns.set({ 'example.test': { fail: { code: 'DNS_SERVFAIL' } } })
+    const failed = await op.get('/api/v1/onboard/domains/example.test/dns-host')
+    assert.equal(failed.status, 502)
+    assert.equal(failed.body.type, 'dns-lookup-failed')
+  })
+
   test('DKIM rotation: pending until published, then activated; retired keys can be deleted', async () => {
     const keys = async () =>
       (await op.get('/api/v1/onboard/domains/example.test/dkim')).body.keys as {

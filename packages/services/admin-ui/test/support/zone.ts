@@ -44,6 +44,8 @@ export class Zone implements DnsResolver {
 
 function parse(type: DnsRecordType, value: string): unknown {
   const parts = value.split(/\s+/)
+  if (type === 'SOA')
+    return { nsname: parts[0] ?? '', hostmaster: parts[1] ?? '', serial: Number(parts[2]), minttl: Number(parts[3]) }
   if (type === 'MX') return { priority: Number(parts[0]), exchange: parts[1] ?? '' }
   if (type === 'SRV')
     return { priority: Number(parts[0]), weight: Number(parts[1]), port: Number(parts[2]), name: parts[3] ?? '' }

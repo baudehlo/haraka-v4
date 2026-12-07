@@ -12,6 +12,7 @@ import { createAcmeManager } from './acme/index.ts'
 import type { AcmeManagerLike } from './certificates.ts'
 import { type OnboardConfig, onboardConfigShape } from './config.ts'
 import { DkimKeyDirectory, type DkimKeyFile } from './dkim.ts'
+import { detectDnsHost } from './dns-host.ts'
 import { type PolicyFetcher, type RedirectFetcher, runDoctor } from './doctor.ts'
 import { domainRecords, mxHosts } from './records.ts'
 import { listenForChallenges, type ResponderListener } from './responder-listener.ts'
@@ -170,6 +171,7 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
           signal,
         )
       },
+      dnsHost: (domain, signal) => detectDnsHost(domain, dns(), signal),
       keys: (domain) => keys.list(domain),
       generateKey: (domain, algorithm, bits) =>
         keys.generate(domain, algorithm ?? cfg().dkim.algorithm, bits ?? cfg().dkim.bits),

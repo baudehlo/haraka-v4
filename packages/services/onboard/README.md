@@ -13,6 +13,9 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
   fetches the HTTPS MTA-STS policy (one over 64 KiB is reported as too large); checks that `/.well-known/caldav` and
   `/.well-known/carddav` on the DAV host redirect to the DAV URL (not followed, verified HTTPS); reports what to
   publish or change.
+- DNS host: finds the zone apex (the nearest name with an SOA, below the public suffix) and names its host from the
+  SOA primary and the NS set (Route 53, Cloudflare, DigitalOcean, Google Cloud DNS, Azure, GoDaddy, Namecheap, Gandi,
+  OVHcloud, Hetzner, Porkbun, Linode, Vultr, DNSimple, Fastmail, IONOS, Hurricane Electric), with its help page.
 - DKIM keys in `@haraka/outbound`'s signer layout (`<keys_dir>/<domain>/<selector>.pem`), RSA or Ed25519, with
   pending → active → retired rotation; activation checks that the TXT record resolves (or is forced).
 - ACME (RFC 8555) HTTP-01 client and manager: account key, CSR, order, challenge responder on the shared listener (or
@@ -25,7 +28,7 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
   certificate that holds it.
 - `/api/v1/onboard` behind `@haraka/auth` web sessions (CSRF, roles, tenant scoping) or the install's admin token
   (`Authorization: Bearer <http.ini [admin] token or admin.token>`, an operator, as on `/api/v1`):
-  `domains/:domain/records`, `domains/:domain/doctor`, `domains/:domain/dkim` (list, generate, activate, delete),
+  `domains/:domain/records`, `domains/:domain/doctor`, `domains/:domain/dns-host`, `domains/:domain/dkim` (list, generate, activate, delete),
   `certificates` (list, order), `certificates/orders/:id`.
 - The ACME certificate store lists its certificates (`certStore.list()`), so the metrics report days to expiry per
   certificate (docs/METRICS.md).
@@ -36,7 +39,7 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
   `dnsServiceRef`, `webAuthServiceRef` (required for the API), `directoryServiceRef` and `adminTokenRef`. HTTP mounts:
   `/api/v1/onboard`, and the ACME HTTP-01 responder when ACME is on. Provides a cert store for the server's TLS
   listeners when ACME is on. Health: `onboard`.
-- `domainRecords`, `mxHosts`, `runDoctor`, `DkimKeyDirectory`, `onboardMount`, `listenForChallenges`, `configDirOf`,
+- `domainRecords`, `mxHosts`, `runDoctor`, `detectDnsHost`, `dnsHostOf`, `DkimKeyDirectory`, `onboardMount`, `listenForChallenges`, `configDirOf`,
   `serviceHosts(domain)` (the client host names ACME orders), `uncovered(acme, names)`.
 - ACME: `createAcmeManager`, `AcmeClient`, `AcmeError`, `AcmeProblemError`, `selfSignedCertificate`,
   `buildCertificate`, the CSR, JWS and DER helpers.

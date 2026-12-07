@@ -35,6 +35,21 @@ export interface DoctorReport {
   readonly checks: readonly DoctorCheck[]
 }
 
+export interface DnsHostProvider {
+  readonly id: string
+  readonly name: string
+  readonly docs: string
+  /** Onboard can publish the records through this host's API. */
+  readonly publish: boolean
+}
+
+export interface DnsHost {
+  readonly zone: string | null
+  readonly primary: string | null
+  readonly nameservers: readonly string[]
+  readonly provider: DnsHostProvider | null
+}
+
 export type DkimAlgorithm = 'rsa-sha256' | 'ed25519-sha256'
 
 export interface DkimKey {
@@ -72,6 +87,7 @@ export class OnboardApi {
   records = async (domain: string): Promise<readonly DnsRecord[]> =>
     (await this.#api.get<{ records: DnsRecord[] }>(`${this.#domain(domain)}/records`)).records
   doctor = (domain: string): Promise<DoctorReport> => this.#api.get(`${this.#domain(domain)}/doctor`)
+  dnsHost = (domain: string): Promise<DnsHost> => this.#api.get(`${this.#domain(domain)}/dns-host`)
   dkim = async (domain: string): Promise<readonly DkimKey[]> =>
     (await this.#api.get<{ keys: DkimKey[] }>(`${this.#domain(domain)}/dkim`)).keys
   generateDkim = (domain: string, algorithm: DkimAlgorithm = 'rsa-sha256', bits?: number): Promise<DkimKey> =>

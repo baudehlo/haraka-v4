@@ -6,7 +6,7 @@ import { canManageDomains } from '../src/nav.ts'
 import { type DkimAlgorithm, type DoctorReport, sortKeys } from '../src/onboard.ts'
 import { formatRoute } from '../src/routes.ts'
 import { OnboardingWizard, STEPS, type Step } from '../src/wizard.ts'
-import { DoctorTable, RecordsTable } from './dns.tsx'
+import { DnsHostNote, DoctorTable, RecordsTable } from './dns.tsx'
 import { formValues, useAction, useApp, useLoad, useStore } from './hooks.ts'
 import {
   Badge,
@@ -97,6 +97,7 @@ export function DomainDetail({ name }: { name: string }): JSX.Element {
   const { session, access } = useApp()
   const domain = useLoad(() => session.directory.domain(name), [name])
   const records = useLoad(() => session.onboard.records(name), [name])
+  const host = useLoad(() => session.onboard.dnsHost(name), [name])
   const [report, setReport] = useState<DoctorReport | null>(null)
   const check = useAction()
   const manage = canManageDomains(access)
@@ -136,7 +137,8 @@ export function DomainDetail({ name }: { name: string }): JSX.Element {
       <ErrorText error={domain.error} />
       <DkimCard domain={name} manage={manage} onChange={records.reload} />
       <Card title="DNS records">
-        <ErrorText error={records.error} />
+        <ErrorText error={records.error ?? host.error} />
+        {host.data ? <DnsHostNote host={host.data} domain={name} /> : null}
         {records.data ? <RecordsTable records={records.data} /> : <Loading what="records" />}
       </Card>
       <Card title="DNS check">
@@ -392,6 +394,7 @@ export function DomainWizard({ domain }: { domain: string | null }): JSX.Element
       ) : null}
       {state.step === 'records' ? (
         <div class="card">
+          {state.host && state.domain ? <DnsHostNote host={state.host} domain={state.domain} /> : null}
           <p class="lead">
             Publish these records at your DNS host, then run the check. Changes can take up to the TTL to appear.
           </p>

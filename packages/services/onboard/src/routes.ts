@@ -1,9 +1,10 @@
 import type { ClientInfo, DirectoryBackend, VerifiedRequest } from '@haraka/auth'
 import { HttpError, json, noContent, problem, readBody } from '@haraka/auth'
-import type { Cancellable, Logger } from '@haraka/core'
+import { type Cancellable, HarakaError, type Logger } from '@haraka/core'
 import type { HttpMount } from 'haraka'
 import type { AcmeManagerLike } from './certificates.ts'
 import { type DkimAlgorithm, DkimKeyError, type DkimKeyFile } from './dkim.ts'
+import type { DnsHost } from './dns-host.ts'
 import type { DoctorReport } from './doctor.ts'
 import type { DnsRecord } from './records.ts'
 
@@ -11,6 +12,7 @@ import type { DnsRecord } from './records.ts'
 export interface Onboarding {
   records(domain: string): Promise<DnsRecord[]>
   doctor(domain: string, signal: Cancellable): Promise<DoctorReport>
+  dnsHost(domain: string, signal: Cancellable): Promise<DnsHost>
   keys(domain: string): Promise<DkimKeyFile[]>
   generateKey(domain: string, algorithm?: DkimAlgorithm, bits?: number): Promise<DkimKeyFile>
   activateKey(domain: string, selector: string): Promise<DkimKeyFile[]>
@@ -108,6 +110,9 @@ export function onboardMount(opts: OnboardRoutesOptions): HttpMount {
     ),
     route('GET', '/domains/:domain/doctor', 'read', async ({ params, signal }) =>
       json(await o.doctor(params.domain as string, signal)),
+    ),
+    route('GET', '/domains/:domain/dns-host', 'read', async ({ params, signal }) =>
+      json(await o.dnsHost(params.domain as string, signal)),
     ),
     route('GET', '/domains/:domain/dkim', 'read', async ({ params }) =>
       json({ keys: await domainKeys(params.domain as string) }),
@@ -227,6 +232,7 @@ async function run(r: Route, request: Request, params: Record<string, string>, c
   } catch (err) {
     if (err instanceof HttpError)
       return problem(err.status, err.type, err.message === err.type ? undefined : err.message)
+    if (err instanceof HarakaError && err.code.startsWith('DNS_')) return problem(502, 'dns-lookup-failed', err.message)
     if (err instanceof DkimKeyError)
       return problem(err.code === 'not-found' ? 404 : err.code === 'key-active' ? 409 : 400, err.code, err.message)
     throw err
