@@ -242,6 +242,14 @@ describe('schema() metadata', () => {
     })
     assert.equal((value({ mode: 'enum:a|b?' }, {}) as { mode: unknown }).mode, null)
   })
+
+  it('a section with a required field is required in its parent', () => {
+    const shape = { main: { port: 'int' }, outer: { inner: { host: 'host' } }, opt: { a: 'int=1' } } as const
+    const js = schema(shape).toJSONSchema()
+    assert.deepEqual(js.required, ['main', 'outer'])
+    assert.deepEqual(js.properties?.outer?.required, ['inner'])
+    assert.deepEqual(issues(shape, {}), ['main.port: required', 'outer.inner.host: required'])
+  })
 })
 
 describe('preprocess()', () => {

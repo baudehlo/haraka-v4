@@ -288,8 +288,11 @@ function nodeJson(node: Node): JsonSchema {
   const properties: Record<string, JsonSchema> = {}
   const required: string[] = []
   for (const [key, child] of node.entries) {
-    properties[key] = nodeJson(child)
-    if (child.kind === 'field' && !child.field.optional && !child.field.hasDefault) required.push(key)
+    const json = nodeJson(child)
+    properties[key] = json
+    const needed =
+      child.kind === 'field' ? !child.field.optional && !child.field.hasDefault : json.required !== undefined
+    if (needed) required.push(key)
   }
   return { type: 'object', properties, additionalProperties: true, ...(required.length ? { required } : {}) }
 }
