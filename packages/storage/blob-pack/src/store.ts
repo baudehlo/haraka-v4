@@ -15,6 +15,8 @@ const SPOOL = '.spool'
 const COPY_CHUNK = 1 << 20
 const READ_CACHE_LIMIT = 16
 const SMALL_READ_BYTES = 64 * 1024
+/** How often a process that reads nothing still drops handles of segments retired elsewhere. */
+const RETIRED_SWEEP_MS = 60_000
 
 export interface PackBlobStoreOptions {
   readonly dir: string
@@ -247,7 +249,22 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
     if (entry.closing && entry.refs === 0) finishClose(entry)
   }
 
+  /**
+   * Another process sharing the directory may retire a segment and unlink its file (compaction, recovery): its blocks
+   * stay allocated until every process's handle is closed, so a cached handle of a retired segment (`dead`, or its row
+   * gone) is dropped as soon as this process sees that commit, and at least every RETIRED_SWEEP_MS.
+   */
+  function sweepRetired(): void {
+    for (const id of [...readCache.keys()]) {
+      const row = catalog.segment(id)
+      if (row === undefined || row.state === 'dead') evictRead(id)
+    }
+  }
+  const sweepTimer = setInterval(sweepRetired, RETIRED_SWEEP_MS)
+  sweepTimer.unref()
+
   async function acquireRead(segment: number): Promise<CachedRead | null> {
+    if (catalog.changed()) sweepRetired()
     const cached = readCache.get(segment)
     if (cached) {
       readCache.delete(segment)
@@ -880,6 +897,7 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
     async close() {
       if (closed) return
       closed = true
+      clearInterval(sweepTimer)
       while (compacting) await compacting.catch(() => undefined)
       await flushing
       await dropActive()
