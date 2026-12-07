@@ -3647,6 +3647,35 @@ a.button:hover {
     --gutter: 42px;
   }
 
+  .segmented button,
+  .cal-nav .icon-btn,
+  .mini-head .icon-btn {
+    height: 44px;
+    min-width: 44px;
+  }
+
+  /* weekday over date, so seven days fit across */
+  .day-head {
+    flex-direction: column;
+    gap: 0;
+    min-width: 0;
+    font-size: 12px;
+    line-height: 1.2;
+  }
+
+  .cal-head .gutter,
+  .cal-allday .gutter {
+    font-size: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  /* seven days fill the drawer's width */
+  .mini-day {
+    width: 100%;
+    height: 44px;
+  }
+
   .agenda-time {
     width: 96px;
   }

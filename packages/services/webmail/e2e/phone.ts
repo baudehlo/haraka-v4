@@ -50,3 +50,31 @@ export async function fitsPhone(page: Page, info: TestInfo, name: string, contro
     await page.screenshot({ path: process.env.PHONE_SHOTS ? `${SHOTS}${file}` : info.outputPath(file), scale: 'css' })
   }
 }
+
+/**
+ * Signs in to a suite server. WebKit sends no Secure cookie over plain http, and the suites run without TLS: the
+ * session cookie is carried by hand there. A fetched response arrives whole, so the endless push stream is left out
+ * (with `test.use({ serviceWorkers: 'block' })`: page.route sees no request the service worker makes).
+ */
+export async function suiteLogin(
+  page: Page,
+  browserName: string,
+  user: { username: string; password: string },
+  hash = '',
+): Promise<void> {
+  if (browserName === 'webkit') {
+    let session = ''
+    await page.route('**/*', async (route) => {
+      if (route.request().url().includes('/eventsource')) return route.abort()
+      const headers = { ...route.request().headers(), cookie: session }
+      const response = await route.fetch({ headers })
+      session ||= response.headers()['set-cookie']?.split(';')[0] ?? ''
+      return route.fulfill({ response })
+    })
+  }
+  await page.goto(`/webmail/${hash}`)
+  await page.getByLabel('Email address').fill(user.username)
+  await page.getByLabel('Password').fill(user.password)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.locator('.app[data-status=ready]')).toBeAttached()
+}
