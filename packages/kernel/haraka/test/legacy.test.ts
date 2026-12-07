@@ -31,6 +31,7 @@ exports.hook_mail = function (next, connection, params) {
   connection.notes.mail_seen = params[0].address
   if (params[0].user === 'disc') return next(DISCONNECT)
   if (params[0].user === 'throws') throw new Error('legacy boom')
+  if (params[0].user === 'fold') connection.transaction.add_header('X-Early', 'early one\\r\\n early two\\r\\n')
   next()
 }
 exports.hook_unrecognized_command = function (next, connection, params) {
@@ -48,6 +49,13 @@ exports.hook_data_post = function (next, connection) {
   txn.notes.children = txn.body && txn.body.children.length
   const subject = txn.header.get('Subject').trim()
   txn.add_header('X-Legacy-Subject', subject.toUpperCase())
+  if (/^fold/.test(subject)) {
+    server.notes.fold = { subject: txn.header.get('Subject'), decoded: txn.header.get_decoded('Subject'), early: txn.header.get('X-Early'), empty_fold: txn.header.get('X-Empty-Fold'), trail: txn.header.get('X-Trail') }
+    if (/^fold\\s+edit$/.test(subject)) {
+      txn.remove_header('X-Edit-Me')
+      txn.add_header('X-Edit-Me', 'edited one\\r\\n edited two\\r\\n\\tthree\\r\\n')
+    }
+  }
   txn.message_stream.get_data(function (data) {
     txn.notes.size_seen = data.length
     if (/reject me/.test(data.toString())) return next(DENY, 'content refused')
@@ -56,6 +64,10 @@ exports.hook_data_post = function (next, connection) {
 }
 exports.hook_queue = function (next, connection) {
   const txn = connection.transaction
+  if (/^fold\\s+(keep|edit)$/.test(txn.header.get('Subject').trim())) {
+    txn.message_stream.get_data(function (data) { server.notes.fold_data = data.toString('latin1'); next(OK, 'fold captured') })
+    return
+  }
   server.notes.last = { body_text: txn.notes.body_text, children: txn.notes.children, from: txn.mail_from.address, to: txn.rcpt_to.map((r) => r.address), size: txn.notes.size_seen, mail_seen: connection.notes.mail_seen, header: txn.header.get('X-Legacy-Subject').trim() }
   next(OK, 'legacy queued it')
 }
@@ -253,6 +265,44 @@ describe('v3 plugins through the real server (legacy stage, 00 §5)', () => {
     const lines = log.records.map((r) => r.msg)
     const checking = lines.find((l) => l.includes('checking x@example.com')) ?? ''
     assert.match(checking, /^\[INFO\] \[[0-9A-F-]+\.\d+\] \[old_policy\] checking x@example\.com$/)
+  })
+
+  // v3 keeps a message's header folds as received, and a v3 plugin's own folds when it edits a header
+  it('keeps header folds: what the plugin reads, and the message as written', async () => {
+    const notes = registry.server.notes as Record<string, unknown>
+    const send = async (subject: string) => {
+      const c = await Client.connect(port)
+      await c.read()
+      await c.send('EHLO client.test')
+      assert.equal(await c.send('MAIL FROM:<fold@b.test>'), '250 2.1.0 <fold@b.test> OK')
+      await c.send('RCPT TO:<x@example.com>')
+      assert.equal(await c.send('DATA'), '354 go ahead, make my day')
+      c.write(`${subject}\r\nX-Edit-Me: old\r\nX-Empty-Fold:\r\n foo\r\nX-Trail: v  \r\n\r\nbody\r\n.\r\n`)
+      assert.equal(await c.read(), '250 2.0.0 fold captured')
+      c.close()
+    }
+    await send('Subject: fold\r\n keep')
+    assert.deepEqual(notes.fold, {
+      subject: 'fold\n keep\n',
+      decoded: 'fold keep',
+      early: 'early one\n early two\n',
+      empty_fold: 'foo\n',
+      trail: 'v  \n',
+    })
+    const kept = notes.fold_data as string
+    assert.match(kept, /^Received: /)
+    assert.ok(kept.includes('X-Early: early one\r\n early two\r\n'), kept)
+    assert.ok(kept.includes('Subject: fold\r\n keep\r\n'), kept)
+    assert.ok(kept.includes('X-Legacy-Subject: FOLD\r\n KEEP\r\n'), kept)
+    assert.ok(kept.includes('X-Edit-Me: old\r\n'), kept)
+    assert.ok(kept.includes('X-Empty-Fold:\r\n foo\r\n'), kept)
+    assert.ok(kept.includes('X-Trail: v  \r\n'), kept)
+    assert.ok(kept.endsWith('\r\n\r\nbody\r\n'), kept)
+    await send('Subject: fold edit')
+    const edited = notes.fold_data as string
+    assert.ok(edited.includes('X-Edit-Me: edited one\r\n edited two\r\n\tthree\r\n'), edited)
+    assert.ok(!edited.includes('X-Edit-Me: old'), edited)
+    assert.ok(edited.includes('Subject: fold edit\r\n'), edited)
   })
 })
 

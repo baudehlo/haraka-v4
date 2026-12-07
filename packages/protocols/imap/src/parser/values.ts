@@ -75,7 +75,11 @@ function ymd(day: number, monthName: string, year: number): string {
   return `${pad(year, 4)}-${pad(month + 1)}-${pad(day)}`
 }
 
-const DATE = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/
+/**
+ * A day as `6`, `06` or ` 6` (also in DATE_TIME below): RFC 9051 `date-day` is `1*2DIGIT` and `date-day-fixed` is
+ * `SP DIGIT` / `2DIGIT`; clients send either form in either place.
+ */
+const DATE = /^(\d\d| \d|\d)-([A-Za-z]{3})-(\d{4})$/
 
 /** date = date-text / DQUOTE date-text DQUOTE, as `YYYY-MM-DD`. */
 export function date(r: Reader): string {
@@ -86,7 +90,7 @@ export function date(r: Reader): string {
   return ymd(Number(m[1]), m[2] as string, Number(m[3]))
 }
 
-const DATE_TIME = /^([ \d]\d)-([A-Za-z]{3})-(\d{4}) (\d\d):(\d\d):(\d\d) ([+-])(\d\d)(\d\d)$/
+const DATE_TIME = /^(\d\d| \d|\d)-([A-Za-z]{3})-(\d{4}) (\d\d):(\d\d):(\d\d) ([+-])(\d\d)(\d\d)$/
 
 /** date-time (APPEND; the caller saw its DQUOTE), as ISO 8601 with the sender's offset: `2007-07-17T02:44:25-07:00`. */
 export function dateTime(r: Reader): string {

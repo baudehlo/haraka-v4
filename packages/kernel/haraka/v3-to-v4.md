@@ -12,7 +12,8 @@ ports under the same names. This page lists what changes. The per-feature table,
 ## Before you switch
 
 1. Install v4 beside v3 and run `haraka config check -c /path/to/haraka`. It resolves every config/plugins line and
-   validates smtp.ini, http.ini and the listeners; a directory that does not exist is an error (exit 1).
+   validates smtp.ini, http.ini and the listeners; a directory that does not exist, or has no config file, is an error
+   (exit 1). `haraka -c` on a directory that does not exist stops with that message and makes nothing.
 2. Read the boot log. Each line of config/plugins logs where it was found: your `plugins/` dir, `node_modules`, the v3
    plugins v4 ships (`packages/kernel/legacy/plugins`), or a native built-in. Built-ins that replace a v3 plugin with built-in
    behaviour (`tls`, `xclient`, `reseed_rng`, `profile`) log a notice saying where the feature lives now.
@@ -96,6 +97,12 @@ A timeout of 0 means no timeout of its own, as in v3; the phase deadline (`plugi
 install iconv` at startup, when haraka-email-message loaded. v4 loads that module with the first transaction, so the
 line comes once per process with the first message; `haraka --version`, `--help`, `config check` and the queue flags
 print nothing of the sort.
+
+**Header folds stay as v3 kept them.** A message keeps the header folds it arrived with, unless a plugin replaces that
+field. `transaction.header.get()` and `headers` give a v3 plugin the value as v3 did: folds as `\n` + WSP, ending in
+`\n`; `get_decoded()` and `headers_decoded` have the line breaks removed and nothing appended, as in v3. A header a
+plugin adds with `add_header`/`add_leading_header` keeps the folds it was given (a line break that is not a fold
+becomes one, trailing line breaks go, as v3's `Header.add`).
 
 ## Config mapping
 

@@ -44,8 +44,6 @@ const defaultIo: AuthCliIo = {
   stdin: readStdin,
 }
 
-class UsageError extends Error {}
-
 /**
  * Offline directory management for operators without the admin UI: opens the directory auth.ini names (SQLite WAL
  * and Postgres are safe next to a running server) and runs one command. Returns the exit code.
@@ -69,6 +67,12 @@ export async function runAuthCli(argv: readonly string[], io: AuthCliIo = defaul
       'tenant-admin': { type: 'boolean', default: false },
     },
   })
+  // checked before anything is opened: a bad command touches no config, directory or database
+  const problem = usageProblem(positionals, values)
+  if (problem !== null) {
+    io.err(`${problem}\n${AUTH_USAGE}`)
+    return 2
+  }
   const dir = fs.existsSync(path.join(values.config, 'config')) ? path.join(values.config, 'config') : values.config
   const log: Logger = createLogger({ sinks: [textSink((l) => io.err(`${l}\n`))], level: 'warn' }, { scope: 'admin' })
   const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, log)
@@ -93,8 +97,8 @@ export async function runAuthCli(argv: readonly string[], io: AuthCliIo = defaul
     }
     return 0
   } catch (err) {
-    io.err(`${err instanceof UsageError ? `${err.message}\n${AUTH_USAGE}` : (err as Error).message}\n`)
-    return err instanceof UsageError ? 2 : 1
+    io.err(`${(err as Error).message}\n`)
+    return 1
   } finally {
     await opened?.close()
     await loader.close()
@@ -118,11 +122,50 @@ type Values = {
 const ROLES: readonly PrincipalRole[] = ['operator', 'tenant-admin']
 
 /** `--add` and `--remove` checked against `ROLES`; `user role` needs at least one of them. */
-function roleArgs(add: readonly string[], remove: readonly string[]) {
-  if (!add.length && !remove.length) throw new UsageError('user role: --add or --remove is required')
+function roleProblem(add: readonly string[], remove: readonly string[]): string | null {
+  if (!add.length && !remove.length) return 'user role: --add or --remove is required'
   for (const role of [...add, ...remove])
-    if (!(ROLES as readonly string[]).includes(role)) throw new UsageError(`unknown role ${role}: ${ROLES.join(', ')}`)
+    if (!(ROLES as readonly string[]).includes(role)) return `unknown role ${role}: ${ROLES.join(', ')}`
+  return null
+}
+
+function roleArgs(add: readonly string[], remove: readonly string[]) {
   return { add: add as readonly PrincipalRole[], remove: remove as readonly PrincipalRole[] }
+}
+
+/** The fewest positional arguments each command takes. */
+const ARITY: Readonly<Record<string, number>> = {
+  'user add': 3,
+  'user passwd': 3,
+  'user role': 3,
+  'user enable': 3,
+  'user disable': 3,
+  'user sign-out-everywhere': 3,
+  'user del': 3,
+  'user list': 2,
+  'domain add': 3,
+  'domain list': 2,
+  'alias add': 4,
+  'alias del': 3,
+  'app-password': 2,
+  resolve: 2,
+}
+
+/** `user add x` is the command `user add`; every other command is its first word. */
+const commandKey = (args: readonly string[]): string | undefined => {
+  const [verb, sub] = args
+  return verb === 'user' || verb === 'domain' || verb === 'alias' ? `${verb} ${sub}` : verb
+}
+
+/** Why `command` would refuse `args` before it touches the directory, or null when it would run. */
+function usageProblem(args: readonly string[], v: Values): string | null {
+  const key = commandKey(args)
+  const least = ARITY[key ?? '']
+  if (least === undefined) return `unknown command: ${args.join(' ') || '(none)'}`
+  if (args.length < least) return `${args.slice(0, 2).join(' ') || 'command'}: missing arguments`
+  if (key === 'user role') return roleProblem(v.add, v.remove)
+  if (key === 'user passwd' && !v['password-stdin']) return '--password-stdin is required'
+  return null
 }
 
 async function command(
@@ -133,9 +176,6 @@ async function command(
   changed: (principal: PrincipalId, change: CredentialChange) => Promise<void>,
 ): Promise<void> {
   const admin = directory.admin
-  const need = (n: number) => {
-    if (args.length < n) throw new UsageError(`${args.slice(0, 2).join(' ') || 'command'}: missing arguments`)
-  }
   const writable = (): DirectoryAdmin => {
     if (!admin) throw new Error(`${directory.name} is read-only`)
     return admin
@@ -146,18 +186,15 @@ async function command(
     return p
   }
   const password = async () => {
-    if (!v['password-stdin']) throw new UsageError('--password-stdin is required')
     const pw = await io.stdin()
     if (!pw) throw new Error('empty password')
     return pw
   }
   const json = (x: unknown) => io.out(`${JSON.stringify(x)}\n`)
   const tenant = (v.tenant ?? null) as TenantId | null
-  const [verb, sub, arg, ...rest] = args
-  const key = verb === 'user' || verb === 'domain' || verb === 'alias' ? `${verb} ${sub}` : verb
-  switch (key) {
+  const [, sub, arg, ...rest] = args
+  switch (commandKey(args)) {
     case 'user add': {
-      need(3)
       const login = arg as string
       const roles: PrincipalRole[] = [
         ...(v.operator ? ['operator' as const] : []),
@@ -178,14 +215,12 @@ async function command(
       return json(p)
     }
     case 'user passwd': {
-      need(3)
       const p = await principal(arg as string)
       await writable().setPassword(p.id, await password())
       await changed(p.id, 'password')
       return io.out(`password set for ${p.name}\n`)
     }
     case 'user role': {
-      need(3)
       const { add, remove } = roleArgs(v.add, v.remove)
       const p = await principal(arg as string)
       const roles = new Set(p.roles ?? [])
@@ -195,20 +230,17 @@ async function command(
     }
     case 'user enable':
     case 'user disable': {
-      need(3)
       const p = await principal(arg as string)
       const updated = await writable().upsertPrincipal({ ...p, disabled: sub === 'disable' })
       if (updated.disabled && !p.disabled) await changed(p.id, 'disabled')
       return json(updated)
     }
     case 'user sign-out-everywhere': {
-      need(3)
       const p = await principal(arg as string)
       await changed(p.id, 'sign-out-everywhere')
       return io.out(`signed out ${p.name} everywhere\n`)
     }
     case 'user del': {
-      need(3)
       const p = await principal(arg as string)
       await writable().deletePrincipal(p.id)
       await changed(p.id, 'deleted')
@@ -231,7 +263,6 @@ async function command(
       return
     }
     case 'domain add': {
-      need(3)
       const aliasOf = v['alias-of']
       await writable().upsertDomain({
         name: arg as DomainName,
@@ -246,24 +277,18 @@ async function command(
         io.out(`${d.name}\t${d.kind}${d.aliasOf ? `\t${d.aliasOf}` : ''}\n`)
       return
     case 'alias add':
-      need(4)
       await writable().upsertAlias({ address: arg as string, targets: rest, tenant })
       return io.out(`${arg} -> ${rest.join(', ')}\n`)
     case 'alias del':
-      need(3)
       await writable().deleteAlias(arg as string)
       return io.out(`deleted ${arg}\n`)
     case 'app-password': {
-      need(2)
       const p = await principal(sub as string)
       const { credential, secret } = await writable().createAppPassword(p.id, v.label ?? 'app password', v.scope)
       return io.out(`${secret}\t${credential.id}\t${credential.scopes?.join(',') || 'all protocols'}\n`)
     }
     case 'resolve':
-      need(2)
       return json(await directory.resolveAddress(sub as string))
-    default:
-      throw new UsageError(`unknown command: ${args.join(' ') || '(none)'}`)
   }
 }
 

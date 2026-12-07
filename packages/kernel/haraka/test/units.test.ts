@@ -6,6 +6,7 @@ import { Resolver } from 'node:dns/promises'
 import { PassThrough, Writable } from 'node:stream'
 import { describe, it } from 'node:test'
 import { createConfigLoader } from '@haraka/config'
+import { Transaction } from '@haraka/legacy'
 import { waitFor } from '@haraka/testing'
 import { accept, createLogger, disconnect, reject, reply, tempfail, textSink } from '@haraka/core'
 import constants from 'haraka-constants'
@@ -271,16 +272,30 @@ describe('reply mapping (00 §3.2.2)', () => {
   })
 })
 
+/** The parts of haraka-email-message's `Header` the compat view is held to. */
+interface V3Header {
+  parse(lines: string[]): void
+  get(key: string): string
+  get_all(key: string): string[]
+  get_decoded(key: string): string
+  headers: Record<string, string[]>
+  headers_decoded: Record<string, string[]>
+  add_end(key: string, value: string): void
+  remove(key: string): void
+  lines(): string[]
+  toString(): string
+}
+
 describe('legacy header and message_stream views', () => {
   it('reads and edits the v4 header list in v3 shapes', () => {
     const h = Headers.parse('Subject: =?UTF-8?B?aMOp?=\r\nTo: a\r\nTo: b')
     const v3 = new LegacyHeader(() => h)
     assert.equal(v3.get('subject'), '=?UTF-8?B?aMOp?=\n')
-    assert.equal(v3.get_decoded('Subject'), 'hé\n')
+    assert.equal(v3.get_decoded('Subject'), 'hé')
     assert.deepEqual(v3.get_all('to'), ['a\n', 'b\n'])
     assert.equal(v3.get('none'), '')
     assert.deepEqual(v3.get_all('none'), [])
-    assert.deepEqual(v3.headers_decoded.subject, ['hé\n'])
+    assert.deepEqual(v3.headers_decoded.subject, ['hé'])
     v3.add('X-Top', 'one\ntwo')
     v3.add_end('X-End', 'e')
     v3.remove('to')
@@ -293,6 +308,103 @@ describe('legacy header and message_stream views', () => {
     v3.add_end('X-Bare-Cr', 'a\rInjected: 1\r\nB: 2')
     assert.deepEqual(h.get('x-bare-cr'), ['a Injected: 1 B: 2'])
     assert.deepEqual(h.get('injected'), [])
+  })
+
+  // v3 Header: `get`/`headers` keep the fold as `\n` + WSP (a plugin `.trim()`s it), `get_decoded`/`headers_decoded`
+  // have the line breaks removed and nothing appended; a fold may start right after the colon (`\s*` in parse)
+  it('reads folded fields as v3 Header did', () => {
+    const v3 = new LegacyHeader(() =>
+      Headers.parse('Subject: folded one\r\n two\r\n\tthree\r\nX-Empty-Fold:\r\n foo\r\nX-Trail: v  \r\n'),
+    )
+    assert.equal(v3.get('subject'), 'folded one\n two\n\tthree\n')
+    assert.deepEqual(v3.get_all('x-empty-fold'), ['foo\n'])
+    assert.equal(v3.get('x-trail'), 'v  \n')
+    assert.deepEqual(
+      { ...v3.headers },
+      {
+        subject: ['folded one\n two\n\tthree\n'],
+        'x-empty-fold': ['foo\n'],
+        'x-trail': ['v  \n'],
+      },
+    )
+    assert.equal(v3.get_decoded('Subject'), 'folded one two\tthree')
+    assert.deepEqual(
+      { ...v3.headers_decoded },
+      {
+        subject: ['folded one two\tthree'],
+        'x-empty-fold': ['foo'],
+        'x-trail': ['v  '],
+      },
+    )
+  })
+
+  // v3 Header.add (trimNewlines, foldContinuations): the folds a plugin gives stay folds in the message as written,
+  // trailing line breaks go, a line break that is not a fold becomes one, so the value stays one field
+  it('keeps the folds of a header a v3 plugin adds, as v3 Header.add did', () => {
+    const h = Headers.parse('Subject: folded one\r\n two\r\nX-Edit-Me: old\r\n')
+    const v3 = new LegacyHeader(() => h)
+    v3.remove('X-Edit-Me')
+    v3.add_end('X-Edit-Me', v3.get('Subject'))
+    v3.add_end('X-Tab-Fold', 'edited one\r\n edited two\r\n\tthree\r\n')
+    v3.add('X-Bare', 'one\ntwo\r\n')
+    v3.add_end('X-Cr', 'a\rb\n\nc')
+    assert.deepEqual(v3.get_all('x-edit-me'), ['folded one\n two\n'])
+    assert.deepEqual(v3.get_all('x-tab-fold'), ['edited one\n edited two\n\tthree\n'])
+    assert.deepEqual(v3.get_all('x-cr'), ['a\n b\n \n c\n'])
+    assert.deepEqual(v3.lines(), [
+      'X-Bare: one\n two\n',
+      'Subject: folded one\n two\n',
+      'X-Edit-Me: folded one\n two\n',
+      'X-Tab-Fold: edited one\n edited two\n\tthree\n',
+      'X-Cr: a\n b\n \n c\n',
+    ])
+    assert.equal(
+      h.render().toString(),
+      'X-Bare: one\r\n two\r\nSubject: folded one\r\n two\r\nX-Edit-Me: folded one\r\n two\r\n' +
+        'X-Tab-Fold: edited one\r\n edited two\r\n\tthree\r\nX-Cr: a\r\n b\r\n \r\n c\r\n\r\n',
+    )
+  })
+
+  it('matches the v3 Header for the same lines and edits', () => {
+    const lines = [
+      'Subject: folded one\n two\n\tthree\n',
+      'X-Empty-Fold:\n foo\n',
+      'X-Enc: =?UTF-8?B?aMOp?=\n  folded\n',
+      'X-Trail: v  \n',
+      'X-Multi: a\n  \n  b\n',
+      'Received: from a\n by b\n',
+    ]
+    const v3Header = new Transaction().header as V3Header
+    v3Header.parse(lines)
+    const h = Headers.parse(lines.join(''))
+    const view = new LegacyHeader(() => h)
+    for (const key of ['subject', 'x-empty-fold', 'x-enc', 'x-trail', 'x-multi', 'received', 'none']) {
+      assert.equal(view.get(key), v3Header.get(key), `get ${key}`)
+      assert.deepEqual(view.get_all(key), v3Header.get_all(key), `get_all ${key}`)
+      assert.equal(view.get_decoded(key), v3Header.get_decoded(key), `get_decoded ${key}`)
+    }
+    assert.deepEqual({ ...view.headers }, { ...v3Header.headers })
+    assert.deepEqual({ ...view.headers_decoded }, { ...v3Header.headers_decoded })
+    const edits: readonly (readonly [string, string])[] = [
+      ['X-Top', 'one\ntwo'],
+      ['X-End', 'line one\n line two\n'],
+      ['X-CrLf-Tab', 'a\r\n\tb\r\n c'],
+      ['X-Trail-Nl', 'value\r\n'],
+    ]
+    for (const [key, value] of edits) {
+      v3Header.add_end(key, value)
+      view.add_end(key, value)
+    }
+    v3Header.remove('received')
+    view.remove('received')
+    assert.equal(view.toString(), v3Header.toString().replace(/\r\n/g, '\n'))
+    assert.deepEqual(view.get_all('x-trail-nl'), ['value\n'])
+    // the message as written: v3 re-renders header_list with CRLF line endings (haraka-message-stream)
+    const written = `${v3Header
+      .lines()
+      .map((l) => l.replace(/\r?\n/g, '\r\n'))
+      .join('')}\r\n`
+    assert.equal(h.render().toString(), written)
   })
 
   // haraka-message-stream 2.x options as v3 smtp_client uses them (GHSA-g5rr-3jv6-cjvv): `dot_stuffed: false` keeps

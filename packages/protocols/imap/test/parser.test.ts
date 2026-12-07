@@ -172,8 +172,18 @@ describe('parser: strings and values', () => {
       { name: 'APPEND' }
     >
     assert.equal(c.messages[0]?.internalDate, '1994-02-07T22:43:04-08:00')
+    const append = (text: string) =>
+      (ok(text, { state: 'authenticated' }) as Extract<Command, { name: 'APPEND' }>).messages[0]?.internalDate
+    assert.equal(append('a APPEND x "07-Feb-1994 22:43:04 -0800" {1}\r\nx'), '1994-02-07T22:43:04-08:00')
+    // RFC 9051 date-day-fixed is `SP DIGIT` / `2DIGIT`, but clients send a one-digit day bare (and a SEARCH date padded)
+    assert.equal(append('a APPEND x "7-Feb-1994 22:43:04 -0800" {1}\r\nx'), '1994-02-07T22:43:04-08:00')
+    assert.deepEqual(pick(ok('a SEARCH SINCE " 7-feb-1994"'), 'keys'), { keys: { key: 'SINCE', date: '1994-02-07' } })
+    assert.deepEqual(pick(ok('a SEARCH SINCE 7-feb-1994'), 'keys'), { keys: { key: 'SINCE', date: '1994-02-07' } })
     bad('a APPEND x "07-Feb-1994 24:43:04 -0800" {1}\r\nx', /Invalid date-time/, { state: 'authenticated' })
     bad('a APPEND x "07-Feb-1994 2:43:04 -0800" {1}\r\nx', /Invalid date-time/, { state: 'authenticated' })
+    bad('a APPEND x "  7-Feb-1994 22:43:04 -0800" {1}\r\nx', /Invalid date-time/, { state: 'authenticated' })
+    bad('a SEARCH SINCE "  7-feb-1994"', /Invalid date/)
+    bad('a APPEND x "007-Feb-1994 22:43:04 -0800" {1}\r\nx', /Invalid date-time/, { state: 'authenticated' })
   })
 
   test('mailbox names: INBOX folding, modified UTF-7, UTF-8', () => {
