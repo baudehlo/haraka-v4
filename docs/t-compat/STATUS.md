@@ -17,8 +17,22 @@ failed before the fix.
    it end to end, with a plugin edit in the middle. Docs: v3-to-v4.md, internals-v3-to-v4.md.
    Not changed (surfaced): v3 `Header.add` Q-encodes a non-ASCII value (`libmime.encodeWords`); the compat passes it
    through as UTF-8. A plugin that adds a folded value with `\r\n` and reads it back sees `\n` in the compat view.
+
 2. **IMAP date-time with a bare one-digit day.** `DATE_TIME` (`packages/protocols/imap/src/parser/values.ts`)
    required `SP DIGIT` or `2DIGIT`, so `APPEND "6-Dec-2026 01:02:03 +0000"` got `BAD … Invalid date-time`. The day
    is now `6`, `06` or ` 6` in both `DATE_TIME` (APPEND) and `DATE` (SEARCH dates), which is the lenient union of
    RFC 9051 `date-day` and `date-day-fixed`. Two spaces or three digits stay BAD. Tests: parser.test.ts (both
    forms, padded and bare, plus the rejects) and an end-to-end APPEND in session-edges.test.ts. README: parser bullet.
+
+3. **CLI edge cases** (two commits).
+   - `haraka -c <missing dir>` (`packages/kernel/haraka/src/cli.ts`): `main` now answers `config directory <dir> does
+     not exist (haraka quickstart <domain> writes one)`, exit 1, before `runDaemon`; before, it booted on defaults,
+     made `<dir>/queue` and died with an ENOENT stack writing `admin.token`. Test: cli.test.ts (the message, and
+     that the directory still does not exist).
+   - `haraka config check` on an existing directory without config files: `config directory <dir> has no config files
+     (…)`, exit 1 (dot files and subdirectories do not count; one `me` file passes). Test: cli.test.ts.
+   - `haraka auth <bad command>` (`packages/services/auth/src/cli.ts`): the command shape (name, arity, `user role`
+     roles, `user passwd --password-stdin`) is checked by `usageProblem` right after argument parsing; the usage
+     prints and nothing is opened (`runAuthCli` used to create `<dir>/data/directory.sqlite` first: the repo's own
+     `data/` was made by cli.test.ts). `UsageError` and the per-case `need()` calls are gone. Test: auth cli.test.ts
+     (nine bad commands, the directory stays empty). READMEs: haraka CLI block, auth CLI block, v3-to-v4.md step 1.
