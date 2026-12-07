@@ -56,10 +56,7 @@ after(async () => {
 })
 
 const session = async (username: string, password: string) => {
-  const s = new AdminSession(
-    { title: 'T', authUrl: `${suite.url}/auth`, apiUrl: `${suite.url}/api/v1` },
-    cookieFetch(suite.url),
-  )
+  const s = new AdminSession({ authUrl: `${suite.url}/auth`, apiUrl: `${suite.url}/api/v1` }, cookieFetch(suite.url))
   await s.signIn(username, password)
   assert.equal(s.state.status, 'ready', s.state.error ?? '')
   return s

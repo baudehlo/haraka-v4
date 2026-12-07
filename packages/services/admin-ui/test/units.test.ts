@@ -20,6 +20,7 @@ import { formatRoute, parseRoute } from '../src/routes.ts'
 import { dnsCounts, dnsWarnings, type DomainStatus, domainSeverity } from '../src/dns-status.ts'
 import { OPERATOR_REQUIRED, type QueueItem, queueQuery } from '../src/server-api.ts'
 import { Store } from '../src/store.ts'
+import { webmailLink } from '../src/webmail-link.ts'
 import {
   addressList,
   banTarget,
@@ -528,4 +529,19 @@ test('DNS warnings: red for failing required checks, amber for advice, each link
   )
   assert.deepEqual(domains.map(domainSeverity), ['warn', 'error', null])
   assert.deepEqual(dnsCounts(domains), { failing: 1, warning: 1 })
+})
+
+test('the webmail link shows when the webmail answers at its URL', async () => {
+  const installed = async (url: string) =>
+    url === '/webmail/config.json' ? Response.json({ title: 'Webmail' }) : new Response('', { status: 404 })
+  assert.equal(await webmailLink('/webmail/', installed), '/webmail/')
+  assert.equal(await webmailLink('/webmail', installed), '/webmail')
+  assert.equal(await webmailLink('/mail/', installed), null)
+  assert.equal(await webmailLink('', installed), null)
+  assert.equal(
+    await webmailLink('/webmail/', async () => {
+      throw new TypeError('Failed to fetch')
+    }),
+    null,
+  )
 })

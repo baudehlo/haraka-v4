@@ -157,3 +157,13 @@ test('WCAG AA (>= 4.5:1) visible-text contrast passes across admin views in ligh
     }
   }
 })
+
+test('the header links back to the webmail, which shares the session', async ({ page }) => {
+  await signIn(page, USER.username, USER.password)
+  const back = page.getByRole('link', { name: 'Back to webmail' })
+  await expect(back).toHaveAttribute('href', '/webmail/')
+  const session = page.waitForResponse((r) => r.url().endsWith('/auth/session'))
+  await back.click()
+  await expect(page).toHaveURL(/\/webmail\/$/)
+  expect((await session).status()).toBe(200)
+})

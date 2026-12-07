@@ -9,6 +9,8 @@ export const adminConfigShape = {
     title: 'string=Haraka Admin',
     auth_url: 'string=/auth',
     api_url: 'string=/api/v1',
+    /** The webmail, linked from the header when it answers there; empty = no link. */
+    webmail_url: 'string=/webmail/',
     /** The built app; empty = this package's `ui-dist`, built at start when missing. */
     assets: 'string=',
   },
@@ -21,7 +23,7 @@ export const adminConfigShape = {
 export type AdminConfig = Infer<typeof adminConfigShape>
 
 export function runtimeConfig(c: AdminConfig): RuntimeConfig {
-  return { title: c.main.title, authUrl: c.main.auth_url, apiUrl: c.main.api_url }
+  return { title: c.main.title, authUrl: c.main.auth_url, apiUrl: c.main.api_url, webmailUrl: c.main.webmail_url }
 }
 
 /** The app page's CSP: no inline script or style, no framing, no forms posting anywhere, API calls to self only. */

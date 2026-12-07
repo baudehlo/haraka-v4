@@ -53,6 +53,16 @@ export function webmailService(opts: WebmailServiceOptions = {}): ServiceFactory
       auth: 'none',
       handle: async (request) => serve(request),
     }
+    // The server's bare address opens the webmail; every other path stays with its own mount (or 404).
+    const root: HttpMount = {
+      prefix: '/',
+      exact: true,
+      auth: 'none',
+      handle: async (request) =>
+        request.method === 'GET' || request.method === 'HEAD'
+          ? new Response(null, { status: 302, headers: headers({ location: `${prefix}/` }) })
+          : new Response('method not allowed', { status: 405, headers: headers({ allow: 'GET, HEAD' }) }),
+    }
 
     function headers(extra: Record<string, string>): Headers {
       return new Headers({ ...SECURITY_HEADERS, 'content-security-policy': appCsp(config), ...extra })
@@ -101,7 +111,7 @@ export function webmailService(opts: WebmailServiceOptions = {}): ServiceFactory
 
     return {
       name: 'webmail',
-      http: [mount],
+      http: prefix === '' ? [mount] : [mount, root],
       start: async () => {
         const missing = !existsSync(path.join(dir, 'index.html'))
         if (missing && !build) {

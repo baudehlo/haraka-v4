@@ -32,7 +32,10 @@ export async function devServer(opts: DevServerOptions = {}): Promise<DevServer>
   const config = createConfigLoader(
     {
       kind: 'objects',
-      objects: { webmail: { main: { ...(opts.assets ? { assets: opts.assets } : {}), ...opts.webmail } } },
+      // no admin UI behind the fake: no probe for it
+      objects: {
+        webmail: { main: { admin_url: '', ...(opts.assets ? { assets: opts.assets } : {}), ...opts.webmail } },
+      },
       env: false,
     },
     log,

@@ -37,6 +37,8 @@ export interface SuiteOptions {
   readonly port?: number
   /** Mount `/__test` (zone controls). */
   readonly testHooks?: boolean
+  /** Compose `@haraka/webmail` too, for the header's link to it. */
+  readonly webmail?: boolean
   /** The admin UI's `assets` dir; default: the package's ui-dist, built at start when missing. */
   readonly assets?: string
   /** Keep the data here instead of a temp dir removed on close. */
@@ -83,6 +85,7 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
           'deliver',
           'outbound',
           ...(opts.testHooks ? [here('./test-hooks.ts')] : []),
+          ...(opts.webmail ? ['@haraka/webmail'] : []),
           '@haraka/admin-ui',
         ],
         me: ME,

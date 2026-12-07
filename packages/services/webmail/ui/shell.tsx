@@ -1,6 +1,7 @@
 import type { JSX } from 'preact'
 import type { RefObject } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { adminLink } from '../src/admin-link.ts'
 import { emptyDraft } from '../src/compose.ts'
 import { formatRoute, type Route } from '../src/routes.ts'
 import { calendarQuery } from './calendar.tsx'
@@ -130,10 +131,14 @@ export function TopBar({
   /** The contacts on screen (the user's, or a shared account's). */
   contactsStore: { search: string; show: (q: string) => void }
 }): JSX.Element {
-  const { navigate, auth } = useApp()
+  const { navigate, auth, config } = useApp()
   const apps = useApps()
   const name = apps.find((a) => a.section === section)?.label ?? 'Mail'
   const user = auth.current?.username ?? ''
+  const [admin, setAdmin] = useState<string | null>(null)
+  useEffect(() => {
+    void adminLink(config.adminUrl).then(setAdmin)
+  }, [config.adminUrl])
   const theme = (t: Theme, label: string): MenuEntry => ({ label, checked: getTheme() === t, run: () => setTheme(t) })
   return (
     <header class="topbar">
@@ -185,6 +190,7 @@ export function TopBar({
                 label: 'Appearance',
                 items: [theme('system', 'Match the system'), theme('light', 'Light'), theme('dark', 'Dark')],
               },
+              admin !== null && { label: 'Admin panel', icon: 'external', run: () => location.assign(admin) },
               '-',
               { label: 'Sign out', icon: 'logout', run: onSignOut },
             ])
