@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(webmail): fit phones; stop iOS input zoom
 - feat(core): use @standard-schema/spec types
 - feat(config): own ConfigError, no core import
 - refactor: move pluginConfig to haraka
