@@ -1,6 +1,6 @@
 import { isIP } from 'node:net'
 
-import type { StandardSchemaIssue, StandardSchemaResult } from '@haraka/core'
+import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { ConfigSchema, Field, FieldDef, FieldType, Infer, JsonSchema, Shape } from './schema.ts'
 import { ConfigError } from './snapshot.ts'
 
@@ -199,7 +199,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** Keys not in the shape are ignored: v3 tolerated them, and plugin bindings may carry extra args. */
-function validateNode(node: Node, input: unknown, path: Path, issues: StandardSchemaIssue[]): unknown {
+function validateNode(node: Node, input: unknown, path: Path, issues: StandardSchemaV1.Issue[]): unknown {
   if (node.kind === 'field') {
     const { field } = node
     if (input === undefined || input === null) {
@@ -296,8 +296,8 @@ export function schema<const S extends Shape>(shape: S): ConfigSchema<Infer<S>> 
     '~standard': {
       version: 1,
       vendor: 'haraka',
-      validate(value: unknown): StandardSchemaResult<Infer<S>> {
-        const issues: StandardSchemaIssue[] = []
+      validate(value: unknown): StandardSchemaV1.Result<Infer<S>> {
+        const issues: StandardSchemaV1.Issue[] = []
         const out = validateNode(root, value, [], issues)
         return issues.length ? { issues } : { value: out as Infer<S> }
       },

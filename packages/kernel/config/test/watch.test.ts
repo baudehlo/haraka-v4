@@ -5,8 +5,9 @@ import path from 'node:path'
 import { beforeEach, describe, it, mock } from 'node:test'
 
 import { createConfigLoader, schema, type WatchDir } from '@haraka/config'
-import { createLogger, type LogRecord, type StandardSchemaV1 } from '@haraka/core'
+import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { tmpDir, writeTree } from '../../../../test/support/tmp.ts'
+import { type Line, recordingLog } from './log.ts'
 
 const smtp = schema({ main: { port: 'int=25', secret: 'secret?' } })
 
@@ -37,8 +38,8 @@ function setup(
 ) {
   const dir = tmpDir('watch')
   writeTree(dir, files)
-  const records: LogRecord[] = []
-  const log = createLogger({ sinks: [{ format: 'json', write: (r) => records.push(r) }] }, { scope: 'boot' })
+  const records: Line[] = []
+  const log = recordingLog(records)
   const w = fakeWatch(opts.onArm)
   const loader = createConfigLoader(
     {
@@ -153,8 +154,8 @@ describe('config watch (fake watcher)', () => {
     assert.ok(records.some((r) => r.level === 'warn' && /watch on .* failed: EPERM/.test(r.msg)))
     await loader.close()
     const missing = path.join(tmpDir('watch'), 'missing')
-    const r2: LogRecord[] = []
-    const log = createLogger({ sinks: [{ format: 'json', write: (r) => r2.push(r) }] }, { scope: 'boot' })
+    const r2: Line[] = []
+    const log = recordingLog(r2)
     createConfigLoader({ kind: 'directory', dir: missing, watch: true }, log, { watch: fakeWatch().watch })
     assert.ok(r2.some((r) => /cannot watch .*missing: ENOENT/.test(r.msg)))
   })
@@ -173,11 +174,7 @@ describe('config watch (fake watcher)', () => {
         },
       },
     }
-    const loader = createConfigLoader(
-      { kind: 'directory', dir, watch: false },
-      createLogger({ sinks: [] }, { scope: 'boot' }),
-      {},
-    )
+    const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, recordingLog(), {})
     const h = await loader.load('v.json', slowFirst as never)
     writeTree(dir, { 'v.json': '{"n":2}' })
     const first = loader.reload('v.json')

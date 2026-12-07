@@ -45,7 +45,8 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
 - Plugin loading: `parsePluginsFile`, `resolvePlugin`, `loadPlugins`.
 - Runtime: `createLogger`, `createScopedLogger`, `logScope`, `textSink`, `jsonSink`, `logfmtSink`, `createNotes`,
   `defineNote`, `createResultStore`, `bindResults`.
-- Errors: `HarakaError`, `AbortError`, `PluginError`, `DEFAULT_ON_ERROR`.
+- Errors: `HarakaError`, `AbortError`, `PluginError`, `DEFAULT_ON_ERROR`. `instanceof HarakaError` is also true for
+  any Error with a string `code` and a boolean `temporary` (`@haraka/config`'s `ConfigError`).
 - `retryBusy(fn)`: SQLite setup (the WAL switch, the schema) retried on SQLITE_BUSY, which SQLite returns at once
   when several processes open one new file together.
 - Line safety (`line-safe.ts`): `hasControl`, `assertLineSafe` (untrusted text in a line protocol) and
@@ -75,10 +76,12 @@ None of its own. The kernel's input is `config/plugins`, read by `parsePluginsFi
 
 - Enhanced status codes (RFC 3463) on every reject and tempfail decision.
 - draft-degennaro-mta-hooks-02 object model (types only; the client is in `@haraka/external`).
+- Standard Schema v1: `StandardSchemaV1` and its members under flat names (`StandardSchemaIssue`,
+  `StandardSchemaResult`, `StandardSchemaProps`, `InferInput`, `InferOutput`), from `@standard-schema/spec`.
 
 ## Depends on / used by
 
-- Depends on: no workspace package.
+- Depends on: no workspace package; `@standard-schema/spec` (types only).
 - Used by: every other package.
 
 ## Tests
