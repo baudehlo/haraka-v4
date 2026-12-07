@@ -121,7 +121,7 @@ async function post(url: string, body: Uint8Array, timeoutMs: number): Promise<U
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/ocsp-request', accept: 'application/ocsp-response' },
-    body,
+    body: Buffer.from(body),
     redirect: 'error',
     signal: AbortSignal.timeout(timeoutMs),
   })
