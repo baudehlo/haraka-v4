@@ -26,6 +26,7 @@ import type {
 } from '@haraka/core'
 import { createNotes } from '@haraka/core'
 import type { MimeBody } from '@haraka/message-index'
+import { is_local_ip, is_private_ip } from '@haraka/net-utils'
 import constants from 'haraka-constants'
 import HarakaNotes from 'haraka-notes'
 import HarakaResults from '@haraka/results'
@@ -60,15 +61,11 @@ export class RemoteState {
   }
 }
 
-const PRIVATE = [/^10\./, /^192\.168\./, /^172\.(1[6-9]|2\d|3[01])\./, /^169\.254\./, /^f[cd]/i, /^fe80:/i]
-const LOCAL = [/^127\./, /^::1$/, /^::ffff:127\./]
-
-export const isLocalIp = (ip: string): boolean => LOCAL.some((re) => re.test(ip))
-
+/** v3 connection.js: haraka-net-utils decides, and a local address is also private. */
 export function remoteState(ip: string, port: number, everyHopLocal?: boolean): RemoteState {
   const r = new RemoteState(ip, port)
-  r.is_local = isLocalIp(ip)
-  r.is_private = r.is_local || PRIVATE.some((re) => re.test(ip))
+  r.is_local = is_local_ip(ip)
+  r.is_private = r.is_local || is_private_ip(ip)
   r.every_hop_local = everyHopLocal ?? r.is_local
   return r
 }
@@ -158,7 +155,7 @@ export class SmtpSession implements Session {
       remote: remoteState(
         opts.remote.ip,
         opts.remote.port,
-        opts.proxy === null ? undefined : isLocalIp(opts.proxy.proxyIp) && isLocalIp(opts.remote.ip),
+        opts.proxy === null ? undefined : is_local_ip(opts.proxy.proxyIp) && is_local_ip(opts.remote.ip),
       ),
       local: { ip: opts.local.ip, port: opts.local.port, host: opts.local.host, info: 'Haraka' },
       hello: { host: null, verb: null },

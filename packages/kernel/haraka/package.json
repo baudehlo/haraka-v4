@@ -30,6 +30,7 @@
     "@haraka/mailauth": "*",
     "@haraka/mcp": "*",
     "@haraka/message-index": "*",
+    "@haraka/net-utils": "2.1.1",
     "@haraka/notify": "*",
     "@haraka/outbound": "*",
     "@haraka/plugin-bundled": "*",

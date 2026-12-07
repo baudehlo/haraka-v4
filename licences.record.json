@@ -140,7 +140,13 @@
   "@haraka/email-address": [
     "MIT"
   ],
+  "@haraka/net-utils": [
+    "MIT"
+  ],
   "@haraka/results": [
+    "MIT"
+  ],
+  "@haraka/tld": [
     "MIT"
   ],
   "@hono/node-server": [
