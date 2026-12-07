@@ -14,7 +14,8 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
   `/.well-known/carddav` on the DAV host redirect to the DAV URL (not followed, verified HTTPS); reports what to
   publish or change.
 - DKIM keys in `@haraka/outbound`'s signer layout (`<keys_dir>/<domain>/<selector>.pem`), RSA or Ed25519, with
-  pending → active → retired rotation; activation checks that the TXT record resolves (or is forced).
+  pending → active → retired rotation per algorithm (an RSA and an Ed25519 key sign side by side); activation checks
+  that the TXT record resolves (or is forced) and retires the active key of the same algorithm.
 - ACME (RFC 8555) HTTP-01 client and manager: account key, CSR, order, challenge responder on the shared listener (or
   a standalone port-80 listener), issuance, renewal before expiry; issued certificates are served to the TLS
   listeners through a cert store with live swap. `selfSignedCertificate` for first starts. At start the service

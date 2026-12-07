@@ -139,7 +139,7 @@ describe('onboard API', () => {
         record: DnsRecord
       }[]
     const first = (await keys())[0] as { selector: string }
-    const next = await op.post('/api/v1/onboard/domains/example.test/dkim', { algorithm: 'ed25519-sha256' })
+    const next = await op.post('/api/v1/onboard/domains/example.test/dkim', { algorithm: 'rsa-sha256' })
     assert.equal(next.status, 201)
     assert.equal(next.body.state, 'pending')
     const refused = await op.post(`/api/v1/onboard/domains/example.test/dkim/${next.body.selector}/activate`)

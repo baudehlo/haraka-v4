@@ -5,7 +5,7 @@ import path from 'node:path'
 import { after, describe, test } from 'node:test'
 import { fileKeyStore, signMessage } from '@haraka/outbound'
 import { dkimVerify } from 'mailauth/lib/dkim/verify.js'
-import { DkimKeyDirectory, DkimKeyError, dkimRecordValue, nextSelector } from '../src/index.ts'
+import { DkimKeyDirectory, DkimKeyError, type DkimKeyFile, dkimRecordValue, nextSelector } from '../src/index.ts'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-onboard-dkim-'))
 after(() => fs.rmSync(tmp, { recursive: true, force: true }))
@@ -46,35 +46,56 @@ describe('DKIM key directory', () => {
 
   test('rotation: the next key waits in pending/, activation retires the old one', async () => {
     day += 86_400_000 * 30
-    const next = await keys.generate('example.test', 'ed25519-sha256')
+    const next = await keys.generate('example.test', 'rsa-sha256', 1024)
     assert.equal(next.state, 'pending')
-    assert.equal(next.selector, 'e20261229')
-    assert.equal(next.bits, undefined)
-    assert.ok(fs.existsSync(path.join(dir, 'example.test', 'pending', 'e20261229.pem')))
+    assert.equal(next.selector, 'r20261229')
+    assert.equal(next.bits, 1024)
+    assert.ok(fs.existsSync(path.join(dir, 'example.test', 'pending', 'r20261229.pem')))
     const before = await keys.list('example.test')
     assert.deepEqual(
       before.map((k) => `${k.selector}:${k.state}`),
-      ['r20261129:active', 'e20261229:pending'],
+      ['r20261129:active', 'r20261229:pending'],
     )
     // still signing with the old key only
     assert.equal((await fileKeyStore(dir, 0).keys('example.test')).length, 1)
+    const after = await keys.activate('example.test', 'r20261229')
+    assert.deepEqual(
+      after.map((k) => `${k.selector}:${k.state}`),
+      ['r20261229:active', 'r20261129:retired'],
+    )
+    const txt = { 'r20261229._domainkey.example.test': dkimRecordValue(next.algorithm, next.publicKey) }
+    assert.deepEqual(await signAndVerify(dir, txt), ['r20261229:pass'])
+    assert.deepEqual(await keys.activate('example.test', 'r20261229'), after)
+  })
+
+  test('RSA and Ed25519 sign side by side: activating a key retires only the active key of its algorithm', async () => {
+    const ed = await keys.generate('example.test', 'ed25519-sha256')
+    assert.equal(ed.state, 'pending')
+    assert.equal(ed.selector, 'e20261229')
+    assert.equal(ed.bits, undefined)
     const after = await keys.activate('example.test', 'e20261229')
     assert.deepEqual(
       after.map((k) => `${k.selector}:${k.state}`),
-      ['e20261229:active', 'r20261129:retired'],
+      ['e20261229:active', 'r20261229:active', 'r20261129:retired'],
     )
-    const txt = { 'e20261229._domainkey.example.test': dkimRecordValue(next.algorithm, next.publicKey) }
-    assert.deepEqual(await signAndVerify(dir, txt), ['e20261229:pass'])
-    assert.deepEqual(await keys.activate('example.test', 'e20261229'), after)
+    const rsa = after.find((k) => k.selector === 'r20261229') as DkimKeyFile
+    const txt = {
+      'r20261229._domainkey.example.test': dkimRecordValue(rsa.algorithm, rsa.publicKey),
+      'e20261229._domainkey.example.test': dkimRecordValue(ed.algorithm, ed.publicKey),
+    }
+    assert.deepEqual(await signAndVerify(dir, txt), ['r20261229:pass', 'e20261229:pass'])
   })
 
   test('a retired key can come back; active keys cannot be removed; pending and retired can', async () => {
-    await keys.activate('example.test', 'r20261129')
+    assert.deepEqual(
+      (await keys.activate('example.test', 'r20261129')).map((k) => `${k.selector}:${k.state}`),
+      ['e20261229:active', 'r20261129:active', 'r20261229:retired'],
+    )
     await assert.rejects(keys.remove('example.test', 'r20261129'), (e: DkimKeyError) => e.code === 'key-active')
-    await keys.remove('example.test', 'e20261229')
+    await keys.remove('example.test', 'r20261229')
     assert.deepEqual(
       (await keys.list('example.test')).map((k) => k.selector),
-      ['r20261129'],
+      ['e20261229', 'r20261129'],
     )
     const pending = await keys.generate('example.test', 'rsa-sha256', 1024)
     assert.equal(pending.selector, 'r20261229')

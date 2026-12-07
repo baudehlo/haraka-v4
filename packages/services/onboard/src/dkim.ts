@@ -99,14 +99,17 @@ export class DkimKeyDirectory {
     return describe(domain.toLowerCase(), selector, state, Buffer.from(pem), this.#now())
   }
 
-  /** Makes a pending (or retired) key the only active one; the keys it replaces are retired. */
+  /**
+   * Makes a pending (or retired) key the active one of its algorithm; the active key of that algorithm is retired.
+   * RSA and Ed25519 keys sign side by side: receivers that ignore Ed25519 (RFC 8463) still verify the RSA signature.
+   */
   async activate(domain: string, selector: string): Promise<DkimKeyFile[]> {
     const keys = await this.list(domain)
     const key = keys.find((k) => k.selector === selector)
     if (!key) throw new DkimKeyError('not-found', `no DKIM key ${selector} for ${domain}`)
     if (key.state === 'active') return keys
     await mkdir(path.join(this.#domainDir(domain), 'retired'), { recursive: true, mode: 0o700 })
-    for (const old of keys.filter((k) => k.state === 'active'))
+    for (const old of keys.filter((k) => k.state === 'active' && k.algorithm === key.algorithm))
       await rename(this.#file(domain, 'active', old.selector), this.#file(domain, 'retired', old.selector))
     await rename(this.#file(domain, key.state, selector), this.#file(domain, 'active', selector))
     return this.list(domain)
