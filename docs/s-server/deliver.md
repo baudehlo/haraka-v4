@@ -42,6 +42,11 @@ Order for one address: directory `resolveAddress` → subaddress (`user+detail@`
 - Store: account opened (created with `ensureAccount` on first delivery), quota checked against `Principal.quota`
   (552 5.2.2), bytes through `deliver_encrypt`, one blob per account, appended with `ChangeOrigin { protocol:
   'deliver', session: item.origin.session }`. `delivered_local` observes each account's outcome.
+- Memory (docs/stream ST7): the worker hands `deliver` a `MessageSource` it re-opens (`queue.body(id)`), the session
+  its body (`direct_local`). Up to `deliver.ini max_in_memory` (1 MiB) the message is read into memory once and
+  stored through `appendRaw`; above, `hold` keeps only the size and every pass re-reads it (the index from one pass,
+  the blob write streamed through `blobWriter`, Sieve `body()`, redirects). A plain stream is copied to the encrypted
+  spool first.
 - Store errors: `STORE_OVER_QUOTA`/`STORE_LIMIT` 552 5.2.2, `STORE_TOO_BIG` 552 5.3.4, `STORE_NO_PERMISSION` 550 5.7.1;
   everything else (temporary or not, and unknown errors) defers 451 4.3.0. A plugin crash defers (00 §9.1).
 - Logs: every line is bound to `queue_id`, `trace_id`, `txn_id` (from `item.origin.txn`), `tenant`, and `account` per
@@ -60,10 +65,12 @@ with 451 4.3.2 for an immediate retry and do not count towards expiry.
 
 ### LMTP-in
 
-`createLmtpHandler({ deliver, me, maxMessageBytes = 50 MiB, checkRcpt? })`. Advertises PIPELINING, 8BITMIME, SMTPUTF8,
-SIZE, ENHANCEDSTATUSCODES, CHUNKING; DATA and BDAT both end in per-recipient replies (stored/forwarded/discarded → 250
-2.0.0). Nothing is queued: a deferred recipient gets its 4xx and the client retries. The synthetic queue item's id is
-the transaction id (`<conn>.<n>`), so its lines carry `conn`-derived `txn_id` and `queue_id`.
+`createLmtpHandler({ deliver, me, maxMessageBytes = 50 MiB, maxInMemory = 1 MiB, spoolDir?, checkRcpt? })`. Advertises
+PIPELINING, 8BITMIME, SMTPUTF8, SIZE, ENHANCEDSTATUSCODES, CHUNKING; DATA and BDAT both end in per-recipient replies
+(stored/forwarded/discarded → 250 2.0.0). Nothing is queued: a deferred recipient gets its 4xx and the client retries.
+The synthetic queue item's id is the transaction id (`<conn>.<n>`), so its lines carry `conn`-derived `txn_id` and
+`queue_id`. Past `maxInMemory` the data goes to the encrypted spool as it arrives (`SpoolPause` stops reading while the
+disk is behind); a spool failure is 452 4.3.1 per recipient; delivery re-reads the message from the spool (ST9).
 
 ### LMTP-out (Level A)
 
