@@ -75,3 +75,24 @@ Re-run on the final branch (`main` 9505c0a0 against `t-stream` dc0456bf, same co
 Memory: the 65 MiB delivery in `deliver/test/stream.test.ts` measured 2.0 MiB of heap + external growth at the blob
 commit when re-opened from its file, and none when copied through the spool first (the bound asserted is 16 MiB).
 
+## `w-sievestream`: Sieve on the message's stream (ST10)
+
+A/B of `main` (2379fb16) against `w-sievestream` in two trees with the same `node_modules`, the same machine (Apple M4
+Pro, macOS 27.2, Node 24.22.1, shared with other agents: load average 15–37), 8 runs per side alternating which goes
+first: `node bench/micro/sieve-deliver.bench.ts` (deliver through a Sieve script with header, address, body `:contains`
+and editheader tests; memory store; `max_in_memory` 1 MiB). p50 per delivery, median of the runs, and the four
+quietest pairs (runs 5–8).
+
+| message | main p50 µs | branch p50 µs | ratio | runs 5–8 main | runs 5–8 branch |
+| --- | --- | --- | --- | --- | --- |
+| 4 KB (in memory) | 229 | 209 | 0.91 | 200, 184, 180, 149 | 206, 186, 189, 155 |
+| 256 KB (in memory) | 4,007 | 3,789 | 0.95 | 3,512, 3,600, 3,426, 3,566 | 3,600, 3,474, 3,599, 3,373 |
+| 900 KB (in memory) | 9,522 | 8,183 | 0.86 | 7,924, 8,055, 7,819, 7,660 | 8,019, 7,929, 8,165, 7,686 |
+| 3 MB (streamed) | 30,137 | 24,536 | 0.81 | 23,239, 22,811, 23,252, 22,119 | 24,204, 24,391, 24,682, 23,505 |
+
+Below `max_in_memory` the run reads the message whole as before: the same time within the machine's spread (the
+quiet pairs differ by 0–4 %). Above it the run re-reads the message for the body test and the edited copy instead of
+holding it: about 5 % more time for 3 MB in the quiet pairs, for a run whose memory no longer depends on the message
+size. Memory: the 64 MB test in `sieve/test/delivery.test.ts` (header, body `:raw` and decoded base64 `:contains`,
+size, editheader, include) measured no heap growth over its baseline; the buffered run held 60.5 MiB more.
+

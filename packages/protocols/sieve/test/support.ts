@@ -13,6 +13,12 @@ export function message(...lines: string[]): SieveMessage {
   return new SieveMessage(new TextEncoder().encode(lines.join('\r\n')))
 }
 
+/** The edited message of a run as text. */
+export async function editedText(r: SieveResult): Promise<string> {
+  assert.ok(r.edited, 'expected an edited message')
+  return new Response(r.edited.open()).text()
+}
+
 export function compiled(source: string, extensions?: Iterable<string>): CompiledScript {
   const c = compile(source, extensions ? { extensions } : {})
   if (!c.ok) assert.fail(`compile failed: ${c.error.message}`)

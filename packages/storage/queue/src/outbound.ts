@@ -25,6 +25,8 @@ export interface MxHost {
   readonly auth?: { readonly user: string; readonly pass: string; readonly mechanism?: string }
   readonly bindIp?: string
   readonly fromDns: boolean
+  /** Replaces outbound.ini `[tls] mode` for this MX (v3 `mx.tls`); host lists, MTA-STS, DANE and REQUIRETLS still apply. */
+  readonly tls?: 'none' | 'opportunistic' | 'required' | 'verify'
 }
 
 export interface DeliveryAttempt {

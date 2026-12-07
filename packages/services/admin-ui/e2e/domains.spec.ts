@@ -57,7 +57,7 @@ test('add a domain and walk the onboarding wizard through the DNS check', async 
   expect(errors).toEqual([])
 })
 
-test('DKIM rotation: generate pending, activation refused until published, activate, delete the retired key', async ({
+test('DKIM rotation: generate pending, activation refused until published, activate, the retired key is kept', async ({
   page,
 }) => {
   const domain = `${unique('rot')}.test`
@@ -93,10 +93,9 @@ test('DKIM rotation: generate pending, activation refused until published, activ
   await expect(keys.locator(`tr[data-selector="${second}"]`)).toHaveAttribute('data-state', 'active')
   const retired = keys.locator(`tr[data-selector="${first}"]`)
   await expect(retired).toHaveAttribute('data-state', 'retired')
-  await retired.getByRole('button', { name: 'Delete' }).click()
-  await retired.getByRole('button', { name: 'Confirm' }).click()
-  await expect(keys.locator('tbody tr')).toHaveCount(1)
-  await expect(page.getByRole('status').filter({ hasText: `Deleted DKIM key ${first}` })).toBeVisible()
+  // mail signed with the retired key may still be verified: it stays, with its record, for retire_after
+  await expect(retired).toContainText('kept until')
+  await expect(retired.getByRole('button', { name: 'Delete' })).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Check DNS' }).click()
   await expect(page.getByRole('table', { name: 'DNS check' })).toBeVisible()

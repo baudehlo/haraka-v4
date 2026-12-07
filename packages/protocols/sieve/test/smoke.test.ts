@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ACME, actions, sieve } from './support.ts'
+import { ACME, actions, editedText, sieve } from './support.ts'
 
 test('smoke', async () => {
   const src = `require ["fileinto", "variables", "editheader", "imap4flags"];
@@ -12,5 +12,5 @@ if header :contains "X-Caffeine" "" { keep; }
 `
   assert.deepEqual(await actions(src), ['fileinto:INBOX.a present', 'keep[\\Seen]'])
   const r = await sieve(src, ACME)
-  assert.match(new TextDecoder().decode(r.edited as Uint8Array), /^X-Test: =\?UTF-8\?B\?aMOpbGxv\?=\r\nDate/)
+  assert.match(await editedText(r), /^X-Test: =\?UTF-8\?B\?aMOpbGxv\?=\r\nDate/)
 })

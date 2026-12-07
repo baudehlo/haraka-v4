@@ -167,9 +167,17 @@ export const tlsShape = {
     key: 'string=tls_key.pem',
     cert: 'string=tls_cert.pem',
     min_version: 'enum:TLSv1.2|TLSv1.3=TLSv1.2',
+    /** Staple the OCSP response of a certificate that names a responder (v3 `requestOCSP`). */
+    ocsp_stapling: 'bool=false',
   },
 } as const
-export const tlsSchema = schema(tlsShape)
+/** v3's `requestOCSP` (and its older name `enableOCSPStapling`) when `ocsp_stapling` is unset. */
+export const tlsSchema = preprocess(schema(tlsShape), (input) => {
+  const main = { ...(input as Sections | undefined)?.main }
+  const v3 = main.requestOCSP ?? main.enableOCSPStapling
+  if (main.ocsp_stapling !== undefined || v3 === undefined) return input
+  return { ...(input as Sections), main: { ...main, ocsp_stapling: v3True(v3) } }
+})
 
 export const httpShape = {
   main: {

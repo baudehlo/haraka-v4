@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test'
+import { PHONES } from '../phone.ts'
 
 /** The webmail against the real suite server (s-server + s-jmap), not the fake. `npm run e2e:suite`. */
 export default defineConfig({
@@ -11,5 +12,12 @@ export default defineConfig({
   reporter: [['list']],
   outputDir: '../../test-results/suite-artifacts',
   use: { baseURL: process.env.WEBMAIL_SUITE_URL, trace: 'retain-on-failure' },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1400, height: 900 } } }],
+  projects: [
+    {
+      name: 'chromium',
+      testIgnore: 'phone.suite.ts',
+      use: { ...devices['Desktop Chrome'], viewport: { width: 1400, height: 900 } },
+    },
+    ...PHONES.map((p) => ({ ...p, testMatch: 'phone.suite.ts' })),
+  ],
 })

@@ -25,7 +25,7 @@ import {
   transferDecode,
 } from '../src/message.ts'
 import { encodeHeaderValue } from '../src/mime-encode.ts'
-import { actions, compileError, compiled, ENVELOPE, message, sieve, summary } from './support.ts'
+import { actions, compileError, compiled, ENVELOPE, editedText, message, sieve, summary } from './support.ts'
 
 const enc = (s: string) => new TextEncoder().encode(s)
 
@@ -423,7 +423,7 @@ describe('interpreter details', () => {
       'require "editheader"; deleteheader :index 1 :last :is "X-A" "nomatch"; deleteheader :index 1 :last "X-A"; addheader :last "X-B" "b"; deleteheader "auto-submitted";',
       m,
     )
-    assert.equal(new TextDecoder().decode(r.edited as Uint8Array), 'X-A: 1\r\nReceived: x\r\nX-B: b\r\n\r\nbody')
+    assert.equal(await editedText(r), 'X-A: 1\r\nReceived: x\r\nX-B: b\r\n\r\nbody')
     assert.equal(m.headers.length, 3)
     const err = await sieve('require ["editheader", "ihave"]; addheader "X" "y"; error "stop";', m)
     assert.equal(err.edited, null)

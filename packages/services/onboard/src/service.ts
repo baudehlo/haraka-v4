@@ -12,16 +12,16 @@ import {
 import { loadClientSettings, mtaStsPolicy } from '@haraka/autoconfig'
 import { schema } from '@haraka/settings'
 import { type Cancellable, type DnsResolver, dnsServiceRef, metricsServiceRef, type PrincipalId } from '@haraka/core'
-import { dkimSignConfigShape } from '@haraka/outbound'
 import { adminTokenRef, configDirOf, readSmtpConfig } from 'haraka'
 import type { HarakaService, HttpMount, ServiceContext, ServiceFactory } from 'haraka'
 import { createAcmeManager } from './acme/index.ts'
 import type { AcmeManagerLike } from './certificates.ts'
 import { type OnboardConfig, onboardConfigShape } from './config.ts'
-import { DkimKeyDirectory, type DkimKeyFile } from './dkim.ts'
+import type { DkimKeyFile } from './dkim.ts'
+import { dkimKeysRef, openDkimKeys } from './dkim-service.ts'
 import { detectDnsHost } from './dns-host.ts'
-import { DnsMonitor } from './monitor.ts'
 import { type PolicyFetcher, port25Probe, type RedirectFetcher, runDoctor } from './doctor.ts'
+import { DnsMonitor } from './monitor.ts'
 import { dnsProvidersRef } from './publish/provider.ts'
 import { createPublisher, defaultProviders } from './publish/publisher.ts'
 import { PublishStore } from './publish/store.ts'
@@ -114,8 +114,7 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
     const handle = await ctx.config.load('onboard.ini', schema(onboardConfigShape))
     const cfg = () => handle.current().value as OnboardConfig
     const client = await loadClientSettings(ctx)
-    const signCfg = (await ctx.config.load('dkim_sign.ini', schema(dkimSignConfigShape))).current().value
-    const keys = new DkimKeyDirectory(path.resolve(configDir, cfg().dkim.dir || signCfg.main.keys_dir), opts.now)
+    const keys = ctx.services.find(dkimKeysRef) ?? (await openDkimKeys(ctx, opts.now))
     const dns = () => opts.dns ?? ctx.services.get(dnsServiceRef)
     const log = ctx.log.child({ scope: 'admin', origin: 'onboard' })
     const directory = ctx.services.find(directoryServiceRef)
@@ -147,6 +146,7 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
         config: c,
         client: client(),
         dkim: dkim ?? (await keys.list(domain)),
+        ...(opts.now ? { now: opts.now() } : {}),
         ...(c.dane.enabled ? { certificates: await certificates(mxHosts({ config: c, me: ctx.me })) } : {}),
       })
     }

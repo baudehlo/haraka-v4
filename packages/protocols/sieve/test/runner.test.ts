@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { AccountId } from '@haraka/core'
-import type { SieveInput } from '@haraka/deliver'
+import type { SieveAction, SieveInput } from '@haraka/deliver'
 import { messageIndexer } from '@haraka/message-index'
 import { logger, memoryStore } from '../../../services/deliver/test/support/harness.ts'
 import { memoryQueue } from '../../../services/deliver/test/support/memory-queue.ts'
@@ -139,7 +139,8 @@ include :global :optional "missing";`,
     const { r } = runner()
     const out = await r.evaluate('require "editheader"; addheader "X-Seen" "yes";', input(MAIL))
     assert.equal(out[0]?.action, 'edit')
-    assert.match(new TextDecoder().decode((out[0] as { message: Uint8Array }).message), /^X-Seen: yes\r\nFrom:/)
+    const edit = out[0] as Extract<SieveAction, { action: 'edit' }>
+    assert.match(await new Response(await edit.open()).text(), /^X-Seen: yes\r\nFrom:/)
     assert.deepEqual(out.slice(1), [{ action: 'keep', flags: [] }])
   })
   it('compiles each source once and honours offered extensions', async () => {

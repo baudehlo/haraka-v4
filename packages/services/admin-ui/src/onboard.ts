@@ -108,6 +108,8 @@ export interface DkimKey {
   readonly bits?: number
   readonly state: 'active' | 'pending' | 'retired'
   readonly createdAt: string
+  /** A retired key, and its record, stay until then (`onboard.ini [dkim] retire_after`). */
+  readonly keepUntil?: string
   readonly record: DnsRecord
 }
 

@@ -3,6 +3,9 @@
 Everything needed to put a mail domain on the internet: the DNS records to publish, a DNS doctor that checks them,
 DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboard` service (`config/services` line
 `@haraka/onboard`, after `@haraka/auth`) runs in the server process; the admin UI's onboarding wizard is its client.
+The `dkim` service (`config/services` line `@haraka/onboard/dkim`, before `deliver` and `outbound`) holds each
+domain's DKIM keys: `dkim_sign` (relayed mail), outbound's DSNs and TLS reports and deliver's ARC sealer sign with
+them, and onboard manages them. Without it each of those reads the key directory on its own and DSNs go unsigned.
 
 ## What it does
 
@@ -37,7 +40,10 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
   `haraka_dns_checks{status}` counts the checks of the latest reports. A domain list the directory cannot answer
   keeps the old reports.
 - DKIM keys in `@haraka/outbound`'s signer layout (`<keys_dir>/<domain>/<selector>.pem`), RSA or Ed25519, with
-  pending → active → retired rotation; activation checks that the TXT record resolves (or is forced).
+  pending → active → retired rotation per algorithm (an RSA and an Ed25519 key sign side by side); activation checks
+  that the TXT record resolves (or is forced) and retires the active key of the same algorithm. A retired key's
+  record stays in the records (required) and the key cannot be deleted for `[dkim] retire_after`, while mail signed
+  with it may still be verified.
 - ACME (RFC 8555) HTTP-01 client and manager: account key, CSR, order, challenge responder on the shared listener (or
   a standalone port-80 listener), issuance, renewal before expiry; issued certificates are served to the TLS
   listeners through a cert store with live swap. `selfSignedCertificate` for first starts. At start the service
@@ -59,14 +65,19 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
 
 ## Public API
 
-- Service: `service` (`onboardService()`), `onboardService({ dns?, fetchPolicy?, fetchRedirect?, acme?, now?, wait? })`. Uses
-  `dnsServiceRef`, `webAuthServiceRef` (required for the API), `directoryServiceRef` and `adminTokenRef`. HTTP mounts:
-  `/api/v1/onboard`, and the ACME HTTP-01 responder when ACME is on. Provides a cert store for the server's TLS
-  listeners when ACME is on. Health: `onboard`.
-- `domainRecords`, `mxHosts`, `runDoctor`, `port25Probe`, `DnsMonitor`, `detectDnsHost`, `dnsHostOf`, `planChanges`, `applyPlan`, `mergeSpf`,
-  `createPublisher`, `PublishStore`, `route53Provider`, `cloudflareProvider`, `route53Policy`, `parseCredentials`,
-  `dnsProvidersRef` (a `ProviderFactory`; default `defaultProviders`, the real APIs), `DkimKeyDirectory`, `onboardMount`, `listenForChallenges`, `configDirOf`,
-  `serviceHosts(domain)` (the client host names ACME orders), `uncovered(acme, names)`.
+- Service: `service` (`onboardService()`), `onboardService({ dns?, fetchPolicy?, fetchRedirect?, acme?, now?, wait? })`.
+  Uses `dnsServiceRef`, `webAuthServiceRef` (required for the API), `directoryServiceRef`, `adminTokenRef`,
+  `dkimKeysRef`, `metricsServiceRef` and `dnsProvidersRef`. HTTP mounts: `/api/v1/onboard`, and the ACME HTTP-01
+  responder when ACME is on. Provides a cert store for the server's TLS listeners when ACME is on. Health: `onboard`.
+- `@haraka/onboard/dkim`: `service` (`dkimKeysService({ now? })`). Provides `dkimKeyStoreRef` and `dkimKeysRef`, one
+  `DkimKeyDirectory` (`openDkimKeys(ctx)`: `[dkim] dir`, else `dkim_sign.ini keys_dir`); the onboard service manages
+  that directory when the service is composed. A key activated through it signs the next message.
+- `domainRecords`, `mxHosts`, `runDoctor`, `port25Probe`, `DnsMonitor`, `detectDnsHost`, `dnsHostOf`, `planChanges`,
+  `applyPlan`, `mergeSpf`, `createPublisher`, `PublishStore`, `route53Provider`, `cloudflareProvider`,
+  `route53Policy`, `parseCredentials`, `dnsProvidersRef` (a `ProviderFactory`; default `defaultProviders`, the real
+  APIs), `DkimKeyDirectory` (also a `DkimKeyStore` of the active keys, RSA first), `onboardMount`,
+  `listenForChallenges`, `configDirOf`, `serviceHosts(domain)` (the client host names ACME orders),
+  `uncovered(acme, names)`.
 - ACME: `createAcmeManager`, `AcmeClient`, `AcmeError`, `AcmeProblemError`, `selfSignedCertificate`,
   `buildCertificate`, the CSR, JWS and DER helpers.
 - `onboardConfigShape`, `OnboardConfig`.
@@ -81,7 +92,7 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
 | `[main]` | `mx` (empty = `config/me`), `ipv4`, `ipv6`, `ttl` (3600), `report_address` (empty = `postmaster@<domain>`) |
 | `[spf]` | `all` (`-all`; `~all`), `include` |
 | `[dmarc]` | `policy` (`quarantine`; `none`, `reject`), `adkim` (`r`), `aspf` (`r`) |
-| `[dkim]` | `algorithm` (`rsa-sha256`; `ed25519-sha256`), `bits` (2048), `dir` |
+| `[dkim]` | `algorithm` (`rsa-sha256`; `ed25519-sha256`), `bits` (2048), `dir`, `retire_after` (`7d`; read at start) |
 | `[dane]` | `enabled` (false; needs DNSSEC on the zone) |
 | `[doctor]` | `timeout` (5s), `port25_probe` (`gmail-smtp-in.l.google.com:25`; empty = no probe) |
 | `[monitor]` | `enabled` (true), `interval` (1h, at least 5m) |

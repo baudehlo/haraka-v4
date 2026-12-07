@@ -405,14 +405,14 @@ describe('onboarding', () => {
     await s.directory.deleteDomain(domain)
   })
 
-  test('DKIM rotation: pending key, activation refused until published, retire, delete', async () => {
+  test('DKIM rotation: pending key, activation refused until published, retire, kept; RSA and Ed25519 side by side', async () => {
     const s = await signedIn()
     const domain = `${unique('k')}.test`
     await s.directory.putDomain({ name: domain, tenant: null, kind: 'local' })
     const first = await s.onboard.generateDkim(domain)
     assert.equal(first.state, 'active')
     assert.equal(first.bits, 2048)
-    const second = await s.onboard.generateDkim(domain, 'ed25519-sha256')
+    const second = await s.onboard.generateDkim(domain, 'rsa-sha256', 1024)
     assert.equal(second.state, 'pending')
     await assert.rejects(s.onboard.activateDkim(domain, second.selector), (e: ApiError) => {
       assert.equal(e.type, 'dkim-not-published')
@@ -429,10 +429,20 @@ describe('onboarding', () => {
         [first.selector, 'retired'],
       ],
     )
-    await s.onboard.deleteDkim(domain, first.selector)
-    const third = await s.onboard.generateDkim(domain, 'rsa-sha256', 1024)
+    await assert.rejects(s.onboard.deleteDkim(domain, first.selector), (e: ApiError) => {
+      assert.equal(e.type, 'key-retiring')
+      assert.match(describeError(e), /may still be verified\. .*\(mail signed with .* until \d{4}-/)
+      return true
+    })
+    const third = await s.onboard.generateDkim(domain, 'ed25519-sha256')
     await s.onboard.activateDkim(domain, third.selector, true)
-    assert.equal((await s.onboard.dkim(domain)).find((k) => k.selector === third.selector)?.state, 'active')
+    assert.deepEqual(
+      sortKeys(await s.onboard.dkim(domain))
+        .filter((k) => k.state === 'active')
+        .map((k) => k.algorithm)
+        .sort(),
+      ['ed25519-sha256', 'rsa-sha256'],
+    )
     assert.ok((await s.onboard.records(domain)).length > 4)
     await s.directory.deleteDomain(domain)
   })

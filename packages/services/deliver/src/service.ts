@@ -28,7 +28,7 @@ import type {
   SieveAction,
   SieveRunner,
 } from './index.ts'
-import { hold, inMemory, indexOfChunks, indexOfStream, type MessageBytes, pendingBytes, streamOf } from './message.ts'
+import { hold, indexOfChunks, indexOfStream, type MessageBytes, pendingBytes, streamOf } from './message.ts'
 import { deferred, failedDsn, fromRefusal, rejected, reply, smtpRefusal } from './replies.ts'
 import { directoryFailure, Resolver } from './resolve.ts'
 import { mayReply, type UnverifiedPolicy } from './sender.ts'
@@ -545,7 +545,7 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
             discarded = true
             break
           case 'edit':
-            bytes = inMemory([a.message])
+            bytes = await hold({ open: a.open }, a.size, holdOptions, signal)
             break
           case 'reject':
           case 'ereject': {

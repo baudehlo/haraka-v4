@@ -36,7 +36,7 @@ and the outbound SMTP client run their engine through it in the server process.
   `ProxyOptions`, `TimeoutOptions`, `BackpressureOptions`), `DriverConnection`, `ProtocolHandler`, `ListenerSpec`,
   `RunningListener` (`drain(deadlineMs)`), `ConnectTarget`.
 - `parseProxy(bytes, versions)`, `readProxyHeader`, `PROXY_V1_MAX`.
-- Helpers: `upgrade` (TLS on an open socket), `tlsInfo`, `peerChain`, `offersPqKeyExchange` (OpenSSL has ML-KEM), `cidrMatcher`, `normaliseIp`, `addressKey`, `listenOptions`,
+- Helpers: `upgrade` (TLS on an open socket), `tlsInfo`, `peerChain`, `offersPqKeyExchange` (OpenSSL has ML-KEM), `ocspListener` (a tls.Server `OCSPRequest` listener over `TlsOptions.ocsp`), `cidrMatcher`, `normaliseIp`, `addressKey`, `listenOptions`,
   `ContextCache`, `SocketConnection`.
 - `listenTcp(server, { host, port }, { reusePort?, backlog? })`: binds any `net.Server` (also `http`/`https`) and
   resolves with its port. Every TCP listener of the server binds here: `reusePort` defaults to `workerReusePort()`

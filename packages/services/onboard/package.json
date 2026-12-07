@@ -9,7 +9,8 @@
     "node": ">=24.22"
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./dkim": "./src/dkim-service.ts"
   },
   "dependencies": {
     "@aws-sdk/client-route-53": "^3.1185.0",

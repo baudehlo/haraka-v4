@@ -24,7 +24,14 @@ describe('domain records', () => {
       me: 'mail.example.test',
       config: onboardConfig(),
       client: client(),
-      dkim: [key('r1', 'active'), key('r2', 'pending'), key('r0', 'retired')],
+      dkim: [
+        key('r1', 'active'),
+        key('r2', 'pending'),
+        key('r0', 'retired'),
+        { ...key('rk', 'retired'), keepUntil: Date.UTC(2026, 11, 14) },
+        { ...key('rx', 'retired'), keepUntil: Date.UTC(2026, 11, 7) },
+      ],
+      now: Date.UTC(2026, 11, 7),
     })
     const by = new Map(records.map((r) => [r.id, r]))
     assert.equal(by.get('mx')?.value, '10 mail.example.test')
@@ -34,6 +41,10 @@ describe('domain records', () => {
     assert.equal(by.get('dkim:r1')?.required, true)
     assert.equal(by.get('dkim:r2')?.required, false)
     assert.equal(by.has('dkim:r0'), false)
+    // a retired key's record stays until mail signed with it has been verified
+    assert.equal(by.get('dkim:rk')?.required, true)
+    assert.match(by.get('dkim:rk')?.purpose as string, /keep it until 2026-12-14T00:00:00\.000Z/)
+    assert.equal(by.has('dkim:rx'), false)
     assert.equal(by.get('dmarc')?.value, 'v=DMARC1; p=quarantine; adkim=r; aspf=r; rua=mailto:postmaster@example.test')
     assert.match(by.get('mta-sts')?.value as string, /^v=STSv1; id=[0-9a-f]{20}$/)
     assert.equal(by.get('mta-sts-host')?.value, 'mail.example.test')

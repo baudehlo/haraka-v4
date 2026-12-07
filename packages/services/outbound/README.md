@@ -20,7 +20,9 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
   schedule with `*n` repeats, jitter and class minimums; past `max_age` it bounces 5.4.7 with the last error.
 - DSNs: RFC 3464 multipart/report, RET FULL/HDRS, ENVID, ORCPT, NOTIFY; one delay DSN per recipient after
   `delay_notice`; `relayed` DSNs; null-sender mail never bounced; DSNs queued as class `dsn` (class `local` for a
-  sender with a mailbox here) and DKIM-signed when a key store is present. The same builder reports the delivery
+  sender with a mailbox here) and DKIM-signed when a key store is present (`dkimKeyStoreRef`, e.g. the
+  `@haraka/onboard/dkim` service; without one the service warns at boot), with the keys of `main.me`, else of its
+  nearest parent domain with keys (relaxed DMARC alignment); TLS reports too. The same builder reports the delivery
   step's bounces and `delivered` notices (`dsnReporterRef`). Each failed or delayed recipient carries the reply that
   ended it, in the text and in `Diagnostic-Code`, local reasons included; `Remote-MTA` only for a peer's reply.
 - TLS policy, strictest wins: opportunistic (with cleartext fallback), verify, MTA-STS (discovery, HTTPS fetch,
@@ -66,13 +68,19 @@ timeouts apply at start). `enabled=false` on a reload stops new deliveries; atte
 | `[timeouts]` | `connect` (30s), `greeting` (5m), `command` (5m), `data_end` (10m) |
 | `[retry]` | `schedule` (`1m,5m,10m,20m,40m,1h*2,2h*2,4h*4,8h*12`), `max_age` (5d), `delay_notice` (4h), `quarantine_after_crashes` (5) |
 | `[dsn]` | `ret` (`HDRS`), `max_full` (10MB), `unverified` (`drop`; `send`): automatic mail to an unverified envelope sender, see below |
-| `[tls]` | `mode` (`opportunistic`; `none`, `verify`), `verify_domains`, `no_tls_domains`, `mta_sts` (true), `dane` (false), `dane_resolver`, `min_version` (`TLSv1.2`), `ca` |
+| `[tls]` | `mode` (`opportunistic`; `none`, `required`: STARTTLS with any certificate, else the next MX; `verify`), `verify_domains`, `no_tls_domains` (recipient domains), `verify_hosts`, `no_tls_hosts` (MX names, addresses, CIDRs), `key`, `cert` (client certificate PEM files in config/, read at start, sent when an MX asks), `mta_sts` (true), `dane` (false), `dane_resolver`, `min_version` (`TLSv1.2`), `ca` |
 | `[tls_rpt]` | `enabled` (false), `org`, `contact`, `from` |
 | `[relay]` | `host`, `port` (25), `user`, `pass` (sent only over TLS unless `[tls] mode=none`), `lmtp` (false), `implicit_tls` (false) |
 
-v3's keys (top level or `[main]`) are read for the v4 key they map to when that is unset: `disabled`, `enable_tls`,
+v3's keys (top level or `[main]`) are read for the v4 key they map to when that is unset: `disabled`, `tls` (`verified` is `verify`), `enable_tls`,
 `concurrency_max`, `inet_prefer`, `connect_timeout`, `pool_timeout`, `temp_fail_intervals`, `maxTempFailures`
-(`outboundConfigSchema`; the table is in packages/kernel/haraka/v3-to-v4.md).
+(`outboundConfigSchema`; the table is in packages/kernel/haraka/v3-to-v4.md). v3 tls.ini `[outbound] force_tls_hosts`
+(else `[main]`'s) and `no_tls_hosts` fill both the domain and the host lists when those are unset, and its `key`, `cert`
+the client certificate (N42).
+
+Per MX address, strictest wins (`hostPolicy`, N41): a `verify_hosts` match raises the policy to at least `verify`; a
+`no_tls_hosts` match, else a `get_mx` answer's `tls` (v3 `mx.tls`), replaces `[tls] mode` for that MX, but never a
+policy a domain list, MTA-STS, REQUIRETLS, DANE or a `tls_policy` plugin set.
 
 **Backscatter rule** ([docs/x-backscatter/DECISIONS.md](../../../docs/x-backscatter/DECISIONS.md)). `queueDsn` makes
 every DSN, from this runner and from the delivery step's `DsnReporter`. When the queue item's envelope sender is not

@@ -14,12 +14,15 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
   rename; when that build fails (the server cannot write to the checkout) the health detail and the 503 say what to
   run as which user (`haraka quickstart` builds the apps beforehand for the user running it).
 - JMAP client: session, per-microtask batching split by `maxCallsInRequest`, back-references, upload/download, push
-  over EventSource with reconnect and resync through `/changes` and `/queryChanges`.
+  over EventSource with reconnect and resync through `/changes` and `/queryChanges`; a stream silent for two pings,
+  or still open when Safari shows the page again (back-forward cache, tab switch), reconnects at once. A start
+  request unanswered for 15 s, or when the page is shown again, is retried.
 - Mail: folder tree with counts; conversation list (collapseThreads, paged on demand, virtual list), full width with
   the conversation opening in its place ("n of N", Back) or a remembered reading pane; tabs All, Unread, Flagged,
   VIPs (contacts with the `VIP` keyword); sort and grouping; message cards with folder chips and details; selection,
   bulk actions and drag to folders; optimistic archive, delete, move, spam, flag and read with Undo; folder create,
-  rename, move, delete; per-message reply, forward, mark unread, show source and `.eml` download; quota meter.
+  rename, move, delete; per-message reply, forward, mark unread, show source (the first MiB, raw 8-bit bytes kept) and `.eml`
+  download; quota meter.
 - Compose: in the main pane; a split Send button (send later); autosaved drafts, attachments (picker and drop), identity switch with signature swap, rich text, address
   suggestions from mail and JMAP Contacts, send with an undo window (server-side HOLDFOR when the server offers
   `maxDelayedSend`, else in the client), send later, `$answered`/`$forwarded`, Sent move.
@@ -28,7 +31,8 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
   sign out); panels on a grey page; labelled toolbar buttons.
 - Phones (700 px wide or less): one pane at a time; a top bar with the folder drawer, search, Compose and the account
   menu; the conversation and compose take the whole screen (Back, Close); 44 px touch targets; fields at 16 px on
-  touch screens so iOS does not zoom; the page reaches into the safe areas (`viewport-fit=cover`) and pads them.
+  touch screens so iOS does not zoom; the page reaches into the safe areas (`viewport-fit=cover`) and pads them. In
+  the calendar the week's day headings show the weekday over the date, so seven days fit across.
 - Context menus: our own menu on every object (conversation rows, folders, the app switcher, people in a message,
   calendars, events, contacts, address books, shared items); text fields keep the browser's. Keyboard: the
   context-menu key or Shift+F10, arrows, type-ahead, Enter, Escape; submenus (Move to, Colour); acts on the selection;
@@ -98,7 +102,8 @@ Policy Level 3.
 node --test 'packages/services/webmail/test/**/*.test.ts'
 npm run e2e -w @haraka/webmail          # Playwright against an in-memory JMAP server: desktop Chromium, an iPhone
                                         # (WebKit, 393x852) and an Android phone (Chromium, 360x780)
-npm run e2e:suite -w @haraka/webmail    # the app against the real server (npm run e2e:webmail at the root), calendar included
+npm run e2e:suite -w @haraka/webmail    # the app against the real server (npm run e2e:webmail at the root), calendar included;
+                                        # the calendar views on both phones
 npm run e2e:filters -w @haraka/webmail  # the filter editor against the suite (desktop and both phones)
 npm run shots -w @haraka/webmail        # screenshots against the suite into docs/u-webmail/shots/
 npm run dev -w @haraka/webmail          # http://127.0.0.1:26080/webmail/  alice@example.com / alice-password
@@ -115,7 +120,8 @@ phone tests write their screenshots (light and dark) to `docs/mobile/shots/`.
 - Sharing: shared calendars show one owner at a time; mail shortcuts are off in another account's folders.
 - Calendar: the display zone is the browser's; no undo, no event search; replies are for the whole series.
 - Contacts: no groups, no vCard import/export.
-- Phones: the calendar views keep their desktop control sizes; there is no swipe to archive or pull to refresh.
+- Phones: the mini month's days are 44 px tall but a seventh of the drawer wide (about 31 px on a 360 px phone);
+  there is no swipe to archive or pull to refresh.
 
 Details: [docs/webmail/STATUS.md](../../../docs/webmail/STATUS.md), [docs/webmail/DECISIONS.md](../../../docs/webmail/DECISIONS.md),
 calendar and contacts: [docs/d8-webcal/STATUS.md](../../../docs/d8-webcal/STATUS.md),

@@ -81,6 +81,7 @@ test('v3 queue in place: indexed as remote items with v3 fields; bodies are the 
     )
     assert.equal(by('Bounce').mailFrom.isNull(), true)
     assert.equal(by('ForceT').tlsPolicy?.source, 'v3:force_tls')
+    assert.equal(by('ForceT').tlsPolicy?.mode, 'required')
     const real = by('socVUF')
     assert.equal(real.destination.domain, 'cambmail.com')
     assert.deepEqual(real.notes.queue, { wants: 'outbound', next_hop: 'smtp://172.16.15.8' })

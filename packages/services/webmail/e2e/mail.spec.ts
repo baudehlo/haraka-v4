@@ -246,6 +246,28 @@ test('closing a loading source dialog ignores a late download result or error', 
   }
 })
 
+test('the source viewer shows the first MiB of a big message as raw bytes, then offers the .eml', async ({ page }) => {
+  await login(page)
+  await rows(page).first().click()
+  const message = page.locator('.message.expanded').last()
+  const head = Buffer.from('From: sender@example.test\nSubject: Caf\xe9\nX-Note: \xc3\xa0 la carte\n\n', 'latin1')
+  const body = Buffer.alloc(3 * 1024 * 1024, 'a')
+  await page.route(
+    (url) => url.pathname.includes('/jmap/download/'),
+    (route) => route.fulfill({ contentType: 'message/rfc822', body: Buffer.concat([head, body]) }),
+  )
+  await message.getByRole('button', { name: 'Actions' }).click()
+  await page.getByRole('menuitem', { name: 'Show source' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Message source' })
+  const source = dialog.locator('.source-view')
+  await expect(source).toContainText('Subject: Café\nX-Note: à la carte')
+  expect((await source.textContent())?.length).toBe(1024 * 1024 - 1)
+  await expect(dialog).toContainText('Truncated at 1 MiB')
+  const download = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: 'Download .eml' }).click()
+  expect((await download).suggestedFilename()).toMatch(/\.eml$/)
+})
+
 test('an expired session returns to the sign-in form', async ({ page, request }) => {
   await login(page)
   await reset(request)

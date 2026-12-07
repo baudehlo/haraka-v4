@@ -14,6 +14,7 @@ import {
   StsResolver,
   SmtpTransport,
   socketDialer,
+  type TlsHostLists,
   TlsReportCollector,
 } from '../../src/index.ts'
 
@@ -47,6 +48,10 @@ export interface HarnessOptions {
   readonly lmtp?: boolean
   readonly onLine?: (line: string) => void
   readonly dane?: DnsResolver
+  readonly tlsHosts?: TlsHostLists
+  readonly clientCert?: { readonly key: string; readonly cert: string }
+  /** Speak implicit TLS to every MX. */
+  readonly implicitTls?: boolean
 }
 
 /** A runner on the real kernel, a memory queue, a zone resolver and the SMTP transport dialling `port` on every MX. */
@@ -74,6 +79,9 @@ export function harness(opts: HarnessOptions) {
       timeouts: { connectMs: 2000, greetingMs: 2000, commandMs: 2000, dataEndMs: 2000 },
       ca: [testCerts.ca],
       ...(opts.dane && { dane: opts.dane }),
+      ...(opts.clientCert && { clientCert: opts.clientCert }),
+      ...(opts.implicitTls && { implicitTls: () => true }),
+      ...(opts.tlsHosts && { tlsHosts: () => opts.tlsHosts as TlsHostLists }),
       dialer: (target, handler, log, signal) =>
         socketDialer(
           { ...target, port: opts.ports?.[target.servername] ?? opts.ports?.['*'] ?? target.port },

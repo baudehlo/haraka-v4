@@ -29,6 +29,11 @@ export const onboardConfigShape = {
     bits: { type: 'int', default: 2048, min: 1024, max: 4096 },
     /** Key directory; empty = dkim_sign.ini `keys_dir` relative to the config directory. */
     dir: 'string=',
+    /**
+     * How long a replaced key's record stays published and the key cannot be deleted: mail signed before the switch
+     * may wait in a queue (outbound.ini `max_age`, 5 days) before a receiver verifies it.
+     */
+    retire_after: 'duration=7d',
   },
   dane: {
     /** Publish TLSA `3 1 1` for each MX host (RFC 7672). Needs DNSSEC on the zone. */

@@ -1,13 +1,20 @@
 import { readFile } from 'node:fs/promises'
-import { clockServiceRef, dnsServiceRef, type HookKernel, kvServiceRef, metricsServiceRef } from '@haraka/core'
+import {
+  clockServiceRef,
+  dnsServiceRef,
+  HarakaError,
+  type HookKernel,
+  kvServiceRef,
+  metricsServiceRef,
+} from '@haraka/core'
 import { type OutboundHooks, type OutboundTransport, queueStoreRef } from '@haraka/queue'
 import { directoryServiceRef } from '@haraka/auth'
-import type { HarakaService, ServiceFactory } from 'haraka'
-import { outboundConfigSchema, type ServiceSettings, toSettings } from './config.ts'
+import type { HarakaService, ServiceContext, ServiceFactory } from 'haraka'
+import { outboundConfigSchema, type ServiceSettings, toSettings, v3TlsIniSchema } from './config.ts'
 import type { Dialer } from './dial.ts'
 import { stubResolver } from './dns/client.ts'
-import { dkimKeyStoreRef } from './dkim/plugin.ts'
-import { signMessage } from './dkim/sign.ts'
+import { type DkimKeyStore, dkimKeyStoreRef } from './dkim/plugin.ts'
+import { type DkimKey, signMessage } from './dkim/sign.ts'
 import { dsnReporter, dsnReporterRef } from './dsn-queue.ts'
 import { httpsStsFetch, kvStsCache, memoryStsCache, type StsFetch, StsResolver } from './mta-sts.ts'
 import { ConnectionPool } from './pool.ts'
@@ -15,6 +22,19 @@ import { OutboundRunner } from './runner.ts'
 import { TlsReportCollector, tlsReportsServiceRef } from './tls-rpt.ts'
 import { sendTlsReports, untilUtcMidnight } from './tls-rpt-send.ts'
 import { SmtpTransport } from './transport.ts'
+
+/**
+ * The keys of `host`, else of its nearest parent domain that has keys: a quickstart install's key is for the mail
+ * domain, while MAILER-DAEMON@<host> sends the reports, and a parent's signature is aligned under DMARC's relaxed
+ * mode (RFC 7489 §3.1.1).
+ */
+async function domainKeys(store: DkimKeyStore, host: string): Promise<readonly DkimKey[]> {
+  for (let d = host; d.includes('.'); d = d.slice(d.indexOf('.') + 1)) {
+    const found = await store.keys(d)
+    if (found.length) return found
+  }
+  return []
+}
 
 export interface OutboundServiceOptions {
   /** Transports besides the built-in `smtp` and `lmtp` (an ESP API, the local store). */
@@ -27,6 +47,13 @@ export interface OutboundServiceOptions {
   readonly hostname?: string
 }
 
+/** A PEM file in config/, as v3 read tls.ini's `key` and `cert`. */
+async function configPem(ctx: ServiceContext, file: string): Promise<Uint8Array> {
+  const pem = await ctx.config.raw(file, 'binary')
+  if (!(pem instanceof Uint8Array)) throw new HarakaError('CONFIG_INVALID', `outbound client certificate: no ${file}`)
+  return pem
+}
+
 /**
  * The outbound delivery service (docs/decisions N3): it reads `outbound.ini`, takes the queue store, DNS and
  * optionally KV and clock services by ref, and provides the TLS-RPT collector (`tlsReportsServiceRef`) and the DSN
@@ -37,7 +64,9 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
   return async (ctx): Promise<HarakaService> => {
     const log = ctx.log.child({ origin: 'outbound' })
     const handle = await ctx.config.load('outbound.ini', outboundConfigSchema)
-    let settings: ServiceSettings = toSettings(handle.current().value, opts.hostname ?? ctx.me)
+    const tlsIni = await ctx.config.load('tls.ini', v3TlsIniSchema)
+    const read = () => toSettings(handle.current().value, opts.hostname ?? ctx.me, tlsIni.current().value)
+    let settings: ServiceSettings = read()
     // from start to drain, delivery follows `enabled` across reloads; null outside that window
     let delivering: boolean | null = null
     const applyEnabled = (live = delivering !== null) => {
@@ -47,19 +76,25 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       else runner.stop()
       log.info(`outbound delivery ${delivering ? 'enabled' : 'disabled'} (outbound.ini main.enabled=${delivering})`)
     }
-    handle.subscribe((next) => {
+    const reload = (file: string) => () => {
       try {
-        settings = toSettings(next.value, opts.hostname ?? ctx.me)
+        settings = read()
       } catch (err) {
-        log.error(`outbound.ini reload ignored: ${(err as Error).message}`)
+        log.error(`${file} reload ignored: ${(err as Error).message}`)
       }
       applyEnabled()
-    })
+    }
+    handle.subscribe(reload('outbound.ini'))
+    tlsIni.subscribe(reload('tls.ini'))
     const store = ctx.services.get(queueStoreRef)
     const dns = ctx.services.get(dnsServiceRef)
     const kv = ctx.services.find(kvServiceRef)
     const clock = ctx.services.find(clockServiceRef)
     const caFile = settings.caFile ? [await readFile(settings.caFile, 'utf8')] : []
+    const clientCert = settings.clientCert && {
+      key: await configPem(ctx, settings.clientCert.key),
+      cert: await configPem(ctx, settings.clientCert.cert),
+    }
     const ca = opts.ca || caFile.length ? [...(opts.ca ?? []), ...caFile] : undefined
     const pool = new ConnectionPool({
       maxMessages: settings.pool.maxMessages,
@@ -80,8 +115,10 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
         mxAddressLimit: settings.mxAddressLimit,
         timeouts: settings.timeouts,
         ...(ca && { ca }),
+        ...(clientCert && { clientCert }),
         ...(clock && { now: () => clock.now() }),
         ...(dane && { dane }),
+        tlsHosts: () => settings.tlsHosts,
         implicitTls: (host) =>
           settings.relay?.implicitTls === true &&
           host.exchange === settings.relay.host &&
@@ -100,9 +137,13 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       ...(clock && { clock }),
     })
     const keys = ctx.services.find(dkimKeyStoreRef)
+    if (!keys)
+      ctx.log
+        .child({ scope: 'boot', origin: 'outbound' })
+        .warn('no DKIM key store: DSNs and TLS reports go unsigned (list @haraka/onboard/dkim before outbound)')
     const signDsn = keys
       ? async (message: Uint8Array) => {
-          const found = await keys.keys(settings.me)
+          const found = await domainKeys(keys, settings.me)
           const sigs = signMessage(message, found)
           return Buffer.concat([Buffer.from(sigs.map((s) => `DKIM-Signature:${s}\r\n`).join('')), message])
         }

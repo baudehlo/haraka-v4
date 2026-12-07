@@ -61,10 +61,11 @@ export class AuthClient {
   }
 
   /** The live session, or null when signed out. */
-  async session(): Promise<AuthSession | null> {
+  async session(signal?: AbortSignal): Promise<AuthSession | null> {
     if (this.#mode === 'basic') return this.#session
     const res = await this.#fetch(`${this.#base}/session`, {
       method: 'GET',
+      signal,
       credentials: 'same-origin',
       headers: { accept: 'application/json' },
     })

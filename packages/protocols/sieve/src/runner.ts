@@ -46,6 +46,8 @@ export interface SieveRunnerOptions {
   /** Capabilities offered to scripts; default all. */
   readonly extensions?: Iterable<string>
   readonly limits?: Partial<RunLimits>
+  /** Messages up to this many bytes are read into memory for a run; larger ones are read through `body()` as tests need them. Default 1 MiB. */
+  readonly maxInMemory?: number
   /** RFC 5230 response period. Default 7 days, at least 1 hour, at most 90 days. */
   readonly vacation?: Partial<PeriodLimits>
   /** RFC 7352 tracking period. Default 7 days, at most 30 days. */
@@ -120,6 +122,7 @@ export function createSieveRunner(opts: SieveRunnerOptions): Required<SieveRunne
   const now = opts.now ?? Date.now
   const extensions = opts.extensions ? [...opts.extensions] : undefined
   const limits = { ...DEFAULT_RUN_LIMITS, ...opts.limits }
+  const maxInMemory = opts.maxInMemory ?? 1 << 20
   const vacationPeriod = { defaultSeconds: 7 * DAY, minSeconds: 3600, maxSeconds: 90 * DAY, ...opts.vacation }
   const duplicatePeriod = { defaultSeconds: 7 * DAY, minSeconds: 1, maxSeconds: 30 * DAY, ...opts.duplicate }
   const spamOf = opts.spam ?? defaultSpam
@@ -288,8 +291,10 @@ export function createSieveRunner(opts: SieveRunnerOptions): Required<SieveRunne
   /** Runs the script without side effects: what it would do, and what the side effects need. */
   async function interpret(source: string | null, input: SieveInput, signal?: Cancellable) {
     const { account } = input
-    const bytes = await readAll(await input.body(signal))
-    const message = new SieveMessage(bytes, input.index)
+    const message =
+      input.index.size <= maxInMemory
+        ? new SieveMessage(await readAll(await input.body(signal)), input.index)
+        : await SieveMessage.stream(() => input.body(signal), input.index)
     const envelope: SieveEnvelope = { from: input.envelope.from.address, to: input.envelope.to.address }
     const own = [...new Set([envelope.to, ...((await opts.addresses?.(account, signal)) ?? [])].filter(Boolean))]
     let result: SieveResult = { actions: [], error: null, duplicates: [], edited: null, steps: 0 }
@@ -434,7 +439,8 @@ export function createSieveRunner(opts: SieveRunnerOptions): Required<SieveRunne
     if (marks.length) await tracking.record(account, marks, signal)
     const out = toDeliver(actions, message, account, log)
     // RFC 5293 §7: stores and redirects carry the edited header
-    return result.edited ? [{ action: 'edit', message: result.edited }, ...out] : out
+    const edited = result.edited
+    return edited ? [{ action: 'edit', size: edited.size, open: async () => edited.open() }, ...out] : out
   }
 
   async function send(m: OutgoingMessage, account: AccountId, log: Logger, signal?: Cancellable): Promise<boolean> {

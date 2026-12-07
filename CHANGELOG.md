@@ -4,6 +4,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(smtp): collapse CR runs before LF (normalise)
+- feat(outbound): tls=required mode
+- feat(outbound): TLS host lists by MX name or IP
+- feat(outbound): honour a get_mx answer's tls
+- feat(outbound): send a client certificate
+- feat(tls): staple OCSP responses
+- feat(sieve): run scripts on streamed messages
+- test(jmap): ShareNotification order in one ms
+- fix(webmail): show at most 1 MiB of a source
+- fix(webmail): fit the calendar on phones
+- fix(webmail): recover when Safari returns
+- fix(onboard): keep RSA signing when Ed25519 activates
+- feat(onboard): DKIM key store service for signers
+- fix(outbound): DKIM-sign DSNs with the domain key
+- feat(onboard): keep retired DKIM keys 7 days
 - refactor: @haraka/config is now @haraka/settings
 - fix(testing): kit uses haraka-results
 - fix(haraka): v3 is_private/is_local via net-utils

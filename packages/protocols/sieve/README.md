@@ -18,8 +18,13 @@ runner executes in the server process inside the local delivery step; ManageSiev
   `NotifyMethodHandler`), extlists (incl. `redirect :list`), redirect-dsn (`:notify`, `:ret`), ihave, environment,
   foreverypart, mime, replace, enclose, extracttext, imapsieve, and the comparators `i;octet`, `i;ascii-casemap`,
   `i;ascii-numeric`, `i;unicode-casemap`.
-- Limits on script bytes, nesting, tokens, steps, redirects, actions, include depth, variable/string length, and edited message size; `:regex` and
-  `:matches` run on RE2 (`re2js`) in linear time.
+- Limits on script bytes, nesting, tokens, steps, redirects, actions, include depth, variable/string length, and the
+  bytes an edit adds (`maxEditedBytes`); `:regex` and `:matches` run on RE2 (`re2js`) in linear time.
+- Large messages (docs/stream ST10): the runner reads a message up to `maxInMemory` (1 MiB; the server passes
+  `deliver.ini max_in_memory`) whole and a larger one through `SieveInput.body()`, keeping only its header block. A body
+  value over `RunLimits.maxBodyValue` (1 MiB) is decoded in windows: `:contains` searches all of it; `:is`, `:matches`,
+  `:regex`, `:value` and the HTML-to-text conversion see its first `maxBodyValue` characters. Edits come back as
+  `EditedMessage` (`size`, `open()`), streamed from the original.
 - Delivery (`createSieveRunner`): the account's active script (cached per worker when backed by `metadataScriptStore`,
   invalidated on `metadata` `ChangeBeacon`s; released by `close()`), vacation (RFC 5230 checks, `<>` sender,
   NOTIFY=NEVER, per handle and sender tracking), mailto and pluggable custom notifications (`notifyMethods`), duplicate
