@@ -39,8 +39,9 @@ the server process and, when configured, an LMTP listener for an external MTA.
   delivery would certainly refuse, found without side effects. At RCPT (no message): a disabled mailbox, an alias
   loop, a mailbox at its message limit or with no byte left (552 5.2.2). At end of DATA (with the message): the size
   against the quota and the account's Sieve `reject`/`ereject` (550 5.7.1 with the reason when it is printable ASCII,
-  RFC 5429 §2.1.1). An address reaching several accounts is refused only when all refuse; forwards, unknown branches
-  and `deliver_resolve` plugins (they need a queue item) mean no refusal.
+  RFC 5429 §2.1.1); the session hands over its body as `open()` (in memory or spooled), which the check reads once
+  for the index and once for the script, never buffering a copy. An address reaching several accounts is refused only
+  when all refuse; forwards, unknown branches and `deliver_resolve` plugins (they need a queue item) mean no refusal.
 - Unverified senders (docs/x-backscatter): `senderAuth`, `senderVerified` and `mayReply` decide from the queue item's
   `sender_auth` note; with `unverified = drop` (the option, default) the Sieve run gets `autoReply: false`, so no
   vacation response goes to an unverified sender.

@@ -645,10 +645,12 @@ export class SessionDriver implements CompatHost {
     if ((await this.#rt.rules.domain(String(rcpt.address.host).toLowerCase(), this.#conn.signal)) !== 'local')
       return false
     const body = txn.body as MessageBody
+    // the check reads the message through the body's stream (in memory or spooled), never a buffered copy (ST8)
     const loadMessage = async (): Promise<PendingMessage> => ({
       mailFrom: txn.mailFrom as Address,
-      chunks: [await body.bytes()],
       notes: jsonNotes(txn.notes.legacy),
+      size: body.size,
+      open: async () => body.stream(),
     })
     const refused = await this.#refusal(rcpt.address, loadMessage, body.size)
     if (refused === null) return false
