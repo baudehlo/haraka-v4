@@ -35,7 +35,12 @@ before(async () => {
         directory: { path: path.join(tmp, 'directory.sqlite') },
         bootstrap: { operator: 'root@example.test', password: 'root-password-1' },
       },
-      onboard: { main: { ipv4: '192.0.2.1' }, dkim: { dir: path.join(tmp, 'dkim'), bits: '1024' } },
+      onboard: {
+        main: { ipv4: '192.0.2.1' },
+        dkim: { dir: path.join(tmp, 'dkim'), bits: '1024' },
+        publish: { dir: path.join(tmp, 'dns') },
+        doctor: { port25_probe: '' },
+      },
       jmap: { main: { allow_insecure: true } },
       mcp: { main: { enabled: true } },
     },

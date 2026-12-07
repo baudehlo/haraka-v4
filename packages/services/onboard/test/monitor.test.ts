@@ -57,12 +57,12 @@ function setup(statuses: Record<string, CheckStatus[]>) {
   }
 }
 
-test('first checks are spread over the jitter window, then every interval ± jitter', async () => {
+test('first checks are spread over the second half of the jitter window, then every interval ± jitter', async () => {
   const s = setup({ 'a.test': ['ok', 'missing'], 'b.test': ['ok', 'warn'] })
   const signal = new AbortController().signal
-  assert.equal(await s.monitor.tick(signal), 0.05 * HOUR)
+  assert.equal(await s.monitor.tick(signal), 0.075 * HOUR)
   assert.deepEqual(s.checked, [])
-  s.advance(0.05 * HOUR)
+  s.advance(0.075 * HOUR)
   assert.equal(await s.monitor.tick(signal), HOUR)
   assert.deepEqual(s.checked, ['a.test', 'b.test'])
   assert.deepEqual(Object.fromEntries(s.values), { ok: 2, missing: 1, wrong: 0, warn: 1, error: 0 })

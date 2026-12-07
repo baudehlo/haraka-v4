@@ -94,8 +94,10 @@ export class DnsMonitor {
         dropped = this.#reports.delete(d) || dropped
         this.#due.delete(d)
       }
+    // first checks land in the second half of the jitter window: the persisted reports cover a restart meanwhile
     const window = this.#o.intervalMs * (this.#o.jitter ?? 0.1)
-    for (const d of domains) if (!this.#due.has(d)) this.#due.set(d, this.#o.now() + this.#random() * window)
+    for (const d of domains)
+      if (!this.#due.has(d)) this.#due.set(d, this.#o.now() + window * (0.5 + 0.5 * this.#random()))
     for (const [domain, due] of this.#due) {
       if (due > this.#o.now()) continue
       try {
