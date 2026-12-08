@@ -8,7 +8,7 @@ import {
   signatureBlock,
 } from '../compose.ts'
 import { JmapError } from '../jmap/client.ts'
-import type { Email, Id, Identity, SetResponse } from '../jmap/types.ts'
+import type { Email, GetResponse, Id, Identity, SetError, SetResponse } from '../jmap/types.ts'
 import { holdUntil, scheduleProblem } from '../schedule.ts'
 import { errorText, type MailModel, maxDelayedSend } from './mail.ts'
 import { Store } from './store.ts'
@@ -21,6 +21,11 @@ export interface Timers {
 const realTimers: Timers = {
   set: (fn, ms) => setTimeout(fn, ms),
   clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+}
+
+interface ImportResponse {
+  readonly created?: Readonly<Record<string, { readonly id: Id } | null>>
+  readonly notCreated?: Readonly<Record<string, SetError>>
 }
 
 export type ComposeStatus = 'editing' | 'scheduled' | 'sending' | 'sent' | 'closed'
@@ -45,6 +50,11 @@ export interface ComposeOptions {
   readonly undoSendMs?: number
   readonly timers?: Timers
   readonly now?: () => number
+  /**
+   * Turns the saved message into the one to send (S/MIME signing and encryption) when the draft asks for it; it
+   * gets the bytes the server built from the draft.
+   */
+  readonly seal?: (raw: Uint8Array, draft: Draft, identity: Identity) => Promise<Uint8Array>
 }
 
 /**
@@ -59,6 +69,7 @@ export class ComposeController {
   readonly #autosaveMs: number
   readonly #undoSendMs: number
   readonly #now: () => number
+  readonly #seal: ComposeOptions['seal']
   #autosave: unknown
   #sendTimer: unknown
   /** The server-held submission while its undo window is open. */
@@ -73,6 +84,7 @@ export class ComposeController {
     this.#autosaveMs = opts.autosaveMs ?? 2000
     this.#undoSendMs = opts.undoSendMs ?? 10_000
     this.#now = opts.now ?? Date.now
+    this.#seal = opts.seal
     const identityId = draft.identityId ?? model.state.identities[0]?.id ?? null
     this.store = new Store<ComposeState>({
       draft: { ...draft, identityId },
@@ -200,6 +212,7 @@ export class ComposeController {
     } catch {
       return false
     }
+    if (!(await this.#sealSaved())) return false
     if (this.#undoSendMs === 0) return this.#submit()
     const holdSeconds = this.#serverHold()
     if (holdSeconds > 0) return this.#submit({ HOLDFOR: String(holdSeconds) })
@@ -234,7 +247,45 @@ export class ComposeController {
     } catch {
       return false
     }
+    if (!(await this.#sealSaved())) return false
     return this.#submit({ HOLDUNTIL: holdUntil(at) }, at)
+  }
+
+  /**
+   * When the draft asks for S/MIME, replaces the saved draft with the sealed message, imported into Drafts as a
+   * draft, so the submission and the undo paths treat it like any saved draft. False with `error` set on failure.
+   */
+  async #sealSaved(): Promise<boolean> {
+    const { draft, savedId } = this.state
+    if (this.#seal === undefined || savedId === null || !(draft.smime?.sign || draft.smime?.encrypt)) return true
+    const client = this.#model.client
+    // not 'editing': an edit now would autosave a plain draft over the sealed one
+    this.store.set({ status: 'sending' })
+    try {
+      const got = await client.call<GetResponse<Email>>('Email/get', { ids: [savedId], properties: ['blobId'] })
+      const blobId = got.list[0]?.blobId
+      if (blobId === undefined) throw new JmapError('notFound', 'The draft is gone')
+      const raw = new Uint8Array(await (await client.download(blobId, 'draft.eml', 'message/rfc822')).arrayBuffer())
+      const sealed = await this.#seal(raw, draft, this.identity() as Identity)
+      const up = await client.upload(new Blob([sealed as Uint8Array<ArrayBuffer>], { type: 'message/rfc822' }))
+      const drafts = (await this.#model.roleMailbox('drafts')).id
+      const res = await client.call<ImportResponse>('Email/import', {
+        emails: {
+          sealed: { blobId: up.blobId, mailboxIds: { [drafts]: true }, keywords: { $draft: true, $seen: true } },
+        },
+      })
+      const created = res.created?.sealed
+      if (created === undefined || created === null) {
+        const err = res.notCreated?.sealed
+        throw new JmapError(err?.type ?? 'serverFail', err?.description ?? 'The signed message was not saved')
+      }
+      await client.call('Email/set', { destroy: [savedId] }).catch(() => {})
+      this.store.set({ savedId: created.id, status: 'editing' })
+      return true
+    } catch (err) {
+      this.store.set({ status: 'editing', error: errorText(err) })
+      return false
+    }
   }
 
   /** Cancels a scheduled send: in the client, or on the server while it still holds the message. */

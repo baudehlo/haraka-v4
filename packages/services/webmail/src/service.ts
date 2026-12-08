@@ -49,6 +49,11 @@ export function webmailService(opts: WebmailServiceOptions = {}): ServiceFactory
     let assets = new Map<string, Asset>()
     let problem: string | undefined = 'not started'
     let rootsAsset: Asset | undefined
+    const smimeRoots = (): Asset | undefined => {
+      if (!config.smime.enabled) return undefined
+      rootsAsset ??= asset(ROOTS, new TextEncoder().encode(getCACertificates('default').join('\n')))
+      return rootsAsset
+    }
 
     const mount: HttpMount = {
       prefix,
@@ -87,14 +92,7 @@ export function webmailService(opts: WebmailServiceOptions = {}): ServiceFactory
           status: 503,
           headers: headers({ 'content-type': 'text/plain; charset=utf-8', 'retry-after': '5' }),
         })
-      const a =
-        name === 'config.json'
-          ? configAsset
-          : name === ROOTS
-            ? config.smime.enabled
-              ? (rootsAsset ??= asset(ROOTS, new TextEncoder().encode(getCACertificates('default').join('\n'))))
-              : undefined
-            : assets.get(name)
+      const a = name === 'config.json' ? configAsset : name === ROOTS ? smimeRoots() : assets.get(name)
       if (a === undefined)
         return new Response('not found', { status: 404, headers: headers({ 'content-type': 'text/plain' }) })
       const common = {

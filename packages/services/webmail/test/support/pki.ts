@@ -1,4 +1,8 @@
+import { spawnSync } from 'node:child_process'
 import type { webcrypto } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import * as asn1js from 'asn1js'
 import * as pkijs from 'pkijs'
 import { type PrivateKey, importPrivateKey } from '../../src/smime/cms.ts'
@@ -124,5 +128,21 @@ export async function makeUser(ca: TestCa, email: string, o: UserOptions = {}): 
     keyPem: toPem(pkcs8, 'PRIVATE KEY'),
     pkcs8,
     key: await importPrivateKey(pkcs8),
+  }
+}
+
+/** A PKCS#12 file of `user` and `chain`, as `openssl pkcs12 -export` writes it (OpenSSL 3: AES-256, PBKDF2). */
+export function p12(user: TestUser, chain: readonly TestCa[], password: string): Uint8Array {
+  const dir = mkdtempSync(path.join(tmpdir(), 'webmail-p12-'))
+  try {
+    const key = path.join(dir, 'key.pem')
+    writeFileSync(key, user.keyPem)
+    const r = spawnSync('openssl', ['pkcs12', '-export', '-inkey', key, '-passout', `pass:${password}`], {
+      input: user.certPem + chain.map((c) => c.pem).join(''),
+    })
+    if (r.status !== 0) throw new Error(`openssl pkcs12: ${r.stderr}`)
+    return new Uint8Array(r.stdout)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 }
