@@ -9,6 +9,7 @@ import { closedPort, waitFor } from '@haraka/testing'
 import { reverseName } from '@haraka/onboard'
 import { ApiClient, type ApiError } from '../src/api.ts'
 import { describeError } from '../src/format.ts'
+import { settingsFromForm } from '../src/lists.ts'
 import { sortKeys } from '../src/onboard.ts'
 import { parsePrometheus, summarize } from '../src/metrics.ts'
 import { addressText, itemState } from '../src/queue.ts'
@@ -635,5 +636,43 @@ describe('connected apps (OAuth grants)', () => {
     assert.deepEqual(await s.me.grants(), [])
     await assert.rejects(s.me.revokeGrant('nope'), (e: ApiError) => e.status === 404)
     await assert.rejects(s.directory.grants(created.id), (e: ApiError) => e.status === 403)
+  })
+})
+
+describe('mailing lists', () => {
+  test('a list principal becomes a mailing list; settings, subscribers and the return to a plain list', async () => {
+    const s = await signedIn()
+    const name = `${unique('list')}@admin.test`
+    const p = await s.directory.createPrincipal({ kind: 'list', name, emails: [name] })
+    await assert.rejects(s.lists.list(p.id), (e: ApiError) => e.status === 404)
+    await s.lists.put(p.id, {})
+    const saved = await s.lists.put(
+      p.id,
+      settingsFromForm({
+        post: 'moderated',
+        replyTo: 'sender',
+        subscription: 'closed',
+        subjectPrefix: '[l]',
+        maxSizeMb: '2',
+        owners: 'Owner@admin.test, mod@admin.test',
+        moderators: '',
+        archive: '',
+      }),
+    )
+    assert.deepEqual(
+      [saved.post, saved.maxSize, saved.owners, saved.archive],
+      ['moderated', 2 * 1024 * 1024, ['owner@admin.test', 'mod@admin.test'], null],
+    )
+    await assert.rejects(s.lists.put(p.id, { subjectPrefix: 'a\r\nBcc: x@y.test' }), (e: ApiError) => e.status === 400)
+    await s.lists.setSubscriber(p.id, 'far@remote.test', 'active')
+    assert.deepEqual(
+      (await s.lists.list(p.id)).subscribers.map((x) => [x.address, x.status]),
+      [['far@remote.test', 'active']],
+    )
+    await s.lists.removeSubscriber(p.id, 'far@remote.test')
+    await assert.rejects(s.lists.decide(p.id, 'nope', 'approve'), (e: ApiError) => e.status === 404)
+    await s.lists.remove(p.id)
+    await assert.rejects(s.lists.list(p.id), (e: ApiError) => e.status === 404)
+    assert.deepEqual(settingsFromForm({}).maxSize, 10 * 1024 * 1024)
   })
 })

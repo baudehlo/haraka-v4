@@ -1,5 +1,6 @@
 export * from './auth-results.ts'
 export * from './checks.ts'
+export * from './dmarc-policy.ts'
 export * from './junk.ts'
 export * from './resolver.ts'
 export * from './seal.ts'

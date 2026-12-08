@@ -1,3 +1,4 @@
+import { LIST_UNSUBSCRIBE } from '../compose.ts'
 import { type JmapClient, JmapError } from '../jmap/client.ts'
 import {
   CAPABILITY,
@@ -52,6 +53,7 @@ export const READ_PROPERTIES = [
   'htmlBody',
   'attachments',
   'bodyValues',
+  LIST_UNSUBSCRIBE,
 ] as const
 
 export const PAGE = 50

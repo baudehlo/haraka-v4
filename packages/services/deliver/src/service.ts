@@ -23,6 +23,7 @@ import type {
   DeliverService,
   LocalDelivery,
   LocalRecipient,
+  MailingLists,
   RecipientOutcome,
   SieveAction,
   SieveRunner,
@@ -30,7 +31,7 @@ import type {
 import type { PendingMessage } from '@haraka/queue'
 import { hold, indexOfChunks, indexOfStream, type MessageBytes, pendingBytes, streamOf } from './message.ts'
 import { deferred, failedDsn, fromRefusal, rejected, reply, smtpRefusal } from './replies.ts'
-import { directoryFailure, Resolver } from './resolve.ts'
+import { directoryFailure, type ListRecipient, Resolver } from './resolve.ts'
 import { mayReply, type UnverifiedPolicy } from '@haraka/queue'
 import type { PostTarget, SharedFolders } from './shared.ts'
 
@@ -64,6 +65,8 @@ export interface DeliverServiceOptions {
   readonly forward?: (req: ForwardRequest, signal?: Cancellable) => Promise<readonly QueueId[]>
   /** The built-in classify policy when no `deliver_classify` plugin decides: a reason files the copy in Junk. */
   readonly junk?: (item: QueueItem) => string | null
+  /** Read on each delivery (the `lists` service may start after deliver); without it lists expand to members. */
+  readonly lists?: () => MailingLists | undefined
   /** RFC 5233 subaddress separator. Default `+`. */
   readonly detailSeparator?: string
   /** Alias/list/forward hops before a branch is a loop. Default 10. */
@@ -363,11 +366,13 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
         return builtIndex
       },
     })
-    const resolver = new Resolver(resolveOptions, log, target, signal)
+    const lists = opts.lists?.()
+    const resolver = new Resolver(lists ? { ...resolveOptions, lists } : resolveOptions, log, target, signal)
 
     const collected = new Map<string, RecipientOutcome[]>()
     const accounts = new Map<AccountId, { readonly local: LocalRecipient; readonly rcpts: string[] }>()
     const forwards = new Map<string, Set<string>>()
+    const listed = new Map<string, { readonly x: ListRecipient; readonly rcpts: string[] }>()
     for (const rcpt of item.rcpts) {
       if (rcpt.status === 'delivered' || rcpt.status === 'bounced') continue
       const key = rcpt.address.address
@@ -382,6 +387,13 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
           else accounts.set(account, { local, rcpts: [key] })
         }
         for (const to of x.forwards) forwards.set(to, (forwards.get(to) ?? new Set()).add(key))
+        for (const l of x.lists.values()) {
+          // one post per list and subaddress, however many recipients of the item name it
+          const id = `${l.list.id}\0${l.detail ?? ''}`
+          const entry = listed.get(id)
+          if (entry) entry.rcpts.push(key)
+          else listed.set(id, { x: l, rcpts: [key] })
+        }
       } catch (err) {
         signal?.throwIfAborted()
         log.warn(`${key}: resolve failed`, err as Error)
@@ -396,6 +408,18 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
         signal,
       )
       for (const key of new Set([...forwards.values()].flatMap((s) => [...s]))) collected.get(key)?.push(outcome)
+    }
+
+    for (const { x, rcpts } of listed.values()) {
+      let outcome: RecipientOutcome
+      try {
+        outcome = await (lists as MailingLists).receive({ item, ...x, size, log, body: () => message.open() }, signal)
+      } catch (err) {
+        signal?.throwIfAborted()
+        log.warn(`${x.address.address}: mailing list failed`, err as Error)
+        outcome = deferred(451, '4.3.0', 'Mailing list unavailable, try again later')
+      }
+      for (const key of rcpts) collected.get(key)?.push(outcome)
     }
 
     for (const { local, rcpts } of accounts.values()) {
@@ -767,8 +791,15 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
 
   return {
     async refusal({ rcpt, message, size: givenSize, log, signal }) {
-      const x = await new Resolver(resolveOptions, log, null, signal ?? new AbortController().signal).expand(rcpt)
-      if (x.forwards.size) return null
+      const lists = opts.lists?.()
+      const x = await new Resolver(
+        lists ? { ...resolveOptions, lists } : resolveOptions,
+        log,
+        null,
+        signal ?? new AbortController().signal,
+      ).expand(rcpt)
+      // a mailing list decides at delivery: it may hold or refuse a post, and a refusal then is a bounce to the sender
+      if (x.forwards.size || x.lists.size) return null
       const refusals: Reply[] = []
       for (const o of x.failures) {
         // an unknown branch may still resolve through a deliver_resolve plugin at delivery time

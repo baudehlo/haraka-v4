@@ -30,6 +30,7 @@ export const suite: HarakaExtension = {
     return {
       store: async (c) => (await import('./store-service.ts')).storeService(c, drivers),
       deliver: async (c) => (await import('./deliver-service.ts')).deliverService(c),
+      lists: async (c) => (await import('./lists-service.ts')).listsService(c),
       // CalDAV with the recurrence expander (expand, free-busy, time ranges beyond the index window); @haraka/jmap defaults to it
       '@haraka/dav': async (c) => {
         const [{ davService }, { recurrenceExpander }] = await Promise.all([

@@ -1,18 +1,24 @@
 import os from 'node:os'
 import path from 'node:path'
 import { directoryServiceRef } from '@haraka/auth'
-import { dnsServiceRef } from '@haraka/core'
 import { schema } from '@haraka/config/schema'
-import { createDeliverService, createLmtpHandler, sharedFolders, startLocalDelivery } from '@haraka/deliver'
+import {
+  createDeliverService,
+  createLmtpHandler,
+  mailingListsRef,
+  sharedFolders,
+  startLocalDelivery,
+} from '@haraka/deliver'
 import { directDeliverRef, recipientCheckRef } from '@haraka/queue'
 import { imapSieveRef } from '@haraka/imap/imapsieve'
 import { DEFAULT_NAMESPACES } from '@haraka/imap/namespace'
-import { dkimKeyStoreRef, dkimSignConfigShape, dsnReporterRef, fileKeyStore } from '@haraka/outbound'
-import { type ForwardSeal, sieveDeliverySeams } from '@haraka/sieve'
+import { dsnReporterRef } from '@haraka/outbound'
+import { sieveDeliverySeams } from '@haraka/sieve'
 import { queueStoreRef } from '@haraka/queue'
 import { sharingServiceRef, storeServiceRef } from '@haraka/store'
-import { configDirOf, type HarakaService, type ServiceContext, type TcpMount } from 'haraka'
+import type { HarakaService, ServiceContext, TcpMount } from 'haraka'
 import { connectionSchema } from 'haraka/extension'
+import { arcForwardSeal } from './signing.ts'
 
 const deliverSchema = schema({
   main: {
@@ -50,36 +56,6 @@ const deliverSchema = schema({
     unverified: 'enum:inherit|drop|send=inherit',
   },
 })
-
-/**
- * The sealer of what delivery forwards, from `arc.ini [seal]` (RFC 8617): `d=` is `domain`, signed with that domain's
- * first DKIM key (a `dkimKeyStoreRef` service, else dkim_sign.ini `keys_dir`), recording SPF for the arrival IP and
- * the envelope sender, DKIM, DMARC and the ARC chain. @haraka/mailauth is imported only by an install with a `[seal]`
- * section, as `lazyPlugins` imports the checks only when config/plugins names them.
- */
-async function arcForwardSeal(ctx: ServiceContext): Promise<ForwardSeal | undefined> {
-  const raw = (await ctx.config.raw('arc.ini', 'ini').catch(() => null)) as { seal?: unknown } | null
-  if (!raw?.seal || typeof raw.seal !== 'object') return undefined
-  const { arcSealConfig, createArcSealer } = await import('@haraka/mailauth')
-  const boot = ctx.log.child({ scope: 'boot', origin: 'arc' })
-  const seal = (await ctx.config.load('arc.ini', arcSealConfig)).current().value.seal
-  if (!seal.enabled) return undefined
-  if (!seal.domain) {
-    boot.warn('ARC sealing is off: arc.ini [seal] has no domain')
-    return undefined
-  }
-  const { keys_dir } = (await ctx.config.load('dkim_sign.ini', schema(dkimSignConfigShape))).current().value.main
-  const keys = ctx.services.find(dkimKeyStoreRef) ?? fileKeyStore(path.resolve(configDirOf(ctx.root), keys_dir))
-  boot.info(`ARC sealing of forwarded mail as ${seal.domain}`)
-  return createArcSealer({
-    domain: seal.domain,
-    keys: (domain, signal) => keys.keys(domain, signal),
-    dns: ctx.services.get(dnsServiceRef),
-    me: seal.authserv_id ?? ctx.me,
-    timeoutMs: seal.timeout,
-    log: ctx.log,
-  })
-}
 
 /**
  * The built-in `deliver` service (07 §4.2): the local delivery step behind the `local` queue class, and LMTP-in for
@@ -125,6 +101,8 @@ export async function deliverService(ctx: ServiceContext): Promise<HarakaService
     kernel: ctx.kernel as never,
     sieve: seams.sieve,
     forward: seams.forward,
+    // the lists service may come after deliver in config/services
+    lists: () => ctx.services.find(mailingListsRef),
     shared,
     maxExpansion: cfg.max_expansion,
     maxInMemory: cfg.max_in_memory,

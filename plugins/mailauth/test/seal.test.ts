@@ -122,6 +122,49 @@ describe('createArcSealer (the port of haraka-plugin-arc)', () => {
     assert.equal((tampered.arc || undefined)?.status.result, 'fail')
   })
 
+  it('with the message as received, records its checks and seals the changed message (a mailing list)', async () => {
+    const { seal } = hop('forward.test')
+    const raw = authorMessage()
+    const changed = raw
+      .replace('Subject: Invoice', 'Subject: [team] Invoice')
+      .replace('From: Boss <boss@author.test>', 'From: Boss via Team <team@forward.test>')
+    const sealChanged = await seal.changed({ item: forwarded('boss@author.test'), received: body(raw) })
+    assert.ok(sealChanged)
+    const block = await sealChanged(body(changed))
+    assert.match(block as string, /^ARC-Seal: i=1; a=rsa-sha256; t=\d+; cv=none; d=forward\.test; s=arc;/)
+    const { arc } = await verifyArc(`${block}${changed}`)
+    assert.ok(arc)
+    assert.equal(arc.status.result, 'pass')
+    const seen = arc.authenticationResults
+    assert.equal(seen?.dkim[0]?.result, 'pass')
+    assert.equal(seen?.dmarc.result, 'pass')
+    // each copy is signed as it goes out
+    const other = changed.replace('[team]', '[crew]')
+    const second = await sealChanged(body(other))
+    assert.equal((await verifyArc(`${second}${other}`)).arc ? 'checked' : 'none', 'checked')
+    assert.equal(((await verifyArc(`${second}${other}`)).arc || undefined)?.status.result, 'pass')
+    assert.equal(((await verifyArc(`${block}${other}`)).arc || undefined)?.status.result, 'fail')
+  })
+
+  it('a changed message without a key, or whose checks time out, is not sealed', async () => {
+    const noKey = hop('forward.test', memoryKeyStore([]))
+    assert.equal(
+      await noKey.seal.changed({ item: forwarded('boss@author.test'), received: body(authorMessage()) }),
+      null,
+    )
+    const { log, lines } = logger()
+    const slow = createArcSealer({
+      domain: 'forward.test',
+      keys: async () => [{ selector: 'arc', privateKey: pem(rsa.privateKey) }],
+      dns: { resolve: () => new Promise(() => {}) } as unknown as DnsResolver,
+      me: 'mx.forward.test',
+      log,
+      timeoutMs: 20,
+    })
+    assert.equal(await slow.changed({ item: forwarded('boss@author.test'), received: body(authorMessage()) }), null)
+    assert.ok(lines.some((l) => /not sealed/.test(l)))
+  })
+
   it('a second hop seals over the existing set: i=2 cv=pass', async () => {
     const first = hop('forward.test')
     const sealed = `${(await first.seal({ item: forwarded('boss@author.test'), body: body(authorMessage()) })) as string}${authorMessage()}`

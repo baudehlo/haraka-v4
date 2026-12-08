@@ -4,7 +4,7 @@ import type { Cancellable, DnsResolver, Logger } from '@haraka/core'
 import { type Infer, schema } from '@haraka/config/schema'
 import { deliveryLogContext } from '@haraka/queue'
 import type { QueueItem } from '@haraka/queue'
-import { authenticate, type ARCResult, type AuthenticateResult, type SPFResult } from 'mailauth'
+import { authenticate, type ARCResult, type AuthenticateResult, type SPFResult, sealMessage } from 'mailauth'
 import { mailauthResolver } from './resolver.ts'
 
 /** `arc.ini [seal]`: what this server forwards gets an ARC set (RFC 8617). */
@@ -48,12 +48,26 @@ export interface ArcSealInput {
   readonly signal?: Cancellable
 }
 
+/** Seals one changed copy of a message (`ArcSealer.changed`): the ARC header block, or null. */
+export type ChangedSealer = (body: ReadableStream<Uint8Array>) => Promise<string | null>
+
 /**
  * The ARC set for the top of the body (`ARC-Seal`, `ARC-Message-Signature`, `ARC-Authentication-Results`, CRLF lines),
  * or null when nothing was sealed, which is logged. A failure never reaches the forward: ARC is information for the
  * next receiver, not a verdict.
  */
-export type ArcSealer = (input: ArcSealInput) => Promise<string | null>
+export type ArcSealer = ((input: ArcSealInput) => Promise<string | null>) & {
+  /**
+   * For a message changed after it arrived (a mailing list's Subject prefix, From rewrite and per-member headers): the
+   * checks run once on `received`, so the ARC-Authentication-Results record what arrived, and each copy the returned
+   * function seals is signed as it goes out. Null when nothing can be sealed, which is logged.
+   */
+  changed(input: {
+    readonly item: QueueItem
+    readonly received: ReadableStream<Uint8Array>
+    readonly signal?: Cancellable
+  }): Promise<ChangedSealer | null>
+}
 
 export const DEFAULT_SEAL_TIMEOUT_MS = 20_000
 
@@ -106,7 +120,8 @@ function summary(result: AuthenticateResult): string {
 export function createArcSealer(o: ArcSealerOptions): ArcSealer {
   const domain = o.domain.toLowerCase()
   const timeoutMs = o.timeoutMs ?? DEFAULT_SEAL_TIMEOUT_MS
-  return async ({ item, body, signal }) => {
+
+  async function prepare(item: QueueItem, signal: Cancellable | undefined) {
     const log = o.log.child({ ...deliveryLogContext(item), origin: 'arc' })
     let key: ArcKey | undefined
     try {
@@ -119,19 +134,22 @@ export function createArcSealer(o: ArcSealerOptions): ArcSealer {
       log.warn(`not sealed: no DKIM key for ${domain}`)
       return null
     }
-    const verify = authenticate(Readable.fromWeb(body as never), {
+    const seal = { signingDomain: domain, selector: key.selector, privateKey: pemOf(key.privateKey) }
+    const options = {
       ip: item.origin.remoteIp ?? undefined,
       sender: item.mailFrom.address,
       mta: o.me,
       resolver: mailauthResolver(o.dns, signal),
-      seal: { signingDomain: domain, selector: key.selector, privateKey: pemOf(key.privateKey) },
       // BIMI fetches logos over HTTPS and is no part of an ARC set
       disableBimi: true,
-    })
+    }
+    return { log, seal, options }
+  }
+
+  async function checked(log: Logger, verify: Promise<AuthenticateResult>): Promise<AuthenticateResult | null> {
     let timer: NodeJS.Timeout | undefined
-    let result: AuthenticateResult
     try {
-      result = await Promise.race([
+      return await Promise.race([
         verify,
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs)
@@ -143,7 +161,10 @@ export function createArcSealer(o: ArcSealerOptions): ArcSealer {
     } finally {
       clearTimeout(timer)
     }
-    const fields = headerFields(result.headers)
+  }
+
+  function block(log: Logger, result: AuthenticateResult, headers: string): string | null {
+    const fields = headerFields(headers)
     const arc = ARC_HEADERS.map((name) => fields.find((f) => f.name.toLowerCase() === name.toLowerCase()))
     if (arc.some((f) => f === undefined)) {
       log.info(`not sealed: ${noSet(result)}`)
@@ -159,4 +180,28 @@ export function createArcSealer(o: ArcSealerOptions): ArcSealer {
     log.info(`sealed i=${tag(seal.value, 'i')} cv=${tag(seal.value, 'cv')} d=${domain} (${summary(result)})`)
     return `${set.map((f) => `${f.name}: ${f.value}`).join('\r\n')}\r\n`
   }
+
+  const sealer = async ({ item, body, signal }: ArcSealInput): Promise<string | null> => {
+    const p = await prepare(item, signal)
+    if (!p) return null
+    const result = await checked(p.log, authenticate(Readable.fromWeb(body as never), { ...p.options, seal: p.seal }))
+    return result && block(p.log, result, result.headers)
+  }
+  return Object.assign(sealer, {
+    async changed({ item, received, signal }: Parameters<ArcSealer['changed']>[0]): Promise<ChangedSealer | null> {
+      const p = await prepare(item, signal)
+      if (!p) return null
+      const result = await checked(p.log, authenticate(Readable.fromWeb(received as never), p.options))
+      if (!result) return null
+      const arc = arcOf(result)
+      return async (body) => {
+        const headers = await sealMessage(Readable.fromWeb(body as never), {
+          ...p.seal,
+          authResults: arc.authResults as string,
+          cv: arc.status.result,
+        })
+        return block(p.log, result, headers.toString())
+      }
+    },
+  })
 }

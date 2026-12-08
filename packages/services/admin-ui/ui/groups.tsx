@@ -5,6 +5,7 @@ import { formatRoute } from '../src/routes.ts'
 import { readOnlyPrincipal } from '../src/sharing.ts'
 import { emailAddress } from '../src/validate.ts'
 import { PrincipalTable } from './accounts.tsx'
+import { MailingList } from './mailing-list.tsx'
 import { formValues, useAction, useApp, useLoad } from './hooks.ts'
 import { Badge, Breadcrumb, Card, ConfirmButton, EmptyState, ErrorText, Loading, Page, Table } from './widgets.tsx'
 
@@ -38,8 +39,8 @@ export function Groups(): JSX.Element {
   return (
     <Page title="Groups & lists">
       <p class="muted">
-        A group shares its members' permissions and delivers to all of them; a list is a mailing list that expands to
-        its members.
+        A group shares its members' permissions and delivers to all of them; a list delivers to its members, and as a
+        mailing list adds List headers, subscriptions, moderation and bounce handling.
       </p>
       <ErrorText error={list.error} />
       {list.data === undefined ? <Loading what="groups" /> : <PrincipalTable items={list.data} view="groups" />}
@@ -71,7 +72,7 @@ export function Groups(): JSX.Element {
 }
 
 export function GroupDetail({ id }: { id: string }): JSX.Element {
-  const { session, navigate, notify } = useApp()
+  const { session, navigate, notify, access } = useApp()
   const group = useLoad(async () => {
     const g = await session.directory.principal(id)
     const members = await Promise.all(
@@ -176,6 +177,7 @@ export function GroupDetail({ id }: { id: string }): JSX.Element {
           </form>
         )}
       </Card>
+      {g.kind === 'list' && access.operator ? <MailingList id={g.id} /> : null}
       {readOnly ? null : (
         <Card title="Delete">
           <ConfirmButton

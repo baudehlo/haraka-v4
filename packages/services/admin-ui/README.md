@@ -40,6 +40,9 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
 - Directory: accounts (individual, shared, resource) with password, quota, addresses, tenant and roles at creation
   (operators may grant `operator`; tenant admins are offered `tenant-admin` only) and on the account page;
   enable/disable, app passwords, sign out everywhere; groups and lists (LDAP groups read-only); aliases; tenants.
+- Mailing lists (operators, with the `lists` service): on a list's page, make it a mailing list; its settings (who
+  may post, Reply-To, Subject prefix, size limit, owners, moderators, open or closed subscription, archive mailbox),
+  subscribers with their status and bounce count, and held posts to approve or reject (`/api/v1/lists`).
 - Sharing: on an account's page, who may use it (a shared mailbox's team, a person's delegates):
   people, groups or everyone in the tenant, a plain-word level per kind (mail, calendars, contacts) and a send right
   (as / on behalf); the read/unread mode (per person or shared). Shared mailboxes have no password.

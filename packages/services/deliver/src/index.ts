@@ -15,6 +15,7 @@ import type {
   TransformSpec,
   Uid,
 } from '@haraka/core'
+import { createServiceRef } from '@haraka/core'
 import type { AddressResolution, Principal } from '@haraka/auth'
 import type { MessageIndex } from '@haraka/message-index'
 import type { MessageSource, QueueItem, RefusalRequest } from '@haraka/queue'
@@ -158,6 +159,34 @@ export interface DeliverService {
   close?(): Promise<void>
 }
 
+/** One message for a mailing list: a post, a command (`detail` `subscribe`, `unsubscribe`, …) or a member's bounce. */
+export interface ListDelivery {
+  readonly item: QueueItem
+  /** As addressed, subaddress included. */
+  readonly address: Address
+  readonly list: Principal
+  /** The subaddress; null for a post. */
+  readonly detail: string | null
+  /** The primary addresses of the list's directory members. */
+  readonly members: readonly string[]
+  readonly size: number
+  /** Bound to the item's queue and transaction ids. */
+  readonly log: Logger
+  /** A fresh reader of the whole message. */
+  body(): ReadableStream<Uint8Array> | Promise<ReadableStream<Uint8Array>>
+}
+
+/**
+ * Mailing lists (the `lists` service): a list principal it knows takes its mail whole instead of expanding to its
+ * members, so the list can rewrite, moderate and re-send it.
+ */
+export interface MailingLists {
+  has(list: PrincipalId, signal?: Cancellable): Promise<boolean>
+  receive(delivery: ListDelivery, signal?: Cancellable): Promise<RecipientOutcome>
+}
+
+export const mailingListsRef = createServiceRef<MailingLists>('deliver.lists')
+
 export interface LocalDeliveryContext extends ContextKind<LocalDeliveryCtx<unknown>, LocalDelivery> {}
 
 export interface DeliverHooks {
@@ -187,6 +216,7 @@ export {
   type LocalDeliveryOptions,
   startLocalDelivery,
 } from './worker.ts'
+export type { ListRecipient } from './resolve.ts'
 export { createLmtpHandler, type LmtpHandlerOptions } from './lmtp.ts'
 export { type PostTarget, type SharedFolders, sharedFolders } from './shared.ts'
 export { createLmtpStoreTransport, type LmtpStoreTransportOptions } from './lmtp-out.ts'

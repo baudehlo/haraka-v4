@@ -1,0 +1,64 @@
+# @haraka/lists
+
+Mailing lists for the suite: a list principal (kind `list`) in the directory becomes a mailing list when it has list
+settings. Its posts are rewritten and re-sent to each member; plain distribution lists and groups keep expanding as
+before.
+
+## What it does
+
+- Posts (`createListEngine` → the delivery step's `MailingLists` seam, `mailingListsRef`): the post policy decides
+  (`members`, `anyone`, `moderated`; owners and moderators always post). Each member gets one copy with its own VERP
+  bounce address (`team+bounces-<mac>@`), RFC 2919 `List-Id`, RFC 2369 `List-Post`, `List-Help`, `List-Subscribe`,
+  `List-Owner`, `List-Archive`, `List-Unsubscribe` with an RFC 8058 one-click URL and `List-Unsubscribe-Post`,
+  `Precedence: list` and `X-Loop`. The Subject prefix is added once; Reply-To goes to the list or the author.
+- DMARC: when the author's domain publishes `p=quarantine` or `p=reject` (or its policy cannot be read), From becomes
+  `"Author via List" <list@>`, the original From moves to `X-Original-From` and Reply-To. Each copy is DKIM-signed for
+  the list's domain and ARC-sealed (`ArcSealer.changed`: the checks run once on the post as it arrived).
+- Loops: a post carrying the list's own `X-Loop` or `List-Id`, an automatic message (`Auto-Submitted`, `Precedence:
+  bulk|junk|list`) and a bounce (null sender) to the list address are dropped.
+- Members: the list principal's directory members plus subscribers, less those unsubscribed or disabled.
+- Commands (subaddresses of the list): `+subscribe`, `+unsubscribe` (confirmed by a reply to `+confirm-<token>` or the
+  `/lists/confirm` page: double opt-in), `+unsubscribe-<mac>` (the mailto of `List-Unsubscribe`: at once), `+help`,
+  `+owner` (forwarded to the owners). Automatic messages are never answered (RFC 3834). One confirmation request per
+  address, list and action per hour; tokens live 7 days.
+- Moderation: a held post waits in the list's queue (at most `max_held`, then 4.3.1); owners and moderators get a
+  notice and approve by replying (`+approve-<id>-<mac>`) or reject (`+reject-<id>-<mac>`), or decide in the admin UI.
+  Both need the token and a From that is an owner or moderator.
+- Bounces: an RFC 3464 report with `Action: failed` and a 5.x.x status to a member's VERP address counts a hard bounce;
+  `bounce_limit` of them within `bounce_window` disable the member. Delay notices and auto-replies count nothing.
+- Archive: with `archive` set to a shared mailbox's address, each post is stored there too; share that mailbox with
+  the list principal so members read it over IMAP, JMAP or webmail.
+- HTTP: `/lists/unsubscribe` (one-click `POST`), `/lists/confirm`, `/lists/subscribe` (public; a `GET` never changes
+  anything), and the operator API `/api/v1/lists` (settings, subscribers, held posts) for the admin UI.
+
+## Public API
+
+- `createListEngine(options)` → `ListEngine` (`has`, `receive`, `approve`, `reject`, `request`, `confirm`,
+  `unsubscribe`). Seams: `send` (one `ListMail` per recipient), `dmarc`, `sign`, `seal`.
+- `ListStore` on an `@haraka/auth` `SqlDb` (`migrateLists` first): its own `list_*` tables and version.
+- `listSettings(input, base)`, `listsPublicHandler`, `listsAdminHandler`, `ListMessage`, `hardBounce`, `listMac`.
+
+## Configuration
+
+`config/services` lists `lists` (after `auth` and `store`, before `deliver`); without it lists expand as before.
+`lists.ini`:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `[main] url` | `https://<me>` | HTTPS origin of the unsubscribe and confirmation pages |
+| `[main] bounce_limit` | `3` | Hard bounces that disable a member |
+| `[main] bounce_window` | `30d` | The count starts over after this long without a bounce |
+| `[main] max_held` | `1000` | Held posts per list |
+| `[store] backend` | `sqlite` | `sqlite` or `postgres` |
+| `[store] path` | `data/lists.sqlite` | SQLite file |
+| `[store] url`, `schema` | unset, `haraka_lists` | Postgres |
+
+## Standards
+
+RFC 2369, RFC 2919, RFC 8058, RFC 3834, RFC 3464, RFC 8617 (ARC), RFC 9989 (DMARC), RFC 5233.
+
+## Limits and gaps
+
+- Settings and moderation in the API are for operators; tenant admins do not reach them yet.
+- Each member's copy is its own queue item (VERP), signed and sealed on its own.
+- A mailing list nested in a group expands as a plain list through the group.

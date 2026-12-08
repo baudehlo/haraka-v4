@@ -318,3 +318,46 @@ export function textToHtml(text: string): string {
   }
   return out + '</blockquote>'.repeat(depth)
 }
+
+/** The JMAP property of the RFC 2369 unsubscribe methods (RFC 8621 §4.1.2.7). */
+export const LIST_UNSUBSCRIBE = 'header:List-Unsubscribe:asURLs'
+
+/** How to leave the list a message came from: its HTTPS page, or a message to its unsubscribe address. */
+export type Unsubscribe =
+  | { readonly kind: 'web'; readonly url: string }
+  | { readonly kind: 'mail'; readonly draft: Draft }
+
+/**
+ * The first usable List-Unsubscribe method, HTTPS before mailto. Other schemes (`http:`, `javascript:`) are never
+ * offered: the URL comes from whoever sent the message. The page is opened, not POSTed to: an RFC 8058 one-click POST
+ * from the browser would go to an arbitrary origin, and the page asks before it unsubscribes.
+ */
+export function unsubscribeOf(email: Email, opts: ReplyOptions): Unsubscribe | null {
+  const urls = email[LIST_UNSUBSCRIBE] ?? []
+  for (const raw of urls) {
+    let u: URL
+    try {
+      u = new URL(raw.trim())
+    } catch {
+      continue
+    }
+    if (u.protocol === 'https:') return { kind: 'web', url: u.href }
+  }
+  for (const raw of urls) {
+    if (!/^mailto:/i.test(raw.trim())) continue
+    const [path = '', query = ''] = raw.trim().slice(7).split('?')
+    const to = decodeURIComponent(path)
+    if (!/^[^\s@]+@[^\s@]+$/.test(to)) continue
+    const params = new URLSearchParams(query)
+    return {
+      kind: 'mail',
+      draft: {
+        ...emptyDraft(pickIdentity(email, opts.identities)),
+        to,
+        subject: params.get('subject') ?? 'unsubscribe',
+        body: params.get('body') ?? '',
+      },
+    }
+  }
+  return null
+}

@@ -11,6 +11,10 @@ the server process and, when configured, an LMTP listener for an external MTA.
   forwards resolve one hop deeper; loops and already-visited targets are skipped, depth over 10 or fan-out over 1000 is 550 5.4.6; directory errors defer (451
   4.4.3).
 - One copy per account per item.
+- Mailing lists: with the `lists` option (`MailingLists`, provided as `mailingListsRef` by the `lists` service), a list
+  principal the service knows takes the message whole (`receive`, with the subaddress as `detail`: `team+subscribe@`)
+  instead of expanding to its members; other lists and groups expand as before. A failing `receive` defers (451
+  4.3.0), and the SMTP-time check never refuses a mailing list.
 - Sieve: the account's active script through the `SieveRunner` seam (no script = keep; a runner error = implicit
   keep), then the `deliver_sieve` transform. Actions keep, fileinto (`:create`, `:specialuse`, flags), discard,
   redirect (through the `forward` seam), reject/ereject (550 5.7.1), and editheader edits. With the `shared` option,
@@ -57,7 +61,7 @@ the server process and, when configured, an LMTP listener for an external MTA.
 ## Public API
 
 - `createDeliverService(options)` → `DeliverService` (`deliver(item, body, signal)`, `refusal({ rcpt, message, log,
-  signal })`); options include `directory`, `store`, `log`, `kernel`, `sieve`, `forward`, `junk`, `shared`,
+  signal })`); options include `directory`, `store`, `log`, `kernel`, `sieve`, `forward`, `lists`, `junk`, `shared`,
   `unverified` (`() => 'drop' | 'send'`, default `drop`), `maxInMemory` (bytes, default 1 MiB) and `spoolDir`.
 - It provides `@haraka/queue`'s `recipientCheckRef` and `directDeliverRef` and reads a message from its
   `MessageSource` and `PendingMessage`: the SMTP session's side of local delivery lives in the MTA.
