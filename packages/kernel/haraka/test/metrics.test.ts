@@ -179,6 +179,7 @@ describe('metrics through the server', () => {
         mechanism: 'SCRAM-SHA-256',
         result: 'too-many-attempts',
       })
+      diagnostics_channel.channel('haraka:auth:impersonation').publish({ session: 'S1', protocol: 'imap' })
       diagnostics_channel.channel('haraka:ban').publish({ event: 'banned', scope: 'ip', origin: 'auto' })
       diagnostics_channel.channel('haraka:ban').publish({ event: 'banned', scope: 'account', origin: 'auto' })
       diagnostics_channel.channel('haraka:ban').publish({ event: 'hit', scope: 'ip' })
@@ -190,6 +191,7 @@ describe('metrics through the server', () => {
         text,
         /haraka_auth_attempts_total\{protocol="imap",mechanism="SCRAM-SHA-256",result="too-many-attempts"\} 1\n/,
       )
+      assert.match(text, /haraka_auth_impersonations_total\{protocol="imap"\} 1\n/)
       assert.match(text, /haraka_bans_total\{scope="ip",origin="auto"\} 1\n/)
       assert.match(text, /haraka_bans_total\{scope="account",origin="auto"\} 1\n/)
       assert.match(text, /haraka_ban_hits_total\{scope="ip"\} 1\n/)

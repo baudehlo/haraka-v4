@@ -66,6 +66,15 @@ it needs are not checked yet.
 - Options: import with attribution once the licence is confirmed; ship only Haraka's own baseline.
 - Decides: Matt (licence review).
 
+### Password hash import
+
+The directory verifies only its own scrypt hashes, and every account path (CLI, admin API, `[bootstrap] accounts`) takes
+a plaintext password. Accounts moved from Dovecot (`{SHA512-CRYPT}`, `{BLF-CRYPT}`, `{ARGON2ID}`, `{SSHA512}`) or other
+crypt(3)/bcrypt/argon2 stores need new passwords; LDAP-backed accounts keep working because LDAP binds.
+
+- Options: accept these hashes on import and rehash to scrypt at the first login; keep plaintext-only import.
+- Decides: Matt.
+
 ### Per-user PGP encryption
 
 Storage encryption covers mail at rest. Does v4 also need per-user PGP encryption of stored mail (WildDuck-style)?

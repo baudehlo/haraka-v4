@@ -332,6 +332,11 @@ Secrets can come from the environment instead: `url = ${env:DATABASE_URL}`, or o
   optional.
 - Store garbage collection has no command or schedule yet; when it gets one, run it from one node at a time.
 
+## Migrating from another server
+
+Copy mailboxes with imapsync, contacts and calendars over CardDAV/CalDAV, and Sieve filters over ManageSieve, without
+the users' passwords: [migrating.md](migrating.md).
+
 ## Upgrading from Haraka v3
 
 The full upgrade guide is [packages/kernel/haraka/v3-to-v4.md](../../packages/kernel/haraka/v3-to-v4.md). In short:

@@ -403,6 +403,7 @@ export async function createAuthService(ctx: AuthServiceContext, given: AuthServ
     policy: {
       plaintextWithoutTls: cfg.main.plaintext_without_tls,
       totpBlocksPasswords: cfg.main.totp_blocks_passwords,
+      impersonation: cfg.main.impersonation,
     },
     generation: (principal, signal) => sessions.generation(principal, signal),
     ...(seams.now ? { now: seams.now } : {}),
