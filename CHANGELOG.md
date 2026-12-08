@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- refactor: use @haraka/config/schema (N44)
 - fix(haraka): config check knows built-in plugins
 - feat(examples): tailnet name and IPs from env
 - fix(legacy): Q-encode non-ASCII added headers
