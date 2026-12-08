@@ -480,7 +480,11 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
       if (this.#hello === 'HELO') return err(555, '5.5.4', 'Invalid command parameters')
       const value = params[key] as string | true
       const rule = rules.get(key)
-      if (!rule) return err(555, '5.5.4', `Unsupported parameter ${key}`)
+      if (!rule) {
+        // a MAIL parameter may carry the name of the keyword that offers it (v3: a plugin's own capability line)
+        if (on === 'MAIL' && this.#ext.has(key)) continue
+        return err(555, '5.5.4', `Unsupported parameter ${key}`)
+      }
       const problem = rule.validate(value)
       if (problem !== null) return err(501, '5.5.4', problem)
       if (key === 'BODY' && value !== true && value.toUpperCase() === 'BINARYMIME') {

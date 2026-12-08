@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { formatReply } from '../src/index.ts'
-import { Harness, inData, inTxn, r, ready } from './support.ts'
+import { acceptAll, Harness, inData, inTxn, r, ready } from './support.ts'
 
 const codesAfter = (h: Harness, reply = r(250, 'Message Queued', '2.0.0')) => {
   h.submit({ type: 'reply', reply })
@@ -270,5 +270,30 @@ describe('v3 test/connection.js: RFC 5321 DATA line limit (#3697)', () => {
     const h = inData().push(`${'x'.repeat(999)}\r\n.\r\n`)
     assert.equal(h.body, `${'x'.repeat(998)}\r\n x\r\n`)
     assert.deepEqual(h.errors, ['line-too-long'])
+  })
+})
+
+describe('v3 test/connection.js: ESMTP parameters (RFC 5321 §4.1.1.11, #3701)', () => {
+  it('accepts a MAIL parameter named for a keyword a plugin advertised, not on RCPT', () => {
+    const h = new Harness({}, null).push('EHLO client.test\r\n')
+    h.submit({ type: 'reply', reply: r(250, ['test.local Hello', 'PIPELINING', 'XFOO']) })
+    h.responder = acceptAll
+    h.clear().push('MAIL FROM:<a@b.test> XFOO=1\r\n', 'RCPT TO:<c@d.test> XFOO\r\n', 'RCPT TO:<c@d.test> XBAR\r\n')
+    assert.deepEqual(h.codes, [250, 555, 555])
+  })
+
+  it('answers 555 to an unknown parameter and to one of an extension not advertised', () => {
+    assert.deepEqual(ready().push('MAIL FROM:<a@b.test> FOO=BAR\r\n').codes, [555])
+    const plain = new Harness({}, null).push('EHLO client.test\r\n')
+    plain.submit({ type: 'reply', reply: r(250, ['test.local Hello', 'SIZE 1000']) })
+    plain.responder = acceptAll
+    plain
+      .clear()
+      .push(
+        'MAIL FROM:<a@b.test> RET=HDRS\r\n',
+        'MAIL FROM:<a@b.test> AUTH=<>\r\n',
+        'MAIL FROM:<a@b.test> SIZE=abc\r\n',
+      )
+    assert.deepEqual(plain.codes, [555, 555, 501])
   })
 })

@@ -702,7 +702,7 @@ describe('server engine: options', () => {
     const extensions = createExtensionRegistry([pipelining])
     const h = new Harness({ extensions }, null).push('EHLO x\r\n')
     h.submit({ type: 'reply', reply: r(250, ['hi', 'PIPELINING', 'SIZE 100', 'XCLIENT NAME']) })
-    h.push('MAIL FROM:<a@b> SIZE=1\r\n')
+    h.push('MAIL FROM:<a@b> FOO=1\r\n')
     assert.deepEqual(h.codes, [250, 555])
     assert.match(h.out, /555 Unsupported/, 'no enhanced code when not advertised')
   })
