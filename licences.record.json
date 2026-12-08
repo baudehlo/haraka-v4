@@ -227,6 +227,9 @@
   "@msimerson/stun": [
     "MIT"
   ],
+  "@noble/hashes": [
+    "MIT"
+  ],
   "@nodable/entities": [
     "MIT"
   ],
@@ -427,6 +430,9 @@
   ],
   "bytes": [
     "MIT"
+  ],
+  "bytestreamjs": [
+    "BSD-3-Clause"
   ],
   "call-bind-apply-helpers": [
     "MIT"
@@ -751,6 +757,9 @@
   ],
   "pkce-challenge": [
     "MIT"
+  ],
+  "pkijs": [
+    "BSD-3-Clause"
   ],
   "playwright": [
     "Apache-2.0"

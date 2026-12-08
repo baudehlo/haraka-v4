@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
+import { getCACertificates } from 'node:tls'
 import { schema } from '@haraka/config/schema'
 import type { HarakaService, HttpMount, ServiceContext, ServiceFactory } from 'haraka'
 import { DEFAULT_ASSETS } from './build.ts'
@@ -47,6 +48,13 @@ export function webmailService(opts: WebmailServiceOptions = {}): ServiceFactory
     const build = opts.build ?? dir === DEFAULT_ASSETS
     let assets = new Map<string, Asset>()
     let problem: string | undefined = 'not started'
+    let rootsAsset: Asset | undefined
+    const smimeRoots = (): Asset | undefined => {
+      if (!config.smime.enabled) return undefined
+      const roots = new Set([...getCACertificates('default'), ...getCACertificates('system')])
+      rootsAsset ??= asset(ROOTS, new TextEncoder().encode([...roots].join('\n')))
+      return rootsAsset
+    }
 
     const mount: HttpMount = {
       prefix,
@@ -85,7 +93,7 @@ export function webmailService(opts: WebmailServiceOptions = {}): ServiceFactory
           status: 503,
           headers: headers({ 'content-type': 'text/plain; charset=utf-8', 'retry-after': '5' }),
         })
-      const a = name === 'config.json' ? configAsset : assets.get(name)
+      const a = name === 'config.json' ? configAsset : name === ROOTS ? smimeRoots() : assets.get(name)
       if (a === undefined)
         return new Response('not found', { status: 404, headers: headers({ 'content-type': 'text/plain' }) })
       const common = {
@@ -143,5 +151,13 @@ export function webmailService(opts: WebmailServiceOptions = {}): ServiceFactory
     }
   }
 }
+
+/**
+ * The roots the app verifies S/MIME signatures against: the Mozilla set built into Node, plus NODE_EXTRA_CA_CERTS
+ * (`getCACertificates('default')`), plus the operating system's store, which usually also trusts the CAs that issue
+ * email-only certificates. Public data, so it is served like the app's files; the browser cannot read the operating
+ * system's store itself.
+ */
+const ROOTS = 'smime-roots.pem'
 
 const configBody = (c: RuntimeConfig): Uint8Array => new TextEncoder().encode(JSON.stringify(c))

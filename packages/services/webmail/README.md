@@ -64,7 +64,9 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
 - Settings: identities, VacationResponse, connected apps (OAuth/MCP clients, with Disconnect), sign out everywhere (every session, connected app and app password), appearance (dark mode), shortcuts, and a Sieve filter editor (rules ↔
   Sieve through JMAP Sieve, with a raw editor).
 - Security: DOMPurify plus a sandboxed `srcdoc` frame with its own CSP, remote images blocked until allowed, `cid:`
-  images, noopener links; cookie sign-in with an in-memory CSRF token; nothing secret in storage.
+  images, noopener links; cookie sign-in with an in-memory CSRF token; nothing secret in storage but the S/MIME
+  private key, sealed under the user's passphrase.
+- S/MIME (`[smime] enabled`, below): signed and encrypted mail read and sent, keys kept in the browser.
 - Installable app: manifest, service worker, offline start, notification opt-in.
 
 ## Public API
@@ -80,27 +82,54 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
 
 `webmail.ini`:
 
-| Key | Default |
-| --- | --- |
-| `[main] title` | `Haraka Webmail` |
-| `[main] session_url` | `/.well-known/jmap` (another origin must also be in `[csp] connect`) |
-| `[main] auth_url` | `/auth` |
-| `[main] auth` | `cookie` (sign in through `auth_url`), or `basic` (HTTP Basic straight to JMAP) |
-| `[main] undo_send` | `10s` (0–60 s) |
-| `[main] admin_url` | `/admin/` (empty = no "Admin panel" link) |
-| `[main] assets` | empty = this package's `ui-dist` |
-| `[csp] connect` | extra `connect-src` origins |
+| Key                  | Default                                                                         |
+| -------------------- | ------------------------------------------------------------------------------- |
+| `[main] title`       | `Haraka Webmail`                                                                |
+| `[main] session_url` | `/.well-known/jmap` (another origin must also be in `[csp] connect`)            |
+| `[main] auth_url`    | `/auth`                                                                         |
+| `[main] auth`        | `cookie` (sign in through `auth_url`), or `basic` (HTTP Basic straight to JMAP) |
+| `[main] undo_send`   | `10s` (0–60 s)                                                                  |
+| `[main] admin_url`   | `/admin/` (empty = no "Admin panel" link)                                       |
+| `[main] assets`      | empty = this package's `ui-dist`                                                |
+| `[csp] connect`      | extra `connect-src` origins                                                     |
+| `[smime] enabled`    | `false`; `true` turns on S/MIME (see below) and serves `smime-roots.pem`        |
+
+## S/MIME
+
+Off by default; `webmail.ini [smime] enabled=true` turns it on for every user. All of it runs in the browser
+(PKI.js over WebCrypto, loaded on first use); the server stores mail and never sees a key.
+
+- Keys: Settings > S/MIME imports a PKCS#12 file (`.p12`, `.pfx`). The private key is kept in the browser's
+  IndexedDB (per user), AES-256-GCM-encrypted under a key derived from a passphrase (PBKDF2-SHA-256, 600,000
+  rounds), and unlocked in memory when a message needs it. Import it in each browser you use. Files in the legacy
+  3DES/RC2 encryption cannot be read; export with AES (`openssl pkcs12 -export` from OpenSSL 3, without `-legacy`).
+- Reading: a banner shows the signer, the verdict (signed; bad signature; expired, untrusted or someone else's
+  certificate, with details and "Trust this certificate") and whether the message was encrypted; encrypted and
+  opaque-signed messages are decrypted and shown, their attachments saved from the browser. Signatures are checked
+  at the time the server received the message, against the Mozilla roots built into Node (served as
+  `/webmail/smime-roots.pem`, with NODE_EXTRA_CA_CERTS and the operating system's certificate store) and certificates the user trusts. No revocation check (CRL,
+  OCSP).
+- Sending: Sign and Encrypt in compose. Signing makes multipart/signed (SHA-256); encrypting makes EnvelopedData
+  (AES-256-CBC, RSA PKCS#1 v1.5 key transport) to every recipient and to the sender. The draft the server built is
+  sealed and imported in place of the saved draft just before sending.
+- Recipients' certificates: collected from signed mail they send, and read from their contact card's `cryptoKeys`
+  (vCard KEY, `data:` URIs); a certificate must be valid and chain to a trusted root to be encrypted to.
+- Replies to an encrypted message quote its decrypted text and are encrypted again.
+- Not supported: OpenPGP (S/MIME only); encrypting to or decrypting with elliptic-curve keys (EC keys sign and
+  verify); AES-GCM (AuthEnvelopedData) and 3DES messages; protected headers (the subject is not encrypted).
+  Drafts are stored on the server unencrypted. Forwarding a decrypted message does not carry its attachments.
+- Sources: RFC 8551, 8550, 5652, 5280, 7292, 8017, 2046, 2231; PKI.js (BSD-3-Clause).
 
 ## Standards
 
-RFC 8620 and 8621 (JMAP client), RFC 9670 (sharing, principals), draft-ietf-jmap-mail-sharing, RFC 5322 §3.6.2 (Sender), 9425 (quota display), 9661 (Sieve scripts), 9610 (contacts), RFC 4865 HOLDFOR
+RFC 8620 and 8621 (JMAP client), RFC 8551 (S/MIME 4.0), RFC 9670 (sharing, principals), draft-ietf-jmap-mail-sharing, RFC 5322 §3.6.2 (Sender), 9425 (quota display), 9661 (Sieve scripts), 9610 (contacts), RFC 4865 HOLDFOR
 through JMAP submission; draft-ietf-jmap-calendars-35 and JSCalendar (RFC 8984, jscalendarbis); Content Security
 Policy Level 3.
 
 ## Depends on / used by
 
 - Depends on: `@haraka/config/schema`, `haraka` (service types); `@haraka/core/rights` (share levels), `preact`,
-  `dompurify` (bundled into the app).
+  `dompurify`, `pkijs` and `asn1js` (bundled into the app).
 - Used by: loaded by `haraka` through `config/services`.
 
 ## Tests
@@ -110,7 +139,7 @@ node --test 'packages/services/webmail/test/**/*.test.ts'
 npm run e2e -w @haraka/webmail          # Playwright against an in-memory JMAP server: desktop Chromium, an iPhone
                                         # (WebKit, 393x852) and an Android phone (Chromium, 360x780)
 npm run e2e:suite -w @haraka/webmail    # the app against the real server (npm run e2e:webmail at the root), calendar included;
-                                        # the calendar views on both phones
+                                        # the calendar views on both phones; S/MIME between two accounts
 npm run e2e:filters -w @haraka/webmail  # the filter editor against the suite (desktop and both phones)
 npm run shots -w @haraka/webmail        # screenshots against the suite into test-results/shots/
 npm run dev -w @haraka/webmail          # http://127.0.0.1:26080/webmail/  alice@example.com / alice-password

@@ -28,6 +28,8 @@ export interface Draft {
    * multipart/alternative. `null` composes plain text.
    */
   readonly html?: string | null
+  /** S/MIME for this message: sign with the sender's certificate, encrypt to every recipient's. */
+  readonly smime?: { readonly sign: boolean; readonly encrypt: boolean }
 }
 
 export const emptyDraft = (identity?: Identity): Draft => ({

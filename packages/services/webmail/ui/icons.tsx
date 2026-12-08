@@ -38,6 +38,8 @@ const paths: Record<string, string> = {
   star: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z',
   external: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
   pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v8',
+  lock: 'M6 11h12v9H6zM8 11V8a4 4 0 018 0v3',
+  shield: 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z',
 }
 
 export function Icon({ name, label }: { name: string; label?: string }): JSX.Element {

@@ -16,6 +16,7 @@ import { ConnectedApps } from './connected-apps.tsx'
 import { Filters } from './filters.tsx'
 import { useApp, useStore } from './hooks.ts'
 import { Notifications } from './notifications.tsx'
+import { SmimeSettings } from './smime.tsx'
 import { DelegationSettings } from './sharing.tsx'
 import { getTheme, setTheme, type Theme } from './theme.ts'
 
@@ -28,16 +29,18 @@ const TABS = [
   ['sessions', 'Sign out everywhere'],
   ['delegation', 'Delegation'],
   ['filters', 'Filters'],
+  ['smime', 'S/MIME'],
   ['shortcuts', 'Keyboard shortcuts'],
 ] as const
 
 export function Settings({ tab }: { tab: string }): JSX.Element {
-  const { navigate } = useApp()
-  const current = TABS.find(([t]) => t === tab)?.[0] ?? 'identities'
+  const { navigate, smime } = useApp()
+  const tabs = TABS.filter(([t]) => t !== 'smime' || smime !== null)
+  const current = tabs.find(([t]) => t === tab)?.[0] ?? 'identities'
   return (
     <section class="settings" aria-label="Settings">
       <nav class="settings-tabs">
-        {TABS.map(([t, label]) => (
+        {tabs.map(([t, label]) => (
           <button
             key={t}
             type="button"
@@ -60,6 +63,7 @@ export function Settings({ tab }: { tab: string }): JSX.Element {
         {current === 'sessions' ? <SignOutEverywhere /> : null}
         {current === 'delegation' ? <DelegationSettings /> : null}
         {current === 'filters' ? <Filters /> : null}
+        {current === 'smime' ? <SmimeSettings /> : null}
         {current === 'shortcuts' ? <ShortcutTable /> : null}
       </div>
     </section>
