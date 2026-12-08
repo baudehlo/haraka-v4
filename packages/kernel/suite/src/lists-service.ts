@@ -105,7 +105,7 @@ export async function listsService(ctx: ServiceContext): Promise<HarakaService> 
         .join('')
     },
     ...(seal && { seal: (input) => seal.changed(input) }),
-    log: ctx.log.child({ origin: 'lists' }),
+    log: ctx.log.child({ scope: 'lists', origin: 'lists' }),
     bounceLimit: cfg.main.bounce_limit,
     bounceWindowMs: cfg.main.bounce_window,
     maxHeld: cfg.main.max_held,

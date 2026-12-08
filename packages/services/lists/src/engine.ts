@@ -51,6 +51,7 @@ export interface ListEngineOptions {
   /** DKIM-Signature fields for a copy From the list's domain ('' when it has no key). */
   readonly sign?: (bytes: Uint8Array, domain: string, signal?: Cancellable) => Promise<string>
   readonly seal?: ListSeal
+  /** For what no queue item carries (web confirmations, approvals): bound to an explicit scope (`[lists]`). */
   readonly log: Logger
   /** Hard bounces within `bounceWindowMs` that disable a member. Default 3 in 30 days. */
   readonly bounceLimit?: number
@@ -416,7 +417,7 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
     signal?: Cancellable,
   ) {
     await o.store.setStatus(found.list, found.address, found.action === 'subscribe' ? 'active' : 'unsubscribed', signal)
-    o.log.info(`[lists] ${found.address}: ${found.action} ${found.list} confirmed`)
+    o.log.info(`${found.address}: ${found.action} ${found.list} confirmed`)
   }
 
   async function command_(
@@ -568,7 +569,7 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
       if (!macMatches(o.secret, mac, 'unsubscribe', list, a)) return false
       if (!(await o.store.settings(list, signal))) return false
       await o.store.setStatus(list, a, 'unsubscribed', signal)
-      o.log.info(`[lists] ${a}: unsubscribed from ${list} (one-click)`)
+      o.log.info(`${a}: unsubscribed from ${list} (one-click)`)
       return true
     },
   }
