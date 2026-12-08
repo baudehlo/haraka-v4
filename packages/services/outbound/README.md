@@ -85,7 +85,7 @@ timeouts apply at start). `enabled=false` on a reload stops new deliveries; atte
 | `[tls]` | `mode` (`opportunistic`; `none`, `required`: STARTTLS with any certificate, else the next MX; `verify`), `verify_domains`, `no_tls_domains` (recipient domains), `verify_hosts`, `no_tls_hosts` (MX names, addresses, CIDRs), `key`, `cert` (client certificate PEM files in config/, read at start, sent when an MX asks), `mta_sts` (true), `dane` (false), `dane_resolver`, `min_version` (`TLSv1.2`), `ca` |
 | `[tls_rpt]` | `enabled` (false), `org`, `contact`, `from` |
 | `[relay]` | `host`, `port` (25), `user`, `pass` (sent only over TLS unless `[tls] mode=none`), `lmtp` (false), `implicit_tls` (false) |
-| `[shaping]` | `enabled` (false): traffic shaping, see below; `backend` (`memory`; `postgres`: shared by a cluster), `url` (required for `postgres`), `schema` (`haraka_shaping`), `poll` (1s) |
+| `[shaping]` | `enabled` (false): traffic shaping, see below; `backend` (`memory`; `postgres` or `redis`: shared by a cluster), `url` (required for `postgres` and `redis`), `schema` (`haraka_shaping`, postgres), `prefix` (`haraka:shaping:`, redis), `poll` (1s) |
 
 v3's keys (top level or `[main]`) are read for the v4 key they map to when that is unset: `disabled`, `tls` (`verified` is `verify`), `enable_tls`,
 `concurrency_max`, `inet_prefer`, `connect_timeout`, `pool_timeout`, `temp_fail_intervals`, `maxTempFailures`
@@ -131,8 +131,9 @@ extra DNS lookup. On, it adds limits per **egress path**, an (egress source, MX 
   `suspend_source` (the source everywhere: its IP is blocklisted). A repeat while the last override is live doubles the
   duration, up to 8 times. The coordinator runs in the supervisor and reaches every worker over IPC (in the process
   itself without a supervisor); `ShapingBackend` is the interface a cluster backend implements. With `[shaping] backend
-  = postgres` the coordinator keeps its state in Postgres or YugabyteDB (`@haraka/shaping-cluster`), shared by every
-  host that names the same `url` and `schema`; each host reads the overrides every `poll` (1 s).
+  = postgres` the coordinator keeps its state in Postgres or YugabyteDB, with `redis` in Redis or Valkey
+  (`@haraka/shaping-cluster`), shared by every host that names the same `url` and `schema` (or `prefix`); each host
+  reads the overrides every `poll` (1 s). Warm-up counts stay in each process.
 - Leasing waits for room: the runner leases no more items of a site than its paths can take now, and an item whose
   pool has no room after all is put off (`delayed`) without using an attempt.
 

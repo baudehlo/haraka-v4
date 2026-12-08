@@ -326,6 +326,8 @@ Secrets can come from the environment instead: `url = ${env:DATABASE_URL}`, or o
 `HARAKA_STORE__POSTGRES__URL`, `HARAKA_STORE__S3__SECRET_ACCESS_KEY` and so on.
 
 - Each node creates or upgrades the database schemas at start; nodes may start together.
+- Automated outbound backoff (a provider's `421` slowing one node's IPs) reaches every node with `outbound.ini
+  [shaping] backend = postgres` (or `redis`, for Redis or Valkey) and the same `url` on each.
 - Each node keeps its own `queue/` and delivers the mail it accepted. Back up the database and the bucket instead of
   `data/`.
 - Web sessions and ban counters live in the Postgres directory (`auth.ini [kv] backend = auto`); Redis/Valkey is
