@@ -2,7 +2,7 @@
 
 The operator, tenant-admin and self-service web UI, served at `/admin` on the shared HTTP listener in the server
 process. A Preact single-page app over the admin APIs: `@haraka/auth`'s directory, `/me`, bans and web sessions,
-`@haraka/onboard` (DNS records, DNS check, DKIM, certificates), `@haraka/retention`, and the server core's queue, metrics and explain routes.
+`@haraka/onboard` (DNS records, DNS check, DKIM, certificates), `@haraka/retention`, `@haraka/suppression`, and the server core's queue, metrics and explain routes.
 
 Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/onboard`):
 
@@ -52,6 +52,9 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
   run and run now; policies (everyone, a tenant or an account; a special-use mailbox, all, or one by name; days;
   archive first); legal holds with reason, who placed and released them; mailbox exports and where they are written;
   the retention audit trail.
+- Suppression (operators, with the `suppression` service): the suppression list per tenant (empty: the server's
+  own) with reason, source, added and expiry; filter by reason and text, add an address or domain, remove, import a
+  CSV file and export the list (`/api/v1/suppression`).
 - Self-service: password change, sign out everywhere, app passwords (shown once), TOTP enrolment with a locally drawn QR code, passkeys,
   connected apps (OAuth/MCP grants) with Disconnect; operators see and revoke any account's connected apps.
 - Accessibility: labelled controls, focus management, skip link, live status region; mobile layout.

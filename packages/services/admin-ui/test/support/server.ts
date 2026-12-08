@@ -86,6 +86,7 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
           'deliver',
           'lists',
           'outbound',
+          'suppression',
           ...(opts.testHooks ? [here('./test-hooks.ts')] : []),
           ...(opts.webmail ? ['@haraka/webmail'] : []),
           '@haraka/admin-ui',
@@ -105,6 +106,7 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
         retention: { main: { enabled: true }, archive: { dir: path.join(tmp, 'archive') } },
         outbound: { main: { me: ME } },
         lists: { store: { path: path.join(tmp, 'lists.sqlite') } },
+        suppression: { sqlite: { path: path.join(tmp, 'suppression.sqlite') } },
         auth: {
           // PLAIN without TLS lets tests submit over a plain loopback socket.
           main: { scrypt_cost: 10, scram_iterations: 4096, plaintext_without_tls: true, secret_key: 'suite-secret' },

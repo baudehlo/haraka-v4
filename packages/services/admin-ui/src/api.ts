@@ -61,17 +61,20 @@ export class ApiClient {
     this.#onUnauthenticated = opts.onUnauthenticated ?? (() => {})
   }
 
-  /** The raw response for `path` (below the base); throws `ApiError` unless 2xx. */
-  async request(method: string, path: string, body?: unknown): Promise<Response> {
+  /**
+   * The raw response for `path` (below the base); throws `ApiError` unless 2xx. `body` is sent as JSON, or as it is
+   * with `contentType` (a CSV upload).
+   */
+  async request(method: string, path: string, body?: unknown, contentType?: string): Promise<Response> {
     const headers: Record<string, string> = { accept: 'application/json' }
-    if (body !== undefined) headers['content-type'] = 'application/json'
+    if (body !== undefined) headers['content-type'] = contentType ?? 'application/json'
     const token = this.#csrf()
     if (!SAFE.has(method) && token !== null) headers['x-csrf-token'] = token
     const res = await this.#fetch(`${this.#base}${path}`, {
       method,
       headers,
       credentials: 'same-origin',
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { body: contentType === undefined ? JSON.stringify(body) : String(body) }),
     })
     if (res.ok) return res
     const err = await ApiError.from(res)
@@ -80,8 +83,8 @@ export class ApiClient {
   }
 
   /** The JSON body, or undefined for 204. */
-  async json<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await this.request(method, path, body)
+  async json<T>(method: string, path: string, body?: unknown, contentType?: string): Promise<T> {
+    const res = await this.request(method, path, body, contentType)
     if (res.status === 204) return undefined as T
     return (await res.json()) as T
   }

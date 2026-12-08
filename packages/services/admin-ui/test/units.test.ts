@@ -291,6 +291,7 @@ test('role-based navigation', () => {
       'bans',
       'certificates',
       'retention',
+      'suppression',
       'me',
     ],
   )

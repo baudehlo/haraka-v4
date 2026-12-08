@@ -31,6 +31,7 @@ const OPERATOR: readonly Section[] = [
   { view: 'bans', label: 'Bans' },
   { view: 'certificates', label: 'Certificates' },
   { view: 'retention', label: 'Retention' },
+  { view: 'suppression', label: 'Suppression' },
 ]
 
 const TENANT: ReadonlySet<View> = new Set(['domains', 'accounts', 'groups', 'aliases'])

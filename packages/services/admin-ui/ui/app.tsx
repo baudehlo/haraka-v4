@@ -19,13 +19,14 @@ import { Login, TotpStep } from './login.tsx'
 import { Me } from './me.tsx'
 import { Queue, QueueDetail } from './queue.tsx'
 import { Retention } from './retention.tsx'
+import { Suppression } from './suppression.tsx'
 import { Tenants } from './tenants.tsx'
 import { getTheme, nextTheme, setTheme, type Theme } from './theme.ts'
 
 const NAV_GROUPS: readonly { readonly id: string; readonly label: string; readonly views: readonly SectionView[] }[] = [
   { id: 'overview', label: 'Overview', views: ['dashboard'] },
   { id: 'directory', label: 'Directory', views: ['domains', 'accounts', 'groups', 'aliases', 'tenants'] },
-  { id: 'operations', label: 'Operations', views: ['queue', 'bans', 'certificates', 'retention'] },
+  { id: 'operations', label: 'Operations', views: ['queue', 'bans', 'certificates', 'retention', 'suppression'] },
   { id: 'account', label: 'Account', views: ['me'] },
 ]
 
@@ -311,6 +312,8 @@ function View({ route }: { route: Route }): JSX.Element {
       return <Certificates />
     case 'retention':
       return <Retention />
+    case 'suppression':
+      return <Suppression />
     case 'me':
       return <Me />
   }

@@ -16,6 +16,7 @@ test('operator sees every section', async ({ page }) => {
     'Bans',
     'Certificates',
     'Retention',
+    'Suppression',
     'My account',
   ])
   await expect(nav(page).getByRole('link', { name: 'Dashboard' })).toHaveAttribute('aria-current', 'page')
