@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(queue-sqlite): QueueStore on node:sqlite
+- feat(haraka): queue.ini store = sqlite
+- feat(queue): export makeAddress
+- bench: million-message SQLite queue
 - feat(store): legal hold at the removal choke point
 - feat(retention): retention policies and archiving
 - feat(retention): legal holds with an audit trail

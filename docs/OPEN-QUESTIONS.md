@@ -53,14 +53,6 @@ the file queue.
   queue its own body files.
 - Decides: Matt.
 
-### KumoMTA shaping data: licence and attribution
-
-The bulk plan imports KumoMTA's community `shaping.toml` (`haraka shaping import kumo`). Its licence and the attribution
-it needs are not checked yet.
-
-- Options: import with attribution once the licence is confirmed; ship only Haraka's own baseline.
-- Decides: Matt (licence review).
-
 ### Password hash import
 
 The directory verifies only its own scrypt hashes, and every account path (CLI, admin API, `[bootstrap] accounts`) takes
