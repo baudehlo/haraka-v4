@@ -9,6 +9,7 @@ import type { CalendarModel } from '../src/state/calendar.ts'
 import type { ContactsModel } from '../src/state/contacts.ts'
 import type { MailModel } from '../src/state/mail.ts'
 import type { SharingModel } from '../src/state/sharing.ts'
+import type { SmimeModel } from '../src/state/smime.ts'
 import type { Id } from '../src/jmap/types.ts'
 import type { Store } from '../src/state/store.ts'
 
@@ -40,6 +41,8 @@ export interface AppContext {
   /** The user's own mail model: identities, compose, notices. */
   readonly own: MailModel
   readonly sharing: SharingModel
+  /** S/MIME, when `webmail.ini [smime] enabled`. */
+  readonly smime: SmimeModel | null
   /** The current screen's handler for its own commands (calendar, contacts); true when it handled one. */
   readonly screenKeys: { current: ((command: Command) => boolean) | null }
   readonly auth: AuthClient

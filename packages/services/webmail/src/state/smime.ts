@@ -2,6 +2,7 @@ import type { JmapClient } from '../jmap/client.ts'
 import type { Email, GetResponse, QueryResponse } from '../jmap/types.ts'
 import type * as pkijs from 'pkijs'
 import type * as Lib from '../smime/index.ts'
+import { fromBase64 } from '../smime/mime.ts'
 import { Store } from './store.ts'
 
 /** The user's own certificate and its key, sealed under their passphrase (`vault.ts`). */
@@ -91,6 +92,7 @@ export class SmimeModel {
   /** Unlocked private keys by certificate fingerprint; only in memory. */
   readonly #keys = new Map<string, Lib.PrivateKey>()
   readonly #results = new Map<string, Promise<Lib.Opened>>()
+  readonly #opened = new Map<string, Lib.Opened>()
   #roots: Promise<pkijs.Certificate[]> | undefined
 
   constructor(o: SmimeOptions) {
@@ -144,15 +146,21 @@ export class SmimeModel {
       } catch {}
     }
     if (opened === 0) throw new Error('Wrong passphrase')
-    this.#results.clear()
+    this.#forget()
     await this.load()
-    this.store.set((s) => ({ version: s.version + 1 }))
   }
 
   lock(): void {
     this.#keys.clear()
+    this.#forget()
+    this.store.set({ unlocked: false })
+  }
+
+  /** Drops every message result, so readers open them again with the current keys and trust. */
+  #forget(): void {
     this.#results.clear()
-    this.store.set((s) => ({ unlocked: false, version: s.version + 1 }))
+    this.#opened.clear()
+    this.store.set((s) => ({ version: s.version + 1 }))
   }
 
   async removeIdentity(fingerprint: string): Promise<void> {
@@ -182,8 +190,7 @@ export class SmimeModel {
 
   #forgetTrust(): void {
     this.#roots = undefined
-    this.#results.clear()
-    this.store.set((s) => ({ version: s.version + 1 }))
+    this.#forget()
   }
 
   /** The roots plus the certificates the user trusts. */
@@ -211,27 +218,34 @@ export class SmimeModel {
     return (email.attachments ?? []).some((a) => PKCS7.test(a.type) || /\.p7[ms]$/i.test(a.name ?? ''))
   }
 
-  /** The S/MIME result for a message once `open` finished, for rendering. */
-  result(email: Email): Promise<Lib.Opened> | undefined {
-    return this.#results.get(email.id)
+  /** The S/MIME result for a message once `open` has finished, for rendering and replying. */
+  opened(email: Email): Lib.Opened | undefined {
+    return this.#opened.get(email.id)
   }
 
   /**
-   * Fetches the message and peels its S/MIME layers, at most once per message (again after unlocking or a change
+   * Fetches the message (through `client`, the account it is in) and peels its S/MIME layers, at most once per message (again after unlocking or a change
    * of trust). Signers' certificates that can encrypt are collected for replying encrypted.
    */
-  open(email: Email): Promise<Lib.Opened> {
+  open(email: Email, client: JmapClient = this.#o.client): Promise<Lib.Opened> {
     const known = this.#results.get(email.id)
     if (known !== undefined) return known
-    const run = this.#open(email)
+    const run = this.#open(email, client)
     this.#results.set(email.id, run)
-    run.catch(() => this.#results.delete(email.id))
+    run.then(
+      (r) => {
+        if (this.#results.get(email.id) !== run) return
+        this.#opened.set(email.id, r)
+        this.store.set((s) => ({ version: s.version + 1 }))
+      },
+      () => this.#results.delete(email.id),
+    )
     return run
   }
 
-  async #open(email: Email): Promise<Lib.Opened> {
+  async #open(email: Email, client: JmapClient): Promise<Lib.Opened> {
     const { open } = await lib()
-    const blob = await this.#o.client.download(email.blobId, 'message.eml', 'message/rfc822')
+    const blob = await client.download(email.blobId, 'message.eml', 'message/rfc822')
     const raw = new Uint8Array(await blob.arrayBuffer())
     const opened = await open(raw, {
       anchors: await this.#anchors(),
@@ -317,7 +331,6 @@ export class SmimeModel {
         properties: ['cryptoKeys'],
       })
       await b.send()
-      const { fromBase64 } = await import('../smime/mime.ts')
       return (await g.result).list.flatMap((card) =>
         Object.values(card.cryptoKeys ?? {}).flatMap((k) => {
           const m = /^data:[^,]*;base64,(.*)$/s.exec(k.uri ?? '')

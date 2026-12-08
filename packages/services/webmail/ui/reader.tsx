@@ -1,6 +1,6 @@
 import { Fragment, type JSX } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { emptyDraft, forwardDraft, parseAddresses, replyDraft } from '../src/compose.ts'
+import { emptyDraft, parseAddresses } from '../src/compose.ts'
 import {
   displayName,
   formatSize,
@@ -21,7 +21,8 @@ import { formatRoute } from '../src/routes.ts'
 import { saveBlob, useApp, useStore } from './hooks.ts'
 import { Icon } from './icons.tsx'
 import { InviteCards } from './invite.tsx'
-import { addressMenu, emlName, moveItems } from './mail-menus.tsx'
+import { addressMenu, emlName, moveItems, responseDraft } from './mail-menus.tsx'
+import { DecryptedBody, isSmimePart, SmimeBanner, useSmime } from './smime.tsx'
 import { dropdown } from './shell.tsx'
 import { contextMenu, openInNewTab } from './menu.tsx'
 import { useSource } from './source.tsx'
@@ -129,10 +130,10 @@ function ToolButton({
  * and the last open; Reply, Reply all and Forward below.
  */
 export function Reader({ onBack, onMove }: { onBack: () => void; onMove: () => void }): JSX.Element | null {
-  const { model, compose, pane } = useApp()
+  const ctx = useApp()
+  const { model, compose, pane } = ctx
   const open = useStore(model.store, (s) => s.open)
   useStore(model.store, (s) => s.version)
-  const identities = useStore(model.store, (s) => s.identities)
   const total = useStore(model.store, (s) => s.list.total)
   const index = useStore(model.store, (s) => (s.cursor === null ? -1 : s.list.ids.indexOf(s.cursor)))
   const view = useStore(model.store, (s) => s.view)
@@ -176,7 +177,6 @@ export function Reader({ onBack, onMove }: { onBack: () => void; onMove: () => v
   const emails = open.emailIds.flatMap((id) => model.emails.get(id) ?? [])
   const subject = emails[0]?.subject || '(no subject)'
   const last = emails.at(-1)
-  const opts = { identities }
   const step = (delta: number) => () => {
     model.moveCursor(delta).catch(() => {})
   }
@@ -242,13 +242,13 @@ export function Reader({ onBack, onMove }: { onBack: () => void; onMove: () => v
       })}
       {last !== undefined ? (
         <div class="reply-bar">
-          <button type="button" onClick={() => compose(replyDraft(last, false, opts))}>
+          <button type="button" onClick={() => compose(responseDraft(ctx, last, 'reply'))}>
             <Icon name="reply" /> Reply
           </button>
-          <button type="button" onClick={() => compose(replyDraft(last, true, opts))}>
+          <button type="button" onClick={() => compose(responseDraft(ctx, last, 'all'))}>
             <Icon name="replyAll" /> Reply all
           </button>
-          <button type="button" onClick={() => compose(forwardDraft(last, opts))}>
+          <button type="button" onClick={() => compose(responseDraft(ctx, last, 'forward'))}>
             <Icon name="forward" /> Forward
           </button>
         </div>
@@ -269,10 +269,10 @@ function MessageView({
 }): JSX.Element {
   const ctx = useApp()
   const { model, contacts, compose, editDraft, navigate } = ctx
-  const identities = useStore(model.store, (s) => s.identities)
   const mailboxes = useStore(model.store, (s) => s.mailboxes)
   const [details, setDetails] = useState(false)
   const { showSource, sourceDialog } = useSource()
+  const smime = useSmime(email)
   const from = email.from?.[0] ?? { name: null, email: '' }
   const isDraft = email.keywords.$draft === true
   const flagged = email.keywords.$flagged === true
@@ -283,9 +283,9 @@ function MessageView({
   }
   const actions = (e: MouseEvent): void =>
     dropdown(e, 'Message actions', [
-      !isDraft && { label: 'Reply', icon: 'reply', run: () => compose(replyDraft(email, false, { identities })) },
-      !isDraft && { label: 'Reply all', icon: 'replyAll', run: () => compose(replyDraft(email, true, { identities })) },
-      !isDraft && { label: 'Forward', icon: 'forward', run: () => compose(forwardDraft(email, { identities })) },
+      !isDraft && { label: 'Reply', icon: 'reply', run: () => compose(responseDraft(ctx, email, 'reply')) },
+      !isDraft && { label: 'Reply all', icon: 'replyAll', run: () => compose(responseDraft(ctx, email, 'all')) },
+      !isDraft && { label: 'Forward', icon: 'forward', run: () => compose(responseDraft(ctx, email, 'forward')) },
       '-',
       {
         label: 'Mark unread',
@@ -360,7 +360,7 @@ function MessageView({
                 <Icon name="drafts" /> Edit draft
               </button>
             ) : (
-              <button type="button" class="tool" onClick={() => compose(replyDraft(email, false, { identities }))}>
+              <button type="button" class="tool" onClick={() => compose(responseDraft(ctx, email, 'reply'))}>
                 <Icon name="reply" /> Reply
               </button>
             )}
@@ -422,9 +422,20 @@ function MessageView({
       ) : null}
       {expanded && email.bodyValues !== undefined ? (
         <>
-          <Body email={email} />
-          <InviteCards email={email} />
-          <Attachments email={email} />
+          <SmimeBanner email={email} result={smime} />
+          {smime?.content ? (
+            <DecryptedBody
+              content={smime.content}
+              html={(html, inline) => <HtmlBody html={html} inline={inline} />}
+              text={(text) => <PlainBody text={text} />}
+            />
+          ) : (
+            <>
+              <Body email={email} />
+              <InviteCards email={email} />
+              <Attachments email={email} />
+            </>
+          )}
         </>
       ) : null}
       {sourceDialog}
@@ -463,8 +474,25 @@ function partText(email: Email, parts: readonly EmailBodyPart[] | undefined, typ
 }
 
 function Body({ email }: { email: Email }): JSX.Element {
+  const { model } = useApp()
   const html = partText(email, email.htmlBody, 'text/html')
-  if (html !== null) return <HtmlBody email={email} html={html} />
+  // the parts `cid:` URLs name, fetched through the client
+  const inline = useMemo(
+    () => () =>
+      Promise.all(
+        [...(email.attachments ?? []), ...(email.htmlBody ?? [])]
+          .filter((p) => p.cid && p.blobId)
+          .map(
+            async (p) =>
+              [
+                (p.cid as string).replace(/^<|>$/g, ''),
+                await model.client.download(p.blobId as string, p.name ?? 'inline', p.type),
+              ] as const,
+          ),
+      ),
+    [email, model],
+  )
+  if (html !== null) return <HtmlBody html={html} inline={inline} />
   const text = partText(email, email.textBody, 'text/plain') ?? ''
   return <PlainBody text={text} />
 }
@@ -495,7 +523,8 @@ export function PlainBody({ text }: { text: string }): JSX.Element {
   )
 }
 
-function HtmlBody({ email, html }: { email: Email; html: string }): JSX.Element {
+/** `inline` fetches the parts the HTML's `cid:` URLs name, as Content-ID and bytes. */
+function HtmlBody({ html, inline }: { html: string; inline: () => Promise<(readonly [string, Blob])[]> }): JSX.Element {
   const { model, sanitise, compose } = useApp()
   const identities = useStore(model.store, (s) => s.identities)
   const [allowRemote, setAllowRemote] = useState(false)
@@ -503,25 +532,24 @@ function HtmlBody({ email, html }: { email: Email; html: string }): JSX.Element 
   const ref = useRef<HTMLIFrameElement>(null)
 
   useEffect(() => {
-    const parts = [...(email.attachments ?? []), ...(email.htmlBody ?? [])].filter((p) => p.cid && p.blobId)
-    if (parts.length === 0) return
     let alive = true
     const urls: string[] = []
-    Promise.all(
-      parts.map(async (p) => {
-        const blob = await model.client.download(p.blobId as string, p.name ?? 'inline', p.type)
-        const url = URL.createObjectURL(blob)
-        urls.push(url)
-        return [(p.cid as string).replace(/^<|>$/g, ''), url] as const
-      }),
-    )
-      .then((pairs) => alive && setCids(new Map(pairs)))
+    inline()
+      .then((parts) => {
+        if (parts.length === 0) return
+        const pairs = parts.map(([cid, blob]) => {
+          const url = URL.createObjectURL(blob)
+          urls.push(url)
+          return [cid, url] as const
+        })
+        if (alive) setCids(new Map(pairs))
+      })
       .catch(() => {})
     return () => {
       alive = false
       for (const u of urls) URL.revokeObjectURL(u)
     }
-  }, [email, model])
+  }, [inline])
 
   const result = useMemo(
     () => sanitise(html, { allowRemote, cid: (id) => cids.get(id) }),
@@ -576,8 +604,11 @@ function HtmlBody({ email, html }: { email: Email; html: string }): JSX.Element 
 }
 
 function Attachments({ email }: { email: Email }): JSX.Element | null {
-  const { model } = useApp()
-  const list = (email.attachments ?? []).filter((a) => a.disposition !== 'inline' || !a.cid)
+  const { model, smime } = useApp()
+  // with S/MIME on, the banner stands for the signature and envelope parts
+  const list = (email.attachments ?? []).filter(
+    (a) => (a.disposition !== 'inline' || !a.cid) && !(smime !== null && isSmimePart(a.type, a.name)),
+  )
   if (list.length === 0) return null
   return (
     <ul class="attachments" aria-label="Attachments">

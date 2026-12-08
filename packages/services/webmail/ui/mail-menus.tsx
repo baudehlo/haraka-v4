@@ -1,11 +1,12 @@
-import { emptyDraft, forwardDraft, formatAddress, replyDraft } from '../src/compose.ts'
+import { type Draft, emptyDraft, forwardDraft, formatAddress, replyDraft } from '../src/compose.ts'
 import { displayName } from '../src/format.ts'
-import type { Id, Mailbox } from '../src/jmap/types.ts'
+import type { Email, Id, Mailbox } from '../src/jmap/types.ts'
 import { formatRoute } from '../src/routes.ts'
 import { errorText, type Row } from '../src/state/mail.ts'
 import { newEventFor } from './calendar.tsx'
 import { type AppContext, saveBlob } from './hooks.ts'
 import { copyText, type MenuEntry, openInNewTab } from './menu.tsx'
+import { replySource } from './smime.tsx'
 
 export type ReplyMode = 'reply' | 'all' | 'forward'
 
@@ -18,8 +19,21 @@ interface Address {
 export async function replyTo(ctx: AppContext, rep: Id, mode: ReplyMode): Promise<void> {
   const last = await ctx.model.latestMessage(rep)
   if (last === undefined || last.bodyValues === undefined) return
+  ctx.compose(responseDraft(ctx, last, mode))
+}
+
+/**
+ * The draft replying to or forwarding `email`, from the user's own identities. With S/MIME on, it quotes an
+ * encrypted message's decrypted text, leaves the S/MIME parts out, and is encrypted again.
+ */
+export function responseDraft(ctx: AppContext, email: Email, mode: ReplyMode): Draft {
   const opts = { identities: ctx.own.state.identities }
-  ctx.compose(mode === 'forward' ? forwardDraft(last, opts) : replyDraft(last, mode === 'all', opts))
+  const result = ctx.smime?.opened(email) ?? null
+  const source = ctx.smime === null ? email : replySource(email, result)
+  const draft = mode === 'forward' ? forwardDraft(source, opts) : replyDraft(source, mode === 'all', opts)
+  if (result?.encrypted !== true) return draft
+  const from = opts.identities.find((i) => i.id === draft.identityId)?.email ?? ''
+  return { ...draft, smime: { sign: ctx.smime?.canSign(from) === true, encrypt: true } }
 }
 
 /** A filename for the original message: the subject without the characters file systems refuse. */

@@ -1,10 +1,11 @@
-import { cp, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Server } from 'haraka'
 import { createServer } from 'haraka-suite'
 import { connectApp } from './oauth-app.ts'
+import { makeCa, makeUser, p12 } from './pki.ts'
 
 const repo = fileURLToPath(new URL('../../../../../', import.meta.url))
 export const ALICE = { username: 'alice@suite.test', password: 'alice-dev-password' }
@@ -75,6 +76,8 @@ async function start(root: string): Promise<() => Promise<void>> {
     path.join(dir, 'auth.ini'),
     `${await readFile(path.join(dir, 'auth.ini'), 'utf8')}\n[main]\nscrypt_cost=10\n`,
   )
+  await writeFile(path.join(dir, 'webmail.ini'), '[smime]\nenabled=true\n')
+  await smimeFiles(path.join(root, 'smime'))
   const server: Server = await createServer({ config: { dir } })
   await server.listen()
   const http = server.http
@@ -87,6 +90,20 @@ async function start(root: string): Promise<() => Promise<void>> {
     await server.close()
     await rm(root, { recursive: true, force: true })
   }
+}
+
+/**
+ * A test CA and S/MIME certificates for alice and bob, as files the browser imports: `root.pem` (trusted in
+ * Settings, since Node's roots do not know it) and `<user>.p12` (password `p12-pass`). WEBMAIL_SMIME_DIR names the
+ * directory, which goes with the suite's temp dir.
+ */
+async function smimeFiles(dir: string): Promise<void> {
+  await mkdir(dir)
+  const ca = await makeCa()
+  await writeFile(path.join(dir, 'root.pem'), ca.pem)
+  for (const user of ['alice', 'bob'])
+    await writeFile(path.join(dir, `${user}.p12`), p12(await makeUser(ca, `${user}@suite.test`), [ca], 'p12-pass'))
+  process.env.WEBMAIL_SMIME_DIR = dir
 }
 
 /** An iMIP message from an external organizer (RFC 6047): the invitation, an update, the cancellation. */

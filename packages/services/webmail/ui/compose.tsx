@@ -6,11 +6,14 @@ import { type ContactCard, collectContacts, mergeCards } from '../src/contacts.t
 import { formatSize } from '../src/format.ts'
 import type { ComposeController } from '../src/state/compose.ts'
 import { useApp, useStore } from './hooks.ts'
-import { textToHtml } from '../src/compose.ts'
+import { recipients, textToHtml } from '../src/compose.ts'
 import { AddressInput } from './address-input.tsx'
 import { setComposeMode } from './theme.ts'
 import { RichEditor } from './rich-editor.tsx'
 import { Icon } from './icons.tsx'
+import { SmimeOptions } from './smime.tsx'
+
+const NO_SMIME = { sign: false, encrypt: false }
 
 export function ComposePane({ c, onClose }: { c: ComposeController; onClose: () => void }): JSX.Element {
   const { model } = useApp()
@@ -163,6 +166,12 @@ export function ComposePane({ c, onClose }: { c: ComposeController; onClose: () 
           <span>Subject</span>
           <input type="text" name="subject" {...field('subject')} />
         </label>
+        <SmimeOptions
+          value={s.draft.smime ?? NO_SMIME}
+          from={c.identity()?.email ?? ''}
+          to={recipients(s.draft)}
+          onChange={(smime) => c.update({ smime })}
+        />
       </div>
       {rich ? (
         <RichEditor initial={s.draft.html ?? ''} onChange={(html, text) => c.update({ html, body: text })} />

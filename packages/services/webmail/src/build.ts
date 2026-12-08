@@ -86,7 +86,10 @@ async function buildInto(staging: string, esbuild: typeof import('esbuild'), min
     outdir: path.join(staging, 'assets'),
     entryNames: '[name]-[hash]',
     assetNames: '[name]-[hash]',
+    chunkNames: '[name]-[hash]',
     bundle: true,
+    // S/MIME's PKI.js loads with `import()` on first use, as its own file
+    splitting: true,
     format: 'esm',
     target: 'es2022',
     jsx: 'automatic',

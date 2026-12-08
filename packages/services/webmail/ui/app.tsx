@@ -2,7 +2,7 @@ import DOMPurify from 'dompurify'
 import type { JSX } from 'preact'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { AuthClient } from '../src/auth.ts'
-import { type Draft, draftFromEmail, emptyDraft, forwardDraft, replyDraft, textToHtml } from '../src/compose.ts'
+import { type Draft, draftFromEmail, emptyDraft, recipients, textToHtml } from '../src/compose.ts'
 import type { RuntimeConfig } from '../src/runtime-config.ts'
 import { type Command, KeyMap } from '../src/keys.ts'
 import type { CalendarAlert } from '../src/cal/types.ts'
@@ -13,8 +13,11 @@ import { ContactsModel } from '../src/state/contacts.ts'
 import { ComposeController } from '../src/state/compose.ts'
 import { MailModel } from '../src/state/mail.ts'
 import { SharingModel } from '../src/state/sharing.ts'
+import { SmimeModel } from '../src/state/smime.ts'
 import { PUSH_PING } from '../src/jmap/client.ts'
 import type { Id } from '../src/jmap/types.ts'
+import { indexedDbStorage } from './smime-db.ts'
+import { sealWithUnlock, UnlockHost } from './smime.tsx'
 import { CalendarAlerts } from './calendar-alerts.tsx'
 import { CalendarScreen } from './calendar.tsx'
 import { ComposePane } from './compose.tsx'
@@ -23,7 +26,7 @@ import { HelpDialog, MoveDialog, ToastView } from './dialogs.tsx'
 import { type AppContext, Ctx, useStore } from './hooks.ts'
 import { errorText } from '../src/state/mail.ts'
 import { MessageList } from './list.tsx'
-import { type ReplyMode, replyTo } from './mail-menus.tsx'
+import { type ReplyMode, replyTo, responseDraft } from './mail-menus.tsx'
 import { MenuHost } from './menu.tsx'
 import { onReturn } from './page-return.ts'
 import { Reader, Toolbar } from './reader.tsx'
@@ -84,6 +87,20 @@ export function App({
   )
   const contacts = useMemo(() => new ContactsModel(model.client), [model])
   const sharing = useMemo(() => new SharingModel(model.client), [model])
+  const smime = useMemo(
+    () =>
+      config.smime
+        ? new SmimeModel({
+            client: model.client,
+            // read when first used, after the session has loaded
+            storage: indexedDbStorage(() => model.client.session.username),
+            roots: async () => new Uint8Array(await (await fetch('./smime-roots.pem')).arrayBuffer()),
+            // a server without JMAP Contacts answers with an error, which means no certificates from contacts
+            contacts: model.client,
+          })
+        : null,
+    [model, config],
+  )
   // models of other accounts (RFC 9670 §1.4), made when first shown
   const scoped = useMemo(() => new Map<Id, Scoped>(), [model])
   const scopedFor = useCallback(
@@ -117,12 +134,26 @@ export function App({
         savedId === null && draft.html === undefined && composeMode() === 'rich'
           ? { ...draft, html: textToHtml(draft.body) }
           : draft
-      const c = new ComposeController(model, start, { savedId, undoSendMs: config.undoSendMs })
+      const c = new ComposeController(model, start, {
+        savedId,
+        undoSendMs: config.undoSendMs,
+        ...(smime === null
+          ? {}
+          : {
+              seal: (raw: Uint8Array, d: Draft, identity: { email: string }) =>
+                sealWithUnlock(smime, raw, {
+                  from: identity.email,
+                  recipients: recipients(d),
+                  sign: d.smime?.sign === true,
+                  encrypt: d.smime?.encrypt === true,
+                }),
+            }),
+      })
       composeSeq += 1
       composeKeys.set(c, composeSeq)
       setCompose(c)
     },
-    [compose, model, config],
+    [compose, model, config, smime],
   )
 
   const editDraft = useCallback(
@@ -146,6 +177,7 @@ export function App({
       account: null,
       own: model,
       sharing,
+      smime,
       screenKeys,
       auth,
       config,
@@ -156,7 +188,21 @@ export function App({
       pane,
       setPane,
     }),
-    [model, calendar, contacts, sharing, screenKeys, auth, config, openCompose, editDraft, navigate, pane, setPane],
+    [
+      model,
+      calendar,
+      contacts,
+      sharing,
+      smime,
+      screenKeys,
+      auth,
+      config,
+      openCompose,
+      editDraft,
+      navigate,
+      pane,
+      setPane,
+    ],
   )
 
   useEffect(() => {
@@ -170,6 +216,7 @@ export function App({
     const ac = new AbortController()
     model.start().then(() => {
       sharing.load().catch((err) => model.notify(`Shared accounts: ${errorText(err)}`, true))
+      smime?.load().catch((err) => model.notify(`S/MIME: ${errorText(err)}`, true))
       model.client
         .push(
           (c) => {
@@ -209,7 +256,7 @@ export function App({
       ac.abort()
       stop()
     }
-  }, [model, calendar, contacts, sharing, scoped])
+  }, [model, calendar, contacts, sharing, smime, scoped])
 
   // Subscribing to a shared account brings it into the session, and with a send right its addresses.
   useEffect(() => {
@@ -278,8 +325,7 @@ export function App({
         .filter((e) => e !== undefined && !e.keywords.$draft)
         .at(-1)
       if (last === undefined || last.bodyValues === undefined) return
-      const opts = { identities: model.state.identities }
-      openCompose(mode === 'forward' ? forwardDraft(last, opts) : replyDraft(last, mode === 'all', opts))
+      openCompose(responseDraft(ctx, last, mode))
     },
     [model, openCompose, ctx],
   )
@@ -440,6 +486,7 @@ export function App({
         <ShareHost />
         <MenuHost />
         <ToastView />
+        {smime !== null ? <UnlockHost smime={smime} /> : null}
       </div>
     </Ctx.Provider>
   )

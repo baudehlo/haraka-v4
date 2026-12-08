@@ -91,6 +91,17 @@ Expunged mail and deleted calendar and contact objects leave tombstones that not
 - Options: a scheduled trim with a retention setting (for example 30 days); a `haraka store` command only; keep all.
 - Decides: Matt.
 
+### Webmail S/MIME: roots for email certificates
+
+The webmail verifies S/MIME signatures against Node's built-in roots, which are Mozilla's roots trusted for TLS
+servers. Some CAs that issue email certificates are trusted by Mozilla for email only and are not in that set, so
+their users' signatures show as untrusted until the reader trusts the CA in Settings > S/MIME.
+
+- Options: keep Node's roots (users trust extra CAs themselves); ship Mozilla's email-trust roots as data (from
+  `certdata.txt`, MPL-2.0, which the licence allow-list does not include); also accept the operating system's store
+  (`getCACertificates('system')`).
+- Decides: Matt.
+
 ## Behaviour to confirm
 
 ### Password change keeps app passwords

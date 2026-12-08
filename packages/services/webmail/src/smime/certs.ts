@@ -45,7 +45,7 @@ export function readCertificates(input: Uint8Array): Uint8Array[] {
 
 export function parseCertificate(der: Uint8Array): pkijs.Certificate {
   try {
-    return pkijs.Certificate.fromBER(der)
+    return pkijs.Certificate.fromBER(der as Uint8Array<ArrayBuffer>)
   } catch {
     throw new Error('not a certificate')
   }
