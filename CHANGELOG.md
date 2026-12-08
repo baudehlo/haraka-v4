@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(legacy): Q-encode non-ASCII added headers
 - fix(settings): a throwing validator keeps old config
 - fix(settings): restore restart field by path
 - fix(settings): case-insensitive bytes pattern
