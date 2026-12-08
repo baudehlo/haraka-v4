@@ -418,7 +418,8 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   let smtpDrivers = 0
   const builtin: Record<string, ServiceFactory> = {
     smtp: smtpService,
-    outbound: outboundService(),
+    // dkim_sign.ini keys_dir is relative to the config directory, as for dkim_sign
+    outbound: outboundService(configDir === null ? {} : { configDir }),
     ...extensionServices,
   }
   try {

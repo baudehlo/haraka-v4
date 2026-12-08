@@ -11,7 +11,7 @@ import {
 } from '@haraka/core'
 import { type OutboundHooks, type OutboundTransport, queueStoreRef } from '@haraka/queue'
 import { directoryServiceRef } from '@haraka/sasl'
-import { configDirOf, type HarakaService, type ServiceContext, type ServiceFactory } from 'haraka'
+import type { HarakaService, ServiceContext, ServiceFactory } from 'haraka'
 import { outboundConfigSchema, type ServiceSettings, toSettings, v3TlsIniSchema } from './config.ts'
 import type { Dialer } from './dial.ts'
 import { stubResolver } from './dns/client.ts'
@@ -47,6 +47,8 @@ export interface OutboundServiceOptions {
   readonly ca?: readonly (string | Uint8Array)[]
   /** For `main.me` when unset; the server's name (config/me) by default. */
   readonly hostname?: string
+  /** The config dir dkim_sign.ini `keys_dir` is relative to (as `dkimSignPlugin`'s); default `./config`. */
+  readonly configDir?: string
 }
 
 /** A PEM file in config/, as v3 read tls.ini's `key` and `cert`. */
@@ -144,7 +146,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       ctx.services.find(dkimKeyStoreRef) ??
       fileKeyStore(
         path.resolve(
-          configDirOf(ctx.root ?? null),
+          opts.configDir ?? 'config',
           (await ctx.config.load('dkim_sign.ini', schema(dkimSignConfigShape))).current().value.main.keys_dir,
         ),
       )

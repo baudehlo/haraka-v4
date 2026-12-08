@@ -44,7 +44,7 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 ## Public API
 
 - Service: `outboundService(options?)` → `ServiceFactory` (options `transports`, `dialer`, `stsFetch`, `ca`,
-  `hostname`). Needs `queueStoreRef` and `dnsServiceRef`; uses `kvServiceRef`, `clockServiceRef`,
+  `hostname`, `configDir` for dkim_sign.ini `keys_dir`). Needs `queueStoreRef` and `dnsServiceRef`; uses `kvServiceRef`, `clockServiceRef`,
   `metricsServiceRef`, `directoryServiceRef` and `dkimKeyStoreRef` when present. Provides `tlsReportsServiceRef` and
   `dsnReporterRef` (DSNs for the delivery step's final outcomes). `main.me` defaults to the server's name (config/me).
 - `dkimSignPlugin(options?)`, `dkimKeyStoreRef`, `dkimSignConfigShape`, `fileKeyStore`, `memoryKeyStore`,

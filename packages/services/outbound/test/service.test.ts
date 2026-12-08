@@ -326,7 +326,7 @@ describe('outboundService', () => {
 
     // no key store and no keys in dkim_sign.ini keys_dir: unsigned, as v3, and nothing to warn about
     const unsigned = context(dir)
-    const plain = await outboundService()({ ...unsigned.ctx, root: dir })
+    const plain = await outboundService({ configDir: dir })(unsigned.ctx)
     assert.ok(!unsigned.lines.some((l) => l.includes('DKIM')), unsigned.lines.join('\n'))
     await plain.drain?.(10)
     await unsigned.config.close()
@@ -347,7 +347,7 @@ describe('outboundService', () => {
       privateKey.export({ type: 'pkcs8', format: 'pem' }) as string,
     )
     const { ctx, store, config } = context(dir)
-    const svc = await outboundService()({ ...ctx, root: dir })
+    const svc = await outboundService({ configDir: dir })(ctx)
     await svc.start?.()
     await enqueue(store, { to: ['bad@example.test'] })
     await waitFor(() => s.messages.length === 1 && store.size === 0, 'the DSN')
