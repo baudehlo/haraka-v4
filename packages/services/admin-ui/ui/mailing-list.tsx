@@ -1,0 +1,238 @@
+import type { JSX } from 'preact'
+import { ApiError } from '../src/api.ts'
+import { type MailingList as List, type MailingListSettings, settingsFromForm } from '../src/lists.ts'
+import { emailAddress } from '../src/validate.ts'
+import { formValues, useAction, useApp, useLoad } from './hooks.ts'
+import { Badge, Card, ConfirmButton, EmptyState, ErrorText, Loading, Table } from './widgets.tsx'
+
+/**
+ * The mailing-list side of a list principal (the `lists` service): settings, subscribers and held posts. Without the
+ * service the API answers 404 for every list, and the cards offer nothing.
+ */
+export function MailingList({ id }: { id: string }): JSX.Element | null {
+  const { session, notify } = useApp()
+  const loaded = useLoad(async (): Promise<List | null> => {
+    try {
+      return await session.lists.list(id)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null
+      throw err
+    }
+  }, [id])
+  const action = useAction()
+  const run = (message: string, fn: () => Promise<unknown>) =>
+    action.run(async () => {
+      await fn()
+      notify(message)
+      loaded.reload()
+    })
+  if (loaded.data === undefined)
+    return loaded.error ? <ErrorText error={loaded.error} /> : <Loading what="mailing list" />
+  if (loaded.data === null)
+    return (
+      <Card title="Mailing list">
+        <p class="muted">
+          Posts to this list go to its members as they are. As a mailing list it adds List headers and one-click
+          unsubscribe, takes subscriptions and holds posts for moderation.
+        </p>
+        <ErrorText error={action.error} />
+        <button type="button" class="primary" onClick={() => run('Mailing list on', () => session.lists.put(id, {}))}>
+          Make it a mailing list
+        </button>
+      </Card>
+    )
+  const { settings, members, subscribers, held } = loaded.data
+  const save = (e: Event) => void run('Saved', () => session.lists.put(id, settingsFromForm(formValues(e))))
+  const add = (e: Event) => {
+    const form = e.currentTarget as HTMLFormElement
+    const address = emailAddress(formValues(e).address ?? '')
+    if (address === null) return
+    void run(`Subscribed ${address}`, async () => {
+      await session.lists.setSubscriber(id, address, 'active')
+      form.reset()
+    })
+  }
+  return (
+    <>
+      <Card title="Held for moderation">
+        {held.length === 0 ? (
+          <EmptyState icon="groups" inline title="No held posts." />
+        ) : (
+          <Table label="Held posts">
+            <thead>
+              <tr>
+                <th scope="col">From</th>
+                <th scope="col">Subject</th>
+                <th scope="col">Received</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {held.map((h) => (
+                <tr key={h.id}>
+                  <th scope="row" class="mono">
+                    {h.sender}
+                  </th>
+                  <td>{h.subject}</td>
+                  <td>{new Date(h.receivedAt).toLocaleString()}</td>
+                  <td class="actions">
+                    <button
+                      type="button"
+                      class="small"
+                      onClick={() => run('Approved', () => session.lists.decide(id, h.id, 'approve'))}
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      class="small"
+                      onClick={() => run('Rejected', () => session.lists.decide(id, h.id, 'reject'))}
+                    >
+                      Reject
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+      </Card>
+      <Card title="Subscribers">
+        <p class="muted">
+          Members above get posts too ({members.length}). A member who unsubscribes, or whose mail bounces, is listed
+          here.
+        </p>
+        <ErrorText error={action.error} />
+        {subscribers.length === 0 ? null : (
+          <Table label="Subscribers">
+            <thead>
+              <tr>
+                <th scope="col">Address</th>
+                <th scope="col">Status</th>
+                <th scope="col">Bounces</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {subscribers.map((s) => (
+                <tr key={s.address}>
+                  <th scope="row" class="mono">
+                    {s.address}
+                  </th>
+                  <td>
+                    <Badge kind={s.status === 'active' ? 'ok' : 'muted'}>{s.status}</Badge>
+                  </td>
+                  <td>{s.bounces}</td>
+                  <td class="actions">
+                    {s.status === 'active' ? null : (
+                      <button
+                        type="button"
+                        class="small"
+                        onClick={() =>
+                          run(`Subscribed ${s.address}`, () => session.lists.setSubscriber(id, s.address, 'active'))
+                        }
+                      >
+                        Subscribe
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      class="small"
+                      aria-label={`Remove ${s.address}`}
+                      onClick={() => run(`Removed ${s.address}`, () => session.lists.removeSubscriber(id, s.address))}
+                    >
+                      Remove
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+        <form class="form inline" onSubmit={add}>
+          <label>
+            Address
+            <input name="address" type="email" required autocomplete="off" />
+          </label>
+          <button type="submit" disabled={action.busy}>
+            Subscribe
+          </button>
+        </form>
+      </Card>
+      <Card title="Mailing list settings">
+        <SettingsForm settings={settings} onSubmit={save} busy={action.busy} />
+      </Card>
+      <Card title="Stop being a mailing list">
+        <ConfirmButton
+          label="Back to a plain list"
+          confirm="Drop the subscribers and held posts, and deliver posts to the members as they are?"
+          onConfirm={() => run('Mailing list off', () => session.lists.remove(id))}
+        />
+      </Card>
+    </>
+  )
+}
+
+function SettingsForm({
+  settings: s,
+  onSubmit,
+  busy,
+}: {
+  settings: MailingListSettings
+  onSubmit: (e: Event) => void
+  busy: boolean
+}): JSX.Element {
+  return (
+    <form class="form" onSubmit={onSubmit}>
+      <label>
+        Who may post
+        <select name="post" value={s.post}>
+          <option value="members">Members (others are held)</option>
+          <option value="anyone">Anyone</option>
+          <option value="moderated">Moderated (every post is held)</option>
+        </select>
+      </label>
+      <label>
+        Replies go to
+        <select name="replyTo" value={s.replyTo}>
+          <option value="list">The list</option>
+          <option value="sender">The author</option>
+        </select>
+      </label>
+      <label>
+        Subscription
+        <select name="subscription" value={s.subscription}>
+          <option value="open">Open (confirmed by mail)</option>
+          <option value="closed">Closed (owners add members)</option>
+        </select>
+      </label>
+      <label>
+        Subject prefix
+        <input name="subjectPrefix" value={s.subjectPrefix} maxLength={64} autocomplete="off" />
+      </label>
+      <label>
+        Description
+        <input name="description" value={s.description} maxLength={200} autocomplete="off" />
+      </label>
+      <label>
+        Largest post (MB)
+        <input name="maxSizeMb" type="number" min="0.001" step="any" value={String(s.maxSize / 1024 / 1024)} />
+      </label>
+      <label>
+        Owners
+        <textarea name="owners" rows={2} value={s.owners.join('\n')} />
+      </label>
+      <label>
+        Moderators
+        <textarea name="moderators" rows={2} value={s.moderators.join('\n')} />
+      </label>
+      <label>
+        Archive mailbox address
+        <input name="archive" type="email" value={s.archive ?? ''} autocomplete="off" />
+      </label>
+      <button class="primary" type="submit" disabled={busy}>
+        Save
+      </button>
+    </form>
+  )
+}

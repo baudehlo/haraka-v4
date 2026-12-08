@@ -2,6 +2,7 @@ import { ApiClient, ApiError, type FetchLike } from './api.ts'
 import { AuthClient } from './auth.ts'
 import { BansApi, DirectoryApi, MeApi, type Principal } from './directory.ts'
 import { describeError } from './format.ts'
+import { ListsApi } from './lists.ts'
 import { type Access, accessOf } from './nav.ts'
 import { OnboardApi } from './onboard.ts'
 import type { RuntimeConfig } from './runtime-config.ts'
@@ -32,6 +33,7 @@ export class AdminSession {
   readonly onboard: OnboardApi
   readonly server: ServerApi
   readonly sharing: SharingApi
+  readonly lists: ListsApi
   readonly store = new Store<SessionState>({
     status: 'loading',
     principal: null,
@@ -55,6 +57,7 @@ export class AdminSession {
     this.onboard = new OnboardApi(this.api)
     this.server = new ServerApi(this.api)
     this.sharing = new SharingApi(this.api)
+    this.lists = new ListsApi(this.api)
   }
 
   get state(): SessionState {
