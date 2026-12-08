@@ -1,0 +1,96 @@
+# @haraka/queue-sqlite
+
+A `QueueStore` for `@haraka/queue` on `node:sqlite`: the queue entries in one WAL file, the message bodies in a blob
+store. Nothing per item stays in worker memory, so a queue of a million deferred messages costs disk, not RAM. The
+server uses it when `queue.ini [main] store = sqlite`; the file queue stays the default.
+
+## What it does
+
+- `<dir>/queue.sqlite` holds the entries: envelope, per-recipient state and last reply, destination, next attempt
+  time, lease. The bodies go to `@haraka/blob-fs` in `<dir>/bodies` (or any `BlobStore` passed as `blobs`).
+- Every process of the server (`smtp.ini nodes > 0`) opens the same file. A lease is one `UPDATE … RETURNING` in a
+  write transaction, which SQLite serialises across processes: every worker leases from every destination, with no
+  partitioning and no file watch.
+- Leases carry a token, an expiry and their holder (`pid@process start`). An expired lease ends as one `deferred` for
+  the lost attempt; at open, the leases of a process that is gone (a crashed worker, an earlier run of a container's
+  pid 1) are taken back at once instead of after their expiry.
+- `onReady` fires for enqueues, releases, retries, resumes, and items that become due. No polling: each process arms
+  one timer on the next due time in the file (next attempt, lease expiry, suspension end). Changes another process
+  makes are seen at its next wake or at the next `ready()`, which the schedulers call on their poll.
+- Durability: `synchronous = NORMAL`, and the WAL is fsynced off the event loop before `enqueue`, `complete`, `defer`
+  and the other outcome calls resolve; concurrent callers share one fsync (group commit). A body is durable in the
+  blob store before its row commits.
+- `suspend`, `retryNow`, `list`, `get`, `remove`, `quarantine` and `stats` for the admin API. `ready()` and `stats()`
+  read per-destination counters that triggers keep, so they cost the number of destinations, not of items.
+
+## Schema
+
+- `items`: `id`, `dest_id`, `state` (0 ready, 1 waiting, 2 leased, 3 quarantined), `next_at`, `priority`,
+  `queued_at`, `attempts`, the lease columns, `tenant`, `size`, `body` (blob id) and `data`, the rest of the
+  `QueueItem` as JSON. Partial indexes serve the lease order (priority, then age, ready items only), the due times
+  of waiting items, and lease expiry; `list` pages by age overall, per destination (a domain filter matches its
+  `dests` rows) and per tenant.
+- `dests`: one row per destination with items: its `key`, `class`, `domain`, the whole `Destination` as JSON in
+  `data`, and per-state counters with the earliest waiting `next_at`. A new destination field (a recipient lane, an
+  egress pool) is part of the key without a code change (`destKey`), and becomes a column when something selects on
+  it; the items are not rewritten.
+- A waiting item becomes ready (state 1 → 0) when its time comes; the lease index then holds only ready items, so a
+  lease reads `limit` rows whatever the backlog.
+- `bodies`: how many items share a body blob (the items one enqueue splits per destination). The blob is deleted after
+  the last of them is gone and that deletion is durable. Each blob starts with 16 random bytes, so no two enqueues
+  share one (blob ids are content hashes); `body()` skips them.
+- `suspended`: per class and domain, read by every process.
+- Schema versions are `PRAGMA user_version`; a newer file is refused (`QUEUE_CORRUPT`).
+
+## Public API
+
+- `createSqliteQueueStore(options)` → `SqliteQueueStore` (a `QueueStore`, with `opened`); options `dir`, `blobs`,
+  `clock`, `log`, `fsync` (default true), `onAttemptEnd`.
+- `destKey(destination)`, `openQueueDb(file, fsync)`, `MIGRATIONS`, `SCHEMA_VERSION`.
+
+## Configuration
+
+`haraka` fills the options from `queue.ini`:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `[main] store` | `fs` | `sqlite` selects this store |
+| `[main] dir` | `queue` | the directory of `queue.sqlite` and `bodies/`, relative to the install root |
+| `[main] fsync` | `true` | `false`: `synchronous = OFF` and no body fsync; a power loss can lose accepted mail |
+
+A v3 queue directory is not read: drain it with the file queue before switching.
+
+## Standards
+
+None of its own; the delivery semantics are `@haraka/queue`'s.
+
+## Depends on / used by
+
+- Depends on: `@haraka/core`, `@haraka/queue`, `@haraka/blob-fs`, `@haraka/store` (the `BlobStore` type).
+- Used by: `haraka` (`queue.ini [main] store = sqlite`).
+
+## Tests
+
+```sh
+node --test 'packages/storage/queue-sqlite/test/**/*.test.ts'
+QUEUE_CRASH_ITERATIONS=300 node --test packages/storage/queue-sqlite/test/crash.test.ts
+node bench/queue/million.ts            # 1M deferred items: RSS and call latencies
+```
+
+The queue conformance kit (`conformance/server/queue/`) runs against it in process, with a peer store, and across
+three host processes; the crash test kill -9s a host under load and then checks the ledger, `integrity_check`, the
+trigger-kept counters and the body references.
+
+## Limits and gaps
+
+- The SQLite calls are synchronous: each blocks the event loop for its duration (microseconds for a lease or an
+  outcome; `retryNow` or `list` with a filter over a million items take longer). A PASSIVE WAL checkpoint runs after
+  a WAL fsync once 200 commits piled up, on the loop of that process (SQLite's automatic checkpoint is off: it ran
+  inside whichever commit crossed its threshold, often a lease).
+- Memory: the SQLite page cache (8 MB) is the only part that grows with the queue. `node bench/queue/million.ts`
+  (1M deferred items, 1000 destinations, M-series Mac under load): 32 MB RSS beyond the loaded modules, `lease` p99
+  1.2 ms, `ready` p99 1.3 ms, `complete` p99 10 ms (WAL fsync), list of a domain 1 ms, 871 MB on disk.
+- A promotion or expiry pass changes at most 5000 rows per transaction and continues on the next tick.
+- Orphaned bodies (a crash between the blob commit and the row commit) are swept at open, at most every 6 hours over
+  all processes, once they are an hour old.
+- Postgres/YugabyteDB, for a queue shared between hosts, is a separate store (`@haraka/queue-postgres`, not built).

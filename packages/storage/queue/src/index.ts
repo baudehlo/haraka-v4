@@ -11,6 +11,7 @@ export * from './local.ts'
 export * from './sender.ts'
 export * from './srs.ts'
 export { deliveryLogContext } from './log-context.ts'
+export { makeAddress } from './qfile.ts'
 export { createFsQueueStore, FsQueueStore, type FsQueueStoreOptions, partitionOf } from './fs-store.ts'
 
 export const queueStoreRef = createServiceRef<QueueStore>('queue.store')

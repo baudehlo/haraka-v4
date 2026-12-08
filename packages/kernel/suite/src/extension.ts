@@ -17,6 +17,9 @@ export const suite: HarakaExtension = {
     imip: async () => (await import('@haraka/dav')).imipPlugin,
     rspamd_learn: async () => (await import('./rspamd-learn.ts')).rspamdLearn,
   } satisfies Readonly<Record<SuitePlugin, () => Promise<AnyPluginDefinition>>>,
+  queueStores: {
+    sqlite: async (opts) => (await import('@haraka/queue-sqlite')).createSqliteQueueStore(opts),
+  },
   commands: suiteCommands,
   usage: SUITE_USAGE,
   boot(registry) {

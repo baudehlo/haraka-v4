@@ -53,7 +53,7 @@ Each file is a 4-byte big-endian header length, a JSON header, then the raw mess
 - `outboundTransportsExtensionPoint` (`queue.outboundTransports`): register an `OutboundTransport`.
 - `createFsQueueStore(options)`, `FsQueueStore`, `FsQueueStoreOptions` (`dir`, `host`, `clock`, `log`, `fsync`,
   `onAttemptEnd`, `commitMs` 5 min, `watch`, `exclusive`, `partition`, `rescanMs` 30 s, `tmpMaxAgeMs` 1 h);
-  `partitionOf(id, count)`.
+  `partitionOf(id, count)`; `makeAddress` (the core `Address` over plain fields, for stores that keep items as data).
 - Types: `QueueStore`, `QueueItem`, `EnqueueRequest`, `Destination`, `TrafficClass` (`remote`, `local`, `dsn`,
   `report`), `QueueRecipient`, `Lease`, `QueueFilter`, `QueueStats`, `QueueErrorCode`, `TlsPolicy`,
   `TlsFailureType`, `MxHost`, `DeliveryReport`, `AttemptEnd`, `OutboundTransport`, `OutboundOptions`,
@@ -75,6 +75,7 @@ The store takes options; `haraka` fills them from `queue.ini`:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
+| `[main] store` | `fs` | `fs` is this store; `sqlite` is `@haraka/queue-sqlite` (haraka-suite) |
 | `[main] dir` | `queue` (daemon); none in library mode | queue directory, relative to the install root |
 | `[main] fsync` | `true` | off only for benchmarks and tests |
 

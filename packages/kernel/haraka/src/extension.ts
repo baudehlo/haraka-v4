@@ -1,5 +1,6 @@
 import type { ConfigLoader } from '@haraka/config/schema'
 import type { AnyPluginDefinition, HookInfo, Logger, ServiceRegistry } from '@haraka/core'
+import type { QueueStore } from '@haraka/queue'
 import type { CliIo } from './cli.ts'
 import type { ServiceFactory } from './service.ts'
 
@@ -16,6 +17,16 @@ export interface HarakaExtension {
   readonly hooks?: Readonly<Record<string, HookInfo<never>>>
   /** Built-in plugins by config/plugins name; each is imported only when config/plugins names it. */
   readonly plugins?: Readonly<Record<string, () => Promise<AnyPluginDefinition>>>
+  /**
+   * Queue stores by `queue.ini [main] store` name, each loaded only when selected. `dir` is the store's directory from
+   * its queue.ini section, resolved against the install root.
+   */
+  readonly queueStores?: Readonly<
+    Record<
+      string,
+      (opts: { readonly dir: string; readonly log: Logger; readonly fsync: boolean }) => Promise<QueueStore>
+    >
+  >
   /** CLI subcommands by name, and their usage lines. */
   readonly commands?: Readonly<Record<string, CliCommand>>
   readonly usage?: string

@@ -150,6 +150,16 @@ async function rawText(loader: ConfigLoader, file: string): Promise<string> {
 const digest = (s: string) => createHash('sha256').update(s).digest()
 const sameSecret = (given: string, expected: string) => timingSafeEqual(digest(given), digest(expected))
 
+/** The SQLite queue does not read the file queue: mail still in it waits until the file queue runs again. */
+async function warnLeftInFileQueue(dir: string, log: Logger): Promise<void> {
+  const files = (await fs.promises.readdir(dir).catch(() => [] as string[])).filter((f) => !f.startsWith('.'))
+  if (files.length === 0) return
+  log.warn(
+    `queue.ini store = sqlite: the file queue ${dir} is not empty (${files.length} entries) and its mail is not ` +
+      'delivered; run with store = fs until it is empty to send it',
+  )
+}
+
 /**
  * Library mode and the daemon's core (00 §3.2.11): the same server the `haraka` CLI runs. Boot order: config, log,
  * services, plugins (setup, then the kernel), service factories in `config/services` order, then `listen()`.
@@ -232,8 +242,9 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   if (!injected.has(clockServiceRef.id))
     registry.provide(clockServiceRef, { now: Date.now, monotonic: () => performance.now() })
   if (!injected.has(queueStoreRef.id)) {
-    const queueCfg = (await loader.load('queue.ini', queueSchema)).current().value.main
-    if (!queueCfg.fsync && options.queue === undefined && firstProcess())
+    const queueCfg = (await loader.load('queue.ini', queueSchema)).current().value
+    const main = queueCfg.main
+    if (!main.fsync && options.queue === undefined && firstProcess())
       boot.warn(
         'queue.ini fsync = false: queued mail is not synced before 250; ' +
           'a power loss or kernel crash can lose mail already accepted (a process crash cannot)',
@@ -241,20 +252,25 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     const workers = workerCount(smtpCfg.main.nodes)
     const single = workers === 0
     // daemon mode keeps v3's <root>/queue; library mode queues only when given a store or a queue.ini dir
-    const dir = queueCfg.dir ?? (root === null ? null : 'queue')
-    const queue =
-      options.queue ??
-      (dir === null
-        ? undefined
-        : createFsQueueStore({
-            dir: path.resolve(root ?? process.cwd(), dir),
-            log,
-            fsync: queueCfg.fsync,
-            // one process (nodes=0) owns the directory: leases stay in memory, no watcher
-            ...(single ? { exclusive: true, watch: false } : {}),
-            // each worker of a supervisor leases its own share of the items
-            ...(!single && worker > 0 ? { partition: { index: worker - 1, count: workers } } : {}),
-          }))
+    const dir = main.dir ?? (root === null ? null : 'queue')
+    const base = root ?? process.cwd()
+    let queue = options.queue
+    if (queue === undefined && main.store === 'sqlite') {
+      const create = options.extensions?.find((e) => e.queueStores?.sqlite)?.queueStores?.sqlite
+      if (!create) throw new HarakaError('CONFIG_INVALID', `queue.ini store = sqlite needs haraka-suite: ${SUITE_HINT}`)
+      if (dir !== null && firstProcess()) await warnLeftInFileQueue(path.resolve(base, dir), boot)
+      queue = await create({ dir: path.resolve(base, queueCfg.sqlite.dir), log, fsync: main.fsync })
+    } else if (queue === undefined && dir !== null) {
+      queue = createFsQueueStore({
+        dir: path.resolve(base, dir),
+        log,
+        fsync: main.fsync,
+        // one process (nodes=0) owns the directory: leases stay in memory, no watcher
+        ...(single ? { exclusive: true, watch: false } : {}),
+        // each worker of a supervisor leases its own share of the items
+        ...(!single && worker > 0 ? { partition: { index: worker - 1, count: workers } } : {}),
+      })
+    }
     if (queue) registry.provide(queueStoreRef, queue)
   }
   teardown.push(() => registry.find(queueStoreRef)?.close())

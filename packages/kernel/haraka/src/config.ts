@@ -210,13 +210,19 @@ export const httpShape = {
 } as const
 export const httpSchema = schema(httpShape)
 
-/** `queue.ini`: the FS queue store (00 §3.2.7); a v3 queue directory is read in place. */
+/** `queue.ini`: the queue store (00 §3.2.7). The file queue reads a v3 queue directory in place. */
 export const queueShape = {
   main: {
-    /** Relative to the install root. Daemon default `queue` (v3's place); library mode: no queue unless set. */
+    /** `fs`: one file per item in `dir`. `sqlite`: `@haraka/queue-sqlite` in `[sqlite] dir`. */
+    store: 'enum:fs|sqlite=fs',
+    /** The file queue's directory, relative to the install root. Daemon default `queue` (v3's place); library mode: no queue unless set. */
     dir: 'string?',
     /** Off only for benchmarks and tests: an acknowledged message may be lost on power failure. */
     fsync: 'bool=true',
+  },
+  sqlite: {
+    /** `queue.sqlite` and the bodies, relative to the install root (the working directory in library mode). */
+    dir: 'string=queue-sqlite',
   },
 } as const
 export const queueSchema = schema(queueShape)

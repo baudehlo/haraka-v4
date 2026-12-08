@@ -35,6 +35,7 @@
     "bench:kernel": "node bench/kernel/kernel.bench.ts",
     "conformance:store-crash": "CRASH_ITERATIONS=300 node --test packages/storage/store-sqlite/test/crash.test.ts",
     "bench:store": "node conformance/store/sqlite-bench.ts",
+    "bench:queue": "node bench/queue/million.ts",
     "conformance:imap-fuzz": "node conformance/imap/fuzz.ts",
     "conformance:imap-accept": "node conformance/imap/dovecot-accept.ts",
     "imap:corpus": "node tools/imap-corpus/harvest.ts",
