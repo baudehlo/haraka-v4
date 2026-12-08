@@ -263,6 +263,24 @@ describe('inject: tokens and tenants', () => {
     assert.equal((await as('n@acme.example', 'b@acme.example', TOKEN_B)).status, 403)
   })
 
+  it('never lets the message itself name a pool: only the token-checked pool field does', async () => {
+    const base = structured()
+    for (const name of ['X-Haraka-Pool', 'x-haraka-pool']) {
+      const res = await h.post({ ...base, content: { ...base.content, headers: { [name]: 'premium' } } })
+      assert.equal(res.status, 400, name)
+    }
+    h.settings = { ...SETTINGS, poolHeader: 'X-Egress' }
+    const custom = await h.post({ ...base, content: { ...base.content, headers: { 'x-egress': 'premium' } } })
+    h.settings = SETTINGS
+    assert.equal(custom.status, 400)
+    const raw = await h.post({
+      envelope_from: 'b@acme.example',
+      content: { raw: 'From: a@acme.example\r\n{{h}}: premium\r\n\r\nbody' },
+      recipients: [{ email: 'p@dest.example', substitutions: { h: 'X-Haraka-Pool' } }],
+    })
+    assert.match(rcpts(raw.body)[0]?.error as string, /may not carry x-haraka-pool/)
+  })
+
   it('lets a token name only its own pools', async () => {
     assert.equal((await h.post(structured({ pool: 'warm' }))).status, 200)
     const res = await h.post(structured({ pool: 'premium' }))

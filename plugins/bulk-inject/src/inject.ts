@@ -78,6 +78,14 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
 const problem = (status: number, error: string, headers: Record<string, string> = {}) =>
   json({ error }, status, headers)
 
+/**
+ * The pool header names a message may not carry: outbound picks the egress pool by that header for any authenticated
+ * sender, so one in the content would bypass the token's `pools`. `X-Haraka-Pool` is always refused, as the name the
+ * shaping docs use, also while `pool_header` is unset.
+ */
+const poolHeaders = (s: InjectSettings) =>
+  new Set(['x-haraka-pool', ...(s.poolHeader ? [s.poolHeader.toLowerCase()] : [])])
+
 const domainOf = (email: string) => email.slice(email.lastIndexOf('@') + 1).toLowerCase()
 
 interface Templates {
@@ -177,6 +185,9 @@ export function createInjector(deps: InjectorDeps) {
       for (const s of senders)
         if (!(await maySendAs(token, domainOf(s), deps.domainOwner)))
           throw new MessageError(`From ${s}: not a domain of this token`)
+      const pools = poolHeaders(deps.settings())
+      const pool = fields.find((f) => pools.has(f.name))
+      if (pool) throw new MessageError(`the raw message may not carry ${pool.name}: name the pool in the request`)
       if (unsubscribe.length > 0 && fields.some((f) => f.name.startsWith('list-unsubscribe')))
         throw new MessageError('the raw message already has List-Unsubscribe')
       const fromDomain = domainOf(senders[0] as string)
@@ -326,7 +337,8 @@ export function createInjector(deps: InjectorDeps) {
 
   return {
     async handle(request: Request, signal: Cancellable, client?: { readonly ip: string }): Promise<Response> {
-      if (new URL(request.url).pathname.replace(/\/+$/, '') !== '/api/v1/inject') return problem(404, 'not found')
+      const p = new URL(request.url).pathname
+      if (p !== '/api/v1/inject' && p !== '/api/v1/inject/') return problem(404, 'not found')
       if (request.method !== 'POST') return problem(405, 'method not allowed', { allow: 'POST' })
       const token = tokenOf(await deps.tokens(), request.headers.get('authorization'))
       if (token === null) return problem(401, 'a valid injection token is required', { 'www-authenticate': 'Bearer' })
@@ -360,6 +372,10 @@ export function createInjector(deps: InjectorDeps) {
         }
         if (req.unsubscribe !== null && 'builtin' in req.unsubscribe && deps.suppression() === undefined)
           throw new RequestError('unsubscribe.builtin needs the suppression service')
+        const pools = poolHeaders(s)
+        if (req.content.kind === 'structured')
+          for (const [n] of req.content.headers)
+            if (pools.has(n.toLowerCase())) throw new RequestError(`content.headers: ${n} is set by the pool field`)
         if (req.pool !== null && s.poolHeader === null)
           throw new RequestError('pool hints are off (bulk-inject.ini [main] pool_header)')
       } catch (err) {

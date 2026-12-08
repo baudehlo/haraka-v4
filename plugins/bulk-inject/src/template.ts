@@ -139,6 +139,13 @@ function tokenize(source: string): Token[] {
   return tokens
 }
 
+/** Trailing spaces and tabs (white space other than line breaks) removed, without a backtracking regex. */
+function trimBlankEnd(s: string): string {
+  let end = s.length
+  while (end > 0 && /[^\S\r\n]/.test(s[end - 1] as string)) end--
+  return s.slice(0, end)
+}
+
 const STANDALONE: ReadonlySet<TagType> = new Set(['open', 'invert', 'close', 'else', 'comment'])
 
 /** Handlebars' whitespace control: `~` trims, and a block or comment tag alone on its line takes the line with it. */
@@ -162,11 +169,11 @@ function applyWhitespace(tokens: Token[]): void {
     const prev = tokens[i - 1]
     const next = tokens[i + 1]
     if (prev?.kind === 'text') {
-      if (t.stripLeft) prev.text = prev.text.replace(/\s+$/, '')
-      else if (standalone[i]) prev.text = prev.text.replace(/[^\S\r\n]+$/, '')
+      if (t.stripLeft) prev.text = prev.text.trimEnd()
+      else if (standalone[i]) prev.text = trimBlankEnd(prev.text)
     }
     if (next?.kind === 'text') {
-      if (t.stripRight) next.text = next.text.replace(/^\s+/, '')
+      if (t.stripRight) next.text = next.text.trimStart()
       else if (standalone[i]) next.text = next.text.replace(/^[^\S\r\n]*\r?\n?/, '')
     }
   })

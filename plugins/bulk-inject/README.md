@@ -42,7 +42,9 @@ pools = bulk
   decides: it must belong to the token's `tenant`. A domain the directory does not know must be in `domains` (a
   subdomain of a listed domain counts). This applies to `envelope_from` and to every From address.
 - `pools` lists the egress pools a request may name. Outbound honours the pool only when `pool_header` matches shaping's
-  `pool_selection.header`, and strips that header before delivery only while shaping is on.
+  `pool_selection.header`, and strips that header before delivery only while shaping is on. A message that carries the
+  pool header itself (`X-Haraka-Pool` or `pool_header`, in `content.headers` or a raw message) is refused: set
+  `pool_header` whenever shaping names a header, so no message can pick a pool its token may not use.
 - The rate is a fixed one-minute window per token, shared by every worker through the store. A refused request (429,
   `Retry-After`) still counts.
 
@@ -113,7 +115,7 @@ pools = bulk
 ```
 
 `invalid` (a bad or duplicate address, a render past a limit, a bad unsubscribe URL or raw message) comes with `error`.
-`failed` means signing or queueing failed: retry that recipient. `trace_id` is the queue items' trace id
+`failed` means signing or queueing failed: retry that recipient (with a new idempotency key). `trace_id` is the queue items' trace id
 (`haraka explain`, delivery events).
 
 | Status | |
