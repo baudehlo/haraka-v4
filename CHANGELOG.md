@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(retention): skip a scheduled run once stop() began
 - feat: run queue store=sqlite without the suite
 - refactor: move BlobStore to @haraka/core/blob
 - test(mailauth): fix flaky second-hop ARC seal
