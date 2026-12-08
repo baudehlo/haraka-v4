@@ -100,7 +100,7 @@ RFC 5321, 1870, 2033, 2034, 2920, 3207, 3461 and 3464 (DSN), 3463, 3834, 4954, 6
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@haraka/config/schema`, `@haraka/deliver` (sender verdict), `@haraka/queue`,
+- Depends on: `@haraka/core`, `@haraka/config/schema`, `@haraka/queue` (sender verdict),
   `@haraka/smtp`, `@haraka/wire`, `@haraka/sasl`, `haraka` (service types).
 - Used by: `haraka` (built-in `outbound` service and `dkim_sign` plugin), `onboard` (DKIM keys), `plugin-bundled`.
 

@@ -1,6 +1,6 @@
 import type { EnhancedStatus, Logger, Reply } from '@haraka/core'
 import { createServiceRef } from '@haraka/core'
-import { senderVerified, type UnverifiedPolicy, unverifiedReason } from '@haraka/deliver'
+import { senderVerified, type UnverifiedPolicy, unverifiedReason } from '@haraka/queue'
 import type { EnqueueRequest, QueueItem, QueueRecipient, QueueStore } from '@haraka/queue'
 import { recipientDsn } from '@haraka/smtp'
 import { domainOf, envelopeAddress } from './address.ts'

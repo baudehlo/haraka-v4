@@ -18,10 +18,11 @@ import {
 } from '@haraka/smtp'
 import type { DriverConnection, ProtocolHandler } from '@haraka/wire'
 import { toAddress } from './address.ts'
-import type { DeliverService, MessageSource, RecipientOutcome } from './index.ts'
+import type { DeliverService, RecipientOutcome } from './index.ts'
+import type { MessageSource } from '@haraka/queue'
 import { streamOf } from './message.ts'
 import { reply } from './replies.ts'
-import { SENDER_AUTH_NOTE } from './sender.ts'
+import { SENDER_AUTH_NOTE } from '@haraka/queue'
 
 export interface LmtpHandlerOptions {
   readonly deliver: DeliverService

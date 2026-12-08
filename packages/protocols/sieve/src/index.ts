@@ -58,7 +58,6 @@ export {
 export { metadataTrackingStore, type TrackingOptions, type TrackingStore } from './tracking.ts'
 export { type OutgoingMessage, vacationRefusal, vacationReply } from './vacation.ts'
 export { type NotifyAction, type NotifyContext, type NotifyMethodHandler, notifyMessage } from './notify.ts'
-export { type SrsOptions, srsForward, srsLookup, srsReverse } from './srs.ts'
 export {
   createQueueForward,
   createQueueSender,

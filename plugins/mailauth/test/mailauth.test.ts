@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, type KeyObject } from 'node:crypto'
 import { describe, it } from 'node:test'
-import type { DeliveryAttempt } from '@haraka/queue'
+import { junkClassify } from '@haraka/deliver'
+import { type DeliveryAttempt, junkNote } from '@haraka/queue'
 import { dkimKey, signMessage } from '@haraka/outbound'
 import { sealMessage } from 'mailauth'
 import {
@@ -9,8 +10,6 @@ import {
   authResultsPolicy,
   dkimCheck,
   dmarcCheck,
-  junkClassify,
-  junkNote,
   junkPolicy,
   mailauthResolver,
   spfCheck,

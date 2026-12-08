@@ -6,7 +6,7 @@ import { after, before, describe, it } from 'node:test'
 import { directoryServiceRef } from '@haraka/auth'
 import { type AccountId, dnsServiceRef } from '@haraka/core'
 import { type QueueItem, queueStoreRef } from '@haraka/queue'
-import { srsReverse } from '@haraka/sieve'
+import { srsReverse } from '@haraka/queue'
 import { storeServiceRef } from '@haraka/store'
 import { waitFor } from '@haraka/testing'
 import { createServer, type Server } from 'haraka'
@@ -31,6 +31,8 @@ function suiteCopy(root: string): string {
       .replace(/^(imap|imaps|pop3|pop3s)=127\.0\.0\.1:\d+$/gm, '$1=127.0.0.1:0')
       .replaceAll('../../.work/suite', path.join(root, 'work'))
     if (file === 'services') text = text.replace(/^outbound$/m, '')
+    // the test's client names a public address over XCLIENT: SPF skips the loopback peer (a private address)
+    if (file === 'smtp.ini') text += '\n[xclient]\nhosts=127.0.0.1\n'
     fs.writeFileSync(p, text)
   }
   return dir
@@ -54,7 +56,7 @@ describe('examples/suite: a script uploaded over ManageSieve runs at delivery', 
       config: { dir: suiteCopy(root), watch: false },
       // SPF pass for the test sender: vacation answers only verified senders (docs/x-backscatter D8)
       services: [
-        { ref: dnsServiceRef, impl: zoneResolver({ 'remote.example': { TXT: ['v=spf1 ip4:127.0.0.1 -all'] } }) },
+        { ref: dnsServiceRef, impl: zoneResolver({ 'remote.example': { TXT: ['v=spf1 ip4:1.1.1.10 -all'] } }) },
       ],
       log: { sinks: [{ format: 'json', write: () => undefined }] },
     })
@@ -70,6 +72,8 @@ describe('examples/suite: a script uploaded over ManageSieve runs at delivery', 
   async function send(subject: string, from = 'sender@remote.example') {
     const c = await SmtpClient.connect(port('mx'))
     await c.read()
+    await c.send('EHLO client.remote.example')
+    await c.send('XCLIENT ADDR=1.1.1.10')
     await c.send('EHLO client.remote.example')
     await c.send(`MAIL FROM:<${from}>`)
     assert.match(await c.send('RCPT TO:<alice@suite.test>'), /^250 /)

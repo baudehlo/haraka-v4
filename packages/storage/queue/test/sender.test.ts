@@ -8,7 +8,7 @@ import {
   senderAuth,
   senderVerified,
   unverifiedReason,
-} from '../src/index.ts'
+} from '@haraka/queue'
 
 const note = (verified: boolean, spf: string | null = 'softfail'): Record<string, SenderAuth> => ({
   [SENDER_AUTH_NOTE]: { verified, by: verified ? 'spf' : null, spf },

@@ -3,14 +3,8 @@ import path from 'node:path'
 import { directoryServiceRef } from '@haraka/auth'
 import { dnsServiceRef } from '@haraka/core'
 import { schema } from '@haraka/config/schema'
-import {
-  createDeliverService,
-  createLmtpHandler,
-  directDeliverRef,
-  recipientCheckRef,
-  sharedFolders,
-  startLocalDelivery,
-} from '@haraka/deliver'
+import { createDeliverService, createLmtpHandler, sharedFolders, startLocalDelivery } from '@haraka/deliver'
+import { directDeliverRef, recipientCheckRef } from '@haraka/queue'
 import { imapSieveRef } from '@haraka/imap/imapsieve'
 import { DEFAULT_NAMESPACES } from '@haraka/imap/namespace'
 import { dkimKeyStoreRef, dkimSignConfigShape, dsnReporterRef, fileKeyStore } from '@haraka/outbound'

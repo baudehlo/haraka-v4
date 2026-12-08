@@ -34,7 +34,7 @@ import type { DsnAction } from './dsn.ts'
 import { type DsnSubject, notifies, queueDsn } from './dsn-queue.ts'
 import type { StsResolver } from './mta-sts.ts'
 import { resolveMx, type RouteFailure } from './mx.ts'
-import type { UnverifiedPolicy } from '@haraka/deliver'
+import type { UnverifiedPolicy } from '@haraka/queue'
 import { basePolicy, filterMx, raiseTls, type TlsSettings } from './tls-policy.ts'
 import type { TlsReportCollector } from './tls-rpt.ts'
 

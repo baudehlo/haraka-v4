@@ -9,7 +9,8 @@ import { storeServiceRef } from '@haraka/store'
 import { memoryDirectory } from '../../../services/deliver/test/support/directory.ts'
 import { logger, makeItem, memoryStore } from '../../../services/deliver/test/support/harness.ts'
 import { memoryQueue } from '../../../services/deliver/test/support/memory-queue.ts'
-import { metadataScriptStore, sieveDeliverySeams, sieveScriptStoreRef, srsReverse } from '../src/index.ts'
+import { metadataScriptStore, sieveDeliverySeams, sieveScriptStoreRef } from '../src/index.ts'
+import { srsReverse } from '@haraka/queue'
 
 const body = (text: string) =>
   new ReadableStream<Uint8Array>({

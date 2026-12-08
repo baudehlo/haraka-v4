@@ -1,6 +1,12 @@
 import type { JsonValue, QueueId, Recipient, Reply, TraceId } from '@haraka/core'
-import type { DirectDeliverHandle, RecipientOutcome } from '@haraka/deliver'
-import type { Destination, EnqueueRequest, QueueItem, QueueStore } from '@haraka/queue'
+import type {
+  Destination,
+  DirectDeliverHandle,
+  EnqueueRequest,
+  LocalOutcome,
+  QueueItem,
+  QueueStore,
+} from '@haraka/queue'
 import type { QueueReceipt } from '@haraka/smtp'
 import type { DeliveryRules } from './smtp/session.ts'
 import type { SmtpSession, SmtpTransaction } from './smtp/state.ts'
@@ -40,7 +46,7 @@ export type DirectLocalResult =
       readonly remaining: readonly Recipient[] | null
     }
 
-const isSettled = (o: RecipientOutcome | undefined): boolean =>
+const isSettled = (o: LocalOutcome | undefined): boolean =>
   o !== undefined && (o.outcome === 'stored' || o.outcome === 'forwarded' || o.outcome === 'discarded')
 
 const wantsSuccessDsn = (r: Recipient): boolean =>
@@ -121,7 +127,7 @@ export async function tryDirectLocal(
     },
     priority: 0,
   }
-  let outcomes: ReadonlyMap<string, RecipientOutcome>
+  let outcomes: ReadonlyMap<string, LocalOutcome>
   try {
     outcomes = await direct.deliver.deliver(item, { open: async () => body.stream() }, signal)
   } catch (err) {

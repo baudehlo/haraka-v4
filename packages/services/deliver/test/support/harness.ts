@@ -14,7 +14,7 @@ import {
   uidRange,
 } from '@haraka/store'
 import { toAddress } from '../../src/address.ts'
-import { SENDER_AUTH_NOTE } from '../../src/sender.ts'
+import { SENDER_AUTH_NOTE } from '@haraka/queue'
 
 export function memoryStore(extra: Partial<StoreServiceOptions> = {}): StoreService {
   return createStoreService({

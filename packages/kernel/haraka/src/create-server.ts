@@ -818,7 +818,7 @@ const lazyPlugins: Readonly<Record<string, () => Promise<AnyPluginDefinition>>> 
   dmarc: async () => (await import('@haraka/mailauth')).dmarcCheck,
   auth_results: async () => (await import('@haraka/mailauth')).authResultsPolicy,
   junk: async () => (await import('@haraka/mailauth')).junkPolicy,
-  junk_classify: async () => (await import('@haraka/mailauth')).junkClassify,
+  junk_classify: async () => (await import('@haraka/deliver')).junkClassify,
   imip: async () => (await import('@haraka/dav')).imipPlugin,
 }
 

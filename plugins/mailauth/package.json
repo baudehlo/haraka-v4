@@ -14,12 +14,12 @@
   "dependencies": {
     "@haraka/config": "^2.1.0",
     "@haraka/core": "*",
-    "@haraka/deliver": "*",
     "@haraka/queue": "*",
     "@haraka/smtp": "*",
     "mailauth": "8.1.0"
   },
   "devDependencies": {
+    "@haraka/deliver": "*",
     "@haraka/outbound": "*",
     "@haraka/testing": "*"
   }

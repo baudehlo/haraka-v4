@@ -48,6 +48,7 @@ describe('mail authentication on relaying sessions', () => {
           'listener:submission': { host: '127.0.0.1', port: 0, tls: 'none', auth: 'required' },
           'listener:relay': { host: '127.0.0.1', port: 0, tls: 'none' },
           'listener:mx': { host: '127.0.0.1', port: 0, tls: 'none' },
+          xclient: { hosts: '127.0.0.1' },
         },
         plugins: 'spf\ndkim\narc\ndmarc\nauth_results\njunk\n[listener:relay]\nrelay_acl',
       },
@@ -105,7 +106,14 @@ describe('mail authentication on relaying sessions', () => {
 
   it('unauthenticated inbound mail is still checked and stamped', async () => {
     queue.items.clear()
-    const r = await submit(s, 'mx', ['EHLO phone.example.test', `MAIL FROM:<${USER}>`, `RCPT TO:<${USER}>`])
+    // SPF skips the loopback peer (a private address); XCLIENT names a public client (net-utils counts the TEST-NETs as private)
+    const r = await submit(s, 'mx', [
+      'EHLO phone.example.test',
+      'XCLIENT ADDR=1.1.1.10',
+      'EHLO phone.example.test',
+      `MAIL FROM:<${USER}>`,
+      `RCPT TO:<${USER}>`,
+    ])
     assert.match(r.at(-1) as string, /^250 /)
     const item = lastItem() as NonNullable<ReturnType<typeof lastItem>>
     const body = item.body.toString()

@@ -15,10 +15,9 @@ import type {
   TransformSpec,
   Uid,
 } from '@haraka/core'
-import { createServiceRef } from '@haraka/core'
 import type { AddressResolution, Principal } from '@haraka/auth'
 import type { MessageIndex } from '@haraka/message-index'
-import type { QueueItem } from '@haraka/queue'
+import type { MessageSource, QueueItem, RefusalRequest } from '@haraka/queue'
 import type { Flag, MailboxInfo } from '@haraka/store'
 
 /**
@@ -140,26 +139,6 @@ export interface LmtpStoreTarget {
   readonly pipelining: boolean
 }
 
-/**
- * Where deliver reads a message's bytes: a stream, read once (a message small enough to stay in memory is; a larger
- * one is copied to the encrypted spool first), or `open()`, which hands out a fresh reader on every call (a queue
- * file, the SMTP session's body, a spool).
- */
-export type MessageSource = ReadableStream<Uint8Array> | { readonly open: () => Promise<ReadableStream<Uint8Array>> }
-
-/**
- * A message the SMTP session has received but not yet accepted: in memory (`chunks`), or too large for that and
- * re-opened for each pass of the check (`open`, with `size` for the quota).
- */
-export type PendingMessage = {
-  readonly mailFrom: Address
-  /** The transaction notes, as the queue item will carry them (Sieve `spamtest` reads them). */
-  readonly notes: Readonly<Record<string, unknown>>
-} & (
-  | { readonly chunks: readonly Uint8Array[] }
-  | { readonly size: number; readonly open: () => Promise<ReadableStream<Uint8Array>> }
-)
-
 export interface DeliverService {
   /**
    * Delivers `item`'s message. Up to `max_in_memory` bytes it is held in memory and stored through `appendRaw`; a
@@ -174,31 +153,10 @@ export interface DeliverService {
    * `message` may be a lazy loader so callers avoid materialising the body and notes unless an account actually has
    * an active Sieve script; pass `size` alongside a lazy loader for the quota check.
    */
-  refusal?(req: {
-    readonly rcpt: Address
-    readonly message: PendingMessage | (() => Promise<PendingMessage>) | null
-    readonly size?: number
-    readonly log: Logger
-    readonly signal?: Cancellable
-  }): Promise<Reply | null>
+  refusal?(req: RefusalRequest): Promise<Reply | null>
   /** Releases cached per-account watchers and store handles. */
   close?(): Promise<void>
 }
-
-/** The delivery step's pre-acceptance check for the SMTP session (provided by the server's `deliver` service). */
-export const recipientCheckRef = createServiceRef<Required<Pick<DeliverService, 'refusal'>>>('deliver.check')
-
-/**
- * Direct-local delivery handle provided by the server's `deliver` service when `deliver.ini [main] direct_local`
- * is enabled (or live-reloaded). `enabled()` lets the SMTP session skip the FS queue for local recipients and
- * deliver straight through `deliver`, falling back to the queue on deferral or error.
- */
-export interface DirectDeliverHandle {
-  readonly deliver: DeliverService
-  readonly enabled: () => boolean
-}
-
-export const directDeliverRef = createServiceRef<DirectDeliverHandle>('deliver.direct')
 
 export interface LocalDeliveryContext extends ContextKind<LocalDeliveryCtx<unknown>, LocalDelivery> {}
 
@@ -216,20 +174,10 @@ export interface DeliverHooks {
 
 export { toAddress, splitDetail } from './address.ts'
 export { junkReason } from './classify.ts'
-export {
-  dkimAligned,
-  mayReply,
-  SENDER_AUTH_NOTE,
-  type SenderAuth,
-  senderAuth,
-  senderVerified,
-  type UnverifiedPolicy,
-  unverifiedReason,
-} from './sender.ts'
-export { deliverHookTable, deliveryLogContext, localDeliveryContext } from './hooks.ts'
+export { junkClassify } from './junk-classify.ts'
+export { deliverHookTable, localDeliveryContext } from './hooks.ts'
 export {
   createDeliverService,
-  type DeliverChannels,
   type DeliverServiceOptions,
   type ForwardRequest,
 } from './service.ts'

@@ -4,12 +4,11 @@ import { StoreError, type StoreService } from '@haraka/store'
 import {
   createDeliverService,
   type DeliverServiceOptions,
-  type PendingMessage,
-  SENDER_AUTH_NOTE,
   type SieveInput,
   type SieveRunner,
   toAddress,
 } from '../src/index.ts'
+import { type PendingMessage, SENDER_AUTH_NOTE } from '@haraka/queue'
 import { memoryDirectory, quota } from './support/directory.ts'
 import { bodyOf, logger, MESSAGE, makeItem, memoryStore } from './support/harness.ts'
 

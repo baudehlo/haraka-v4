@@ -5,9 +5,10 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { directoryServiceRef } from '@haraka/auth'
 import { type AccountId, dnsServiceRef } from '@haraka/core'
-import { type PendingMessage, recipientCheckRef } from '@haraka/deliver'
+import { type PendingMessage, recipientCheckRef } from '@haraka/queue'
 import type { QueueItem } from '@haraka/queue'
-import { metadataScriptStore, srsForward } from '@haraka/sieve'
+import { metadataScriptStore } from '@haraka/sieve'
+import { srsForward } from '@haraka/queue'
 import { storeServiceRef } from '@haraka/store'
 import { waitFor } from '@haraka/testing'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
@@ -19,7 +20,8 @@ const SRS_SECRET = 'backscatter-srs'
 
 /**
  * O1 (docs/sec-web/FINDINGS.md, docs/x-backscatter): mail from a forged, unverified sender never makes this server
- * send mail to that sender after the 250. Senders: `forged.test` fails SPF for 127.0.0.1, `good.test` passes.
+ * send mail to that sender after the 250. Senders: `forged.test` fails SPF for the client 1.1.1.10 (XCLIENT: SPF skips
+ * the loopback peer and net-utils counts the TEST-NETs as private), `good.test` passes.
  */
 function setup(
   dsn: Record<string, string> = {},
@@ -40,7 +42,7 @@ function setup(
   })
   const dns = zoneResolver({
     'forged.test': { TXT: ['v=spf1 -all'], MX: [{ exchange: 'mx.forged.test', priority: 10 }] },
-    'good.test': { TXT: ['v=spf1 ip4:127.0.0.1 -all'], MX: [{ exchange: 'mx.good.test', priority: 10 }] },
+    'good.test': { TXT: ['v=spf1 ip4:1.1.1.10 -all'], MX: [{ exchange: 'mx.good.test', priority: 10 }] },
   })
   let s: Started
   const ctx = {
@@ -57,6 +59,7 @@ function setup(
           outbound: { main: { enabled: false }, dsn },
           deliver: { srs: { secret: SRS_SECRET }, ...(Object.keys(vacation).length ? { vacation } : {}) },
           plugins: 'spf',
+          smtp: { xclient: { hosts: '127.0.0.1' } },
           ...config,
         },
         {
@@ -79,6 +82,8 @@ function setup(
       const c = await Client.connect(s.port)
       try {
         await c.read()
+        await c.send('EHLO client.test')
+        await c.send('XCLIENT ADDR=1.1.1.10')
         await c.send('EHLO client.test')
         const out = [await c.send(`MAIL FROM:<${from}>${opts.mail ?? ''}`)]
         for (const r of rcpts) out.push(await c.send(`RCPT TO:<${r}>${opts.rcpt ?? ''}`))
