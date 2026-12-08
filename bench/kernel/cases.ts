@@ -15,7 +15,7 @@ import {
   type Verdict,
 } from '@haraka/core'
 import { createResultStore } from '@haraka/testing'
-import { createConfigLoader, schema } from '@haraka/settings'
+import { createConfigLoader, schema } from '@haraka/config/schema'
 import { HookRunner } from '@haraka/legacy'
 import type { MicroRow } from '../micro/harness.ts'
 

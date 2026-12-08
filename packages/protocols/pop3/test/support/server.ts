@@ -16,7 +16,7 @@ import type {
   MailboxId,
   SessionId,
 } from '@haraka/core'
-import { schema } from '@haraka/settings'
+import { schema } from '@haraka/config/schema'
 import {
   type AccountStore,
   type Flag,

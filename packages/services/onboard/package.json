@@ -16,9 +16,9 @@
     "@aws-sdk/client-route-53": "^3.1185.0",
     "@haraka/auth": "*",
     "@haraka/autoconfig": "*",
+    "@haraka/config": "^2.1.0",
     "@haraka/core": "*",
     "@haraka/outbound": "*",
-    "@haraka/settings": "*",
     "@haraka/tld": "2.0.1",
     "@haraka/wire": "*",
     "haraka": "*"

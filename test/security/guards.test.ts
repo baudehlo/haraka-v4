@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, it } from 'node:test'
-import { merge as configMerge, setPath as configSetPath } from '../../packages/kernel/settings/src/resolve.ts'
+import { createConfigLoader, envName } from '@haraka/config/schema'
 import { jsonNotes } from '../../packages/kernel/haraka/src/queue-default.ts'
 import { copyConfig } from '../../packages/kernel/legacy/src/config-memo.ts'
 import { applyPatch as jmapApplyPatch } from '../../packages/protocols/jmap/src/standard.ts'
@@ -83,7 +83,7 @@ describe('repo-wide security guards', () => {
     )
   })
 
-  it('rejects or ignores __proto__, constructor, and prototype across all JSON patchers and config mergers', () => {
+  it('rejects or ignores __proto__, constructor, and prototype across all JSON patchers and config mergers', async () => {
     const FORBIDDEN = ['__proto__', 'constructor', 'prototype'] as const
     const assertCleanPrototype = (label: string) => {
       assert.equal('polluted' in {}, false, `${label} polluted Object.prototype`)
@@ -148,15 +148,26 @@ describe('repo-wide security guards', () => {
       assertCleanPrototype(`groupware-setIfAbsent:${key}`)
     }
 
-    // 4. Config merge / setPath — must never pollute
+    // 4. Config loads (ref resolution, env override merge / setPath) — must never pollute
+    const anySchema = {
+      '~standard': { version: 1, vendor: 'test', validate: (value: unknown) => ({ value }) },
+    } as const
+    const silent = { child: () => silent, info() {}, warn() {}, error() {} }
     for (const key of FORBIDDEN) {
       const payload = JSON.parse(`{"${key}": {"polluted": true}}`) as Record<string, unknown>
-      const merged = configMerge({ nested: {} }, payload) as Record<string, unknown>
-      assert.equal(Object.hasOwn(merged, key), false)
-      const target: Record<string, unknown> = { nested: {} }
-      configSetPath(target, [key, 'polluted'], true)
-      configSetPath(target, ['nested', key, 'polluted'], true)
-      configSetPath(target, ['constructor', 'prototype', 'polluted'], true)
+      const paths = [
+        [key, 'polluted'],
+        ['nested', key, 'polluted'],
+        ['constructor', 'prototype', 'polluted'],
+      ]
+      const x = { ...payload, nested: { ...payload, safe: 'no' }, constructor: { prototype: { polluted: false } } }
+      const loader = createConfigLoader({ kind: 'objects', objects: { x }, env: true }, silent, {
+        env: Object.fromEntries([...paths, ['nested', 'safe']].map((p) => [envName('x', p), 'true'])),
+      })
+      const loaded = (await loader.load('x', anySchema)).current().value as Record<string, Record<string, unknown>>
+      await loader.close()
+      assert.equal(loaded.nested?.safe, 'true')
+      assert.equal(Object.hasOwn(loaded, key), false)
       assertCleanPrototype(`config:${key}`)
 
       // 5. Legacy copyConfig and queue jsonNotes — must strip forbidden keys and never pollute

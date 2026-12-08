@@ -1,4 +1,4 @@
-import type { Infer, Shape } from '@haraka/settings'
+import type { Infer, Shape } from '@haraka/config/schema'
 
 /** `managesieve.ini`. `[listener:managesieve]` (host, port, tls, proxy_trusted) is read by the server. */
 export const managesieveConfigShape = {

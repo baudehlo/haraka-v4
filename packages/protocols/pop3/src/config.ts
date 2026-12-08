@@ -1,4 +1,4 @@
-import type { Infer, Shape } from '@haraka/settings'
+import type { Infer, Shape } from '@haraka/config/schema'
 
 /** `pop3.ini`. Listener sections are `[listener:<name>]` in the daemon, as for IMAP. */
 export const pop3ConfigShape = {

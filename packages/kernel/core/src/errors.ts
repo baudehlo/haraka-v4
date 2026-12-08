@@ -20,8 +20,8 @@ export class HarakaError<Code extends string = string> extends Error {
   }
 
   /**
-   * An Error with the same fields from a package that does not import core (`@haraka/settings`'s `ConfigError`) is a
-   * HarakaError too, so every `instanceof HarakaError` check treats it as one. Subclasses keep the prototype check.
+   * An Error with the same fields from a package that does not import core (`@haraka/config/schema`'s `ConfigError`)
+   * is a HarakaError too, so every `instanceof HarakaError` check treats it as one. Subclasses keep the prototype check.
    */
   static override [Symbol.hasInstance](value: unknown): boolean {
     // biome-ignore lint/complexity/noThisInStatic: the class right of instanceof; a subclass keeps the prototype check

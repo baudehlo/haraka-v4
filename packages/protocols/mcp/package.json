@@ -13,10 +13,10 @@
   },
   "dependencies": {
     "@haraka/auth": "*",
+    "@haraka/config": "^2.1.0",
     "@haraka/core": "*",
     "@haraka/email-address": "3.1.7",
     "@haraka/jmap": "*",
-    "@haraka/settings": "*",
     "@haraka/sieve": "*",
     "haraka": "*"
   },

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { createConfigLoader, schema } from '@haraka/settings'
+import { createConfigLoader, schema } from '@haraka/config/schema'
 import { createLogger, definePluginFor, type KernelPlugin, type PluginName } from '@haraka/core'
 import { tmpDir, writeTree } from '../../../../test/support/tmp.ts'
 import { followConfig, pluginConfig } from '../src/plugin-config.ts'
@@ -29,7 +29,8 @@ describe('plugin config', () => {
     const withIni = definePlugin({ name: 'spf', config: { file: 'spf.ini', schema: s } })
     assert.deepEqual(await pluginConfig(loader)(withIni, binding), {
       config: { main: { level: 3 } },
-      rules: { 'mfrom=fail': 'reject 550 5.7.23' },
+      // ini sections have a null prototype, so a rule cannot be named after an Object.prototype member
+      rules: Object.assign(Object.create(null), { 'mfrom=fail': 'reject 550 5.7.23' }),
     })
     const json = definePlugin({ name: 'j', config: { file: 'j.json', schema: schema({ a: 'int' }) } })
     assert.deepEqual(await pluginConfig(loader)(json, binding), { config: { a: 2 } })

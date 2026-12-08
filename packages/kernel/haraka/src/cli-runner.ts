@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { parseIni } from '@haraka/settings'
+import { parseIni } from '@haraka/config/schema'
 import {
   type DecidedBy,
   type PluginBinding,

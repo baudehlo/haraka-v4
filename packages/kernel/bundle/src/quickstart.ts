@@ -7,7 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type AuthConfig, authConfigSchema, openDirectory } from '@haraka/auth'
 import { autoconfigConfigShape, clientSettings, mtaStsPolicy } from '@haraka/autoconfig'
-import { schema } from '@haraka/settings'
+import { schema } from '@haraka/config/schema'
 import { createLogger, type DnsResolver, type DomainName, type PrincipalId } from '@haraka/core'
 import {
   DkimKeyDirectory,

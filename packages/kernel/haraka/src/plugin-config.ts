@@ -1,4 +1,4 @@
-import type { ConfigLoader, ConfigSchema } from '@haraka/settings'
+import type { ConfigLoader, ConfigSchema } from '@haraka/config/schema'
 import type { AnyPluginDefinition, BindingConfig, KernelPlugin, PluginBinding } from '@haraka/core'
 
 /**

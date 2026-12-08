@@ -1,4 +1,4 @@
-import type { Infer, Shape } from '@haraka/settings'
+import type { Infer, Shape } from '@haraka/config/schema'
 
 /** `jmap.ini`. Limits are the RFC 8620 §2 core capability values. */
 export const jmapConfigShape = {

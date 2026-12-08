@@ -9,7 +9,7 @@ import { createServer } from '../src/create-server.ts'
 const log = createLogger({ sinks: [] }, { scope: 'boot' })
 const PROBLEM = 'smtp.ini: expected a duration such as 30s, 5m or 250ms'
 
-// @haraka/settings owns ConfigError and imports nothing from core; boot and `config check` must still see a HarakaError
+// @haraka/config/schema owns ConfigError and imports nothing from core; boot and `config check` must still see a HarakaError
 const configError = (err: unknown) =>
   err instanceof HarakaError &&
   err.name === 'ConfigError' &&

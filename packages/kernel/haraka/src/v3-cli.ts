@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { createConfigLoader } from '@haraka/settings'
+import { createConfigLoader } from '@haraka/config/schema'
 import { createLogger, parsePluginsFile, resolvePlugin } from '@haraka/core'
 import { bundledPluginsDir, renameV3Plugins } from '@haraka/legacy'
 import { readAdminToken } from './admin-token.ts'

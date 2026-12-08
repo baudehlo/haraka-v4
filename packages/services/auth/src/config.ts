@@ -1,4 +1,4 @@
-import { type Infer, type Shape, schema } from '@haraka/settings'
+import { type Infer, type Shape, schema } from '@haraka/config/schema'
 
 /** `auth.ini`. Durations are milliseconds once validated. */
 export const authConfigShape = {

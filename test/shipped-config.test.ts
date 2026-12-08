@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { schema } from '@haraka/settings'
+import { schema } from '@haraka/config/schema'
 import { davConfigShape } from '@haraka/dav'
 import { imapConfigShape } from '@haraka/imap'
 import { storeConfigShape } from '@haraka/store'

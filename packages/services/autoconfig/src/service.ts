@@ -1,4 +1,4 @@
-import { schema } from '@haraka/settings'
+import { schema } from '@haraka/config/schema'
 import { type DirectoryBackend, directoryServiceRef } from '@haraka/auth'
 import type { Cancellable, Logger, TlsCredentials } from '@haraka/core'
 import type { HarakaService, HttpMount, ServiceContext, ServiceFactory } from 'haraka'

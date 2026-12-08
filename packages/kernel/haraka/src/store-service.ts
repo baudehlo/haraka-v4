@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { createFsBlobStore } from '@haraka/blob-fs'
 import { createPackBlobStore, packConfigShape, packOptions } from '@haraka/blob-pack'
-import { type ConfigLoader, type Infer, schema } from '@haraka/settings'
+import { type ConfigLoader, type Infer, schema } from '@haraka/config/schema'
 import { type AccountId, type Cancellable, clockServiceRef, HarakaError, type Logger } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import { directoryPrincipals, directoryServiceRef } from '@haraka/auth'

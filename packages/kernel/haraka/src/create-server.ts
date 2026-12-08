@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { directoryServiceRef, saslServiceRef, webAuthServiceRef } from '@haraka/auth'
-import { type ConfigLoader, createConfigLoader, schema } from '@haraka/settings'
+import { type ConfigLoader, createConfigLoader, schema } from '@haraka/config/schema'
 import {
   type AnyPluginDefinition,
   type CertStore,

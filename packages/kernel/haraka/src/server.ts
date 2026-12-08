@@ -14,7 +14,7 @@ import type {
   Services,
 } from '@haraka/core'
 import { createExtensionPoint, createServiceRef } from '@haraka/core'
-import type { LibraryConfig, ReloadResult } from '@haraka/settings'
+import type { LibraryConfig, ReloadResult } from '@haraka/config/schema'
 import type { QueueStore } from '@haraka/queue'
 import type { BlobStore, MailStoreDriver, Notifier, SearchIndex } from '@haraka/store'
 import type { RunningListener } from '@haraka/wire'
