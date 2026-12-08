@@ -45,6 +45,14 @@ const MIGRATIONS: readonly (readonly string[])[] = [
       value TEXT NOT NULL
     )`,
   ],
+  // the request-limit counters (`SqlKeyValueStore` of @haraka/auth with table `list_kv`), shared by every worker
+  [
+    `CREATE TABLE list_kv (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      expires_at BIGINT
+    )`,
+  ],
 ]
 
 /**

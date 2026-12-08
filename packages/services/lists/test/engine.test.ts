@@ -407,3 +407,41 @@ describe('list engine seams', () => {
     await assert.rejects(s.engine.approve('p-gone' as PrincipalId, id), /not in the directory/)
   })
 })
+
+describe('list request limits by mail', () => {
+  it('ignores and logs +subscribe floods from one client, whatever the senders', async () => {
+    const s = await open({}, {}, { perIp: 2, perAddress: 0, global: 0 })
+    for (const n of [1, 2, 3, 4]) {
+      const from = `v${n}@victim.test`
+      const out = await s.deliver(mail({ From: from }), 'subscribe', from, undefined, '203.0.113.7')
+      assert.equal(out.reason, n > 2 ? 'request limit' : 'subscribe requested')
+    }
+    assert.equal(s.sent.length, 2)
+    assert.equal(s.lines.filter((l) => l.includes('more than 2 requests from 203.0.113.7')).length, 1)
+    await s.deliver(mail({ From: 'v5@victim.test' }), 'unsubscribe', 'v5@victim.test', undefined, '203.0.113.7')
+    await s.deliver(mail({ From: 'q@victim.test' }), 'help', 'q@victim.test', undefined, '203.0.113.7')
+    assert.equal(s.sent.length, 2, '+unsubscribe and +help replies count too')
+    await s.deliver(mail({ From: 'v6@victim.test' }), 'subscribe', 'v6@victim.test', undefined, '198.51.100.1')
+    assert.equal(s.sent.length, 3)
+  })
+
+  it('bounds the replies to one sender, and all senders together', async () => {
+    const s = await open({}, {}, { perIp: 0, perAddress: 1, global: 3 })
+    const ask = (from: string, verb = 'subscribe', ip: string | null = '192.0.2.1') =>
+      s.deliver(mail({ From: from }), verb, from, undefined, ip)
+    assert.equal((await ask('v@victim.test')).reason, 'subscribe requested')
+    assert.equal((await ask('V@victim.test', 'help', null)).reason, 'request limit')
+    assert.equal((await ask('w@victim.test', 'help')).reason, 'help sent')
+    assert.equal((await ask('x@victim.test')).reason, 'subscribe requested')
+    assert.equal((await ask('y@victim.test')).reason, 'request limit')
+    assert.equal(s.sent.length, 3)
+  })
+
+  it('needs no budget for mail that is not answered: tokens, owner mail, posts', async () => {
+    const s = await open({}, {}, { perIp: 1, perAddress: 1, global: 1 })
+    await s.deliver(mail({ From: 'x@y.test' }), `unsubscribe-${mac('unsubscribe', LIST.id, 'bob@remote.test')}`)
+    await s.deliver(mail({ From: 'q@else.test' }), 'owner', 'q@else.test')
+    await s.deliver(POST)
+    assert.equal((await s.deliver(mail({ From: 'q@else.test' }), 'help', 'q@else.test')).reason, 'help sent')
+  })
+})

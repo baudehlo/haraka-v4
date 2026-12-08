@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
 import { listsAdminHandler, listsPublicHandler } from '../src/web.ts'
+import type { RequestLimits } from '../src/limits.ts'
 import type { ListSettings } from '../src/settings.ts'
 import { listMac } from '../src/tokens.ts'
 import { LIST, setup } from './support.ts'
@@ -11,22 +12,47 @@ after(async () => {
   for (const c of closers) await c()
 })
 
-async function web(settings = {}) {
-  const s = await setup(settings)
+async function web(settings = {}, limits?: Partial<RequestLimits>) {
+  const s = await setup(settings, {}, limits)
   closers.push(s.close)
-  const pub = listsPublicHandler({ engine: s.engine, store: s.store, directory: s.directory })
-  const admin = listsAdminHandler({ engine: s.engine, store: s.store, directory: s.directory })
-  const call = (handler: typeof pub, method: string, path: string, body?: string | FormData, type?: string) =>
+  const options = { engine: s.engine, store: s.store, directory: s.directory, ...(s.limiter && { limiter: s.limiter }) }
+  const pub = listsPublicHandler(options)
+  const admin = listsAdminHandler(options)
+  const call = (
+    handler: typeof pub,
+    method: string,
+    path: string,
+    body?: string | FormData,
+    type?: string,
+    client?: { readonly ip: string },
+    headers: Record<string, string> = {},
+  ) =>
     handler(
       new Request(`https://mail.example.com${path}`, {
         method,
-        ...(body !== undefined && { body, headers: { 'content-type': type ?? 'application/json' } }),
+        headers: { ...(body !== undefined && { 'content-type': type ?? 'application/json' }), ...headers },
+        ...(body !== undefined && { body }),
       }),
       signal,
+      client,
+    )
+  /** A subscribe form post from `ip`. */
+  const ask = (email: string, ip = '198.51.100.1', headers: Record<string, string> = {}, l = 'team@example.com') =>
+    call(
+      pub,
+      'POST',
+      '/lists/subscribe',
+      new URLSearchParams({ l, email }).toString(),
+      'application/x-www-form-urlencoded',
+      { ip },
+      headers,
     )
   return {
     ...s,
+    ask,
     pub: (m: string, p: string, b?: string | FormData, t?: string) => call(pub, m, p, b, t),
+    post: (p: string, headers: Record<string, string>) =>
+      call(pub, 'POST', p, 'List-Unsubscribe=One-Click', 'application/x-www-form-urlencoded', undefined, headers),
     admin: (m: string, p: string, b?: unknown) => call(admin, m, p, b === undefined ? undefined : JSON.stringify(b)),
   }
 }
@@ -82,6 +108,100 @@ describe('lists public pages', () => {
     assert.equal((await s.pub('POST', `/lists/confirm?t=${token}`)).status, 400)
     assert.equal((await s.pub('DELETE', '/lists/confirm')).status, 405)
     assert.equal((await s.pub('GET', '/lists/other')).status, 404)
+  })
+  it('refuses a subscribe or confirm form posted from another site, as the sign-in form does', async () => {
+    const s = await web()
+    const cross: Record<string, string>[] = [
+      { origin: 'https://evil.test' },
+      { 'sec-fetch-site': 'cross-site' },
+      { 'sec-fetch-site': 'same-site' },
+    ]
+    for (const headers of cross) {
+      const r = await s.ask('v@victim.test', '192.0.2.1', headers)
+      assert.equal(r.status, 403)
+      assert.match(await r.text(), /another site/)
+    }
+    assert.equal(s.sent.length, 0)
+    const same: Record<string, string>[] = [
+      { origin: 'https://mail.example.com' },
+      { 'sec-fetch-site': 'same-origin' },
+      {},
+    ]
+    for (const [n, headers] of same.entries())
+      assert.equal((await s.ask(`v${n}@victim.test`, '192.0.2.1', headers)).status, 200)
+    assert.equal(s.sent.length, 3)
+    const token = /confirm\?t=([0-9a-f]{32})/.exec(s.text(s.sent[0] as never))?.[1] as string
+    assert.equal((await s.post(`/lists/confirm?t=${token}`, { origin: 'https://evil.test' })).status, 403)
+    assert.equal((await s.post(`/lists/confirm?t=${token}`, { origin: 'https://mail.example.com' })).status, 200)
+    // RFC 8058 §3.2: one-click POSTs come from the mail provider, not from this site
+    const t = listMac('test-secret', 'unsubscribe', LIST.id, 'bob@remote.test')
+    const unsub = `/lists/unsubscribe?l=${LIST.id}&a=bob%40remote.test&t=${t}`
+    assert.equal((await s.post(unsub, { origin: 'https://mail.provider.test' })).status, 200)
+  })
+})
+
+describe('lists subscribe form limits', () => {
+  it('refuses a flood from one client (an IPv6 /64 counts as one) with 429, whatever the addresses', async () => {
+    const s = await web({}, { perIp: 3, perAddress: 0, global: 0 })
+    for (const n of [1, 2, 3]) assert.equal((await s.ask(`v${n}@victim.test`, '2001:db8::1')).status, 200)
+    const over = await s.ask('v4@victim.test', '2001:db8::2')
+    assert.equal(over.status, 429)
+    assert.equal(over.headers.get('retry-after'), '3600')
+    assert.match(await over.text(), /Too many requests/)
+    assert.equal(s.sent.length, 3)
+    assert.equal((await s.ask('v5@victim.test', '2001:db8:1::1')).status, 200)
+    assert.equal(s.lines.filter((l) => l.includes('2001:db8::/64')).length, 1, 'logged once per window')
+    s.tick(3_600_000)
+    assert.equal((await s.ask('v6@victim.test', '2001:db8::1')).status, 200)
+    assert.equal(s.sent.length, 5)
+  })
+
+  it('caps all clients together, and a client over its own bound uses none of the shared budget', async () => {
+    const s = await web({}, { perIp: 2, perAddress: 0, global: 4 })
+    for (const n of [1, 2, 3, 4]) assert.equal((await s.ask('a@victim.test', '203.0.113.1')).status, n > 2 ? 429 : 200)
+    for (const n of [1, 2]) assert.equal((await s.ask(`b${n}@victim.test`, `192.0.2.${n}`)).status, 200)
+    assert.equal((await s.ask('c@victim.test', '192.0.2.9')).status, 429)
+    assert.ok(s.lines.some((l) => l.includes('more than 4 requests in all')))
+  })
+
+  it('bounds the requests naming one address from many clients', async () => {
+    const s = await web({}, { perIp: 0, perAddress: 2, global: 0 })
+    assert.equal((await s.ask('Victim@Else.test', '192.0.2.1')).status, 200)
+    assert.equal((await s.ask('victim@else.test', '192.0.2.2')).status, 200)
+    assert.equal((await s.ask('victim@else.test', '192.0.2.3')).status, 429)
+    assert.equal((await s.ask('other@else.test', '192.0.2.3')).status, 200)
+  })
+
+  it('counts before it looks: an over-limit answer is the same for members, strangers and unknown lists', async () => {
+    const s = await web({}, { perIp: 1, perAddress: 0, global: 0 })
+    await s.ask('x@else.test', '192.0.2.1')
+    const answers = [
+      await s.ask('alice@example.com', '192.0.2.1'),
+      await s.ask('new@else.test', '192.0.2.1'),
+      await s.ask('new@else.test', '192.0.2.1', {}, 'nolist@example.com'),
+    ]
+    assert.deepEqual(
+      answers.map((r) => r.status),
+      [429, 429, 429],
+    )
+    const bodies = await Promise.all(answers.map((r) => r.text()))
+    assert.equal(new Set(bodies.map((b) => b.replace(/[^>]*@[^<]*/g, ''))).size, 1)
+  })
+
+  it('a bad address and a GET use none of the budget; without a client only the shared bounds apply', async () => {
+    const s = await web({}, { perIp: 1, perAddress: 0, global: 2 })
+    assert.equal((await s.ask('nope', '192.0.2.1')).status, 400)
+    assert.equal((await s.pub('GET', '/lists/subscribe?l=team%40example.com')).status, 200)
+    assert.equal((await s.ask('a@else.test', '192.0.2.1')).status, 200)
+    const noClient = () =>
+      s.pub(
+        'POST',
+        '/lists/subscribe',
+        new URLSearchParams({ l: 'team@example.com', email: 'b@else.test' }).toString(),
+        'application/x-www-form-urlencoded',
+      )
+    assert.equal((await noClient()).status, 200)
+    assert.equal((await noClient()).status, 429)
   })
 })
 

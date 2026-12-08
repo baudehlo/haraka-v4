@@ -1,11 +1,18 @@
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { directoryServiceRef, openPostgresDb, openSqliteDb, type SqlDb } from '@haraka/auth'
+import { directoryServiceRef, openPostgresDb, openSqliteDb, type SqlDb, SqlKeyValueStore } from '@haraka/auth'
 import { schema } from '@haraka/config/schema'
 import { clockServiceRef, dnsServiceRef, type TraceId } from '@haraka/core'
 import { mailingListsRef } from '@haraka/deliver'
-import { createListEngine, ListStore, listsAdminHandler, listsPublicHandler, migrateLists } from '@haraka/lists'
+import {
+  createListEngine,
+  createRequestLimiter,
+  ListStore,
+  listsAdminHandler,
+  listsPublicHandler,
+  migrateLists,
+} from '@haraka/lists'
 import { dmarcPolicy } from '@haraka/mailauth'
 import { signMessage } from '@haraka/outbound'
 import { type Destination, type QueueItem, queueStoreRef } from '@haraka/queue'
@@ -21,6 +28,18 @@ export const listsSchema = schema({
     bounce_window: 'duration=30d',
     /** Held posts per list; more are deferred. */
     max_held: { type: 'int', default: 1000, min: 0 },
+  },
+  /**
+   * Mail sent because a stranger asked (subscribe form, `+subscribe`, `+unsubscribe`, `+help`), counted per `window`.
+   * 0 turns a bound off.
+   */
+  limits: {
+    /** Per client IP (IPv6: per /64): the web client, or the SMTP client that sent the command. */
+    per_ip: { type: 'int', default: 10, min: 0 },
+    /** Per address asked for (the form's address, the command's sender), over every list. */
+    per_address: { type: 'int', default: 3, min: 0 },
+    global: { type: 'int', default: 200, min: 0 },
+    window: 'duration=1h',
   },
   store: {
     backend: 'enum:sqlite|postgres=sqlite',
@@ -59,6 +78,18 @@ export async function listsService(ctx: ServiceContext): Promise<HarakaService> 
   const store = new ListStore(db, clock ? () => clock.now() : undefined)
   const directory = ctx.services.get(directoryServiceRef)
   const dns = ctx.services.get(dnsServiceRef)
+  const log = ctx.log.child({ origin: 'lists' })
+  const now = clock ? () => clock.now() : undefined
+  const limiter = createRequestLimiter({
+    kv: new SqlKeyValueStore(db, now, 'list_kv'),
+    log,
+    limits: {
+      perIp: cfg.limits.per_ip,
+      perAddress: cfg.limits.per_address,
+      global: cfg.limits.global,
+      windowMs: cfg.limits.window,
+    },
+  })
   const keys = await dkimKeys(ctx)
   const seal = await arcForwardSeal(ctx)
   const route = async (host: string): Promise<Destination> => {
@@ -105,13 +136,14 @@ export async function listsService(ctx: ServiceContext): Promise<HarakaService> 
         .join('')
     },
     ...(seal && { seal: (input) => seal.changed(input) }),
-    log: ctx.log.child({ origin: 'lists' }),
+    log,
+    limiter,
     bounceLimit: cfg.main.bounce_limit,
     bounceWindowMs: cfg.main.bounce_window,
     maxHeld: cfg.main.max_held,
-    ...(clock && { now: () => clock.now() }),
+    ...(now && { now }),
   })
-  const http = { engine, store, directory }
+  const http = { engine, store, directory, limiter }
   return {
     name: 'lists',
     http: [

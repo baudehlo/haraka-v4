@@ -21,6 +21,11 @@ before.
   `/lists/confirm` page: double opt-in), `+unsubscribe-<mac>` (the mailto of `List-Unsubscribe`: at once), `+help`,
   `+owner` (forwarded to the owners). Automatic messages are never answered (RFC 3834). One confirmation request per
   address, list and action per hour; tokens live 7 days.
+- Request limits (`createRequestLimiter`, lists.ini `[limits]`): confirmation requests and `+help` replies mail an
+  address a stranger chose, so they are counted per client IP (IPv6 per /64), per address and in all over a window, in
+  the lists database for every worker. Over a bound the form answers 429 and a mail command is dropped; the first
+  request over a bound in a window logs a warning. A request counts before any lookup, so a 429 tells nothing about
+  who is subscribed.
 - Moderation: a held post waits in the list's queue (at most `max_held`, then 4.3.1); owners and moderators get a
   notice and approve by replying (`+approve-<id>-<mac>`) or reject (`+reject-<id>-<mac>`), or decide in the admin UI.
   Both need the token and a From that is an owner or moderator.
@@ -29,12 +34,15 @@ before.
 - Archive: with `archive` set to a shared mailbox's address, each post is stored there too; share that mailbox with
   the list principal so members read it over IMAP, JMAP or webmail.
 - HTTP: `/lists/unsubscribe` (one-click `POST`), `/lists/confirm`, `/lists/subscribe` (public; a `GET` never changes
-  anything), and the operator API `/api/v1/lists` (settings, subscribers, held posts) for the admin UI.
+  anything), and the operator API `/api/v1/lists` (settings, subscribers, held posts) for the admin UI. The pages set
+  no cookie, so they carry no CSRF token; a `POST` to `/lists/confirm` or `/lists/subscribe` with another site's
+  `Origin` or `Sec-Fetch-Site` gets 403, as the sign-in form does. One-click unsubscribe takes any origin (RFC 8058).
 
 ## Public API
 
 - `createListEngine(options)` → `ListEngine` (`has`, `receive`, `approve`, `reject`, `request`, `confirm`,
-  `unsubscribe`). Seams: `send` (one `ListMail` per recipient), `dmarc`, `sign`, `seal`.
+  `unsubscribe`). Seams: `send` (one `ListMail` per recipient), `dmarc`, `sign`, `seal`, `limiter`.
+- `createRequestLimiter({ kv, log, limits })` → `RequestLimiter`; pass the same one to the engine and the public pages.
 - `ListStore` on an `@haraka/auth` `SqlDb` (`migrateLists` first): its own `list_*` tables and version.
 - `listSettings(input, base)`, `listsPublicHandler`, `listsAdminHandler`, `ListMessage`, `hardBounce`, `listMac`.
 
@@ -49,6 +57,10 @@ before.
 | `[main] bounce_limit` | `3` | Hard bounces that disable a member |
 | `[main] bounce_window` | `30d` | The count starts over after this long without a bounce |
 | `[main] max_held` | `1000` | Held posts per list |
+| `[limits] per_ip` | `10` | Requests per client IP (IPv6 /64) in a window; `0` is no bound |
+| `[limits] per_address` | `3` | Requests naming one address (form address, command sender), over every list |
+| `[limits] global` | `200` | Requests from everyone |
+| `[limits] window` | `1h` | The counting window |
 | `[store] backend` | `sqlite` | `sqlite` or `postgres` |
 | `[store] path` | `data/lists.sqlite` | SQLite file |
 | `[store] url`, `schema` | unset, `haraka_lists` | Postgres |

@@ -2,6 +2,7 @@ import type { Cancellable, PrincipalId } from '@haraka/core'
 import { HarakaError } from '@haraka/core'
 import type { DirectoryBackend } from '@haraka/auth'
 import type { ListEngine } from './engine.ts'
+import type { RequestLimiter } from './limits.ts'
 import { listAddress, listSettings, listSettingsDefaults } from './settings.ts'
 import type { ListStore, SubscriberStatus } from './store.ts'
 
@@ -9,12 +10,14 @@ export interface ListsHttpOptions {
   readonly engine: ListEngine
   readonly store: ListStore
   readonly directory: Pick<DirectoryBackend, 'principal' | 'resolveAddress'>
+  /** Bounds the subscribe form; without it only the per-address cooldown holds. */
+  readonly limiter?: RequestLimiter
 }
 
 const html = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string)
 
-function page(title: string, body: string, status = 200): Response {
+function page(title: string, body: string, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
       `<title>${html(title)}</title></head><body style="font-family:system-ui;max-width:32rem;margin:3rem auto">` +
@@ -25,6 +28,7 @@ function page(title: string, body: string, status = 200): Response {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store',
         'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
+        ...headers,
       },
     },
   )
@@ -46,15 +50,29 @@ async function formOf(request: Request): Promise<URLSearchParams> {
 }
 
 /**
+ * A form this site served, as the sign-in form checks it: a browser posting from another site (a page that makes each
+ * visitor submit the form, so the requests come from many IPs) sends a foreign Origin or `Sec-Fetch-Site`.
+ */
+function sameOrigin(request: Request, url: URL): boolean {
+  const origin = request.headers.get('origin')
+  if (origin) return origin === url.origin
+  const site = request.headers.get('sec-fetch-site')
+  return site === null || site === 'same-origin' || site === 'none'
+}
+
+/**
  * The public pages under `/lists`: RFC 8058 one-click unsubscribe (`POST`), confirmation links and a subscribe
  * form. A `GET` never changes anything: mail scanners and link previews fetch URLs from messages.
  */
 export function listsPublicHandler(o: ListsHttpOptions) {
-  return async (request: Request, signal: Cancellable): Promise<Response> => {
+  return async (request: Request, signal: Cancellable, client?: { readonly ip: string }): Promise<Response> => {
     const url = new URL(request.url)
     const q = url.searchParams
     const post = request.method === 'POST'
     if (request.method !== 'GET' && !post) return new Response(null, { status: 405, headers: { allow: 'GET, POST' } })
+    // RFC 8058 §3.2: one-click unsubscribe POSTs come from the mail provider, so only the forms served here are checked
+    if (post && url.pathname !== '/lists/unsubscribe' && !sameOrigin(request, url))
+      return page('Forbidden', '<p>This form was sent from another site.</p>', 403)
     const fields = post ? await formOf(request) : new URLSearchParams()
     const param = (k: string) => q.get(k) ?? fields.get(k) ?? ''
     switch (url.pathname) {
@@ -93,6 +111,10 @@ export function listsPublicHandler(o: ListsHttpOptions) {
             400,
           )
         }
+        if (o.limiter && !(await o.limiter.admit({ ip: client?.ip ?? null, address }, signal)))
+          return page(`Subscribe to ${list}`, '<p>Too many requests. Try again later.</p>', 429, {
+            'retry-after': String(Math.ceil(o.limiter.windowMs / 1000)),
+          })
         const r = await o.directory.resolveAddress(list, signal).catch(() => null)
         if (r?.type === 'list') await o.engine.request(r.list.id, address, 'subscribe', signal)
         // the same answer either way: the form does not tell who is subscribed or which lists exist

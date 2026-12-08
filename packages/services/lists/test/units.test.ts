@@ -99,6 +99,16 @@ describe('ListStore', () => {
     await assert.rejects(migrateLists(db), /newer than this build/)
   })
 
+  it('upgrades a v1 database with the request-limit counters', async () => {
+    const { db } = await openStore()
+    closers.push(() => db.close())
+    await db.run('DROP TABLE list_kv')
+    await db.run('UPDATE list_schema_version SET version = 1')
+    await migrateLists(db)
+    assert.deepEqual(await db.all('SELECT key FROM list_kv'), [])
+    assert.equal(Number((await db.all('SELECT version FROM list_schema_version'))[0]?.version), 2)
+  })
+
   it('keeps settings, subscribers and held posts per list, and forgets them with the list', async () => {
     const { db, store } = await openStore()
     closers.push(() => db.close())

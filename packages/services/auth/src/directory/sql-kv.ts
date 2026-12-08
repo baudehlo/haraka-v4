@@ -5,16 +5,19 @@ const SWEEP_EVERY_WRITES = 500
 
 /**
  * KeyValueStore on the directory database's `kv` table: web sessions and ban counters persist on a single node
- * without Redis. Expired rows are invisible at once and deleted every few hundred writes.
+ * without Redis. Expired rows are invisible at once and deleted every few hundred writes. Another package's database
+ * passes its own `table` (same columns as `kv`); it is a constant of the caller, never input.
  */
 export class SqlKeyValueStore implements KeyValueStore {
   readonly #db: SqlDb
   readonly #now: () => number
+  readonly #table: string
   #writes = 0
 
-  constructor(db: SqlDb, now: () => number = Date.now) {
+  constructor(db: SqlDb, now: () => number = Date.now, table = 'kv') {
     this.#db = db
     this.#now = now
+    this.#table = table
   }
 
   #expires(ttlSeconds: number | undefined): number | null {
@@ -26,12 +29,16 @@ export class SqlKeyValueStore implements KeyValueStore {
   }
 
   async sweep(signal?: Cancellable): Promise<number> {
-    return this.#db.run('DELETE FROM kv WHERE expires_at IS NOT NULL AND expires_at <= $1', [this.#now()], signal)
+    return this.#db.run(
+      `DELETE FROM ${this.#table} WHERE expires_at IS NOT NULL AND expires_at <= $1`,
+      [this.#now()],
+      signal,
+    )
   }
 
   async get(key: string, signal?: Cancellable): Promise<string | null> {
     const rows = await this.#db.all(
-      'SELECT value FROM kv WHERE key = $1 AND (expires_at IS NULL OR expires_at > $2)',
+      `SELECT value FROM ${this.#table} WHERE key = $1 AND (expires_at IS NULL OR expires_at > $2)`,
       [key, this.#now()],
       signal,
     )
@@ -40,7 +47,7 @@ export class SqlKeyValueStore implements KeyValueStore {
 
   async set(key: string, value: string, ttlSeconds?: number, signal?: Cancellable): Promise<void> {
     await this.#db.run(
-      `INSERT INTO kv (key, value, expires_at) VALUES ($1, $2, $3)
+      `INSERT INTO ${this.#table} (key, value, expires_at) VALUES ($1, $2, $3)
        ON CONFLICT (key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at`,
       [key, value, this.#expires(ttlSeconds)],
       signal,
@@ -54,13 +61,14 @@ export class SqlKeyValueStore implements KeyValueStore {
    */
   async incr(key: string, by = 1, ttlSeconds?: number, signal?: Cancellable): Promise<number> {
     const now = this.#now()
+    const t = this.#table
     const rows = await this.#db.all(
-      `INSERT INTO kv (key, value, expires_at) VALUES ($1, $2, $3)
+      `INSERT INTO ${t} (key, value, expires_at) VALUES ($1, $2, $3)
        ON CONFLICT (key) DO UPDATE SET
-         value = CASE WHEN kv.expires_at IS NOT NULL AND kv.expires_at <= $4 THEN excluded.value
-                 ELSE CAST(CAST(kv.value AS BIGINT) + CAST($5 AS BIGINT) AS TEXT) END,
-         expires_at = CASE WHEN kv.expires_at IS NOT NULL AND kv.expires_at <= $4 THEN excluded.expires_at
-                      ELSE kv.expires_at END
+         value = CASE WHEN ${t}.expires_at IS NOT NULL AND ${t}.expires_at <= $4 THEN excluded.value
+                 ELSE CAST(CAST(${t}.value AS BIGINT) + CAST($5 AS BIGINT) AS TEXT) END,
+         expires_at = CASE WHEN ${t}.expires_at IS NOT NULL AND ${t}.expires_at <= $4 THEN excluded.expires_at
+                      ELSE ${t}.expires_at END
        RETURNING value`,
       [key, String(by), this.#expires(ttlSeconds), now, by],
       signal,
@@ -71,7 +79,7 @@ export class SqlKeyValueStore implements KeyValueStore {
 
   async delete(key: string, signal?: Cancellable): Promise<boolean> {
     const n = await this.#db.run(
-      'DELETE FROM kv WHERE key = $1 AND (expires_at IS NULL OR expires_at > $2)',
+      `DELETE FROM ${this.#table} WHERE key = $1 AND (expires_at IS NULL OR expires_at > $2)`,
       [key, this.#now()],
       signal,
     )
