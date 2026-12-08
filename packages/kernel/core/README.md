@@ -42,6 +42,8 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
 - Services: `createServiceRef`, `createExtensionPoint`, `provideExtensionPoint`, `ServiceRegistry`, and the refs
   `dnsServiceRef`, `kvServiceRef`, `pubsubServiceRef`, `metricsServiceRef`, `rateLimiterServiceRef`,
   `clockServiceRef`, `certStoresExtensionPoint`.
+- Delivery event export: `DeliveryEvent` (the versioned event schema), `EventBatch` and `EventSink`, the contract a
+  sink of `@haraka/bulk-events` implements (a third-party Kafka or ClickHouse sink needs only this package).
 - Plugin loading: `parsePluginsFile`, `resolvePlugin`, `loadPlugins`.
 - Runtime: `createLogger`, `createScopedLogger`, `logScope`, `textSink`, `jsonSink`, `logfmtSink`, `createNotes`,
   `defineNote`, `bindResults` (a store with the calling plugin bound; the store is haraka-results, `createResultStore` in

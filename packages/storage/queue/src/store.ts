@@ -52,6 +52,8 @@ export interface QueueStats {
  *    lost attempt before the item is leased again.
  * 4. **No loss, no duplicates:** across crashes, an item is either still queued or its recipients' outcomes are
  *    recorded; a recipient recorded as delivered or bounced is never attempted again.
+ * 5. **Queued event:** `enqueue` reads the body through `queuedEvents` (events.ts) and publishes `haraka:queue:queued`
+ *    once the items are durable, so event export sees every way mail enters the queue.
  */
 export interface QueueStore {
   readonly name: string
