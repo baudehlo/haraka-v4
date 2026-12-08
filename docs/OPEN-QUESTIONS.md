@@ -47,21 +47,20 @@ Before the move to haraka/Haraka, decide per overlap whether v4 keeps its own im
 `haraka-plugin-<name>` still wins over a built-in of that name), replaces the org repo as its next major, or drops the
 built-in for the org package.
 
-| v4                                                                           | Org repo                                                            |
-| ---------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `@haraka/mailauth` (native spf, dkim, dmarc, arc, dkim_sign, ARC sealer)     | `haraka-plugin-mailauth`, `haraka-plugin-spf`, `haraka-plugin-dkim` |
-| `@haraka/rspamd`                                                             | `haraka-plugin-rspamd`                                              |
-| `@haraka/clamav`                                                             | `haraka-plugin-clamd`                                               |
-| TLS and OCSP stapling in `haraka`                                            | `haraka-tls`, `ocsp`                                                |
-| private workspace package `haraka-test-fixtures` (`packages/kernel/testing`) | `test-fixtures` (npm `haraka-test-fixtures`): same name             |
+| v4                                                                       | Org repo                                                            |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| `@haraka/mailauth` (native spf, dkim, dmarc, arc, dkim_sign, ARC sealer) | `haraka-plugin-mailauth`, `haraka-plugin-spf`, `haraka-plugin-dkim` |
+| `@haraka/rspamd`                                                         | `haraka-plugin-rspamd`                                              |
+| `@haraka/clamav`                                                         | `haraka-plugin-clamd`                                               |
+| TLS and OCSP stapling in `haraka`                                        | `haraka-tls`, `ocsp`                                                |
 
 Partial overlaps: delivery-time aliases (`haraka-plugin-aliases`), lanes (`haraka-plugin-recipient-routes`,
 `haraka-plugin-qmail-deliverable`), outbound shaping (`haraka-plugin-outbound-rate-limit`, `haraka-plugin-limit`), the
 suite's LDAP directory (`haraka-plugin-ldap`, `haraka-plugin-auth-ldap`, `haraka-plugin-rcpt-ldap`), v4's message
 parser (`email-message`, `message-stream`; v3 plugins still get those).
 
-- Options per row: keep v4's built-in; make v4's code the org repo's next major (suggested for mailauth and
-  test-fixtures); drop the built-in.
+- Options per row: keep v4's built-in; make v4's code the org repo's next major (suggested for mailauth); drop
+  the built-in.
 - Decides: Matt, with Matt Simerson.
 
 ## Features

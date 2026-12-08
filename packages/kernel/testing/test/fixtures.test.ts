@@ -2,6 +2,7 @@
 // biome-ignore-all lint/complexity/noBannedTypes: v3 hooks are plain functions of any arity
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { describe, it } from 'node:test'
@@ -45,6 +46,19 @@ describe('haraka-test-fixtures surface', () => {
     assert.equal(typeof fixtures.transaction.createTransaction, 'function')
     assert.equal((globalThis as Record<string, unknown>).DENYSOFT, DENYSOFT)
     assert.equal(typeof fixtures.logger.logwarn, 'function')
+  })
+
+  it("loads under its v3 name from a plugin's node_modules alias", () => {
+    // An install of `"haraka-test-fixtures": "file:<kit>"` (or `npm:@haraka/v3-test-fixtures`) links it there.
+    const kit = path.join(import.meta.dirname, '..', 'haraka-test-fixtures')
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-fixtures-alias-'))
+    try {
+      fs.mkdirSync(path.join(dir, 'node_modules'))
+      fs.symlinkSync(kit, path.join(dir, 'node_modules', 'haraka-test-fixtures'))
+      assert.equal(createRequire(path.join(dir, 'index.js'))('haraka-test-fixtures'), fixtures)
+    } finally {
+      fs.rmSync(dir, { recursive: true })
+    }
   })
 
   it('makeConnection seeds state and makePlugin loads from the project', () => {

@@ -8,10 +8,12 @@ The test kit, built on the real core and compat layer: `createTestKernel` for na
 - `createTestKernel`: a kernel over a hook table and plugin definitions with real chains, policy, deadlines and
   `on_error`; in-memory sessions and transactions in the core shapes; injected services (DNS, clocks, stores); every
   log line captured as JSON for `tools/log-ids`. Their results stores are haraka-results, as in production.
-- `haraka-test-fixtures/`: a drop-in for `haraka-test-fixtures` 1.7.2 (every export: `connection`, `transaction`,
-  `plugin`, `logger`, `dns`, `helpers`, `hooks`, `assertions`, `line_socket`, `stub`, `util_hmailitem`, `results`)
-  on `@haraka/legacy`'s `Connection`, `Transaction`, `Plugin` and logger. Symlink it into a plugin's `node_modules` to
-  run that plugin's own suite on v4.
+- `haraka-test-fixtures/`: the package `@haraka/v3-test-fixtures`, a drop-in for `haraka-test-fixtures` 1.7.2 (every
+  export: `connection`, `transaction`, `plugin`, `logger`, `dns`, `helpers`, `hooks`, `assertions`, `line_socket`,
+  `stub`, `util_hmailitem`, `results`) on `@haraka/legacy`'s `Connection`, `Transaction`, `Plugin` and logger. To run a
+  plugin's own suite on v4, install it under the v3 name:
+  `npm i -D haraka-test-fixtures@file:<v4>/packages/kernel/testing/haraka-test-fixtures` (once published,
+  `haraka-test-fixtures@npm:@haraka/v3-test-fixtures`).
 - `HARAKA_TEST_KIT=runner` routes each 3.x hook through the production `HookRunner`, so a throw or rejection follows
   `on_error` (`HARAKA_TEST_ON_ERROR=tempfail|continue`, default `tempfail`) as in a server.
 

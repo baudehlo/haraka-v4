@@ -1,4 +1,4 @@
 'use strict'
 
-// Symlink this directory into a plugin's node_modules to run its suite on the v4 kit.
+// Install this directory as `haraka-test-fixtures` (an npm alias) to run a v3 plugin's suite on the v4 kit.
 module.exports = require('../src/fixtures/index.ts')
