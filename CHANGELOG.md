@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(legacy): v3 plugins always read @haraka/config
+- refactor(legacy): drop config-memo.ts
 - build(deps): @haraka/config ^2.2.0
 - refactor(legacy): drop stopLegacyConfigWatchers
 - perf(legacy): memoise only an install's haraka-config
