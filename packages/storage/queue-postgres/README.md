@@ -129,8 +129,13 @@ the blobs.
 
 ## Limits and gaps
 
-- `ready()` walks the claim and waiting indexes one destination at a time; it counts at most 10 000 ready items per
-  destination. `stats()` aggregates every item: an admin call, not a scheduler one.
+- `node bench/queue/million.ts --store postgres` (1M deferred items, 1000 destinations, `postgres:17` in OrbStack on
+  an M-series Mac): 5 MB RSS beyond the loaded modules, `lease` p99 5 ms, `ready` p99 13 ms, `complete` p99 6 ms,
+  `enqueue` p99 16 ms, list of a domain 1 ms, `stats` 230 ms, 1.2 GB in the database and bodies; filling it ran at
+  12 000-33 000 items/s.
+- `ready()` walks the claim and waiting indexes one destination at a time, so it costs the number of destinations; it
+  counts at most 10 000 ready items per destination. `stats()` aggregates every item: an admin call, not a scheduler
+  one.
 - Orphaned bodies (a crash between the blob commit and the row commit) are swept at open, at most every 6 hours over
   all processes and hosts, once they are an hour old. The sweep holds 8 bytes per live body.
 - `dests` keeps every destination key ever queued.

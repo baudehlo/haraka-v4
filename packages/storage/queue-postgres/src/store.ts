@@ -212,7 +212,12 @@ const dataOf = (item: QueueItem): ItemData => {
 const LEASED = 'EXISTS (SELECT 1 FROM leases l WHERE l.item_id = i.id)'
 
 /** The SQL condition and parameters of a QueueFilter over `items i JOIN dests d`, numbered from `$<first>`. */
-function filterSql(f: QueueFilter, now: number, first = 1): { where: string; params: unknown[] } {
+function filterSql(
+  f: QueueFilter,
+  now: number,
+  destIds: readonly number[],
+  first = 1,
+): { where: string; params: unknown[] } {
   const parts: string[] = []
   const params: unknown[] = []
   const p = (v: unknown) => {
@@ -220,7 +225,10 @@ function filterSql(f: QueueFilter, now: number, first = 1): { where: string; par
     return `$${first + params.length - 1}`
   }
   if (f.class !== undefined) parts.push(`d.class = ${p(f.class)}`)
-  if (f.domain !== undefined) parts.push(`d.domain = ${p(f.domain.toLowerCase())}`)
+  // a domain is matched by its `dests` ids, looked up first: with `i.dest_id = <one id>` the planner walks `items_dest`
+  // in age order; given the domain (or a subquery) it walked the whole age index (80-120 ms at a million items)
+  if (f.domain !== undefined)
+    parts.push(destIds.length === 1 ? `i.dest_id = ${p(destIds[0])}` : `i.dest_id = ANY(${p(destIds)}::bigint[])`)
   if (f.tenant !== undefined) parts.push(`i.tenant = ${p(f.tenant)}`)
   if (f.from !== undefined)
     parts.push(`position(${p(f.from.toLowerCase())} in lower(i.data::json -> 'mailFrom' ->> 'address')) > 0`)
@@ -441,6 +449,14 @@ export class PostgresQueueStore implements QueueStore {
     } finally {
       this.#inflight.delete(p)
     }
+  }
+
+  async #destIdsOf(f: QueueFilter): Promise<number[]> {
+    if (f.domain === undefined) return []
+    const { rows } = await this.#pool.query<{ id: number }>('SELECT id FROM dests WHERE domain = $1', [
+      f.domain.toLowerCase(),
+    ])
+    return rows.map((r) => r.id)
   }
 
   #itemLog(item: QueueItem): Logger {
@@ -1101,7 +1117,7 @@ export class PostgresQueueStore implements QueueStore {
     signal?: Cancellable,
   ): Promise<{ readonly items: readonly QueueItem[]; readonly cursor: string | null }> {
     return this.#call(signal, async () => {
-      const { where, params } = filterSql(filter, this.#clock.now())
+      const { where, params } = filterSql(filter, this.#clock.now(), await this.#destIdsOf(filter))
       let after = ''
       if (page.cursor) {
         const [at, id] = JSON.parse(Buffer.from(page.cursor, 'base64url').toString()) as [number, string]
@@ -1127,7 +1143,8 @@ export class PostgresQueueStore implements QueueStore {
   retryNow(filter: QueueFilter, signal?: Cancellable): Promise<number> {
     return this.#call(signal, async () => {
       const now = this.#clock.now()
-      const { where, params } = filterSql(filter, now, 2)
+      const destIds = await this.#destIdsOf(filter)
+      const { where, params } = filterSql(filter, now, destIds, 2)
       const rows = await this.#tx(async (tx) => {
         const waiting = await tx.query<{ id: string; dest_id: number }>(
           `UPDATE items SET state = ${READY}, next_at = $1 WHERE id IN (SELECT i.id FROM items i
@@ -1138,7 +1155,7 @@ export class PostgresQueueStore implements QueueStore {
         )
         if (filter.state !== 'quarantined') return waiting.rows
         // the quarantine note is in the JSON; it is dropped in JS, as the JSON may hold text jsonb cannot
-        const q = filterSql(filter, now)
+        const q = filterSql(filter, now, destIds)
         const held = await tx.query<ItemRow>(
           `SELECT ${ITEM_COLUMNS} FROM items i JOIN dests d ON d.id = i.dest_id WHERE ${q.where}
            FOR UPDATE OF i SKIP LOCKED`,
