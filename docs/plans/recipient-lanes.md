@@ -21,6 +21,25 @@ shaping, KumoMTA-class bulk sending) are in the [bulk outbound plan](bulk-outbou
 | Alias targets added at DATA                                           | Expanded per recipient at delivery (`deliver`, `max_expansion`), each target re-routed (local or remote) and ARC-sealed when forwarded.                                                                                                                                                                                                                    | v3 aliases plugin targets added at DATA still have no lane.                                                                           |
 | Bounces to local senders                                              | DSNs are queued as class `dsn` to the sender's domain; local senders are delivered locally (no self-MX loop).                                                                                                                                                                                                                                              | Fine as is.                                                                                                                           |
 
+## Built
+
+- Lane owners: a native plugin's `lane` spec or a v3 plugin's `this.register_lane()`; core owns `discard`. The `rcpt`
+  accept records the lane (the owner's, or one the accept names) and an optional `laneKey`
+  (packages/kernel/haraka/src/lanes.ts, smtp/session.ts).
+- Exclusive lanes defer a recipient of another lane or key at RCPT; recipients added at DATA are queued apart.
+- The queue step: one lane (or none) runs as before; otherwise each share runs the `queue` chain alone with its own
+  recipients and `queue.wants`, consumers first, and a share no plugin takes goes to the default queue.
+- The default queue stores a non-consumer lane and key on the item (`Destination.lane`, `laneKey`), never the hop.
+  Only the owner's `get_mx` answers for it on each attempt; with no answer (an orphaned lane) outbound defers and
+  logs, and never asks DNS.
+- v3: `queue.wants`, `queue.next_hop`, `notes.discard` and a relaying flip (relay `dest_domains`) written during one
+  recipient's `rcpt` hooks route that recipient (precedence: explicit lane, `notes.discard`, `queue.wants`).
+- Native `queue/smtp_forward` owns the exclusive lane `smtp_forward` (`check_recipient`); native `queue/lmtp` owns
+  `lmtp` and resolves its target per attempt.
+
+Not built yet: a configured default lane for recipients no owner accepted; `deliver` (the `local` class) as a lane;
+dropping the `transport`/`relay` stored on items queued without a lane; the shared v3 side (item 5).
+
 ## What we want (v4)
 
 1. **Lanes are v4's native routing model.** A plugin (native or v3) registered as a lane owner records the lane when

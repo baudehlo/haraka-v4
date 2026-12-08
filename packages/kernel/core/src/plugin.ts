@@ -32,8 +32,23 @@ export interface SetupEnv<C> {
   onReload(step: (config: Readonly<C>) => MaybePromise<void>): void
 }
 
+/**
+ * A plugin that delivers the recipients its `rcpt` hook accepts. A consumer lane takes its share of the message in the
+ * `queue` hook (discard, quarantine, qmail-queue); any other lane is queued for outbound, where the owner's `get_mx`
+ * resolves the hop on each attempt. An exclusive lane delivers in the SMTP session, which has one reply to DATA, so a
+ * transaction holds no recipient outside it.
+ */
+export interface LaneSpec {
+  /** Default: the plugin's name. */
+  readonly name?: string
+  readonly consumer?: boolean
+  readonly exclusive?: boolean
+}
+
 interface PluginCommon<C> {
   readonly name: string
+  /** Makes the plugin a lane owner. */
+  readonly lane?: LaneSpec
   readonly version?: string
   readonly config?: PluginConfigSpec<C>
   /**

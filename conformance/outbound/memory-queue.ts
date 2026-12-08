@@ -20,7 +20,7 @@ interface Entry {
 }
 
 const destKey = (d: Pick<Destination, 'class' | 'domain'> & Partial<Destination>) =>
-  `${d.class}\0${d.domain}\0${d.transport ?? ''}\0${d.relay ? `${d.relay.host}:${d.relay.port}` : ''}`
+  `${d.class}\0${d.domain}\0${d.transport ?? ''}\0${d.relay ? `${d.relay.host}:${d.relay.port}` : ''}\0${d.lane ?? ''}\0${d.laneKey ?? ''}`
 const suspendKey = (d: Pick<Destination, 'class' | 'domain'>) => `${d.class}\0${d.domain}`
 const live = (r: QueueRecipient) => r.status === 'pending' || r.status === 'deferred'
 

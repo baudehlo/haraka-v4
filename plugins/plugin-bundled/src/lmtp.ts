@@ -1,6 +1,6 @@
-import type { StandardSchemaV1 } from '@haraka/core'
-import { queueStoreRef } from '@haraka/queue'
-import { definePlugin } from './define.ts'
+import { definePluginFor, type MessageBody, type StandardSchemaV1 } from '@haraka/core'
+import { type OutboundHooks, queueStoreRef } from '@haraka/queue'
+import type { SmtpHooks } from '@haraka/smtp'
 
 export interface LmtpTarget {
   readonly host: string
@@ -34,11 +34,14 @@ export const lmtpSchema: StandardSchemaV1<unknown, LmtpConfig> = {
 
 /**
  * Native `queue/lmtp`: queues the transaction for LMTP delivery to the lmtp.ini target of each recipient's domain.
- * v3 handed it to outbound with a `get_mx` override; v4 queues it with transport `lmtp` and the target as relay, so
- * the outbound service delivers it with its retries and bounces. A unix socket `path` is not supported.
+ * v3 handed it to outbound with a `get_mx` override; v4 queues it in the `lmtp` lane with transport `lmtp`, and the
+ * outbound service asks this plugin's `get_mx` for the target on every attempt, so an lmtp.ini change reaches queued
+ * mail. A unix socket `path` is not supported.
  */
-export const lmtpPlugin = definePlugin<LmtpConfig>({
+export const lmtpPlugin = definePluginFor<SmtpHooks<MessageBody> & OutboundHooks>()<LmtpConfig>({
   name: 'queue/lmtp',
+  // v3's `queue.wants` value: a recipient a v3 plugin routes with `queue.wants=lmtp` is in this lane
+  lane: { name: 'lmtp' },
   config: { file: 'lmtp.ini', schema: lmtpSchema },
   hooks: {
     async queue(ctx) {
@@ -51,15 +54,17 @@ export const lmtpPlugin = definePlugin<LmtpConfig>({
         accepted.length > 0 && accepted.every((r) => ctx.config.domains.has(String(r.address.host).toLowerCase()))
       if (wants && wants !== 'lmtp' && !(wants === 'outbound' && allLmtpDomains)) return
       const queue = ctx.services.get(queueStoreRef)
-      const rcpts = accepted.map((r) => {
-        const domain = String(r.address.host).toLowerCase()
-        const relay = ctx.config.domains.get(domain) ?? ctx.config.main
-        return {
-          address: r.address,
-          params: r.params,
-          destination: { class: 'remote', domain, transport: 'lmtp', relay } as const,
-        }
-      })
+      const rcpts = accepted.map((r) => ({
+        address: r.address,
+        params: r.params,
+        destination: {
+          class: 'remote',
+          domain: String(r.address.host).toLowerCase(),
+          transport: 'lmtp',
+          relay: null,
+          lane: 'lmtp',
+        } as const,
+      }))
       const items = await queue.enqueue(
         {
           traceId: txn.traceId,
@@ -82,6 +87,11 @@ export const lmtpPlugin = definePlugin<LmtpConfig>({
       const ids = items.map((i) => i.id).join(',')
       ctx.log.info(`queued for LMTP: ${ids}`)
       return { id: ids }
+    },
+    get_mx(ctx, domain) {
+      if (ctx.delivery.item.destination.lane !== 'lmtp') return
+      const t = ctx.config.domains.get(domain.toLowerCase()) ?? ctx.config.main
+      return [{ exchange: t.host, priority: 0, port: t.port, lmtp: true, fromDns: false }]
     },
   },
 })

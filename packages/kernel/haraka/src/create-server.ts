@@ -89,6 +89,7 @@ import { queueSender, sendTransEmail } from './legacy/outbound.ts'
 import { bindLegacy, legacyPluginDefinition, loadLegacyPlugin } from './legacy/plugins.ts'
 import { Registry, subscribeMetrics } from './metrics.ts'
 import { pluginConfig } from './plugin-config.ts'
+import { Lanes, ownerRoutes } from './lanes.ts'
 import { defaultEnqueue } from './queue-default.ts'
 import {
   adminRoutesExtensionPoint,
@@ -324,9 +325,10 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     () => drain.abort(),
   )
   await setupPlugins(loaded.plugins, registry, boot, drain.signal, teardown)
+  const lanes = new Lanes(loaded.plugins.map((p) => p.definition))
   const kernel: Kernel<HarakaHooks> = createKernel<HarakaHooks>({
     hooks: table,
-    plugins: loaded.plugins,
+    plugins: ownerRoutes(loaded.plugins, lanes),
     services: registry,
     log,
     deadlineMs: smtpCfg.main.plugin_timeout,
@@ -380,6 +382,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
       if (dir === undefined) return true
       return (await dir.resolveAddress(address, signal)).type !== 'unknown'
     },
+    lanes,
     // a library caller that passes its own queue consumes it
     localDelivery: serviceNames.includes('deliver') || options.queue !== undefined,
     get enqueue() {

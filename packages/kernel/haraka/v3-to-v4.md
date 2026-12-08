@@ -91,6 +91,21 @@ with the reason, as v3's `Reason:` line did (`<rcpt>: 550 No MX for example.com`
 `Diagnostic-Code`; a refusal from the remote server names it in `Remote-MTA`. A legacy get_mx DENY bounces as
 `No MX for <domain>`, as in v3.
 
+**Each recipient goes its own way (recipient lanes, haraka/Haraka#3706).** v3 kept one `queue.wants`,
+`queue.next_hop` and `notes.discard` per message, and the first `queue` plugin to answer OK took every recipient. v4
+reads a value written while one recipient's `rcpt` hooks ran as that recipient's: `notes.discard` drops it (core's
+`discard` lane), `queue.wants` and `queue.next_hop` go with it, and `connection.relaying = true` (relay `dest_domains`)
+relays it alone, so a later local recipient is still checked. When the recipients of a message go more than one way,
+each share runs through the `queue` hooks on its own, with only its recipients in `rcpt_to` and its own `queue.wants`
+and `queue.next_hop`, as if the client had sent it alone; a v3 queue plugin picks its share by `queue.wants`, as
+before. A value written outside the `rcpt` hooks still covers the whole message. When every recipient goes one way,
+nothing changes. What v3 got wrong with mixed recipients now works: aliases `drop` drops one recipient even beside a
+`queue.wants`, and LMTP for one recipient no longer takes the others. With `check_recipient`, smtp_forward defers a
+recipient another plugin accepts beside its own (450 4.4.0, as for a recipient on another route) instead of forwarding
+it to the first recipient's host, and alias targets added at DATA are queued rather than forwarded. Mail queue/lmtp
+queued reads lmtp.ini again on each attempt. A v3 plugin can own a lane with
+`this.register_lane({ name, consumer, exclusive })` in `register()` (packages/kernel/haraka/README.md).
+
 **IMAP URLAUTH is off and BURL is not offered**: `imap.ini [extensions] urlauth=true` turns URLAUTH on.
 
 **Passwords never reach plugin notes.** v3 set `connection.notes.auth_passwd`; v4 does not. The native

@@ -7,7 +7,7 @@ import { createServer, type Server } from 'haraka'
 import { waitFor } from '@haraka/testing'
 import { type Sink, startSink } from '../../../conformance/outbound/sink.ts'
 import { Client, recordSink } from '../../../packages/kernel/haraka/test/support.ts'
-import { lmtpSchema } from '../src/index.ts'
+import { lmtpPlugin, lmtpSchema } from '../src/index.ts'
 
 /** queue/lmtp through the real server with the outbound service: lmtp.ini routes, LMTP peers. */
 let root: string
@@ -135,6 +135,22 @@ describe('queue/lmtp', () => {
     } finally {
       await server.close()
     }
+  })
+
+  it('get_mx gives the lmtp.ini target for mail in its lane on each attempt, nothing for other mail', () => {
+    const config = (
+      lmtpSchema['~standard'].validate({ main: { host: 'h' }, 'a.test': { port: '2424' } }) as {
+        value: unknown
+      }
+    ).value
+    const ask = (lane: string | undefined, domain: string) =>
+      (lmtpPlugin.hooks as unknown as { get_mx: (ctx: unknown, d: string) => unknown }).get_mx(
+        { config, delivery: { item: { destination: lane === undefined ? {} : { lane } } } },
+        domain,
+      )
+    assert.deepEqual(ask('lmtp', 'A.test'), [{ exchange: 'h', priority: 0, port: 2424, lmtp: true, fromDns: false }])
+    assert.deepEqual(ask('lmtp', 'b.test'), [{ exchange: 'h', priority: 0, port: 24, lmtp: true, fromDns: false }])
+    assert.equal(ask(undefined, 'a.test'), undefined)
   })
 
   it('reads lmtp.ini as v3 did: 127.0.0.1:24 by default, sections per domain', () => {

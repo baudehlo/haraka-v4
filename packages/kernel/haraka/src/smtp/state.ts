@@ -31,6 +31,7 @@ import * as constants from '@haraka/constants'
 import HarakaNotes from '@haraka/notes'
 import HarakaResults from '@haraka/results'
 import { type CompatHost, compatTransaction, Connection } from '../legacy/compat.ts'
+import { mappedNotes } from '../legacy/lanes.ts'
 import { type BodyBudget, MessageBody, type SpoolSettings } from './body.ts'
 import { type HeaderChange, Headers } from './headers.ts'
 
@@ -98,6 +99,12 @@ export interface RecipientMeta {
   status: Recipient['status']
   original?: Address
   scopeDomain: DomainName | null
+  lane?: string
+  laneKey?: string
+  /** The `queue.next_hop` a v3 plugin wrote for this recipient; its share of the message is queued with it. */
+  nextHop?: string
+  /** A v3 plugin turned relaying on while accepting this recipient. */
+  relay?: true
 }
 
 /** A recipient a plugin put straight into the v3 `rcpt_to` list. */
@@ -258,6 +265,10 @@ export class SmtpTransaction implements Transaction<MimeBody> {
   body: MessageBody | null = null
   /** Set once the engine reported the size limit passed; the bytes after it were dropped. */
   tooLarge = false
+  /** The lane groups (`laneGroup`) of the recipients accepted so far, and the exclusive one among them. */
+  readonly laneGroups = new Set<string>()
+  exclusiveGroup: string | null = null
+  readonly v3Mapped = mappedNotes()
 
   constructor(session: SmtpSession, id: TransactionId) {
     this.#session = session
@@ -334,6 +345,8 @@ export class SmtpTransaction implements Transaction<MimeBody> {
       status: m.status,
       scopeDomain: m.scopeDomain,
       ...(m.original ? { original: m.original } : {}),
+      ...(m.lane === undefined ? {} : { lane: m.lane }),
+      ...(m.laneKey === undefined ? {} : { laneKey: m.laneKey }),
     }
   }
 
