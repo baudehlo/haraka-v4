@@ -44,6 +44,7 @@ each smtp_forward route section. `tls` wins over the deprecated `enable_tls` (`t
 and `verified` defer with 451 4.7.4 when the backend does not offer STARTTLS or refuses it; `verified`, or
 `[tls] rejectUnauthorized=true`, defers with 451 4.7.5 on an unverified certificate. `[tls] force_tls_hosts` raises a
 backend to `verified` and `no_tls_hosts` lowers it to `none`; both match the route's host by name, address or CIDR.
+A route section's own `tls` also sets the outbound mode of the MX smtp_forward's `get_mx` gives for it.
 
 ## Standards
 

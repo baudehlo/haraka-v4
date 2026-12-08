@@ -215,7 +215,10 @@ export function smtpForwardPlugin() {
       },
       queue: queueForward,
       queue_outbound: queueForward,
-      /** v3 get_mx: relayed mail the forward did not take goes to the route of its domain (or sender) instead of MX. */
+      /**
+       * v3 get_mx: relayed mail the forward did not take goes to the route of its domain (or sender) instead of MX,
+       * with the route section's own `tls` (#3678); without one, outbound's mode applies.
+       */
       get_mx(ctx, domain) {
         const cfg = ctx.config
         const item = ctx.delivery.item
@@ -228,6 +231,7 @@ export function smtpForwardPlugin() {
           port: r.port,
           lmtp: false,
           fromDns: false,
+          ...(r.tls && { tls: r.tls === 'verified' ? 'verify' : r.tls }),
           ...(r.auth_user ? { auth: { user: r.auth_user, pass: r.auth_pass } } : {}),
         }
         return [mx]

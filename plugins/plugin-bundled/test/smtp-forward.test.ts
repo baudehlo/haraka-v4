@@ -368,6 +368,33 @@ describe('queue/smtp_forward routes for outbound (get_mx)', () => {
   })
 })
 
+describe('queue/smtp_forward route tls for outbound (v3 #3678)', () => {
+  it("a route's tls becomes its MX's tls mode; a route without one leaves outbound's mode", async () => {
+    const peer = await sink({ tls: { key: testCerts.key, cert: testCerts.cert } })
+    const route = `host=127.0.0.1\nport=${peer.port}\n`
+    const ini = `host=127.0.0.1\nport=1\n[plain.test]\n${route}tls=none\n[open.test]\n${route}[strict.test]\n${route}tls=verified\n`
+    fs.writeFileSync(path.join(cfg(), 'services'), 'smtp\noutbound\n')
+    try {
+      const s = await serve(ini, ['relay_all', 'queue/smtp_forward'])
+      try {
+        for (const to of ['x@plain.test', 'y@open.test', 'z@strict.test']) {
+          assert.match(last(await send(s.port, { to: [to] })), /^250 /)
+        }
+        await waitFor(() => peer.messages.length >= 2, 'delivery over the plain.test and open.test routes')
+        await waitFor(() => /TLS policy verify not met/.test(s.log.text()), 'strict.test deferred on its certificate')
+        assert.deepEqual(peer.messages.map((m) => [m.to[0], m.tls]).sort(), [
+          ['x@plain.test', false],
+          ['y@open.test', true],
+        ])
+      } finally {
+        await s.stop()
+      }
+    } finally {
+      fs.rmSync(path.join(cfg(), 'services'))
+    }
+  })
+})
+
 describe('smtp_forward.ini', () => {
   const parse = (ini: Record<string, Record<string, unknown>>) => {
     const r = forwardSchema['~standard'].validate(ini)
