@@ -11,15 +11,17 @@ config/services and bulk-events.ini sets a sink; an install without it runs exac
   the items are durable), `haraka:delivery:delivered`, `:deferred`, `:bounced`, `:expired` (the outbound runner, once
   the queue recorded the outcome) and `haraka:dsn:queued` (every DSN). Without this service nobody subscribes, and
   publishing builds nothing.
-- Appends each channel message's events to a write-ahead log in `<[main] dir>/<worker>` with one synchronous write,
-  so an event survives a process crash once recorded; fsyncs are batched every `fsync_interval`, so a power loss loses
-  at most that much. The log is cut into `segment_bytes` files; a file goes once every sink has passed it.
+- Appends each channel message's events to a write-ahead log in `<[main] dir>/<worker>`. Appending only queues the
+  lines; one write at a time takes everything queued, so delivery never waits on the disk and an event is in the file
+  within about one event-loop turn (a process crash in that window loses it, not the delivery). Fsyncs are batched every
+  `fsync_interval`, so a power loss loses at most that much more. The log is cut into `segment_bytes` files; a file
+  goes once every sink has passed it.
 - Ships each sink its events in order, one batch at a time (up to `batch_max` events or `batch_bytes`; the first
   event waits up to `batch_wait` for company). A batch counts as sent only when the sink acknowledges it; a failure
   retries the same batch with exponential backoff (`retry_min` doubling to `retry_max`, jittered). Each sink keeps its
   own position, so a slow or down sink delays only itself.
 - Never makes delivery wait: a sink that is down builds a backlog in the log; past `max_bytes` new events are dropped
-  and counted. A failed write (disk full) drops the event, counted, logged once until writes work again.
+  and counted. A failed write (disk full) drops its events, counted and logged at most once a minute.
 - **At least once.** A batch whose acknowledgement was lost (a crash between the sink's answer and the saved position,
   a timeout after the receiver stored it) is sent again. Each event's `id` is a hash of what makes it that event, so a
   repeat has the same `id`: consumers drop duplicates by `id`.

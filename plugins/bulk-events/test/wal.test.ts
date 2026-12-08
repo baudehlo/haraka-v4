@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import fsp from 'node:fs/promises'
+import fsp, { type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
 import { after, describe, it, mock } from 'node:test'
 import { EventWal, type WalOptions } from '../src/index.ts'
@@ -30,6 +30,7 @@ describe('event WAL', () => {
     const { o, wal } = await open({ readers: ['a', 'b'] })
     assert.equal(await wal.read('a', 10, 1024), null)
     assert.equal(wal.append(lines(0, 5)), true)
+    await wal.flushed()
     const first = await wal.read('a', 3, 1024)
     assert.deepEqual([first?.ndjson, first?.count], [lines(0, 3), 3])
     // unacknowledged: the same batch again
@@ -38,27 +39,31 @@ describe('event WAL', () => {
     assert.equal((await wal.read('a', 10, 1024))?.ndjson, lines(3, 5))
     assert.equal(wal.backlog('a'), Buffer.byteLength(lines(3, 5)))
     assert.equal(wal.backlog('b'), Buffer.byteLength(lines(0, 5)))
-    wal.close()
+    await wal.close()
     const again = await EventWal.open(o)
     assert.equal((await again.read('a', 10, 1024))?.ndjson, lines(3, 5))
     assert.equal((await again.read('b', 10, 1024))?.ndjson, lines(0, 5))
-    again.close()
+    await again.close()
   })
 
   it('cuts a batch at maxBytes on a line boundary, and reads on past it for a longer line', async () => {
     const { wal } = await open()
     const long = `{"x":"${'y'.repeat(300)}"}\n`
     wal.append(lines(0, 10) + long)
+    await wal.flushed()
     const r1 = await wal.read('a', 100, 20)
     assert.deepEqual([r1?.count, r1?.ndjson], [2, lines(0, 2)])
     await wal.ack('a', { segment: 1, offset: Buffer.byteLength(lines(0, 10)) })
     assert.equal((await wal.read('a', 100, 20))?.ndjson, long)
-    wal.close()
+    await wal.close()
   })
 
   it('rotates segments and removes a segment once every reader passed it', async () => {
     const { o, wal } = await open({ segmentBytes: 30, readers: ['a', 'b'] })
-    for (let i = 0; i < 6; i++) wal.append(lines(i * 3, i * 3 + 3))
+    for (let i = 0; i < 6; i++) {
+      wal.append(lines(i * 3, i * 3 + 3))
+      await wal.flushed()
+    }
     const segments = () => fs.readdirSync(o.dir).filter((n) => n.endsWith('.ndjson'))
     assert.equal(segments().length, 6)
     const drain = async (reader: string) => {
@@ -75,13 +80,14 @@ describe('event WAL', () => {
     // all sent: the last segment goes too, so the size cap counts only unsent events
     assert.deepEqual(segments(), ['0000000000000007.ndjson'])
     assert.equal(wal.size, 0)
-    wal.close()
+    await wal.close()
     // a restart keeps numbering after the newest segment and puts both readers at its end
     const again = await EventWal.open(o)
     assert.equal(await again.read('a', 10, 100), null)
     again.append(line(99))
+    await again.flushed()
     assert.equal((await again.read('b', 10, 100))?.ndjson, line(99))
-    again.close()
+    await again.close()
   })
 
   it('refuses an append past maxBytes and takes appends again once the log shrinks', async () => {
@@ -89,17 +95,19 @@ describe('event WAL', () => {
     assert.equal(wal.append(lines(0, 2)), true)
     assert.equal(wal.append(lines(2, 4)), true)
     assert.equal(wal.append(line(4)), false)
+    await wal.flushed()
     for (let r = await wal.read('a', 100, 100); r; r = await wal.read('a', 100, 100)) await wal.ack('a', r.end)
     assert.equal(wal.append(line(4)), true)
-    wal.close()
+    await wal.close()
   })
 
   it('cuts a torn last line a crash left, and resets a torn or unknown cursor to the oldest segment', async () => {
     const { o, wal } = await open({ readers: ['a', 'b'] })
     wal.append(lines(0, 3))
+    await wal.flushed()
     const r = await wal.read('a', 1, 100)
     await wal.ack('a', r?.end as never)
-    wal.close()
+    await wal.close()
     const seg = path.join(o.dir, '0000000000000001.ndjson')
     await fsp.appendFile(seg, '{"torn":')
     await fsp.writeFile(path.join(o.dir, 'cursor-b.json'), '{"segm')
@@ -109,35 +117,45 @@ describe('event WAL', () => {
     assert.equal((await again.read('a', 10, 100))?.ndjson, lines(1, 3))
     assert.equal((await again.read('b', 10, 100))?.ndjson, lines(0, 3))
     assert.equal(fs.existsSync(path.join(o.dir, 'cursor-gone.json')), false, 'a removed sink holds nothing')
-    again.close()
+    await again.close()
   })
 
   it('a segment of only a torn line is emptied', async () => {
     const { o, wal } = await open()
-    wal.close()
+    await wal.close()
     await fsp.writeFile(path.join(o.dir, '0000000000000001.ndjson'), 'x'.repeat(70 * 1024))
     const again = await EventWal.open(o)
     assert.equal(again.size, 0)
-    again.close()
+    await again.close()
   })
 
-  it('a failed write leaves no torn line and throws', async () => {
-    const { wal } = await open()
+  it('a failed write leaves no torn line and reports the lines it lost', async () => {
+    const lost: [string, number][] = []
+    const { o, wal } = await open({ onError: (err, n) => void lost.push([err.message, n]) })
     wal.append(line(0))
-    const real = fs.writeSync
+    await wal.flushed()
+    const probe = await fsp.open(path.join(o.dir, 'probe'), 'w')
+    const proto = Object.getPrototypeOf(probe) as { write: FileHandle['write'] }
+    await probe.close()
+    const real = proto.write
     let calls = 0
-    const m = mock.method(fs, 'writeSync', (fd: number, buf: Buffer, off: number) => {
-      if (++calls === 1) return real(fd, buf, off, 3)
-      throw Object.assign(new Error('no space'), { code: 'ENOSPC' })
+    const m = mock.method(proto, 'write', function (this: FileHandle, buf: Buffer, off: number) {
+      if (++calls === 1) return real.call(this, buf, off, 3)
+      return Promise.reject(Object.assign(new Error('no space'), { code: 'ENOSPC' }))
     })
     try {
-      assert.throws(() => wal.append(line(1)), /no space/)
+      wal.append(line(1))
+      wal.append(line(2))
+      await wal.flushed()
     } finally {
       m.mock.restore()
     }
-    wal.append(line(2))
-    assert.equal((await wal.read('a', 10, 100))?.ndjson, line(0) + line(2))
-    wal.close()
+    assert.deepEqual(lost, [['no space', 2]])
+    wal.append(line(3))
+    await wal.flushed()
+    assert.equal((await wal.read('a', 10, 100))?.ndjson, line(0) + line(3))
+    assert.equal(wal.size, Buffer.byteLength(line(0) + line(3)))
+    await wal.close()
   })
 
   it('wait resolves on the next append or on abort; fsync off writes without syncing', async () => {
@@ -145,11 +163,12 @@ describe('event WAL', () => {
     const ac = new AbortController()
     const waited = wal.wait(ac.signal)
     wal.append(line(0))
+    await wal.flushed()
     await waited
     const aborted = wal.wait(ac.signal)
     ac.abort()
     await aborted
     await wal.wait(ac.signal)
-    wal.close()
+    await wal.close()
   })
 })

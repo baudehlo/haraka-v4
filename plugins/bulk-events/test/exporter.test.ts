@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import diagnostics_channel from 'node:diagnostics_channel'
-import fs from 'node:fs'
+import fsp, { type FileHandle } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { after, describe, it, mock } from 'node:test'
 import type { DeliveryEvent, EventBatch, EventSink, QueueId } from '@haraka/core'
 import { waitFor } from '@haraka/testing'
@@ -151,23 +153,30 @@ describe('event exporter', () => {
     await exporter.close(100)
   })
 
-  it('a failed write drops the event, counted, logged once until writes work again', async () => {
+  it('a failed write or a malformed message drops events, counted, logged at most once a minute', async () => {
     const sink = new SwitchSink()
     const { exporter, metrics, log } = await start([sink])
-    const m = mock.method(fs, 'writeSync', () => {
-      throw new Error('disk gone')
-    })
+    const probe = await fsp.open(path.join(os.tmpdir(), `bulk-events-probe-${process.pid}`), 'w')
+    const proto = Object.getPrototypeOf(probe) as { write: FileHandle['write'] }
+    await probe.close()
+    await fsp.rm(path.join(os.tmpdir(), `bulk-events-probe-${process.pid}`))
+    const m = mock.method(proto, 'write', () => Promise.reject(new Error('disk gone')))
     try {
       diagnostics_channel.channel('haraka:delivery:delivered').publish(delivered(1))
       diagnostics_channel.channel('haraka:delivery:delivered').publish(delivered(2))
+      await exporter.wal.flushed()
     } finally {
       m.mock.restore()
     }
+    diagnostics_channel.channel('haraka:delivery:delivered').publish({ item: null })
     diagnostics_channel.channel('haraka:delivery:delivered').publish(delivered(3))
     await waitFor(() => sink.taken.length === 1, 'the third shipped')
     await exporter.close(100)
-    assert.equal(metrics.value('events_dropped_total', { reason: 'error' }), 2)
-    assert.equal(log.lines.filter((l) => /event log write failed/.test(l.msg)).length, 1)
+    assert.equal(metrics.value('events_dropped_total', { reason: 'error' }), 3)
+    assert.deepEqual(
+      log.lines.filter((l) => /event log write failed/.test(l.msg)).map((l) => l.msg),
+      ['event log write failed; events are dropped while it fails'],
+    )
   })
 
   it('close lets a batch in flight finish until the deadline, then aborts it', async () => {

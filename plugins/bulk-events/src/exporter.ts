@@ -58,12 +58,13 @@ export async function startEventExporter(o: EventExporterOptions): Promise<Event
     if (names.indexOf(name) !== names.lastIndexOf(name))
       throw new HarakaError('CONFIG_INVALID', `two event sinks named ${name}`)
   }
-  const wal = await EventWal.open({
+  const wal: EventWal = await EventWal.open({
     dir: o.dir,
     segmentBytes: o.segmentBytes,
     maxBytes: o.maxBytes,
     fsyncMs: o.fsyncMs,
     readers: names,
+    onError: (err, lines) => failure(err, lines),
   })
   const now = o.now ?? Date.now
   const random = o.random ?? Math.random
@@ -75,38 +76,50 @@ export async function startEventExporter(o: EventExporterOptions): Promise<Event
   const backlog = o.metrics?.gauge('events_backlog_bytes', 'Exported event bytes a sink has not acknowledged', ['sink'])
   const walBytes = o.metrics?.gauge('events_log_bytes', 'Bytes of the event export log on disk')
 
-  let failing = false
-  const record = (events: readonly DeliveryEvent[]) => {
-    if (events.length === 0) return
-    const type = (events[0] as DeliveryEvent).type
+  let loggedAt = Number.NEGATIVE_INFINITY
+  function failure(err: Error, lost: number): void {
+    dropped?.inc({ reason: 'error' }, lost)
+    // a full disk fails every write: one line a minute says so
+    if (now() - loggedAt < 60_000) return
+    loggedAt = now()
+    log.error('event log write failed; events are dropped while it fails', err)
+  }
+  const record = (make: () => readonly DeliveryEvent[]) => {
+    let events: readonly DeliveryEvent[] = []
     try {
+      events = make()
+      if (events.length === 0) return
       if (!wal.append(events.map((e) => `${JSON.stringify(e)}\n`).join(''))) {
         dropped?.inc({ reason: 'full' }, events.length)
         return
       }
-      written?.inc({ type }, events.length)
-      walBytes?.set(wal.size)
-      failing = false
     } catch (err) {
       // a subscriber that throws takes the publishing process down (diagnostics_channel), so nothing leaves here
-      dropped?.inc({ reason: 'error' }, events.length)
-      if (!failing) log.error('event log write failed; events are dropped until it works', err as Error)
-      failing = true
+      failure(err as Error, events.length || 1)
+      return
     }
+    written?.inc({ type: (events[0] as DeliveryEvent).type }, events.length)
+    walBytes?.set(wal.size)
   }
 
   const subscriptions: [string, (m: unknown) => void][] = []
   if (o.types.has('queued'))
     subscriptions.push([
       'haraka:queue:queued',
-      (m) => record(queuedEvents(m as QueueChannels['haraka:queue:queued'], now())),
+      (m) => record(() => queuedEvents(m as QueueChannels['haraka:queue:queued'], now())),
     ])
   for (const type of ['delivered', 'deferred', 'bounced', 'expired'] as const satisfies readonly EndedType[]) {
     if (o.types.has(type))
-      subscriptions.push([`haraka:delivery:${type}`, (m) => record(endedEvents(type, m as RecipientsEnded, now()))])
+      subscriptions.push([
+        `haraka:delivery:${type}`,
+        (m) => record(() => endedEvents(type, m as RecipientsEnded, now())),
+      ])
   }
   if (o.types.has('dsn'))
-    subscriptions.push(['haraka:dsn:queued', (m) => record(dsnEvents(m as DsnChannels['haraka:dsn:queued'], now()))])
+    subscriptions.push([
+      'haraka:dsn:queued',
+      (m) => record(() => dsnEvents(m as DsnChannels['haraka:dsn:queued'], now())),
+    ])
   for (const [name, fn] of subscriptions) diagnostics_channel.subscribe(name, fn)
 
   const stop = new AbortController()
@@ -162,7 +175,7 @@ export async function startEventExporter(o: EventExporterOptions): Promise<Event
       stop.abort()
       await Promise.all(loops)
       for (const sink of o.sinks) await sink.close?.()
-      wal.close()
+      await wal.close()
     },
   }
 }

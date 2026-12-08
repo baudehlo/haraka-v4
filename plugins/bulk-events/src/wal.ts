@@ -1,5 +1,4 @@
-import fs from 'node:fs'
-import fsp from 'node:fs/promises'
+import fsp, { type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
 
 export interface WalOptions {
@@ -12,6 +11,8 @@ export interface WalOptions {
   readonly fsyncMs: number
   /** The readers (sinks), each with its own acknowledged position. */
   readonly readers: readonly string[]
+  /** A write failed (disk full): its `lines` are lost. */
+  readonly onError?: (err: Error, lines: number) => void
 }
 
 /** A place in the log: a segment number and a byte offset in it. */
@@ -34,19 +35,27 @@ const cursorName = (reader: string) => `cursor-${reader}.json`
 const LF = 0x0a
 
 /**
- * The event write-ahead log: NDJSON segment files, appended to with one synchronous write per batch of events, so an
- * event survives a process crash as soon as `append` returns; fsyncs are batched every `fsyncMs`, so a power loss can
- * lose at most that much. Each reader keeps a cursor file; a segment is removed once every reader has passed it.
+ * The event write-ahead log: NDJSON segment files. `append` only queues the lines, so delivery never waits on the disk;
+ * one write at a time takes everything queued (an event is in the file within about one event-loop turn), and fsyncs
+ * are batched every `fsyncMs`, so a power loss can lose at most that much more. Each reader keeps a cursor file; a
+ * segment is removed once every reader has passed it.
  */
 export class EventWal {
   readonly #o: WalOptions
-  /** Segment number → size in bytes, oldest first. */
+  /** Segment number → bytes written, oldest first. */
   readonly #sizes = new Map<number, number>()
   readonly #cursors = new Map<string, WalPosition>()
   #current = 0
-  #fd = -1
-  /** Rotated-out descriptors that wait for their fsync before they are closed. */
-  #retired: number[] = []
+  #fh: FileHandle | null = null
+  /** Rotated-out segments that wait for their fsync before they are closed. */
+  #retired: FileHandle[] = []
+  #pending: Buffer[] = []
+  #pendingBytes = 0
+  /** Writes and rotations, one at a time and in order. */
+  #chain: Promise<void> = Promise.resolve()
+  #flushQueued = false
+  #syncing: Promise<void> = Promise.resolve()
+  /** Bytes written plus bytes queued. */
   #total = 0
   #dirty = false
   #timer: NodeJS.Timeout | null = null
@@ -77,7 +86,7 @@ export class EventWal {
     const last = this.#path(this.#current)
     const size = await wholeLines(last)
     this.#sizes.set(this.#current, size)
-    this.#fd = fs.openSync(last, 'a')
+    this.#fh = await fsp.open(last, 'a')
     for (const s of this.#sizes.values()) this.#total += s
     const first = segments[0] ?? 1
     for (const reader of o.readers) {
@@ -100,31 +109,61 @@ export class EventWal {
     return path.join(this.#o.dir, segmentName(segment))
   }
 
-  /** Bytes on disk across segments. */
+  /** Bytes on disk across segments, and queued for it. */
   get size(): number {
     return this.#total
   }
 
   /**
-   * Appends NDJSON lines (each ending in LF) in one write. False, and nothing written, when the log would pass
+   * Queues NDJSON lines (each ending in LF) for the next write. False, and nothing queued, when the log would pass
    * `maxBytes`: the caller counts the events as dropped.
    */
   append(ndjson: string): boolean {
     const bytes = Buffer.from(ndjson)
     if (this.#total + bytes.length > this.#o.maxBytes) return false
-    const size = this.#sizes.get(this.#current) as number
-    if (size > 0 && size + bytes.length > this.#o.segmentBytes) this.#rotate()
-    const at = this.#sizes.get(this.#current) as number
-    let done = 0
-    try {
-      while (done < bytes.length) done += fs.writeSync(this.#fd, bytes, done)
-    } catch (err) {
-      // a torn line would shift every later read: cut back to the last whole line (ENOSPC, EIO)
-      if (done > 0) fs.ftruncateSync(this.#fd, at)
-      throw err
-    }
-    this.#sizes.set(this.#current, at + bytes.length)
+    this.#pending.push(bytes)
+    this.#pendingBytes += bytes.length
     this.#total += bytes.length
+    if (!this.#flushQueued) {
+      this.#flushQueued = true
+      this.#chain = this.#chain.then(() => this.#flush())
+    }
+    return true
+  }
+
+  /** Resolves once everything appended so far is written (or failed). */
+  flushed(): Promise<void> {
+    return this.#chain
+  }
+
+  async #flush(): Promise<void> {
+    this.#flushQueued = false
+    const chunks = this.#pending
+    const bytes = this.#pendingBytes
+    this.#pending = []
+    this.#pendingBytes = 0
+    const size = this.#sizes.get(this.#current) as number
+    try {
+      if (size > 0 && size + bytes > this.#o.segmentBytes) await this.#rotate(true)
+      const fh = this.#fh as FileHandle
+      const at = this.#sizes.get(this.#current) as number
+      const buf = chunks.length === 1 ? (chunks[0] as Buffer) : Buffer.concat(chunks, bytes)
+      let done = 0
+      try {
+        while (done < bytes) done += (await fh.write(buf, done)).bytesWritten
+      } catch (err) {
+        // a torn line would shift every later read: cut back to the last whole line (ENOSPC, EIO)
+        if (done > 0) await fh.truncate(at)
+        throw err
+      }
+      this.#sizes.set(this.#current, at + bytes)
+    } catch (err) {
+      this.#total -= bytes
+      let lines = 0
+      for (const c of chunks) for (let i = c.indexOf(LF); i >= 0; i = c.indexOf(LF, i + 1)) lines++
+      this.#o.onError?.(err as Error, lines)
+      return
+    }
     this.#dirty = true
     if (this.#o.fsyncMs > 0 && this.#timer === null) {
       this.#timer = setTimeout(() => this.#sync(), this.#o.fsyncMs)
@@ -132,14 +171,17 @@ export class EventWal {
     }
     for (const wake of this.#waiters) wake()
     this.#waiters.clear()
-    return true
   }
 
-  #rotate(): void {
-    this.#retired.push(this.#fd)
+  /** Starts the next segment; the finished one is fsynced and closed by the next sync, or at once when `keep` is false. */
+  async #rotate(keep: boolean): Promise<void> {
+    const next = await fsp.open(this.#path(this.#current + 1), 'a')
+    const done = this.#fh as FileHandle
+    this.#fh = next
     this.#current++
     this.#sizes.set(this.#current, 0)
-    this.#fd = fs.openSync(this.#path(this.#current), 'a')
+    if (keep) this.#retired.push(done)
+    else await done.close()
   }
 
   /** The batched fsync: the current segment and any rotated-out one, which is then closed. */
@@ -149,11 +191,18 @@ export class EventWal {
     this.#dirty = false
     const retired = this.#retired
     this.#retired = []
-    for (const fd of [...retired, this.#fd]) {
-      fs.fsync(fd, () => {
-        if (retired.includes(fd)) fs.close(fd, () => undefined)
-      })
-    }
+    const current = this.#fh as FileHandle
+    this.#syncing = Promise.all([
+      current.sync(),
+      ...retired.map(async (fh) => {
+        await fh.sync()
+        await fh.close()
+      }),
+    ]).then(
+      () => undefined,
+      // a failed fsync leaves the data in the page cache, where a process crash cannot reach it
+      () => undefined,
+    )
   }
 
   /** Resolves on the next append, or at once when aborted. */
@@ -226,17 +275,22 @@ export class EventWal {
   }
 
   async #collect(): Promise<void> {
-    const size = this.#sizes.get(this.#current) as number
-    if (size > 0 && [...this.#cursors.values()].every((at) => at.segment === this.#current && at.offset === size)) {
-      // every reader is at the end: a new segment lets the read one go, so `maxBytes` bounds only unsent events.
-      // Its data was acknowledged, so it needs no fsync. (Truncating in place instead would let a cursor file not yet
-      // rewritten point past events appended later.)
-      const done = this.#fd
-      this.#rotate()
-      this.#retired.pop()
-      fs.closeSync(done)
+    // every reader at the end: a new segment lets the read one go, so `maxBytes` bounds only unsent events. Its data
+    // was acknowledged, so it needs no fsync. (Truncating in place instead would let a cursor file not yet rewritten
+    // point past events appended later.) It runs in the write chain, so no write is between check and rotation.
+    this.#chain = this.#chain.then(async () => {
+      const size = this.#sizes.get(this.#current) as number
+      const all = [...this.#cursors.values()].every((at) => at.segment === this.#current && at.offset === size)
+      if (size === 0 || !all || this.#pendingBytes > 0) return
+      try {
+        await this.#rotate(false)
+      } catch (err) {
+        this.#o.onError?.(err as Error, 0)
+        return
+      }
       for (const [reader] of this.#cursors) this.#cursors.set(reader, { segment: this.#current, offset: 0 })
-    }
+    })
+    await this.#chain
     let keep = this.#current
     for (const at of this.#cursors.values()) keep = Math.min(keep, at.segment)
     for (const [segment, size] of this.#sizes) {
@@ -247,13 +301,15 @@ export class EventWal {
     }
   }
 
-  /** Fsyncs and closes the log. */
-  close(): void {
+  /** Writes what is queued, fsyncs and closes the log. */
+  async close(): Promise<void> {
+    await this.#chain
     if (this.#timer) clearTimeout(this.#timer)
     this.#timer = null
-    for (const fd of [...this.#retired, this.#fd]) {
-      if (this.#o.fsyncMs > 0) fs.fsyncSync(fd)
-      fs.closeSync(fd)
+    await this.#syncing
+    for (const fh of [...this.#retired, this.#fh as FileHandle]) {
+      if (this.#o.fsyncMs > 0) await fh.sync()
+      await fh.close()
     }
     this.#retired = []
     for (const wake of this.#waiters) wake()
