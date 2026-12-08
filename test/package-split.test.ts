@@ -20,6 +20,7 @@ const SUITE = new Set([
   '@haraka/autoconfig',
   '@haraka/blob-pack',
   '@haraka/blob-s3',
+  '@haraka/bulk-events',
   '@haraka/bundle',
   '@haraka/dav',
   '@haraka/deliver',
