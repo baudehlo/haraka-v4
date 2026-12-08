@@ -3,9 +3,9 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { parseArgs, promisify } from 'node:util'
-import { selfSignedCertificate } from '@haraka/onboard'
 import { createDAVClient } from 'tsdav'
 import {
+  localCert,
   localEnvFile,
   MAILPIT,
   message,
@@ -26,7 +26,7 @@ const TAILSCALE = process.env.TAILSCALE ?? '/Applications/Tailscale.app/Contents
 const USAGE = `npm run dev:clients [-- --local] [-- --no-mailpit]
 
 Runs examples/clients for real mail, calendar and contacts clients over Tailscale (docs/guide/real-clients.md).
-  --local       bind loopback with a self-signed certificate instead (no Tailscale needed; for scripted checks)
+  --local       bind loopback with a certificate from a local CA instead (no Tailscale needed; for scripted checks)
   --no-mailpit  do not start Mailpit (outbound mail then waits in the queue)`
 
 const say = (line: string): void => {
@@ -81,16 +81,6 @@ async function tailscaleCert(t: Target): Promise<void> {
     )
   }
   say(`certificate for ${t.host} in ${path.relative(repo, t.certFile)}`)
-}
-
-/** --local: a self-signed certificate for the name and `localhost`. */
-function localCert(t: Target): void {
-  if (!fs.existsSync(t.certFile)) {
-    fs.mkdirSync(path.dirname(t.certFile), { recursive: true })
-    const { key, cert } = selfSignedCertificate([t.host, 'localhost'], { days: 365 })
-    fs.writeFileSync(t.keyFile, key, { mode: 0o600 })
-    fs.writeFileSync(t.certFile, cert)
-  }
 }
 
 async function docker(args: string[]): Promise<string> {
@@ -347,7 +337,7 @@ function urls(t: Target, mail: ReturnType<typeof advertisedPorts>): string {
   const b = t.base
   const lines = [
     '',
-    `Haraka v4 for real clients (${t.mode === 'local' ? 'LOCAL: loopback, self-signed certificate' : `Tailscale ${t.addrs}`})`,
+    `Haraka v4 for real clients (${t.mode === 'local' ? `LOCAL: loopback, CA ${path.relative(process.cwd(), t.caFile)}` : `Tailscale ${t.addrs}`})`,
     '',
     `  Webmail         ${b}/webmail/      alice@suite.test / alice-dev-password, bob@suite.test / bob-dev-password`,
     `  Admin           ${b}/admin/        admin@suite.test / admin-dev-password`,

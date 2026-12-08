@@ -4,6 +4,19 @@ import net from 'node:net'
 import path from 'node:path'
 import tls from 'node:tls'
 import { parseEnv, promisify } from 'node:util'
+import {
+  bitString,
+  boolean,
+  buildCertificate,
+  commonNameDn,
+  extension,
+  generateCertKey,
+  OID,
+  oid,
+  sequence,
+  subjectAltNameExtension,
+  toPem,
+} from '@haraka/onboard'
 
 /** Settings of the clients example, read from its config so the scripts and the server never disagree. */
 export const repo = path.resolve(import.meta.dirname, '../..')
@@ -80,7 +93,7 @@ export const ports = {
 
 /**
  * Where the scripts reach the server. `tailnet`: the Tailscale name and its real certificate. `local`: the same config
- * bound to loopback (`--local`) with a self-signed certificate for the name and `localhost`.
+ * bound to loopback (`--local`) with a certificate for the name and `localhost` from a local CA.
  */
 export interface Target extends Tailnet {
   readonly mode: 'tailnet' | 'local'
@@ -93,6 +106,8 @@ export interface Target extends Tailnet {
   readonly base: string
   readonly certFile: string
   readonly keyFile: string
+  /** The local CA a `local` run's certificate chains to. */
+  readonly caFile: string
   readonly logFile: string
 }
 
@@ -111,6 +126,7 @@ export function target(
     base: `https://${connect}:${ports.https}`,
     certFile: path.join(work, 'tls', `${mac.host}.crt`),
     keyFile: path.join(work, 'tls', `${mac.host}.key`),
+    caFile: path.join(work, 'tls', 'ca.crt'),
     logFile: path.join(work, 'haraka.log'),
   }
 }
@@ -126,21 +142,67 @@ export function writeConfig(t: Target): void {
   }
 }
 
-/** A local run trusts its self-signed certificate for fetch, tsdav and the TLS sockets of this process. */
+const DAY = 86_400_000
+
+/**
+ * --local: a local CA and a leaf it signs for the name and `localhost`. LibreSSL (macOS `/usr/bin/openssl`) takes no
+ * CA:false self-signed certificate as a trust anchor. The CA key is discarded: a device that trusts `ca.crt` trusts
+ * this leaf and nothing else. Both are made again when either is missing.
+ */
+export function localCert(t: Pick<Target, 'host' | 'certFile' | 'keyFile' | 'caFile'>): void {
+  if (fs.existsSync(t.caFile) && fs.existsSync(t.certFile)) return
+  const now = Date.now()
+  const validity = { notBefore: now - DAY, notAfter: now + 365 * DAY }
+  const caKey = generateCertKey()
+  const caDn = commonNameDn(`Haraka clients local CA (${t.host})`)
+  const ca = buildCertificate({
+    issuerKey: caKey,
+    issuer: caDn,
+    subject: caDn,
+    subjectKey: caKey,
+    ...validity,
+    extensions: [
+      extension(OID.basicConstraints, true, sequence(boolean(true))),
+      // keyCertSign, cRLSign (RFC 5280 §4.2.1.3)
+      extension(OID.keyUsage, true, bitString(Uint8Array.of(0x06), 1)),
+    ],
+  })
+  const key = generateCertKey()
+  const leaf = buildCertificate({
+    issuerKey: caKey,
+    issuer: caDn,
+    subject: commonNameDn(t.host),
+    subjectKey: key,
+    ...validity,
+    extensions: [
+      extension(OID.basicConstraints, true, sequence()),
+      // digitalSignature
+      extension(OID.keyUsage, true, bitString(Uint8Array.of(0x80), 7)),
+      extension(OID.extKeyUsage, false, sequence(oid(OID.serverAuth))),
+      subjectAltNameExtension([t.host, 'localhost']),
+    ],
+  })
+  fs.mkdirSync(path.dirname(t.certFile), { recursive: true })
+  fs.writeFileSync(t.keyFile, key.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 })
+  fs.writeFileSync(t.certFile, toPem(leaf))
+  fs.writeFileSync(t.caFile, toPem(ca))
+}
+
+/** A local run trusts its CA for fetch, tsdav and the TLS sockets of this process. */
 export function trustLocalCert(t: Target): void {
   if (t.mode === 'local') {
-    tls.setDefaultCACertificates([...tls.getCACertificates('default'), fs.readFileSync(t.certFile, 'utf8')])
+    tls.setDefaultCACertificates([...tls.getCACertificates('default'), fs.readFileSync(t.caFile, 'utf8')])
   }
 }
 
 /**
  * The Apple profile at `file` once `openssl smime` verifies its signature and chain: to the system roots, or to a local
- * run's certificate as its own CA. `-purpose any`: the signer is the TLS server certificate, whose extended key usage
+ * run's CA. `-purpose any`: the signer is the TLS server certificate, whose extended key usage
  * is serverAuth alone (Let's Encrypt, `tailscale cert`); iOS accepts that, openssl's default S/MIME purpose does not.
  */
-export async function verifyProfile(t: Pick<Target, 'mode' | 'certFile'>, file: string): Promise<string> {
+export async function verifyProfile(t: Pick<Target, 'mode' | 'caFile'>, file: string): Promise<string> {
   const args = ['smime', '-verify', '-purpose', 'any', '-inform', 'DER', '-in', file]
-  if (t.mode === 'local') args.push('-CAfile', t.certFile)
+  if (t.mode === 'local') args.push('-CAfile', t.caFile)
   return (await promisify(execFile)('openssl', args)).stdout
 }
 

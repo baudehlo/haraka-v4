@@ -35,10 +35,10 @@ The script checks that Tailscale is up with that name and those addresses, runs 
 
 - Reset everything: stop, `rm -rf .work/clients/{accounts,blobs-pack,search,queue,dkim} .work/clients/*.sqlite*`, start.
 - Remove Mailpit: `docker rm -f c-clients-mailpit`.
-- Without Tailscale: `npm run dev:clients -- --local` binds loopback with a self-signed certificate for the placeholder
-  name and needs neither variable (for the scripted checks only: `node examples/clients/check.ts --local`). macOS's
-  `/usr/bin/openssl` (LibreSSL) does not take that certificate as its own CA, so the Apple profile check fails there
-  with `unable to get local issuer certificate`; OpenSSL 3 or later (`/opt/homebrew/bin` first in `PATH`) passes it.
+- Without Tailscale: `npm run dev:clients -- --local` binds loopback with a certificate for the placeholder name and
+  `localhost`, issued by a local CA in `.work/clients-local/tls/ca.crt`, and needs neither variable (for the scripted
+  checks only: `node examples/clients/check.ts --local`, which trusts that CA). A browser on this Mac trusts it once
+  `ca.crt` is added to the keychain; the CA key is not kept, so the CA vouches for that one certificate only.
 
 ### Ports
 
