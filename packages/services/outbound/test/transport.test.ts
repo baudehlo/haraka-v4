@@ -578,6 +578,66 @@ describe('SmtpTransport: hosts and failures', () => {
     assert.equal(dialled, 31)
   })
 
+  describe('when this host is one of the MXs (RFC 5321 §5.1, v3 #3700)', () => {
+    const selfZone: Zone = {
+      ...zone,
+      'primary.self.test': { A: ['192.0.2.10'] },
+      'backup.self.test': { A: ['192.0.2.20'] },
+      'backup2.self.test': { A: ['192.0.2.21'] },
+      'backup3.self.test': { A: ['192.0.2.30'] },
+    }
+    const hosts = [
+      mx('primary.self.test'),
+      mx('backup.self.test', { priority: 20 }),
+      mx('backup2.self.test', { priority: 20 }),
+      mx('backup3.self.test', { priority: 30 }),
+    ]
+    const tried = async (self: string, over = {}) => {
+      const s = await sink()
+      const closed = await rawPeer(() => null)
+      servers.at(-1)?.close()
+      const dialled: string[] = []
+      const r = await send(
+        {},
+        hosts,
+        null,
+        {},
+        {
+          dns: zoneResolver(selfZone),
+          localMxOk: false,
+          isSelf: (ip: string) => ip === self,
+          dialer: ((target, handler, l, signal) => {
+            dialled.push(target.servername)
+            const port = target.servername === 'primary.self.test' ? closed : s.port
+            return socketDialer({ ...target, ip: '127.0.0.1', port }, handler, l, signal)
+          }) as ConstructorParameters<typeof SmtpTransport>[0]['dialer'],
+          ...over,
+        },
+      )
+      return { r, dialled }
+    }
+
+    it('tries only the MX hosts preferred over itself', async () => {
+      const { r, dialled } = await tried('192.0.2.20')
+      assert.deepEqual(dialled, ['primary.self.test'])
+      assert.deepEqual(outcomes(r), ['b@example.test:deferred:451'])
+    })
+
+    it('tries none and bounces when it is the most preferred MX', async () => {
+      const { r, dialled } = await tried('192.0.2.10')
+      assert.deepEqual(dialled, [])
+      assert.deepEqual(outcomes(r), ['b@example.test:bounced:550'])
+      assert.equal(r.results[0]?.reply.enhanced, '5.4.6')
+    })
+
+    it('local_mx_ok keeps every MX', async () => {
+      const { r, dialled } = await tried('192.0.2.20', { localMxOk: true })
+      assert.equal(dialled[0], 'primary.self.test')
+      assert.equal(dialled.length, 2)
+      assert.deepEqual(outcomes(r), ['b@example.test:delivered:250'])
+    })
+  })
+
   it('reaches an IPv6-only MX', async () => {
     const s = await sink({ host: '::1' })
     const r = await send({ 'v6only.test': s.port }, [mx('v6only.test')], null, {}, { preference: 'prefer-ipv6' })

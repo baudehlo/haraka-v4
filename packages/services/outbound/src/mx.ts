@@ -1,4 +1,5 @@
 import net from 'node:net'
+import os from 'node:os'
 import type { Cancellable, DnsAnswer, DnsResolver, EnhancedStatus, MxRecord, Reply } from '@haraka/core'
 import { unmapIpv4 } from '@haraka/core/public-net'
 import type { MxHost } from '@haraka/queue'
@@ -138,4 +139,14 @@ export function isLocalAddress(ip: string): boolean {
   if (net.isIPv4(v4)) return /^(127\.|0\.|169\.254\.)/.test(v4)
   const v6 = clean.toLowerCase()
   return v6 === '::1' || v6 === '::' || /^fe[89ab]/.test(v6)
+}
+
+/** This host: a local address, or one bound to one of its interfaces. */
+export function isSelfAddress(
+  ip: string,
+  interfaces: ReturnType<typeof os.networkInterfaces> = os.networkInterfaces(),
+): boolean {
+  if (isLocalAddress(ip)) return true
+  const v4 = unmapIpv4(ip).toLowerCase()
+  return Object.values(interfaces).some((list) => list?.some((a) => unmapIpv4(a.address).toLowerCase() === v4))
 }

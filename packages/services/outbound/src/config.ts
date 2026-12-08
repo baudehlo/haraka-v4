@@ -15,7 +15,10 @@ export const outboundConfigShape = {
     max_connections: 'int=100',
     max_per_destination: 'int=10',
     address_preference: 'enum:prefer-ipv4|prefer-ipv6|ipv4|ipv6=prefer-ipv4',
-    /** Deliver to MX hosts on loopback/link-local addresses (tests, a local relay). */
+    /**
+     * Deliver to MX hosts on this host (tests, a local relay). Off: an MX on a loopback, link-local or interface address
+     * ends the MX list, so only the hosts preferred over it are tried (RFC 5321 §5.1).
+     */
     local_mx_ok: 'bool=false',
     /**
      * MX hosts looked up and addresses tried per delivery attempt (RFC 5321 §5.1: a configurable limit, at least two);
