@@ -1,4 +1,15 @@
-# Haraka v4 and the haraka-* npm modules
+# Haraka v4 and the haraka-\* npm modules
+
+> **Status (2026-12-08).** Decided since this audit:
+>
+> - **N36:** v4's config package was renamed `@haraka/settings`. [haraka/haraka-config#104](https://github.com/haraka/haraka-config/pull/104)
+>   merged and `@haraka/config` 2.1.0 ships `@haraka/config/schema`, which is to replace `@haraka/settings`.
+> - **N37:** v3 plugins get the 2.x `@haraka/*` line (config, net-utils and the rest) through adapters in
+>   `packages/kernel/legacy/src/v3-modules.ts`. The rows below that say legacy keeps the 1.x line are superseded.
+>
+> Still open: core's duplicate results store and `@haraka/testing` using it; replacing onboard's registrable-domain
+> guess with haraka-tld; consolidating v4's IP helpers; the upstream asks (net-utils 1.11.4 CJS backport of #119,
+> haraka-tld synchronous load).
 
 Audit of `main` at `703b0053` (2026-12-07). Evidence is `file:line` in this repo. Coverage figures are
 lines/branches/functions from `coverage/lcov.info` of 2026-12-06 12:40 (27 commits behind `main`). Upstream state is
@@ -9,20 +20,20 @@ Effort: XS < 2 h, S ≤ 1 day, M ≤ 1 week.
 
 ## Summary
 
-| Module | v4 duplicate | Recommendation | Effort |
-| --- | --- | --- | --- |
-| haraka-config | `@haraka/config` (packages/kernel/config, 1300 LOC, 100%) | Keep v4's own (typed schemas, snapshots, refs). Legacy keeps haraka-config 1.x for v3 plugins. Upstream 2 fixes, then delete most of `config-memo.ts`. Resolve the `@haraka/config` name collision. | upstream S; rename decision |
-| haraka-results | `core/src/runtime/results.ts` (117 LOC), used only by tests and `@haraka/testing` | Use npm as-is (production already does). Make `@haraka/testing` use the production store; delete or align core's copy. | S |
-| haraka-notes | none (`createNotes` wraps it) | Use npm as-is | — |
-| haraka-net-utils | IPv4-mapped unmapping ×7, CIDR→BlockList ×5, private/local classifiers ×3, PROXY parser, MX resolver, line splitters ×2 | Keep v4's own (async, injectable DNS, node:net BlockList, PROXY v2). Legacy keeps 1.x. Bump lock to 1.11.3; ask for a 1.11.4 CJS backport of #119. Derive v3 `is_private`/`is_local` from net-utils, and consolidate v4's copies. | XS bump; upstream XS; v4 S |
-| haraka-utils | trivial overlaps (`parseParams`, RFC 5322 date ×3) | Use npm as-is, for legacy only | — |
-| haraka-constants | none (v4 native verdicts are Decisions) | Use npm as-is | — |
-| haraka-dsn | none: `outbound/src/dsn.ts` builds RFC 3464 reports and `smtp/src/dsn.ts` parses RFC 3461 params. haraka-dsn has neither. | Use npm as-is, for legacy only | — |
-| haraka-tld | `onboard/src/acme/manager.ts:92` (last-two-labels guess); `tldts` second PSL via mailauth | Use npm: replace the onboard guess. Upstream a synchronous load (removes the `tldReady` race). | XS + upstream S |
-| haraka-message-stream | `smtp/body.ts` + `spool.ts` (661 LOC, 100/99/100) + `LegacyMessageStream` (compat.ts:115) | Keep v4's own (byte-preserving, process memory budget, MIME index while receiving). Not a direct dependency (comes through haraka-email-message). | — |
-| haraka-email-message | `smtp/headers.ts` (183) and `LegacyHeader`; message-index MIME parser (~1100 LOC, 100%) | Keep both: npm `Body` is still needed for v3 `parse_body` parity; v4's own parser serves IMAP/JMAP/Sieve. | — |
-| @haraka/email-address | `message-index/src/address.ts` (271, 100%) for IMAP ENVELOPE; 5 ad-hoc email regexes | Use npm as-is for envelopes (already done). Keep message-index's parser (needs Dovecot placeholders and never-fail recovery). Swap the server-side regexes for email-address. | S |
-| address-rfc2821/2822 | `legacy/src/address.ts` (30) emulates the rfc2821 shape | Not installed; nothing to remove | — |
+| Module                | v4 duplicate                                                                                                              | Recommendation                                                                                                                                                                                                                    | Effort                      |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| haraka-config         | `@haraka/config` (packages/kernel/config, 1300 LOC, 100%)                                                                 | Keep v4's own (typed schemas, snapshots, refs). Legacy keeps haraka-config 1.x for v3 plugins. Upstream 2 fixes, then delete most of `config-memo.ts`. Resolve the `@haraka/config` name collision.                               | upstream S; rename decision |
+| haraka-results        | `core/src/runtime/results.ts` (117 LOC), used only by tests and `@haraka/testing`                                         | Use npm as-is (production already does). Make `@haraka/testing` use the production store; delete or align core's copy.                                                                                                            | S                           |
+| haraka-notes          | none (`createNotes` wraps it)                                                                                             | Use npm as-is                                                                                                                                                                                                                     | —                           |
+| haraka-net-utils      | IPv4-mapped unmapping ×7, CIDR→BlockList ×5, private/local classifiers ×3, PROXY parser, MX resolver, line splitters ×2   | Keep v4's own (async, injectable DNS, node:net BlockList, PROXY v2). Legacy keeps 1.x. Bump lock to 1.11.3; ask for a 1.11.4 CJS backport of #119. Derive v3 `is_private`/`is_local` from net-utils, and consolidate v4's copies. | XS bump; upstream XS; v4 S  |
+| haraka-utils          | trivial overlaps (`parseParams`, RFC 5322 date ×3)                                                                        | Use npm as-is, for legacy only                                                                                                                                                                                                    | —                           |
+| haraka-constants      | none (v4 native verdicts are Decisions)                                                                                   | Use npm as-is                                                                                                                                                                                                                     | —                           |
+| haraka-dsn            | none: `outbound/src/dsn.ts` builds RFC 3464 reports and `smtp/src/dsn.ts` parses RFC 3461 params. haraka-dsn has neither. | Use npm as-is, for legacy only                                                                                                                                                                                                    | —                           |
+| haraka-tld            | `onboard/src/acme/manager.ts:92` (last-two-labels guess); `tldts` second PSL via mailauth                                 | Use npm: replace the onboard guess. Upstream a synchronous load (removes the `tldReady` race).                                                                                                                                    | XS + upstream S             |
+| haraka-message-stream | `smtp/body.ts` + `spool.ts` (661 LOC, 100/99/100) + `LegacyMessageStream` (compat.ts:115)                                 | Keep v4's own (byte-preserving, process memory budget, MIME index while receiving). Not a direct dependency (comes through haraka-email-message).                                                                                 | —                           |
+| haraka-email-message  | `smtp/headers.ts` (183) and `LegacyHeader`; message-index MIME parser (~1100 LOC, 100%)                                   | Keep both: npm `Body` is still needed for v3 `parse_body` parity; v4's own parser serves IMAP/JMAP/Sieve.                                                                                                                         | —                           |
+| @haraka/email-address | `message-index/src/address.ts` (271, 100%) for IMAP ENVELOPE; 5 ad-hoc email regexes                                      | Use npm as-is for envelopes (already done). Keep message-index's parser (needs Dovecot placeholders and never-fail recovery). Swap the server-side regexes for email-address.                                                     | S                           |
+| address-rfc2821/2822  | `legacy/src/address.ts` (30) emulates the rfc2821 shape                                                                   | Not installed; nothing to remove                                                                                                                                                                                                  | —                           |
 
 ## Cross-cutting findings
 
@@ -76,15 +87,15 @@ Effort: XS < 2 h, S ≤ 1 day, M ≤ 1 week.
 
 ## Dead and test-only dependencies
 
-| Package | Dependency | Status |
-| --- | --- | --- |
-| `haraka` | `haraka-config` | **Dead.** Never imported by `packages/kernel/haraka` (src or test); `@haraka/legacy` brings it. Remove. |
-| `haraka` | `haraka-constants`, `haraka-notes`, `haraka-results` | Used in `src/smtp/state.ts:29-31`, `session.ts:38`, `replies.ts:3`, `legacy/hooks.ts:14`, `legacy/plugins.ts:14`. |
-| `@haraka/testing` | `haraka-constants`, `haraka-results` | Used in `src/fixtures/index.ts:4-5` and `assertions.ts:4`. |
-| `@haraka/legacy` | `haraka-tld`, `haraka-dsn` | Used only by the bundled v3 plugins (`plugins/auth/auth_base.js:9`, `plugins/xclient.js:7`) and by `requireBare` for third-party v3 plugins. Runtime, keep. |
-| `@haraka/legacy` | `haraka-utils`, `haraka-net-utils` | `src/connection.ts:7`, `src/hmail.ts:4`, and the bundled plugins. Keep. |
-| (transitive) | `haraka-message-stream` | Not a direct dependency; haraka-email-message 1.4.5 depends on it. It is instantiated by every SMTP transaction (`legacy/src/transaction.ts:60`), then replaced by `LegacyMessageStream` (`haraka/src/legacy/compat.ts:244`). It does real work only in the standalone legacy `Transaction` (tests, haraka-test-fixtures). |
-| — | `address-rfc2821`, `address-rfc2822`, `haraka-plugin-*` | Not installed in v4. `bench/v3/node_modules` holds the pinned v3.4.2 and its plugins; that tree is not part of v4. |
+| Package           | Dependency                                              | Status                                                                                                                                                                                                                                                                                                                     |
+| ----------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `haraka`          | `haraka-config`                                         | **Dead.** Never imported by `packages/kernel/haraka` (src or test); `@haraka/legacy` brings it. Remove.                                                                                                                                                                                                                    |
+| `haraka`          | `haraka-constants`, `haraka-notes`, `haraka-results`    | Used in `src/smtp/state.ts:29-31`, `session.ts:38`, `replies.ts:3`, `legacy/hooks.ts:14`, `legacy/plugins.ts:14`.                                                                                                                                                                                                          |
+| `@haraka/testing` | `haraka-constants`, `haraka-results`                    | Used in `src/fixtures/index.ts:4-5` and `assertions.ts:4`.                                                                                                                                                                                                                                                                 |
+| `@haraka/legacy`  | `haraka-tld`, `haraka-dsn`                              | Used only by the bundled v3 plugins (`plugins/auth/auth_base.js:9`, `plugins/xclient.js:7`) and by `requireBare` for third-party v3 plugins. Runtime, keep.                                                                                                                                                                |
+| `@haraka/legacy`  | `haraka-utils`, `haraka-net-utils`                      | `src/connection.ts:7`, `src/hmail.ts:4`, and the bundled plugins. Keep.                                                                                                                                                                                                                                                    |
+| (transitive)      | `haraka-message-stream`                                 | Not a direct dependency; haraka-email-message 1.4.5 depends on it. It is instantiated by every SMTP transaction (`legacy/src/transaction.ts:60`), then replaced by `LegacyMessageStream` (`haraka/src/legacy/compat.ts:244`). It does real work only in the standalone legacy `Transaction` (tests, haraka-test-fixtures). |
+| —                 | `address-rfc2821`, `address-rfc2822`, `haraka-plugin-*` | Not installed in v4. `bench/v3/node_modules` holds the pinned v3.4.2 and its plugins; that tree is not part of v4.                                                                                                                                                                                                         |
 
 Each SMTP transaction also builds a haraka-email-message `Header` and discards it (`legacy/src/transaction.ts:59`,
 replaced at `compat.ts:243`). This is cheap, but a `Transaction` constructor that takes the header and the stream
@@ -108,6 +119,7 @@ snapshots with `kept-old`/`restart-required` reload results (`snapshot.ts`), `${
 and types, none of these.
 
 **Workarounds v4 carries for the npm copy:**
+
 - `legacy/src/config-memo.ts` (141 LOC, 100/99/100) memoizes reads. haraka-config re-stats a missing file on every
   `get()`, and haraka-results reads `results.ini` per transaction (docs/p-perf DECISIONS P9: −21 to −25 % CPU/msg).
 - `stopLegacyConfigWatchers`: the debounce timer is not unref'd, so tests and `server.close()` lingered ~5 s
@@ -169,17 +181,17 @@ config singleton.
 
 **v4 duplicates:**
 
-| v4 code | LOC | Cov L/B/F | npm counterpart |
-| --- | --- | --- | --- |
-| `core/src/public-net.ts` (`addressList`, `isPublicAddress`, SSRF lookup) | 210 | 100/100/94 | `is_private_ip` covers far fewer blocks; no SSRF guard |
-| `protocols/wire/src/socket-driver.ts:48` `normaliseIp`, `:108` `cidrMatcher`, `:94` `addressKey` | (in 1169) | 100/98/96 | `normalize_ip`, `ip_in_list` |
-| `protocols/wire/src/proxy.ts` (PROXY v1 and v2) | 158 | 100/100/100 | `parse_proxy_line` (v1 only) |
-| `haraka/src/client-address.ts` (trusted proxies, RFC 7239) | 110 | 100/96/100 | `ip_in_list` |
-| `haraka/src/smtp/state.ts:63-72` (v3 `is_private`/`is_local`) | 10 | 100/96/96 | `is_private_ip`, `is_local_ip` (finding 6) |
-| `services/outbound/src/mx.ts` (`resolveMx`, `resolveHost`, `isLocalAddress`) | 140 | 100/99/100 | `get_mx`, `resolve_mx_hosts` |
-| `plugins/ban/src/address.ts` (byte-level CIDR, /64 keys) | 94 | 100/100/100 | `ip_in_list` |
-| `services/onboard/src/doctor.ts:84` `reverseName` | 8 | 100 | `ipv6_reverse` |
-| `testing/src/fixtures/line_socket.ts`; `storage/notify/src/link.ts:65` `lineSplitter` | 58; 99 | 100 | `add_line_processor` |
+| v4 code                                                                                          | LOC       | Cov L/B/F   | npm counterpart                                        |
+| ------------------------------------------------------------------------------------------------ | --------- | ----------- | ------------------------------------------------------ |
+| `core/src/public-net.ts` (`addressList`, `isPublicAddress`, SSRF lookup)                         | 210       | 100/100/94  | `is_private_ip` covers far fewer blocks; no SSRF guard |
+| `protocols/wire/src/socket-driver.ts:48` `normaliseIp`, `:108` `cidrMatcher`, `:94` `addressKey` | (in 1169) | 100/98/96   | `normalize_ip`, `ip_in_list`                           |
+| `protocols/wire/src/proxy.ts` (PROXY v1 and v2)                                                  | 158       | 100/100/100 | `parse_proxy_line` (v1 only)                           |
+| `haraka/src/client-address.ts` (trusted proxies, RFC 7239)                                       | 110       | 100/96/100  | `ip_in_list`                                           |
+| `haraka/src/smtp/state.ts:63-72` (v3 `is_private`/`is_local`)                                    | 10        | 100/96/96   | `is_private_ip`, `is_local_ip` (finding 6)             |
+| `services/outbound/src/mx.ts` (`resolveMx`, `resolveHost`, `isLocalAddress`)                     | 140       | 100/99/100  | `get_mx`, `resolve_mx_hosts`                           |
+| `plugins/ban/src/address.ts` (byte-level CIDR, /64 keys)                                         | 94        | 100/100/100 | `ip_in_list`                                           |
+| `services/onboard/src/doctor.ts:84` `reverseName`                                                | 8         | 100         | `ipv6_reverse`                                         |
+| `testing/src/fixtures/line_socket.ts`; `storage/notify/src/link.ts:65` `lineSplitter`            | 58; 99    | 100         | `add_line_processor`                                   |
 
 **v4 needs that the module lacks:** a DNS resolver seam with cancellation and an NXDOMAIN/temporary distinction (v3
 #3516: a Null MX crashed `get_mx`); RFC 7505 null MX as 556 5.1.10; IANA special-purpose blocks and NAT64 for SSRF;
@@ -281,6 +293,7 @@ filters, attachment streams), and re-exports haraka-message-stream.
 replaced by views (`compat.ts:243-244`).
 
 **v4 duplicates:**
+
 - `haraka/src/smtp/headers.ts` (183 LOC, 100/98/100): a live, raw-preserving header list; non-UTF-8 fields keep their
   bytes so DKIM signatures survive. `LegacyHeader` (`compat.ts:31`) exposes v3's `Header` API over it.
 - message-index parser: `parser.ts` 343, `params.ts` 184 (RFC 2231), `transfer.ts` 119, `header.ts` 73, `mime.ts` 67,
@@ -304,6 +317,7 @@ ESM with CJS build and `index.d.ts`.
 email-address parses it.
 
 **v4 duplicates:**
+
 - `message-index/src/address.ts` (271 LOC, 100%): RFC 5322 address lists for IMAP ENVELOPE and Sieve. It never fails
   and emits Dovecot's `MISSING_MAILBOX`/`MISSING_DOMAIN`/`SYNTAX_ERROR` placeholders and nil group markers; IMAP
   clients expect them. email-address throws on bad input.
