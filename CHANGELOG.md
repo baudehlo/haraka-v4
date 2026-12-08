@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(haraka): config check knows built-in plugins
+- feat(examples): tailnet name and IPs from env
 - fix(legacy): Q-encode non-ASCII added headers
 - fix(settings): a throwing validator keeps old config
 - fix(settings): restore restart field by path
