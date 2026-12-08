@@ -256,10 +256,9 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     const base = root ?? process.cwd()
     let queue = options.queue
     if (queue === undefined && main.store === 'sqlite') {
-      const create = options.extensions?.find((e) => e.queueStores?.sqlite)?.queueStores?.sqlite
-      if (!create) throw new HarakaError('CONFIG_INVALID', `queue.ini store = sqlite needs haraka-suite: ${SUITE_HINT}`)
       if (dir !== null && firstProcess()) await warnLeftInFileQueue(path.resolve(base, dir), boot)
-      queue = await create({ dir: path.resolve(base, queueCfg.sqlite.dir), log, fsync: main.fsync })
+      const { createSqliteQueueStore } = await import('@haraka/queue-sqlite')
+      queue = createSqliteQueueStore({ dir: path.resolve(base, queueCfg.sqlite.dir), log, fsync: main.fsync })
     } else if (queue === undefined && dir !== null) {
       queue = createFsQueueStore({
         dir: path.resolve(base, dir),

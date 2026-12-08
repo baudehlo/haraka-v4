@@ -4,9 +4,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { queueStoreRef } from '@haraka/queue'
-import { createServer as createMta } from 'haraka'
-import { createServer } from 'haraka-suite'
-import { recordSink } from './support.ts'
+import { waitFor } from '@haraka/testing'
+import { createServer as createMta, definePlugin } from 'haraka'
+import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
+import { Client, recordSink } from './support.ts'
 
 const http = { main: { enabled: false } }
 
@@ -17,7 +18,7 @@ describe('queue.ini store selection', () => {
     fs.mkdirSync(old)
     fs.writeFileSync(path.join(old, 'q4_4_A.1_1_R_0_0_0_-'), '')
     const log = recordSink()
-    const server = await createServer({
+    const server = await createMta({
       config: {
         http,
         queue: { main: { store: 'sqlite', dir: old }, sqlite: { dir: path.join(dir, 'sq') } },
@@ -36,11 +37,44 @@ describe('queue.ini store selection', () => {
     }
   })
 
-  it('store = sqlite without haraka-suite is refused', async () => {
-    await assert.rejects(createMta({ config: { http, queue: { main: { store: 'sqlite' } } } }), {
-      code: 'CONFIG_INVALID',
-      message: /store = sqlite needs haraka-suite/,
-    })
+  it('store = sqlite without haraka-suite queues and delivers a message', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-queue-sqlite-mta-'))
+    let sink: Sink | undefined
+    let server: Awaited<ReturnType<typeof createMta>> | undefined
+    try {
+      sink = await startSink({})
+      const config = path.join(dir, 'config')
+      fs.mkdirSync(config)
+      const files = {
+        services: 'smtp\noutbound\n',
+        plugins: 'relay_all\n',
+        'smtp.ini': '[main]\nhost_list=local.test\n[listener:mx]\nhost=127.0.0.1\nport=0\ntls=none\n',
+        'http.ini': '[main]\nenabled=false\n',
+        'queue.ini': `[main]\nstore=sqlite\n[sqlite]\ndir=${path.join(dir, 'sq')}\n`,
+        'outbound.ini': `[main]\npoll=50ms\n[relay]\nhost=127.0.0.1\nport=${sink.port}\n[tls]\nmode=none\n`,
+      }
+      for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(config, f), text)
+      const relay = definePlugin({ name: 'relay_all', hooks: { connect: (ctx) => void ctx.session.setRelaying(true) } })
+      server = await createMta({ config: { dir: config }, plugins: [relay], log: { sinks: [recordSink()] } })
+      assert.equal(server.services.get(queueStoreRef).name, 'sqlite')
+      const port = (await server.listen())[0]?.info.port as number
+      const c = await Client.connect(port)
+      await c.read()
+      await c.send('EHLO c.test')
+      await c.send('MAIL FROM:<sender@src.test>')
+      assert.match(await c.send('RCPT TO:<to@far.test>'), /^250 /)
+      await c.send('DATA')
+      c.write('Subject: via sqlite\r\n\r\nbody\r\n.\r\n')
+      assert.match(await c.read(), /^250 /)
+      c.close()
+      const msg = await waitFor(() => sink?.messages[0], 'the relayed message')
+      assert.deepEqual(msg.to, ['to@far.test'])
+      assert.match(msg.body.toString(), /^Subject: via sqlite\r\n/m)
+    } finally {
+      await server?.close()
+      await sink?.close()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('the file queue stays the default', async () => {

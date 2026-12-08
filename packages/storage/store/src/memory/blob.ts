@@ -1,18 +1,9 @@
 import { createHash } from 'node:crypto'
 import type { BlobId, Cancellable } from '@haraka/core'
-import type { BlobStore, BlobWriter } from '../blob.ts'
+import { type BlobStore, type BlobWriter, bytesStream } from '../blob.ts'
 import { StoreError } from '../errors.ts'
 
 const PAGE = 500
-
-export function bytesStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
-  return new ReadableStream({
-    start(controller) {
-      if (bytes.length) controller.enqueue(bytes)
-      controller.close()
-    },
-  })
-}
 
 /** Content-addressed blobs in RAM, for tests and the in-memory store. */
 export function createMemoryBlobStore(

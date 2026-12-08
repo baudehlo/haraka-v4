@@ -75,7 +75,7 @@ The store takes options; `haraka` fills them from `queue.ini`:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `[main] store` | `fs` | `fs` is this store; `sqlite` is `@haraka/queue-sqlite` (haraka-suite) |
+| `[main] store` | `fs` | `fs` is this store; `sqlite` is `@haraka/queue-sqlite` |
 | `[main] dir` | `queue` (daemon); none in library mode | queue directory, relative to the install root |
 | `[main] fsync` | `true` | off only for benchmarks and tests |
 

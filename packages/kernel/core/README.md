@@ -63,6 +63,9 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
   `SpoolPause` (stops a connection's reader while more than `SPOOL_WINDOW` bytes wait for the disk),
   `openSpoolBytes` (the `haraka_spool_bytes` gauge) and the `spoolFiles.open` seam. The SMTP session and LMTP-in
   spill to it; deliver copies a body it cannot re-read to it.
+- The blob store contract (`@haraka/core/blob`): `BlobStore`, `BlobWriter`, `BlobWriteResult`, `bytesStream`, and
+  `StoreError`/`StoreErrorCode`, which blob drivers throw. `@haraka/store` re-exports them; here so that
+  `@haraka/blob-fs` and `@haraka/queue-sqlite` need no suite package.
 - External plugin types: MTA Hooks request, response, registration and discovery objects, `MilterSpec`,
   `PolicyDelegationSpec`, `HARAKA_EXT` (`com.harakamail`).
 - Sharing rights (`rights.ts`, docs/reference/sharing.md §1): `Right`, `Rights`, `ShareKind`, `Grantee`,

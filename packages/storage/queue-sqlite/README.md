@@ -66,7 +66,7 @@ None of its own; the delivery semantics are `@haraka/queue`'s.
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@haraka/queue`, `@haraka/blob-fs`, `@haraka/store` (the `BlobStore` type).
+- Depends on: `@haraka/core` (the `BlobStore` type), `@haraka/queue`, `@haraka/blob-fs`.
 - Used by: `haraka` (`queue.ini [main] store = sqlite`).
 
 ## Tests
