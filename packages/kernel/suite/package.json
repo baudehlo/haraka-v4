@@ -31,6 +31,7 @@
     "@haraka/imap": "*",
     "@haraka/jmap": "*",
     "@haraka/lists": "*",
+    "@haraka/mailauth": "*",
     "@haraka/managesieve": "*",
     "@haraka/mcp": "*",
     "@haraka/message-index": "*",

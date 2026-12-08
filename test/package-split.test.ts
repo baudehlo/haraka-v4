@@ -27,6 +27,7 @@ const SUITE = new Set([
   '@haraka/groupware',
   '@haraka/imap',
   '@haraka/jmap',
+  '@haraka/lists',
   '@haraka/managesieve',
   '@haraka/mcp',
   '@haraka/notify',

@@ -129,7 +129,8 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
   const confirmTtl = o.confirmTtlMs ?? 7 * DAY
   const cooldown = o.confirmCooldownMs ?? 3_600_000
   const maxHeld = o.maxHeld ?? 1000
-  const url = o.url.replace(/\/+$/, '')
+  let url = o.url
+  while (url.endsWith('/')) url = url.slice(0, -1)
 
   const parts = (list: Principal) => {
     const primary = (list.emails[0] ?? list.name).toLowerCase()
