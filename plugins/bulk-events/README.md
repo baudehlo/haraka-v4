@@ -11,7 +11,8 @@ config/services and bulk-events.ini sets a sink; an install without it runs exac
   the items are durable), `haraka:delivery:delivered`, `:deferred`, `:bounced`, `:expired` (the outbound runner, once
   the queue recorded the outcome) and `haraka:dsn:queued` (every DSN). Without this service nobody subscribes, and
   publishing builds nothing.
-- Appends each channel message's events to a write-ahead log in `<[main] dir>/<worker>`. Appending only queues the
+- Appends each channel message's events to a write-ahead log in `<[main] dir>/<worker>` (one per process; the first
+  process also ships the logs of worker indexes no longer running, after a change of `smtp.ini nodes`). Appending only queues the
   lines; one write at a time takes everything queued, so delivery never waits on the disk and an event is in the file
   within about one event-loop turn (a process crash in that window loses it, not the delivery). Fsyncs are batched every
   `fsync_interval`, so a power loss loses at most that much more. The log is cut into `segment_bytes` files; a file
@@ -114,7 +115,5 @@ repeats keeping their ids.
 
 ## Limits and gaps
 
-- Each process ships its own log: a log of a worker index that no longer runs (after lowering `smtp.ini nodes`)
-  waits until that index runs again.
 - RFC 5965 ARF feedback-loop parsing, `fbl` events and suppression lists are not built yet.
 - The file sink does not compress rotated files; S3 objects are not gzipped.

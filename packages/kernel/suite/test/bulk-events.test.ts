@@ -15,6 +15,7 @@ import {
 import { createFsQueueStore } from '@haraka/queue'
 import { waitFor } from '@haraka/testing'
 import type { ServiceContext } from 'haraka'
+import { EventWal } from '@haraka/bulk-events'
 import { suite } from '../src/index.ts'
 import { bulkEventsService } from '../src/bulk-events-service.ts'
 import { Registry } from '../../haraka/src/metrics.ts'
@@ -122,5 +123,33 @@ describe('bulk-events service', () => {
       bulkEventsService(context({ main: { types: 'queued,opened' }, file: { path: 'x.ndjson' } }).ctx),
       /unknown type opened/,
     )
+  })
+
+  it('the first process ships the log of a worker index that no longer runs', async () => {
+    const dir = path.join(tmp, 'orphans')
+    const left = await EventWal.open({
+      dir: path.join(dir, '4'),
+      segmentBytes: 1 << 20,
+      maxBytes: 1 << 20,
+      fsyncMs: 0,
+      readers: [],
+    })
+    left.append('{"id":"left-behind"}\n')
+    await left.close()
+    const { ctx, lines } = context({
+      main: { dir: 'orphans', batch_wait: '10ms' },
+      file: { path: 'log/orphans.ndjson' },
+    })
+    const svc = await bulkEventsService(ctx)
+    try {
+      const file = path.join(tmp, 'log', 'orphans.ndjson')
+      await waitFor(
+        async () => (await fs.readFile(file, 'utf8').catch(() => '')).includes('left-behind'),
+        'the left event',
+      )
+      assert.ok(lines.some((l) => l.includes('shipping the event log of worker 4, which no longer runs')))
+    } finally {
+      await svc.drain?.(100)
+    }
   })
 })

@@ -23,8 +23,8 @@ It extends `haraka` through its extension seam; `haraka` imports nothing from he
 - `createServer(options)`: `haraka`'s with the suite, plus the library-mode `store` option (injected drivers).
 - `rspamd_learn`: a move into `\Junk` learns spam, out of it (not to `\Trash`) ham (`@haraka/rspamd` `learn`).
 - The `bulk-events` service (`bulk-events.ini`, `@haraka/bulk-events`): delivery event export to a webhook, S3 or an
-  NDJSON file. Each process records its events in `<[main] dir>/<worker>` and ships them; without a sink it records
-  nothing.
+  NDJSON file. Each process records its events in `<[main] dir>/<worker>` and ships them, the first process also
+  the logs of worker indexes no longer running; without a sink it records nothing.
 - Retention (`retention.ini [main] enabled`, `@haraka/retention`): the `store` service passes the legal hold to the
   mail and groupware stores, mounts `/api/v1/retention` and, in the first process, schedules the retention job.
 

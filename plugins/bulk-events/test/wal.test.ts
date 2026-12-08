@@ -140,7 +140,8 @@ describe('event WAL', () => {
     const real = proto.write
     let calls = 0
     const m = mock.method(proto, 'write', function (this: FileHandle, buf: Buffer, off: number) {
-      if (++calls === 1) return real.call(this, buf, off, 3)
+      if (++calls === 1)
+        return (real as unknown as (b: Buffer, o: number, l: number) => Promise<unknown>).call(this, buf, off, 3)
       return Promise.reject(Object.assign(new Error('no space'), { code: 'ENOSPC' }))
     })
     try {
