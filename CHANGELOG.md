@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- test(queue-postgres): hold queued items on a frozen clock
 - test(outbound): pick a fresh DNS fixture port on UDP clash
 - test(haraka): wait for start-up queue scan
 - feat(queue): hint() and hintQueue for shared stores
