@@ -17,6 +17,7 @@ import { readAdminToken } from './admin-token.ts'
 import { httpSchema, readListeners, readServices, readSmtpConfig, workerCount } from './config.ts'
 import { builtinPlugins, createServer } from './create-server.ts'
 import type { HarakaExtension } from './extension.ts'
+import { SUITE_COMMANDS, SUITE_HINT } from './suite-names.ts'
 import type { Server } from './server.ts'
 import { supervise, supervisedWorker, WORKER_READY } from './supervisor.ts'
 import * as v3 from './v3-cli.ts'
@@ -219,6 +220,10 @@ export async function main(
   for (const e of extensions) {
     const command = e.commands?.[argv[0] ?? '']
     if (command) return command(argv.slice(1), io)
+  }
+  if (SUITE_COMMANDS.has(argv[0] ?? '')) {
+    io.err(`haraka ${argv[0]} is a haraka-suite command: ${SUITE_HINT}\n`)
+    return 2
   }
   const v3Result = await v3.dispatch(argv, io)
   if (v3Result !== null) return v3Result

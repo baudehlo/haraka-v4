@@ -7,6 +7,7 @@ import { createLogger, textSink } from '@haraka/core'
 import { waitFor } from '@haraka/testing'
 import { suite } from 'haraka-suite'
 import { checkConfig, configDir, guardProcess, main, runDaemon, stopOnSignals } from '../src/cli.ts'
+import { SUITE_COMMANDS } from '../src/extension.ts'
 import { supervise, WORKER_READY, WORKER_SEMI_SPACE_MB, workerExecArgv } from '../src/supervisor.ts'
 import { Client } from './support.ts'
 
@@ -60,10 +61,15 @@ describe('the haraka CLI', () => {
     }
     assert.equal(await main(['auth', 'frobnicate'], a.io, [suite]), 2)
     assert.match(a.err.join(''), /usage: haraka-auth/)
-    // without the suite they are unknown commands
-    const mta = io()
-    assert.equal(await main(['auth', 'frobnicate'], mta.io), 2)
-    assert.match(mta.err.join(''), /unknown command auth/)
+    // without the suite each names what runs it
+    for (const command of SUITE_COMMANDS) {
+      const mta = io()
+      assert.equal(await main([command, '-c', root], mta.io), 2)
+      assert.match(
+        mta.err.join(''),
+        new RegExp(`^haraka ${command} is a haraka-suite command: install haraka-suite and run the haraka command`),
+      )
+    }
   })
 
   it('--version, --help, unknown commands', async () => {
@@ -121,8 +127,11 @@ describe('the haraka CLI', () => {
     fs.writeFileSync(path.join(root, 'config', 'plugins'), 'spf\ndkim\ndkim_sign\nimip\npresent\n')
     try {
       assert.deepEqual(await checkConfig(path.join(root, 'config'), [suite]), [])
-      // imip is the suite's: the MTA alone does not know it
-      assert.match((await checkConfig(path.join(root, 'config'))).join('\n'), /plugin imip not found/)
+      // imip is the suite's: the MTA alone names what runs it
+      assert.match(
+        (await checkConfig(path.join(root, 'config'))).join('\n'),
+        /plugins: config\/plugins names imip, a haraka-suite plugin: install haraka-suite/,
+      )
     } finally {
       fs.writeFileSync(path.join(root, 'config', 'plugins'), 'present\n')
     }

@@ -42,5 +42,11 @@ export { REFUSE, targetHook, VERDICT } from './hook-table.ts'
 export { firstProcess, supervisedWorker } from './supervisor.ts'
 export { admin } from './v3-cli.ts'
 
-/** `config/services` names only haraka-suite serves. */
-export const SUITE_SERVICES: ReadonlySet<string> = new Set(['store', 'deliver'])
+export {
+  SUITE_COMMANDS,
+  SUITE_HINT,
+  SUITE_PLUGINS,
+  SUITE_SERVICES,
+  type SuiteCommand,
+  type SuitePlugin,
+} from './suite-names.ts'

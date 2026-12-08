@@ -2,7 +2,15 @@ import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { createConfigLoader } from '@haraka/config/schema'
 import { createLogger, type Logger } from '@haraka/core'
-import { admin, adminTokenOf, type CliCommand, type CliIo, configDir, httpSchema } from 'haraka/extension'
+import {
+  admin,
+  adminTokenOf,
+  type CliCommand,
+  type CliIo,
+  configDir,
+  httpSchema,
+  type SuiteCommand,
+} from 'haraka/extension'
 
 export const SUITE_USAGE = `  haraka mcp [-c <dir>]           MCP operator tools over stdio for the running server (HARAKA_TOKEN, or
                                   HARAKA_USER and HARAKA_PASSWORD of an operator)
@@ -103,7 +111,7 @@ const storeCommand: CliCommand = async (args, io) => {
 }
 
 /** The suite's subcommands of `haraka`. */
-export const suiteCommands: Readonly<Record<string, CliCommand>> = {
+export const suiteCommands: Readonly<Record<SuiteCommand, CliCommand>> = {
   // each command loads its package on demand: `haraka --version` and the daemon load none of them
   auth: async (args, io) => (await import('@haraka/auth')).runAuthCli(args, { out: io.out, err: io.err }),
   quickstart: async (args, io) => (await import('@haraka/bundle')).runQuickstartCli(args, { out: io.out, err: io.err }),

@@ -447,8 +447,11 @@ describe('a v3 install without config/services', () => {
   it('without haraka-suite, a suite service in config/services fails the boot and names the package to install', async () => {
     const log = { sinks: [recordSink()] }
     for (const [service, message] of [
-      ['store', /config\/services names store: install haraka-suite/],
-      ['deliver', /config\/services names deliver: install haraka-suite/],
+      [
+        'store',
+        /config\/services names store, a haraka-suite service: install haraka-suite and run the haraka command/,
+      ],
+      ['deliver', /config\/services names deliver, a haraka-suite service: install haraka-suite/],
       [
         '@haraka/not-installed',
         /names @haraka\/not-installed, which is not installed: install haraka-suite \(or @haraka\/not-installed\)/,
@@ -456,5 +459,13 @@ describe('a v3 install without config/services', () => {
     ] as const) {
       await assert.rejects(createMta({ config: { services: ['smtp', service] }, log }), message)
     }
+  })
+
+  // mail.baudehlo.com's unit ran src/cli.ts, the MTA's main, for a suite config
+  it('without haraka-suite, a suite plugin in config/plugins fails the boot and names the haraka command', async () => {
+    await assert.rejects(
+      createMta({ config: { plugins: ['junk_classify'] }, log: { sinks: [recordSink()] } }),
+      /config\/plugins names junk_classify, a haraka-suite plugin: install haraka-suite and run the haraka command/,
+    )
   })
 })
