@@ -238,6 +238,9 @@ test('configuration errors', async () => {
     const { ctx } = context(objects)
     await assert.rejects(createAuthService(ctx, { cwd: tmp, ...seams }), /auth\.ini/)
   }
+  await bad({ auth: { bootstrap: { operator: 'root', password: 'pw' } } })
+  await bad({ auth: { bootstrap: { operator: 'a..b@example.com', password: 'pw' } } })
+  await bad({ auth: { bootstrap: { operator: 'root@example.com.', password: 'pw' } } })
   await bad({ auth: { directory: { backend: 'postgres' } } })
   await bad({ auth: { directory: { backend: 'ldap' } } })
   await bad({

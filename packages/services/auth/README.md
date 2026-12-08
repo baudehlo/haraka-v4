@@ -113,7 +113,7 @@ node packages/services/auth/src/cli.ts -c <config-dir> user role bob@example.com
 | `[oidc]`      | `issuer`, `audience` (required with an issuer), `jwks_uri`, `username_claim` (`email`), `required_scope`                                                                                                                                                                                           |
 | `[web]`       | `cookie_name` (`__Host-haraka_session`), `idle` (8h), `absolute` (30d), `allow_basic` (true), `origins`, `issuer` (`Haraka`), `min_password_length` (8), `rp_id`                                                                                                                                   |
 | `[oauth]`     | `enabled` (true), `issuer` (empty = each request's origin), `access_ttl` (1h), `refresh_ttl` (30d), `dynamic_registration` (true), `client_metadata_documents` (true)                                                                                                                              |
-| `[bootstrap]` | `operator`, `password`, `accounts` (JSON file imported into an empty directory)                                                                                                                                                                                                                    |
+| `[bootstrap]` | `operator` (an RFC 5321 address with a domain), `password`, `accounts` (JSON file imported into an empty directory)                                                                                                                                                                                |
 
 ## Standards
 

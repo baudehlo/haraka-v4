@@ -2,9 +2,43 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { describe, it } from 'node:test'
-import { copyConfig, memoizeConfigReads, stopLegacyConfigWatchers } from '../src/config-memo.ts'
+import { after, before, describe, it } from 'node:test'
+import config from '@haraka/config'
+import { copyConfig, memoizeConfigReads } from '../src/config-memo.ts'
 import { projectConfig } from '../src/connection.ts'
+
+// An install's own haraka-config 1.x: reads the file on every get(), with no check of its own on the name
+const ownConfig = `
+const fs = require('node:fs')
+const path = require('node:path')
+class Config {
+  static reads = 0
+  constructor(root_path) { this.root_path = root_path }
+  arrange_args([name, ...rest]) {
+    const type = rest.find((a) => typeof a === 'string') ?? 'value'
+    return [name, type, rest.find((a) => typeof a === 'function'), rest.find((a) => a && typeof a === 'object')]
+  }
+  get(...args) {
+    const [name, type] = this.arrange_args(args)
+    Config.reads++
+    const file = path.resolve(this.root_path, name)
+    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+    return type === 'list' ? text.split('\\n').filter(Boolean) : text.trim() || null
+  }
+  module_config(dir) { return new Config(path.join(dir, 'config')) }
+}
+module.exports = new Config(path.join(__dirname, 'config'))
+module.exports.Config = Config
+`
+
+let install: string
+before(() => {
+  install = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-v4-config-memo-'))
+  fs.mkdirSync(path.join(install, 'config'))
+  fs.mkdirSync(path.join(install, 'node_modules', 'haraka-config'), { recursive: true })
+  fs.writeFileSync(path.join(install, 'node_modules', 'haraka-config', 'index.js'), ownConfig)
+})
+after(() => fs.rmSync(install, { recursive: true, force: true }))
 
 class FakeConfig {
   reads = 0
@@ -60,64 +94,39 @@ describe('config memo', () => {
     assert.equal(out.n, null)
   })
 
-  it('reads a file created after a lookup at once, as v3 does', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-v4-config-memo-'))
-    try {
-      const config = projectConfig(root).module_config(root)
-      assert.deepEqual(config.get('appears_list', 'list'), [])
-      fs.mkdirSync(path.join(root, 'config'), { recursive: true })
-      fs.writeFileSync(path.join(root, 'config', 'appears_list'), 'x\n')
-      assert.deepEqual(config.get('appears_list', 'list'), ['x'])
-      assert.deepEqual(config.get('appears_list', 'list'), ['x'])
-      assert.deepEqual(config.get('x.json'), {})
-    } finally {
-      stopLegacyConfigWatchers(root)
-      fs.rmSync(root, { recursive: true, force: true })
-    }
+  it("memoises an install's own haraka-config; a file created after a lookup is read at once, as v3 does", () => {
+    const own = projectConfig(install)
+    const cfg = own.module_config(install)
+    assert.deepEqual(cfg.get('appears_list', 'list'), [])
+    assert.deepEqual(cfg.get('appears_list', 'list'), [])
+    assert.equal(own.Config.reads, 1)
+    fs.writeFileSync(path.join(install, 'config', 'appears_list'), 'x\n')
+    assert.deepEqual(cfg.get('appears_list', 'list'), ['x'])
+    assert.deepEqual(cfg.get('appears_list', 'list'), ['x'])
+    assert.equal(own.Config.reads, 2)
+    assert.equal(cfg.get('x.json'), null)
+    assert.equal(own.Config.reads, 3)
   })
 
-  it('stopLegacyConfigWatchers stops matching configs and clears their memo entries', () => {
-    class WatchableConfig extends FakeConfig {
-      stopped: string[] = []
-      stop_watching(name: string) {
-        this.stopped.push(name)
-      }
-    }
-    const a = new WatchableConfig()
-    a.root_path = '/tmp/haraka-stop-a/config'
-    const b = new WatchableConfig()
-    b.root_path = '/tmp/haraka-stop-b/config'
-    memoizeConfigReads(a)
-    a.get('a.ini', 'ini')
-    b.get('b.ini', 'ini')
-    stopLegacyConfigWatchers('/tmp/haraka-stop-a')
-    assert.deepEqual(a.stopped, ['a.ini'])
-    assert.deepEqual(b.stopped, [])
-    stopLegacyConfigWatchers()
-    assert.deepEqual(b.stopped, ['b.ini'])
+  it('an install without its own haraka-config gets @haraka/config, which caches by itself', () => {
+    assert.equal(projectConfig(os.tmpdir()), config)
   })
 
-  it('rejects relative path traversal before probing the filesystem and strips prototype-polluting keys in copyConfig', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-v4-config-sec-'))
-    try {
-      fs.mkdirSync(path.join(root, 'config'), { recursive: true })
-      const config = projectConfig(root).module_config(root)
-      assert.throws(() => config.get('../../etc/passwd'), /escapes the config directory/)
-      assert.throws(() => config.get('../secret.ini', 'ini'), /escapes the config directory/)
-      assert.throws(() => config.get('../secret.ini', { no_watch: true }), /escapes the config directory/)
+  it("rejects relative path traversal through an install's own haraka-config and strips prototype-polluting keys in copyConfig", () => {
+    fs.writeFileSync(path.join(install, 'secret'), 'leaked\n')
+    const cfg = projectConfig(install).module_config(install)
+    assert.throws(() => cfg.get('../secret'), /escapes the config directory/)
+    assert.throws(() => cfg.get('../secret', 'list'), /escapes the config directory/)
+    assert.throws(() => cfg.get('../secret', { no_watch: true }), /escapes the config directory/)
 
-      // copyConfig must never invoke Object.prototype.__proto__ setter or copy forbidden keys
-      const dirty = JSON.parse('{"__proto__":{"polluted":true},"constructor":{"p":1},"prototype":{"p":2},"ok":1}')
-      const copied = copyConfig(dirty) as Record<string, unknown>
-      assert.equal(Object.getPrototypeOf(copied), Object.prototype)
-      assert.equal(Object.hasOwn(copied, '__proto__'), false)
-      assert.equal(Object.hasOwn(copied, 'constructor'), false)
-      assert.equal(Object.hasOwn(copied, 'prototype'), false)
-      assert.equal(copied.ok, 1)
-      assert.equal('polluted' in {}, false)
-    } finally {
-      stopLegacyConfigWatchers(root)
-      fs.rmSync(root, { recursive: true, force: true })
-    }
+    // copyConfig must never invoke Object.prototype.__proto__ setter or copy forbidden keys
+    const dirty = JSON.parse('{"__proto__":{"polluted":true},"constructor":{"p":1},"prototype":{"p":2},"ok":1}')
+    const copied = copyConfig(dirty) as Record<string, unknown>
+    assert.equal(Object.getPrototypeOf(copied), Object.prototype)
+    assert.equal(Object.hasOwn(copied, '__proto__'), false)
+    assert.equal(Object.hasOwn(copied, 'constructor'), false)
+    assert.equal(Object.hasOwn(copied, 'prototype'), false)
+    assert.equal(copied.ok, 1)
+    assert.equal('polluted' in {}, false)
   })
 })

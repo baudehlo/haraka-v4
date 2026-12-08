@@ -38,7 +38,7 @@ whenever `config/plugins` names one; it also carries Haraka v3.4.2's bundled plu
 
 - `HookRunner`, `LegacyResult` and the runner types.
 - `legacyDefinition`, `bindCompat`, `legacyDecision`, `connectionContext`, `runPhase`.
-- `Connection`, `createConnection`, `projectConfig`, `stopLegacyConfigWatchers`, `Transaction`, `createTransaction`.
+- `Connection`, `createConnection`, `projectConfig`, `Transaction`, `createTransaction`.
 - `Plugin`, `loadAndCompile`, `registry`, `newGlobals`, `bundledPluginsDir`.
 - `logger`, `pluginConsole`, `LegacyAddress`, `detectShape`, `toShape`, `outbound`.
 - `HMailItem`, `hmailFor`, `mxHosts`, `deferredParams`, `bounceParams`, `deliveredParams`.
@@ -46,9 +46,10 @@ whenever `config/plugins` names one; it also carries Haraka v3.4.2's bundled plu
 
 ## Configuration
 
-None of its own. v3 plugins read their own files (`config/<plugin>.ini`, ...) through `haraka-config`, as in v3. A
-result is kept in memory while its file's presence is unchanged and until haraka-config reloads it (for a missing
-file haraka-config would stat it again on every `get()`, and plugins and haraka-results call `get()` per message).
+None of its own. v3 plugins read their own files (`config/<plugin>.ini`, ...) through `haraka-config`, as in v3. With
+an install's own `haraka-config` (1.x), a result is kept in memory while its file's presence is unchanged and until
+haraka-config reloads it (for a missing file 1.x would stat it again on every `get()`, and plugins call `get()` per
+message); `@haraka/config` 2.2 caches a watched missing file itself.
 
 ## Standards
 

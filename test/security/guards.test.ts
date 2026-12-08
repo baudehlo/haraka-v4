@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { createConfigLoader, envName } from '@haraka/config/schema'
 import { jsonNotes } from '../../packages/kernel/haraka/src/queue-default.ts'
-import { copyConfig } from '../../packages/kernel/legacy/src/config-memo.ts'
+import { projectConfig } from '../../packages/kernel/legacy/src/connection.ts'
 import { applyPatch as jmapApplyPatch } from '../../packages/protocols/jmap/src/standard.ts'
 import {
   applyPatch as groupwareApplyPatch,
@@ -83,7 +84,7 @@ describe('repo-wide security guards', () => {
     )
   })
 
-  it('rejects or ignores __proto__, constructor, and prototype across all JSON patchers and config mergers', async () => {
+  it('rejects or ignores __proto__, constructor, and prototype across all JSON patchers and config mergers', async (t) => {
     const FORBIDDEN = ['__proto__', 'constructor', 'prototype'] as const
     const assertCleanPrototype = (label: string) => {
       assert.equal('polluted' in {}, false, `${label} polluted Object.prototype`)
@@ -148,6 +149,11 @@ describe('repo-wide security guards', () => {
       assertCleanPrototype(`groupware-setIfAbsent:${key}`)
     }
 
+    const v3Root = mkdtempSync(path.join(os.tmpdir(), 'haraka-v4-guards-'))
+    t.after(() => rmSync(v3Root, { recursive: true, force: true }))
+    mkdirSync(path.join(v3Root, 'config'))
+    const v3Config = projectConfig(v3Root).module_config(v3Root)
+
     // 4. Config loads (ref resolution, env override merge / setPath) — must never pollute
     const anySchema = {
       '~standard': { version: 1, vendor: 'test', validate: (value: unknown) => ({ value }) },
@@ -170,13 +176,45 @@ describe('repo-wide security guards', () => {
       assert.equal(Object.hasOwn(loaded, key), false)
       assertCleanPrototype(`config:${key}`)
 
-      // 5. Legacy copyConfig and queue jsonNotes — must strip forbidden keys and never pollute
-      const copied = copyConfig(payload) as Record<string, unknown>
-      assert.equal(Object.hasOwn(copied, key), false)
-      assert.equal(Object.getPrototypeOf(copied), Object.prototype)
+      // 5. The v3 config API (config.get of a JSON or ini file) and queue jsonNotes — must strip forbidden keys and
+      // never pollute
+      const n = FORBIDDEN.indexOf(key)
+      writeFileSync(path.join(v3Root, 'config', `p${n}.json`), JSON.stringify(payload))
+      writeFileSync(path.join(v3Root, 'config', `p${n}.ini`), `[${key}]\npolluted=true\n[main]\n${key}=1\n`)
+      for (const got of [v3Config.get(`p${n}.json`), v3Config.get(`p${n}.ini`)]) {
+        assert.equal(Object.hasOwn(got, key), false)
+        assert.equal(Object.hasOwn(got.main ?? {}, key), false)
+        assert.ok([null, Object.prototype].includes(Object.getPrototypeOf(got)))
+      }
+      assertCleanPrototype(`legacy-config:${key}`)
       const noted = jsonNotes(payload) as Record<string, unknown>
       assert.equal(Object.hasOwn(noted, key), false)
       assertCleanPrototype(`legacy-notes:${key}`)
+    }
+  })
+
+  it('the v3 config API refuses a relative name that escapes the config directory', async (t) => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'haraka-v4-guards-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    mkdirSync(path.join(root, 'config'))
+    writeFileSync(path.join(root, 'secret.ini'), '[main]\nkey=leaked\n')
+    const v3 = projectConfig(root)
+    for (const cfg of [v3, v3.module_config(root), v3.module_config(root, path.join(root, 'site'))]) {
+      for (const args of [
+        ['../secret.ini'],
+        ['../secret.ini', 'ini'],
+        ['../secret.ini', { no_watch: true }],
+        ['a/../../x'],
+      ]) {
+        assert.throws(() => cfg.get(...args), /escapes the config directory/, `get(${JSON.stringify(args)})`)
+      }
+      await assert.rejects(cfg.getDir('..'), /escapes the config directory/)
+      await new Promise<void>((resolve) =>
+        cfg.getDir('..', (err: Error | null) => {
+          assert.match(String(err), /escapes the config directory/)
+          resolve()
+        }),
+      )
     }
   })
 
