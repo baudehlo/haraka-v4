@@ -13,7 +13,8 @@ POP3, JMAP, DAV, webmail, admin UI) is [haraka-suite](../suite/README.md), which
   `init_master`/`init_child`, then the services listed in `config/services`, in order. A plugin's config is its
   definition's file through its schema plus the ini's `[policy]` rules (`pluginConfig` in `src/plugin-config.ts`);
   `followConfig` keeps a kernel binding on the file's latest snapshot.
-- Built-in services: `smtp` (the SMTP listeners) and `outbound` (`@haraka/outbound`); an extension adds its own
+- Built-in services: `smtp` (the SMTP listeners), `outbound` (`@haraka/outbound`) and `suppression`
+  (`@haraka/suppression`: per-tenant suppression lists, checked at RCPT of relayed mail); an extension adds its own
   (haraka-suite: `store`, `deliver`). Any other `config/services` line names a package whose `service` (or default)
   export is a `ServiceFactory`. A line naming `store` or `deliver` without haraka-suite, or a package that is not
   installed, fails the boot: `config/services names store, a haraka-suite service: install haraka-suite and run the
@@ -37,6 +38,10 @@ haraka command (npx haraka), not src/cli.ts`. So do a suite plugin in `config/pl
 - Alias targets, as v3's haraka/Haraka#3710: a `rcpt` accept with `targets` (v3: `next(OK, [Address, ...])`) accepts
   the recipient as those addresses, each checked by the `rcpt` hooks; at most `connection.ini [max] rcpt_targets` (5)
   per recipient, nested aliases counted, else 451.
+- Suppression: with the `suppression` service, a relaying session's recipient on the tenant's suppression list (its
+  address, or its domain) gets `550 5.7.1 <addr> is on the suppression list (<reason>)`, or with suppression.ini
+  `action = drop` is accepted into the `discard` lane. A list that cannot be read answers 451 4.3.0. Inbound mail is
+  not checked.
 - Reply mapping: v3 verdicts through `@haraka/smtp`'s v3 reply table, native decisions with their own codes.
 - Compat `Connection`/`Transaction` as a view over the v4 session for v3 plugins (shared notes and results, the v3
   header API and `message_stream`), and `outbound.send_email` for v3 plugins into the v4 queue.
