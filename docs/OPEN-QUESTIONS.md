@@ -43,29 +43,6 @@ move upstream with that release or stay here, with their test in `test/security/
 
 ## Features
 
-### Recipient lanes (haraka/Haraka#3706)
-
-Does v4 build per-recipient lanes as its routing model? v4 routes per recipient by destination class today; v3 queue
-plugins still take the whole transaction. [plans/recipient-lanes.md](plans/recipient-lanes.md) has the plan.
-
-- Options: build lanes in v4 with the v3 notes mapped onto them; wait for v3's design to settle; keep today's routing.
-- Decides: Matt, with Matt Simerson.
-
-### Bulk outbound: when to start BO1 and BO2
-
-[plans/bulk-outbound.md](plans/bulk-outbound.md) is ready to build: BO1 (MX-site grouping, IP pools, shaping) and BO2
-(SQLite and Postgres queue stores). No start date is set.
-
-- Decides: Matt.
-
-### KumoMTA shaping data: licence and attribution
-
-The bulk plan imports KumoMTA's community `shaping.toml` (`haraka shaping import kumo`). Its licence and the attribution
-it needs are not checked yet.
-
-- Options: import with attribution once the licence is confirmed; ship only Haraka's own baseline.
-- Decides: Matt (licence review).
-
 ### Password hash import
 
 The directory verifies only its own scrypt hashes, and every account path (CLI, admin API, `[bootstrap] accounts`) takes
