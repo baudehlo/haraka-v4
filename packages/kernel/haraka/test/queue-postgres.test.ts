@@ -143,10 +143,18 @@ describe('queue.ini store = postgres', () => {
         const schema = freshSchema()
         const queue = `[main]\nstore=postgres\n[postgres]\nurl=${url}\nschema=${schema}\n[bodies]\ndir=${path.join(dir, 'bodies')}\n`
         let store: QueueStore | undefined
+        let firstScan: ReturnType<QueueStore['ready']> | undefined
         const hintSource = definePlugin({
           name: 'hint_source',
           setup: (env) => {
-            store = env.services.get(queueStoreRef)
+            const s = env.services.get(queueStoreRef)
+            store = s
+            const ready = s.ready.bind(s)
+            s.ready = (signal) => {
+              const scan = ready(signal)
+              firstScan ??= scan
+              return scan
+            }
           },
         })
         let sink: Sink | undefined
@@ -161,6 +169,8 @@ describe('queue.ini store = postgres', () => {
           servers.push(sender)
           await sender.listen()
           assert.equal(sender.services.get(queueStoreRef).name, 'postgres')
+          // the sender scans the queue once at start, so mail queued before that scan ends goes out without a hint
+          if (hinted) await waitFor(() => firstScan, "the sender's start-up scan")
           // a second install on the same queue that only accepts mail: its enqueue tells the first nothing
           const acceptor = await mta(path.join(dir, 'b'), queue, {})
           servers.push(acceptor)
