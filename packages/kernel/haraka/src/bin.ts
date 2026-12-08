@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * The `haraka` bin. It hands over to haraka-suite's CLI when the install has it (decision N45), so `npx haraka` runs
- * the suite in a suite install whichever package's bin npm linked; this is the only place haraka names the suite.
+ * the suite in a suite install; this is the only place haraka names the suite.
  * Without the suite it runs the MTA's CLI (`cli.ts`).
  */
 const SUITE_CLI = 'haraka-suite/cli'

@@ -11,14 +11,6 @@ export const SUITE_USAGE = `  haraka mcp [-c <dir>]           MCP operator tools
   haraka store verify [--repair] [account...] [-c <dir>]   accounts and the share index of the running server
   haraka quickstart <domain>      write a working suite install (haraka quickstart --help)`
 
-const readStdin = async (): Promise<string> => {
-  const chunks: Buffer[] = []
-  for await (const c of process.stdin) chunks.push(c as Buffer)
-  return Buffer.concat(chunks)
-    .toString('utf8')
-    .replace(/\r?\n$/, '')
-}
-
 const quietLog = (): Logger => createLogger({ sinks: [], level: 'emerg' }, { scope: 'config' })
 
 export interface McpIo extends CliIo {
@@ -113,8 +105,7 @@ const storeCommand: CliCommand = async (args, io) => {
 /** The suite's subcommands of `haraka`. */
 export const suiteCommands: Readonly<Record<string, CliCommand>> = {
   // each command loads its package on demand: `haraka --version` and the daemon load none of them
-  auth: async (args, io) =>
-    (await import('@haraka/auth')).runAuthCli(args, { out: io.out, err: io.err, stdin: readStdin }),
+  auth: async (args, io) => (await import('@haraka/auth')).runAuthCli(args, { out: io.out, err: io.err }),
   quickstart: async (args, io) => (await import('@haraka/bundle')).runQuickstartCli(args, { out: io.out, err: io.err }),
   mcp: (args, io) => mcpCommand(args, { ...io, input: process.stdin, output: process.stdout, env: process.env }),
   blob: async (args, io) => {

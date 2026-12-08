@@ -26,8 +26,8 @@ export const AUTH_USAGE = `usage: haraka-auth -c <dir> <command>
 export interface AuthCliIo {
   readonly out: (text: string) => void
   readonly err: (text: string) => void
-  /** The password for `--password-stdin`. */
-  readonly stdin: () => Promise<string>
+  /** The password for `--password-stdin`; default: the process's stdin. */
+  readonly stdin?: () => Promise<string>
 }
 
 const readStdin = async () => {
@@ -186,7 +186,7 @@ async function command(
     return p
   }
   const password = async () => {
-    const pw = await io.stdin()
+    const pw = await (io.stdin ?? readStdin)()
     if (!pw) throw new Error('empty password')
     return pw
   }

@@ -27,7 +27,7 @@ It extends `haraka` through its extension seam; `haraka` imports nothing from he
 
 - `createServer`, `SuiteServerOptions`, `suite`, `SuiteHooks`, `suiteHookTable`, `rspamdLearn`.
 - `haraka-suite/cli`: `run()`, the CLI with the suite.
-- Bins `haraka` and `haraka-suite`, both this CLI:
+- Bin `haraka-suite`, this CLI (and `haraka`'s `haraka` bin runs it when haraka-suite is installed):
 
 ```
 haraka mcp [-c <dir>]           MCP operator tools over stdio (HARAKA_TOKEN, or HARAKA_USER/HARAKA_PASSWORD)
@@ -37,8 +37,11 @@ haraka store verify [--repair] [account...] [-c <dir>]
 haraka quickstart <domain>      write a working suite install (@haraka/bundle)
 ```
 
-and every command of `haraka`. `npx haraka` runs this CLI in a haraka-suite install: npm links one package's `haraka`
-bin, and `haraka`'s hands over to this one. `npx haraka-suite quickstart <domain>` works without an install.
+and every command of `haraka`. `npx haraka` runs this CLI in a haraka-suite install (npm links the `haraka` bin of the
+installed `haraka`, which hands over to this one); `npx haraka-suite quickstart <domain>` works without an install. A
+global `npm i -g haraka-suite` gives the `haraka-suite` command; `npm i -g haraka haraka-suite` also gives `haraka`.
+Only `haraka` declares the `haraka` bin: a second package declaring it fails a global install next to an installed
+`haraka` (npm EEXIST).
 
 ## Configuration
 

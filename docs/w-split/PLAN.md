@@ -38,9 +38,9 @@ Spec: [docs/npm/PUBLISHING.md](../npm/PUBLISHING.md). Status: analysis done, not
 - A suite name in `config/services` (`store`, `deliver`, a suite `@haraka/*` package) without the suite installed
   fails boot: `config/services names store: install haraka-suite`.
 - CLI: `haraka`'s bin, run as a process, hands argv to `haraka-suite`'s CLI when that resolves from its install
-  (the only place `haraka` names the suite, by string); `haraka-suite` declares bins `haraka` and `haraka-suite`
-  pointing at its CLI. `npx haraka` runs the suite CLI in a suite install and the MTA CLI otherwise, whichever
-  package's bin link wins.
+  (the only place `haraka` names the suite, by string); `haraka-suite` declares the bin `haraka-suite` only (a second
+  `haraka` bin fails a global install next to `haraka` with EEXIST). `npx haraka` runs the suite CLI in a suite install
+  and the MTA CLI otherwise.
 - Enforcement: `test/package-split.test.ts` (in `npm run ci`): the workspace dependency closure of `haraka` holds no
   package `haraka-suite` depends on, and every import (static, dynamic, type) in a closure package's `src/` names a
   package that package declares.

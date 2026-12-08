@@ -13,7 +13,6 @@
     "./cli": "./src/cli.ts"
   },
   "bin": {
-    "haraka": "./src/cli.ts",
     "haraka-suite": "./src/cli.ts"
   },
   "dependencies": {

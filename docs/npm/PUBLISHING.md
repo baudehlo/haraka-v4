@@ -18,10 +18,12 @@ The native mail-authentication checks are opt-in: they run only when `config/plu
 
 `haraka-suite` starts at 4.0.0 and is released in lockstep with `haraka`, pinning its exact version. It extends
 `haraka` through an extension seam (decision N45); `haraka` imports nothing from the suite, and
-`test/package-split.test.ts` fails if a suite package becomes reachable from it. Both packages give the `haraka`
-command: `haraka`'s bin hands over to haraka-suite's CLI when it is installed, so `npx haraka` runs the suite's commands
-(`auth`, `quickstart`, `store verify`, …) in a suite install and the MTA's otherwise; `npx haraka-suite quickstart
-<domain>` needs no install.
+`test/package-split.test.ts` fails if a suite package becomes reachable from it. Only `haraka` declares the
+`haraka` bin, and it hands over to haraka-suite's CLI when that is installed: `npx haraka` runs the suite's commands
+(`auth`, `quickstart`, `store verify`, …) in a suite install and the MTA's otherwise. `haraka-suite` declares the bin
+`haraka-suite` (`npx haraka-suite quickstart <domain>` needs no install); globally, `npm i -g haraka haraka-suite`
+gives both commands. A `haraka` bin in both packages fails `npm i -g haraka-suite` next to an installed `haraka`
+(EEXIST), checked with packed packages of this layout.
 
 ## Libraries
 
