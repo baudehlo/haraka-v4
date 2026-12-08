@@ -5,6 +5,7 @@ import { publicFetch } from '@haraka/core/public-net'
 import type { QueueStore } from '@haraka/queue'
 import { date_to_str } from '@haraka/utils'
 import { domainOf, envelopeAddress } from './address.ts'
+import type { GeneratedMessage, PrepareGenerated } from './dsn-queue.ts'
 import type { TlsReportCollector, TlsRptReport } from './tls-rpt.ts'
 
 /** RFC 8460 §3: the `rua` URIs of the one `v=TLSRPTv1` TXT record, or null. */
@@ -40,8 +41,8 @@ export interface TlsRptSenderOptions {
   /** This host: TLS-Report-Submitter and Message-ID domain. */
   readonly me: string
   readonly fetch?: typeof fetch
-  /** DKIM-signs a report mail (RFC 8460 §5.3 asks for it). */
-  readonly sign?: (message: Uint8Array) => Promise<Uint8Array>
+  /** Runs `pre_send_trans_email` and DKIM-signs a report mail (RFC 8460 §5.3 asks for the signature). */
+  readonly prepare?: PrepareGenerated
 }
 
 export interface SendResult {
@@ -140,13 +141,18 @@ export async function sendTlsReports(
         for (const to of recipients) {
           // parsed first: an address the RFC 5321 parser takes holds no line break for the To field below
           const rcpt = envelopeAddress(to)
-          const message = reportMessage(report, domain, gz, { from: o.from, to, me: o.me, now })
-          const body = o.sign ? await o.sign(message) : message
+          const mail: GeneratedMessage = {
+            mailFrom: envelopeAddress(o.from),
+            rcpts: [rcpt],
+            notes: {},
+            message: reportMessage(report, domain, gz, { from: o.from, to, me: o.me, now }),
+          }
+          const ready = o.prepare ? await o.prepare(mail) : mail
           const [item] = await o.store.enqueue(
             {
               traceId: `tlsrpt-${report['report-id']}` as TraceId,
               tenant: null,
-              mailFrom: envelopeAddress(o.from),
+              mailFrom: mail.mailFrom,
               mailParams: {},
               rcpts: [
                 {
@@ -155,11 +161,11 @@ export async function sendTlsReports(
                   destination: { class: 'report', domain: domainOf(rcpt), transport: 'smtp', relay: null },
                 },
               ],
-              notes: {},
+              notes: ready.notes,
               origin: { session: null, txn: null, remoteIp: null, auth: null },
               dsn: {},
-              // a copy: Blob takes only ArrayBuffer-backed views, and `body` may sit on a shared buffer
-              body: new Blob([new Uint8Array(body)]).stream(),
+              // a copy: Blob takes only ArrayBuffer-backed views, and the message may sit on a shared buffer
+              body: new Blob([new Uint8Array(ready.message)]).stream(),
             },
             signal,
           )

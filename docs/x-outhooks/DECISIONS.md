@@ -67,8 +67,8 @@ Sources: Haraka v3.4.2 `outbound/hmail.js`, `outbound/index.js`, `outbound/todo.
 - Decision: `SessionDriver.#queue` runs it (lifecycle) when `queue_outbound` falls through to the core enqueue, with
   the session's compat Connection (it carries `transaction`). A crash answers 451 like other hooks; a verdict is
   ignored, as in v3 (`pre_send_trans_email_respond` ignores it).
-- Gap: mail a v3 plugin sends with `outbound.send_email`/`send_trans_email` does not run it; that path has no v4
-  transaction or session to run a transaction hook on. DSNs do not run it either (v3 did, through `send_email`).
+- Mail a v3 plugin sends with `outbound.send_email`/`send_trans_email`, DSNs and TLS reports run it too, on a
+  transaction with no session (N48, docs/w-v3dsn).
 
 ## X8. `send_trans_email` keeps the transaction notes
 

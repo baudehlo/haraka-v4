@@ -31,7 +31,7 @@ import { classify, type ClassRule, defaultClassRules, planRetry } from './classi
 import { providerOf } from './providers.ts'
 import { isLocal, localReply } from './client.ts'
 import type { DsnAction } from './dsn.ts'
-import { type DsnSubject, notifies, queueDsn } from './dsn-queue.ts'
+import { type DsnSubject, notifies, type PrepareGenerated, queueDsn } from './dsn-queue.ts'
 import type { StsResolver } from './mta-sts.ts'
 import { resolveMx, type RouteFailure } from './mx.ts'
 import type { UnverifiedPolicy } from '@haraka/queue'
@@ -82,8 +82,8 @@ export interface RunnerOptions {
   readonly clock?: Pick<Clock, 'now'>
   readonly random?: () => number
   readonly classRules?: readonly ClassRule[]
-  /** Signs a DSN before it is queued (DKIM for `me`, so the report passes DMARC at the sender's provider). */
-  readonly signDsn?: (message: Uint8Array) => Promise<Uint8Array>
+  /** Readies a DSN for the queue: `pre_send_trans_email`, then DKIM for `me`. */
+  readonly prepare?: PrepareGenerated
   /** True for a domain with mailboxes here: a DSN to it goes to the delivery step (class `local`), not to an MX. */
   readonly localDomain?: (domain: string) => Promise<boolean>
   /** Counts scheduler failures (`outbound_errors_total`). */

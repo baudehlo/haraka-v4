@@ -62,6 +62,22 @@ export function createHookTable(
     ({ kind, context: sessionContext, ...(decisions && { decisions }), ...extra }) as HookInfo<never>
   const t = (kind: HookInfo['kind'], decisions?: readonly Action[]) =>
     ({ kind, context: txn, ...(decisions && { decisions }) }) as HookInfo<never>
+  // a message the server generated (a DSN, a TLS report) or a v3 plugin sent has no session (legacy/outbound.ts)
+  const sendTrans: ContextSpec<Transaction> = {
+    view: (target) =>
+      sessionOf(target)
+        ? txn.view(target)
+        : {
+            scope: target.scope,
+            session: null,
+            txn: target,
+            server: null,
+            results: target.results,
+            logContext: { txn_id: target.id, trace_id: target.traceId },
+            key: target,
+            relaying: false,
+          },
+  }
   const server = (kind: HookInfo['kind']) => ({ kind, context: serverContext }) as HookInfo<never>
   const table: Record<keyof HarakaHooks, HookInfo<never>> = {
     init_master: server('lifecycle'),
@@ -96,7 +112,7 @@ export function createHookTable(
     reset_transaction: s('lifecycle'),
     disconnect: s('observe'),
     deny: s('decide', ['accept']),
-    pre_send_trans_email: t('lifecycle'),
+    pre_send_trans_email: { kind: 'lifecycle', context: sendTrans } as HookInfo<never>,
     ...(outboundHookTable as unknown as Record<Exclude<keyof OutboundHooks, 'pre_send_trans_email'>, HookInfo<never>>),
   }
   return { ...table, ...extensionHooks } as HookTable<HarakaHooks>

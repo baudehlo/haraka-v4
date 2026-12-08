@@ -335,7 +335,7 @@ Every attempt ends in terminal events that cover each recipient once (below). A 
 | `get_mx` OK with `auth_user`/`auth_pass`, `smtp_forward` for outbound | `outbound.ini [relay]` (`host`, `port`, `user`, `pass`, `lmtp`, `implicit_tls`) for all non-local mail; `route` hook per destination; `get_mx` returning `MxHost.auth` (O32) | A refused AUTH to a relay defers, never bounces (O17). AUTH CRAM-MD5 is not offered |
 | `mx.using_lmtp`, `queue/lmtp` | transport `lmtp` (built-in `SmtpTransport` in LMTP mode), also for an MX with `lmtp` (a `get_mx` answer); native `queue/lmtp` queues with that transport (P17) | Per-recipient LMTP replies. Unix-socket `path` targets are not supported |
 | `queue/lmtp` or `smtp_forward` to a separate mailbox server | class `local` → `startLocalDelivery` (`packages/services/deliver/src/worker.ts`) → `DeliverService` (`service.ts`) → `AccountStore.append` | Built-in `deliver` service (`packages/kernel/haraka/src/deliver-service.ts`). Resolve (aliases, lists, forwards, catch-all), Sieve, classify (Junk), quota, store. Local bounces go through outbound's DSN builder (`dsnReporterRef`, W1–W5). An external store over LMTP: `createLmtpStoreTransport` (`lmtp-out.ts`) |
-| `pre_send_trans_email` | `lifecycle` in `SessionDriver.#queue` | Runs on relayed mail before the core enqueue, verdicts ignored as in v3. Not for mail plugins send with `outbound.send_email`, nor DSNs |
+| `pre_send_trans_email` | `lifecycle` in `SessionDriver.#queue`; `sendTransEmail` (legacy/outbound.ts) | Runs on relayed mail before the core enqueue, verdicts ignored as in v3; and on a sessionless transaction for mail plugins send with `outbound.send_email`, DSNs and TLS reports, before outbound signs them (N48) |
 | `received_header` (`Received: (Haraka outbound)` on relayed mail) | none | The inbound `Received` field already names the submission |
 | `notes.outbound_helo`, `mx.bind_helo` | `[main] me` for every connection | Per-MX HELO is not built; `MxHost.bindIp` sets the source address |
 | `cfg.disabled` | `[main] enabled` | |
@@ -458,8 +458,7 @@ side by side.
   or a service's `http` mounts.
 - Parsed `transaction.body`, attachment hooks, body filters and banners for v3 plugins; the native `body_filter` and
   `rcpt_rewrite` hooks are declared but not run yet. `tls_cert` is declared and not run.
-- `hmail.path` (no file per message), late `register_hook` calls, and `pre_send_trans_email` for plugin-sent mail
-  and DSNs (see "How v3 plugins still run").
+- `hmail.path` (no file per message) and late `register_hook` calls (see "How v3 plugins still run").
 - `config/tls/` per-host certificate scan, OCSP stapling, dhparam: certificates come from `CertStore`s.
 - TLS NO-GO memory in Redis (`mark_tls_nogo`): opportunistic TLS falls back per connection.
 - Outbound AUTH CRAM-MD5, per-MX HELO (`bind_helo`, `notes.outbound_helo`), `always_split`, the outbound

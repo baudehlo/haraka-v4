@@ -71,7 +71,7 @@ export function remoteState(ip: string, port: number, everyHopLocal?: boolean): 
 }
 
 /** One change-log entry sink per transaction (00 §3.2.4). */
-class Changes implements ChangeLog {
+export class Changes implements ChangeLog {
   readonly entries: ChangeLogEntry[] = []
   plugin: PluginName | 'core' = 'core'
   hook = 'core'

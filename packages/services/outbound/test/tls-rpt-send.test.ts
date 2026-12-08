@@ -52,7 +52,7 @@ describe('TLS-RPT sending (RFC 8460 §5)', () => {
         org: { name: 'H', contact: 'p@out.test' },
         from: 'tlsrpt@out.test',
         me: 'out.test',
-        sign: async (m) => m,
+        prepare: async (m) => m,
       },
       Date.UTC(2026, 10, 29),
     )
@@ -110,7 +110,11 @@ describe('TLS-RPT sending (RFC 8460 §5)', () => {
         me: 'out.test',
         fetch: (url, init) =>
           String(url).includes('unreachable') ? Promise.reject(new Error('refused')) : local(url, init),
-        sign: async (m) => Buffer.concat([Buffer.from('DKIM-Signature: v=1; test\r\n'), m]),
+        prepare: async (m) => ({
+          ...m,
+          notes: { prepared: m.rcpts.map((r) => r.address).join() },
+          message: Buffer.concat([Buffer.from('DKIM-Signature: v=1; test\r\n'), m.message]),
+        }),
       },
       now,
     )
@@ -133,6 +137,7 @@ describe('TLS-RPT sending (RFC 8460 §5)', () => {
     })
     const [item] = (await store.list({ class: 'report' }, { limit: 5 })).items
     assert.equal(item?.rcpts[0]?.address.address, 'tls@a.test')
+    assert.deepEqual(item?.notes, { prepared: 'tls@a.test' })
     const mail = await new Response(await store.body(item?.id as never)).text()
     assert.match(mail, /^DKIM-Signature: v=1; test\r\nFrom: <tlsrpt@out\.test>/)
     assert.match(mail, /\r\nSubject: Report Domain: a\.test Submitter: out\.test Report-ID: <[^>]+>\r\n/)

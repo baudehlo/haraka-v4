@@ -85,7 +85,7 @@ import { proxyTrust } from './client-address.ts'
 import { matchMount, type RunningHttp, startHttp } from './http.ts'
 import { injectConnection } from './inject.ts'
 import { bundledPlugins } from '@haraka/plugin-bundled'
-import { queueSender } from './legacy/outbound.ts'
+import { queueSender, sendTransEmail } from './legacy/outbound.ts'
 import { bindLegacy, legacyPluginDefinition, loadLegacyPlugin } from './legacy/plugins.ts'
 import { Registry, subscribeMetrics } from './metrics.ts'
 import { pluginConfig } from './plugin-config.ts'
@@ -390,7 +390,8 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
 
   // v3 plugins calling outbound.send_email reach the v4 queue
   const queueStore = registry.find(queueStoreRef)
-  if (queueStore) legacyOutbound.useSender(queueSender(queueStore, rules))
+  const transEmail = sendTransEmail(kernel)
+  if (queueStore) legacyOutbound.useSender(queueSender(queueStore, rules, transEmail))
 
   // --- SRS (deliver.ini [srs]): the secret the delivery step rewrites forwarded senders with
   const deliverIni = ((await loader.raw('deliver.ini', 'ini')) ?? {}) as { srs?: { secret?: unknown } }
@@ -421,7 +422,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   const builtin: Record<string, ServiceFactory> = {
     smtp: smtpService,
     // dkim_sign.ini keys_dir is relative to the config directory, as for dkim_sign
-    outbound: outboundService(configDir === null ? {} : { configDir }),
+    outbound: outboundService({ ...(configDir !== null && { configDir }), beforeQueue: transEmail }),
     ...extensionServices,
   }
   try {

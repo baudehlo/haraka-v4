@@ -159,6 +159,7 @@ function provided(hook: string, on: Record<string, any>, msg: unknown): unknown 
 /** The compat object a v3 hook runs on, from the context the kernel runs it in. */
 function targetOf(kind: V3Target, ctx: Ctx, shape: AddressShape): Record<string, any> | undefined {
   if (kind === 'hmail') return ctx.delivery ? (hmailFor(ctx.delivery, shape) as never) : undefined
-  const key = kind === 'server' ? ctx.server : ctx.session
+  // a generated message's transaction has no session: its compat connection is bound to the transaction
+  const key = kind === 'server' ? ctx.server : (ctx.session ?? ctx.txn)
   return key ? compat.get(key) : undefined
 }

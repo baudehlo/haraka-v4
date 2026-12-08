@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -143,6 +144,22 @@ describe('v3 CLI flags', () => {
       assert.deepEqual(await run(['-o', '-c', bare]), { code: 0, out: '', err: '' })
     } finally {
       fs.rmSync(bare, { recursive: true, force: true })
+    }
+  })
+
+  it('-o -c <dir> run from elsewhere finds the plugins in <dir>, whatever $HARAKA was (v3: -c sets it)', () => {
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-v3dsn-cwd-'))
+    try {
+      const { HARAKA_TEST_ROOT: _testRoot, ...env } = process.env
+      const o = spawnSync(process.execPath, [path.join(import.meta.dirname, '..', 'src', 'cli.ts'), '-o', '-c', root], {
+        cwd: elsewhere,
+        env: { ...env, HARAKA: elsewhere },
+        encoding: 'utf8',
+      })
+      assert.equal(o.status, 0, o.stderr)
+      assert.match(o.stdout, /^mine\s+legacy\s+plugins\/mine\.js\n\s+rcpt$/m)
+    } finally {
+      fs.rmSync(elsewhere, { recursive: true, force: true })
     }
   })
 

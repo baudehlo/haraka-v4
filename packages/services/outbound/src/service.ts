@@ -17,7 +17,7 @@ import type { Dialer } from './dial.ts'
 import { stubResolver } from './dns/client.ts'
 import { type DkimKeyStore, dkimKeyStoreRef, dkimSignConfigShape, fileKeyStore } from './dkim/plugin.ts'
 import { type DkimKey, signMessage } from './dkim/sign.ts'
-import { dsnReporter, dsnReporterRef } from './dsn-queue.ts'
+import { dsnReporter, dsnReporterRef, type GeneratedMessage, type PrepareGenerated } from './dsn-queue.ts'
 import { httpsStsFetch, kvStsCache, memoryStsCache, type StsFetch, StsResolver } from './mta-sts.ts'
 import { ConnectionPool } from './pool.ts'
 import { OutboundRunner } from './runner.ts'
@@ -49,6 +49,8 @@ export interface OutboundServiceOptions {
   readonly hostname?: string
   /** The config dir dkim_sign.ini `keys_dir` is relative to (as `dkimSignPlugin`'s); default `./config`. */
   readonly configDir?: string
+  /** Runs before a DSN or TLS report is signed and queued: haraka runs `pre_send_trans_email` here, as v3 did. */
+  readonly beforeQueue?: PrepareGenerated
 }
 
 /** A PEM file in config/, as v3 read tls.ini's `key` and `cert`. */
@@ -141,7 +143,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       ...(clock && { clock }),
     })
     // as dkim_sign and the ARC sealer: the key store service (@haraka/onboard/dkim), else dkim_sign.ini keys_dir; a
-    // domain without keys there gets its reports unsigned, as v3 sent them
+    // domain without keys there is signed only by a v3 signer in `beforeQueue` (haraka-plugin-dkim, N48)
     const keys =
       ctx.services.find(dkimKeyStoreRef) ??
       fileKeyStore(
@@ -150,10 +152,11 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
           (await ctx.config.load('dkim_sign.ini', schema(dkimSignConfigShape))).current().value.main.keys_dir,
         ),
       )
-    const signDsn = async (message: Uint8Array) => {
-      const found = await domainKeys(keys, settings.me)
-      const sigs = signMessage(message, found)
-      return Buffer.concat([Buffer.from(sigs.map((s) => `DKIM-Signature:${s}\r\n`).join('')), message])
+    const prepare = async (mail: GeneratedMessage): Promise<GeneratedMessage> => {
+      const ready = opts.beforeQueue ? await opts.beforeQueue(mail) : mail
+      const sigs = signMessage(ready.message, await domainKeys(keys, settings.me))
+      const signed = Buffer.from(sigs.map((s) => `DKIM-Signature:${s}\r\n`).join(''))
+      return { ...ready, message: Buffer.concat([signed, ready.message]) }
     }
     const localDomain = async (domain: string) => {
       const info = await ctx.services.find(directoryServiceRef)?.domain(domain)
@@ -170,7 +173,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       settings: () => settings,
       log,
       ...(clock && { clock }),
-      signDsn,
+      prepare,
       ...(ctx.services.find(metricsServiceRef) && { metrics: ctx.services.find(metricsServiceRef) }),
       localDomain,
     })
@@ -182,7 +185,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
         org: { name: settings.tlsRpt.org, contact: settings.tlsRpt.contact },
         from: settings.tlsRpt.from,
         me: settings.me,
-        sign: signDsn,
+        prepare,
       })
       for (const r of results) log[r.ok ? 'info' : 'warn'](`TLS-RPT for ${r.domain} to ${r.uri}: ${r.detail}`)
     }
@@ -208,7 +211,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
             settings: () => settings,
             log,
             localDomain,
-            signDsn,
+            prepare,
             ...(clock && { now: () => clock.now() }),
           }),
         },

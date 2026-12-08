@@ -63,8 +63,11 @@ const isFile = (p: string) => {
   }
 }
 
-/** The project under test. haraka-test-fixtures derives it from its own install path; a symlinked v4 kit cannot. */
-const projectRoot = () => process.env.HARAKA_TEST_ROOT ?? process.cwd()
+/**
+ * The install root: the project under test (haraka-test-fixtures derives it from its own install path; a symlinked v4
+ * kit cannot), else `HARAKA`, which `haraka -c` sets as v3's bin/haraka did, else the working directory.
+ */
+const projectRoot = () => process.env.HARAKA_TEST_ROOT ?? process.env.HARAKA ?? process.cwd()
 
 /**
  * plugins.js get_timeout: `<name>.timeout`, else `plugin_timeout`, else 30 seconds. A server passes its own default

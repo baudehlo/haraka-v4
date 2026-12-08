@@ -1,10 +1,29 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { Address } from '@haraka/email-address'
-import type { Address as CoreAddress, TraceId } from '@haraka/core'
-import type { outbound } from '@haraka/legacy'
+import {
+  type Address as CoreAddress,
+  createNotes,
+  type EnvelopeEditor,
+  type HookKernel,
+  type Notes,
+  type ResultStore,
+  type SessionId,
+  SERVER_SCOPE,
+  type TraceId,
+  type Transaction,
+  type TransactionId,
+} from '@haraka/core'
+import { logger, type outbound } from '@haraka/legacy'
+import type { GeneratedMessage, PrepareGenerated } from '@haraka/outbound'
 import type { QueueStore } from '@haraka/queue'
+import HarakaResults from '@haraka/results'
+import type { HarakaHooks } from '../hooks.ts'
 import { jsonNotes } from '../queue-default.ts'
+import { MessageBody } from '../smtp/body.ts'
 import type { DeliveryRules } from '../smtp/session.ts'
+import { Changes } from '../smtp/state.ts'
+import { compatTransaction } from './compat.ts'
+import { bindLegacy } from './plugins.ts'
 
 const address = (a: unknown): CoreAddress => {
   const text = typeof a === 'string' ? a : String((a as { address?: unknown }).address ?? a)
@@ -94,8 +113,84 @@ async function queueBody(contents: unknown, options: SendOptions): Promise<Buffe
   return Buffer.concat(out)
 }
 
+const fixedEnvelope = (): never => {
+  throw new Error('the envelope of a generated message cannot change')
+}
+
+/** A message the server generated or a v3 plugin sent, as a transaction with no session (v3 `createTransaction(null)`). */
+class GeneratedTransaction implements Transaction<MessageBody> {
+  readonly session = randomUUID().toUpperCase() as SessionId
+  readonly id = `${this.session}.1` as TransactionId
+  readonly traceId = randomBytes(16).toString('hex') as TraceId
+  readonly tenant = null
+  readonly scope = SERVER_SCOPE
+  readonly startedAt = Date.now()
+  readonly relaying = false
+  readonly mailParams = {}
+  readonly changes = new Changes()
+  readonly decisions = []
+  readonly envelope: EnvelopeEditor = {
+    setMailFrom: fixedEnvelope,
+    addRecipient: fixedEnvelope,
+    replaceRecipient: fixedEnvelope,
+    removeRecipient: fixedEnvelope,
+  }
+  readonly body = new MessageBody()
+  readonly mailFrom: CoreAddress
+  readonly rcpts: Transaction['rcpts']
+  readonly notes: Notes
+  // biome-ignore lint/suspicious/noExplicitAny: the v3 Transaction is untyped
+  readonly legacy: any
+
+  constructor(mail: GeneratedMessage) {
+    this.mailFrom = mail.mailFrom
+    this.rcpts = mail.rcpts.map((address) => ({ address, params: {}, status: 'accepted', scopeDomain: null }))
+    this.legacy = compatTransaction(
+      this.id,
+      () => this.body.headers,
+      () => this.body,
+    )
+    this.legacy.mail_from = mail.mailFrom
+    this.legacy.rcpt_to = [...mail.rcpts]
+    Object.assign(this.legacy.notes, mail.notes)
+    this.notes = createNotes('transaction', this.legacy.notes)
+    this.body.push(mail.message)
+  }
+
+  get headers() {
+    return this.body.headers
+  }
+
+  get results(): ResultStore {
+    return this.legacy.results
+  }
+}
+
+/**
+ * v3 `outbound.send_trans_email` for mail the server queues itself (DSNs, TLS reports) and mail v3 plugins send:
+ * `pre_send_trans_email` runs on a transaction with no session, a v3 plugin's connection holding only that
+ * transaction, as in v3. Its header and note edits are queued; verdicts and crashes are ignored, as v3's
+ * `pre_send_trans_email_respond` ignored them.
+ */
+export function sendTransEmail(kernel: HookKernel<HarakaHooks>): PrepareGenerated {
+  return async (mail) => {
+    const txn = new GeneratedTransaction(mail)
+    await txn.body.end()
+    const connection = { transaction: txn.legacy }
+    logger.add_log_methods(connection)
+    txn.legacy.results = new HarakaResults(connection as never)
+    bindLegacy(txn, { connection: connection as never })
+    await kernel.lifecycle('pre_send_trans_email', txn, txn)
+    return { ...mail, notes: jsonNotes(txn.legacy.notes), message: await txn.body.bytes() }
+  }
+}
+
 /** v3 `outbound.send_email` into the v4 queue: local recipients to the delivery step, the rest to outbound. */
-export function queueSender(queue: QueueStore, rules: Pick<DeliveryRules, 'domain'>): outbound.OutboundSender {
+export function queueSender(
+  queue: QueueStore,
+  rules: Pick<DeliveryRules, 'domain'>,
+  prepare?: PrepareGenerated,
+): outbound.OutboundSender {
   return async ({ from, to, contents, options }) => {
     const signal = AbortSignal.timeout(30_000)
     const rcpts = []
@@ -112,20 +207,26 @@ export function queueSender(queue: QueueStore, rules: Pick<DeliveryRules, 'domai
       })
     }
     const opts = (options ?? {}) as SendOptions
-    const body = await queueBody(contents, opts)
+    const mail: GeneratedMessage = {
+      mailFrom: address(from),
+      rcpts: rcpts.map((r) => r.address),
+      notes: jsonNotes(opts.notes ?? {}),
+      message: await queueBody(contents, opts),
+    }
+    const ready = prepare ? await prepare(mail) : mail
     const items = await queue.enqueue(
       {
         traceId: randomBytes(16).toString('hex') as TraceId,
         tenant: null,
-        mailFrom: address(from),
+        mailFrom: mail.mailFrom,
         mailParams: {},
         rcpts,
-        notes: jsonNotes(opts.notes ?? {}),
+        notes: ready.notes,
         origin: { session: null, txn: null, remoteIp: null, auth: null },
         dsn: {},
         body: new ReadableStream<Uint8Array>({
           start(controller) {
-            controller.enqueue(body)
+            controller.enqueue(ready.message)
             controller.close()
           },
         }),
