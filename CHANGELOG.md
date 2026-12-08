@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(core): suppression list service interface
+- feat(bulk-inject): Handlebars-subset templates
+- feat(bulk-inject): POST /api/v1/inject API
+- feat(suite): add the bulk-inject service
 - test(queue-postgres): hold queued items on a frozen clock
 - test(outbound): pick a fresh DNS fixture port on UDP clash
 - test(haraka): wait for start-up queue scan
