@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ApiError } from '../src/api.ts'
+import { ApiClient, ApiError } from '../src/api.ts'
 import { describeError, formatTime, relativeTime } from '../src/format.ts'
 import { parsePrometheus, summarize } from '../src/metrics.ts'
 import { accessOf, allowed, canManageDomains, home, sections } from '../src/nav.ts'
@@ -16,6 +16,7 @@ import {
   pendingRecipients,
   replyText,
 } from '../src/queue.ts'
+import { mailboxText, policyFromForm, RetentionApi, type RunReport, runSummary, scopeText } from '../src/retention.ts'
 import { formatRoute, parseRoute } from '../src/routes.ts'
 import { dnsCounts, dnsWarnings, type DomainStatus, domainSeverity } from '../src/dns-status.ts'
 import { OPERATOR_REQUIRED, type QueueItem, queueQuery } from '../src/server-api.ts'
@@ -279,7 +280,19 @@ test('role-based navigation', () => {
   const user = accessOf({ tenant: 'acme' })
   assert.deepEqual(
     sections(op).map((s) => s.view),
-    ['dashboard', 'domains', 'accounts', 'groups', 'aliases', 'tenants', 'queue', 'bans', 'certificates', 'me'],
+    [
+      'dashboard',
+      'domains',
+      'accounts',
+      'groups',
+      'aliases',
+      'tenants',
+      'queue',
+      'bans',
+      'certificates',
+      'retention',
+      'me',
+    ],
   )
   assert.deepEqual(
     sections(ta).map((s) => s.view),
@@ -544,4 +557,50 @@ test('the webmail link shows when the webmail answers at its URL', async () => {
     }),
     null,
   )
+})
+
+test('retention forms and text', async () => {
+  assert.deepEqual(policyFromForm({ scope: 'install', mailbox: 'Trash', days: '30' }), {
+    scope: { type: 'install' },
+    mailbox: { type: 'role', role: 'Trash' },
+    days: 30,
+    archive: false,
+  })
+  assert.deepEqual(policyFromForm({ scope: 'tenant', target: ' t1 ', mailbox: 'all', days: '7', archive: 'on' }), {
+    scope: { type: 'tenant', tenant: 't1' },
+    mailbox: { type: 'all' },
+    days: 7,
+    archive: true,
+  })
+  assert.deepEqual(
+    policyFromForm({ scope: 'principal', target: 'a@b', mailbox: 'name', mailboxValue: 'Lists/x', days: '1' }),
+    {
+      scope: { type: 'principal', principal: 'a@b' },
+      mailbox: { type: 'name', name: 'Lists/x' },
+      days: 1,
+      archive: false,
+    },
+  )
+  assert.match(policyFromForm({ scope: 'tenant', mailbox: 'all', days: '1' }) as string, /Name the tenant/)
+  assert.match(policyFromForm({ scope: 'install', mailbox: 'name', days: '1' }) as string, /mailbox name/)
+  assert.match(policyFromForm({ scope: 'install', mailbox: 'all', days: '0.5' }) as string, /whole number/)
+  assert.deepEqual((policyFromForm({ days: '3' }) as { mailbox: unknown }).mailbox, { type: 'role', role: '' })
+  assert.equal(scopeText({ type: 'install' }), 'Everyone')
+  assert.equal(scopeText({ type: 'tenant', tenant: 't' }), 'Tenant t')
+  assert.equal(scopeText({ type: 'principal', principal: 'p1', name: 'a@b' }), 'a@b')
+  assert.equal(scopeText({ type: 'principal', principal: 'p1' }), 'p1')
+  assert.equal(mailboxText({ type: 'all' }), 'All mailboxes')
+  assert.equal(mailboxText({ type: 'role', role: '\\Trash' }), 'Trash (special use)')
+  assert.equal(mailboxText({ type: 'name', name: 'X' }), 'X')
+  const r = { dryRun: false, messages: 3, bytes: 2048, accounts: 2, archived: 1, held: 1, tombstones: 4, errors: ['x'] }
+  assert.equal(
+    runSummary(r as unknown as RunReport),
+    'Deleted 3 messages (2 KB) in 2 accounts, 1 archived, 1 accounts on hold skipped, 4 tombstones trimmed, 1 errors',
+  )
+  const answer = (status: number) =>
+    new RetentionApi(
+      new ApiClient({ base: '/api/v1', csrf: () => null, fetch: async () => new Response('', { status }) }),
+    )
+  assert.equal(await answer(404).status(), null)
+  await assert.rejects(answer(500).status(), (e: ApiError) => e.status === 500)
 })

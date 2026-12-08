@@ -101,6 +101,7 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
         },
         store: { main: { driver: 'memory', blob: 'memory' }, search: { dir: path.join(tmp, 'search') } },
         queue: { main: { dir: path.join(tmp, 'queue'), fsync: false } },
+        retention: { main: { enabled: true }, archive: { dir: path.join(tmp, 'archive') } },
         outbound: { main: { me: ME } },
         auth: {
           // PLAIN without TLS lets tests submit over a plain loopback socket.
