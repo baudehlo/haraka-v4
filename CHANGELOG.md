@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(lists): rate-limit confirmation mail
+- fix(lists): refuse cross-site form posts
 - feat(webmail): S/MIME sign, verify, encrypt, decrypt
 - feat(webmail): [smime] enabled and trust roots
 - feat(webmail): S/MIME trusts the system CA store too
