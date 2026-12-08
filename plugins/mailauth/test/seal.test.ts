@@ -165,9 +165,14 @@ describe('createArcSealer (the port of haraka-plugin-arc)', () => {
     assert.ok(lines.some((l) => /not sealed/.test(l)))
   })
 
-  it('a second hop seals over the existing set: i=2 cv=pass', async () => {
+  it('a second hop seals over the existing set: i=2 cv=pass', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
     const first = hop('forward.test')
-    const sealed = `${(await first.seal({ item: forwarded('boss@author.test'), body: body(authorMessage()) })) as string}${authorMessage()}`
+    const raw = authorMessage()
+    const set = (await first.seal({ item: forwarded('boss@author.test'), body: body(raw) })) as string
+    // the next hop runs in a later second
+    t.mock.timers.tick(1000)
+    const sealed = `${set}${raw}`
     const second = hop('second.test', memoryKeyStore([dkimKey('second.test', 'arc2', pem(rsa.privateKey))]))
     const block = await second.seal({ item: forwarded('bounces@forward.test', '198.51.100.7'), body: body(sealed) })
     assert.match(block as string, /^ARC-Seal: i=2; a=rsa-sha256; t=\d+; cv=pass; d=second\.test;/)
@@ -184,7 +189,8 @@ describe('createArcSealer (the port of haraka-plugin-arc)', () => {
 
   it('a broken chain is sealed once with cv=fail, then never again', async () => {
     const first = hop('forward.test')
-    const sealedOnce = `${(await first.seal({ item: forwarded('boss@author.test'), body: body(authorMessage()) })) as string}${authorMessage()}`
+    const raw = authorMessage()
+    const sealedOnce = `${(await first.seal({ item: forwarded('boss@author.test'), body: body(raw) })) as string}${raw}`
     const second = hop('second.test', memoryKeyStore([dkimKey('second.test', 'arc2', pem(rsa.privateKey))]))
     const changed = sealedOnce.replace('the invoice', 'the new invoice')
     const block = await second.seal({ item: forwarded('bounces@forward.test'), body: body(changed) })
