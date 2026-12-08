@@ -1,0 +1,25 @@
+{
+  "name": "@haraka/suppression",
+  "version": "4.0.0-dev.0",
+  "private": true,
+  "description": "Per-tenant suppression lists: hard bounces, ARF feedback-loop complaints, RFC 8058 one-click unsubscribes",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.22"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@haraka/config": "^2.1.0",
+    "@haraka/core": "*",
+    "@haraka/smtp": "*",
+    "haraka": "*",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@haraka/testing": "*",
+    "@types/pg": "^8.23.1"
+  }
+}

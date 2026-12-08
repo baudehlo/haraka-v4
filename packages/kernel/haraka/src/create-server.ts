@@ -506,6 +506,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
         ...(cluster && { shaping: { backend: cluster, workers: 1 } }),
       })(c)
     },
+    suppression: async (c) => (await import('@haraka/suppression')).suppressionService(c),
     ...extensionServices,
   }
   try {
@@ -881,6 +882,7 @@ const lazyPlugins: Readonly<Record<string, () => Promise<AnyPluginDefinition>>> 
   dkim: async () => (await import('@haraka/mailauth')).dkimCheck,
   arc: async () => (await import('@haraka/mailauth')).arcCheck,
   dmarc: async () => (await import('@haraka/mailauth')).dmarcCheck,
+  fbl: async () => (await import('@haraka/suppression')).fblPlugin,
   auth_results: async () => (await import('@haraka/mailauth')).authResultsPolicy,
   junk: async () => (await import('@haraka/mailauth')).junkPolicy,
 }
