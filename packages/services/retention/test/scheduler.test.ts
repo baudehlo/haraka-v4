@@ -85,14 +85,30 @@ describe('retention scheduler', () => {
   it('start checks at once and stop waits for the run, aborting it', async () => {
     const w = world()
     let aborted = false
+    let begin = () => {}
+    const started = new Promise<void>((resolve) => {
+      begin = resolve
+    })
     const s = w.scheduler('a', async (signal) => {
+      begin()
       await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()))
       aborted = signal.aborted
     })
     const first = s.start()
     assert.equal(s.tick(), first, 'a tick during a run joins it')
-    await new Promise((resolve) => setTimeout(resolve, 5))
+    await started
     await s.stop()
     assert.equal(aborted, true)
+  })
+
+  it('stop before the run starts skips the run and drops the lease', async () => {
+    const w = world()
+    const s = w.scheduler('a')
+    const first = s.start()
+    await s.stop()
+    await first
+    assert.deepEqual(w.ran, [])
+    assert.equal(await w.state.lease(), null)
+    assert.deepEqual(w.errors, [])
   })
 })

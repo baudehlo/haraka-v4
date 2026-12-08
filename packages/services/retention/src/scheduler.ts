@@ -54,7 +54,8 @@ export function createScheduler(o: SchedulerOptions) {
     )
     renew.unref()
     try {
-      await o.run(stop.signal)
+      // stop() can land while due() or acquire() awaits; a run started then would begin after shutdown.
+      if (!stop.signal.aborted) await o.run(stop.signal)
     } finally {
       clearInterval(renew)
       if ((await o.state.lease())?.owner === o.owner) await o.state.dropLease()
