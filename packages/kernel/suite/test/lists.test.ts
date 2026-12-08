@@ -87,7 +87,11 @@ before(async () => {
     {
       services: ['store', 'smtp', 'deliver', 'lists'],
       store: { main: { driver: 'memory', blob: 'memory', search: 'none' } },
-      lists: { main: { url: 'https://mail.local.test' }, store: { path: path.join(tmp, 'lists.sqlite') } },
+      lists: {
+        main: { url: 'https://mail.local.test' },
+        store: { path: path.join(tmp, 'lists.sqlite') },
+        limits: { per_ip: 3, per_address: 0, global: 0 },
+      },
       arc: { seal: { domain: 'local.test' } },
     },
     {
@@ -176,6 +180,22 @@ describe('mailing lists end to end (SMTP in, queue out)', () => {
     await send('alice@local.test', 'team@local.test', 'From: alice@local.test\nSubject: Third\n\nHello.')
     await waitFor(async () => (await remote('far@remote.test')).some((c) => c.text.includes('Third')), 'the third post')
     assert.ok(!(await remote('new@remote.test')).some((c) => c.text.includes('Third')))
+  })
+
+  it('the subscribe form answers 429 once one client IP is over lists.ini [limits] per_ip', async () => {
+    const statuses: number[] = []
+    for (let n = 0; n < 5 && statuses.at(-1) !== 429; n++) {
+      const res = await fetch(`http://127.0.0.1:${s.http}/lists/subscribe`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ l: 'team@local.test', email: `web${n}@remote.test` }).toString(),
+      })
+      await res.text()
+      statuses.push(res.status)
+    }
+    assert.equal(statuses.at(-1), 429)
+    assert.ok(statuses.slice(0, -1).every((st) => st === 200))
+    await waitFor(() => s.log.text().includes('more than 3 requests from 127.0.0.1'), 'the limit logged')
   })
 
   it('bounces: three hard bounces to a member VERP address disable it', async () => {

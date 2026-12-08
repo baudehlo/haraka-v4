@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@haraka/auth": "*",
+    "@haraka/ban": "*",
     "@haraka/core": "*",
     "@haraka/deliver": "*",
     "@haraka/message-index": "*",

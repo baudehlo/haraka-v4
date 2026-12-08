@@ -14,6 +14,7 @@ import type { DirectoryBackend, Principal } from '@haraka/auth'
 import type { ListDelivery, MailingLists, RecipientOutcome } from '@haraka/deliver'
 import type { QueueItem } from '@haraka/queue'
 import { hardBounce } from './bounce.ts'
+import type { RequestLimiter } from './limits.ts'
 import { ListMessage, mailbox, phrase, prefixSubject } from './message.ts'
 import type { ListSettings } from './settings.ts'
 import type { ConfirmAction, HeldMessage, ListStore } from './store.ts'
@@ -61,6 +62,8 @@ export interface ListEngineOptions {
   readonly confirmCooldownMs?: number
   /** Posts a list holds at most; more are refused. Default 1000. */
   readonly maxHeld?: number
+  /** Bounds the `+subscribe`, `+unsubscribe` and `+help` replies; without it only the per-address cooldown holds. */
+  readonly limiter?: RequestLimiter
   readonly now?: () => number
 }
 
@@ -452,6 +455,14 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
     // RFC 3834 §2: an automatic message is never answered (a vacation reply to a confirmation request, a bounce)
     if (d.item.mailFrom.isNull() || d.item.mailFrom.address === '' || automatic(msg))
       return discarded('automatic message to a list command address')
+    // these reply to the sender, which anyone can forge: the victim's address from the attacker's IP
+    const replies = verb === 'help' || verb === 'subscribe' || (verb === 'unsubscribe' && !arg)
+    if (
+      replies &&
+      o.limiter &&
+      !(await o.limiter.admit({ ip: d.item.origin.remoteIp, address: sender }, signal, d.log))
+    )
+      return discarded('request limit')
     switch (verb) {
       case 'subscribe':
       case 'unsubscribe':

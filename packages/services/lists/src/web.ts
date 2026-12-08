@@ -2,6 +2,7 @@ import type { Cancellable, PrincipalId } from '@haraka/core'
 import { HarakaError } from '@haraka/core'
 import type { DirectoryBackend } from '@haraka/auth'
 import type { ListEngine } from './engine.ts'
+import type { RequestLimiter } from './limits.ts'
 import { listAddress, listSettings, listSettingsDefaults } from './settings.ts'
 import type { ListStore, SubscriberStatus } from './store.ts'
 
@@ -9,12 +10,14 @@ export interface ListsHttpOptions {
   readonly engine: ListEngine
   readonly store: ListStore
   readonly directory: Pick<DirectoryBackend, 'principal' | 'resolveAddress'>
+  /** Bounds the subscribe form; without it only the per-address cooldown holds. */
+  readonly limiter?: RequestLimiter
 }
 
 const html = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string)
 
-function page(title: string, body: string, status = 200): Response {
+function page(title: string, body: string, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
       `<title>${html(title)}</title></head><body style="font-family:system-ui;max-width:32rem;margin:3rem auto">` +
@@ -25,6 +28,7 @@ function page(title: string, body: string, status = 200): Response {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store',
         'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
+        ...headers,
       },
     },
   )
@@ -50,7 +54,7 @@ async function formOf(request: Request): Promise<URLSearchParams> {
  * form. A `GET` never changes anything: mail scanners and link previews fetch URLs from messages.
  */
 export function listsPublicHandler(o: ListsHttpOptions) {
-  return async (request: Request, signal: Cancellable): Promise<Response> => {
+  return async (request: Request, signal: Cancellable, client?: { readonly ip: string }): Promise<Response> => {
     const url = new URL(request.url)
     const q = url.searchParams
     const post = request.method === 'POST'
@@ -93,6 +97,10 @@ export function listsPublicHandler(o: ListsHttpOptions) {
             400,
           )
         }
+        if (o.limiter && !(await o.limiter.admit({ ip: client?.ip ?? null, address }, signal)))
+          return page(`Subscribe to ${list}`, '<p>Too many requests. Try again later.</p>', 429, {
+            'retry-after': String(Math.ceil(o.limiter.windowMs / 1000)),
+          })
         const r = await o.directory.resolveAddress(list, signal).catch(() => null)
         if (r?.type === 'list') await o.engine.request(r.list.id, address, 'subscribe', signal)
         // the same answer either way: the form does not tell who is subscribed or which lists exist

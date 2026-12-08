@@ -1,10 +1,11 @@
 import type { AddressResolution, Principal } from '@haraka/auth'
-import { openSqliteDb } from '@haraka/auth'
+import { openSqliteDb, SqlKeyValueStore } from '@haraka/auth'
 import type { PrincipalId, QueueId } from '@haraka/core'
 import { createLogger, jsonSink } from '@haraka/core'
 import type { ListDelivery, RecipientOutcome } from '@haraka/deliver'
 import type { QueueItem } from '@haraka/queue'
 import { createListEngine, type ListEngineOptions, type ListMail } from '../src/engine.ts'
+import { createRequestLimiter, type RequestLimits } from '../src/limits.ts'
 import { listSettings, listSettingsDefaults, type ListSettings } from '../src/settings.ts'
 import { ListStore, migrateLists } from '../src/store.ts'
 
@@ -44,7 +45,7 @@ export function toAddress(raw: string): QueueItem['mailFrom'] {
 }
 
 let n = 0
-export function item(from = 'alice@example.com'): QueueItem {
+export function item(from = 'alice@example.com', remoteIp: string | null = '192.0.2.1'): QueueItem {
   n++
   return {
     id: `Q${n}` as QueueId,
@@ -55,7 +56,7 @@ export function item(from = 'alice@example.com'): QueueItem {
     mailParams: {},
     rcpts: [],
     notes: {},
-    origin: { session: null, txn: null, remoteIp: '192.0.2.1', auth: null },
+    origin: { session: null, txn: null, remoteIp, auth: null },
     size: 0,
     queuedAt: 0,
     nextAttemptAt: 0,
@@ -82,6 +83,7 @@ export const POST = mail({
 export async function setup(
   settings: Partial<Record<keyof ListSettings, unknown>> = {},
   extra: Partial<ListEngineOptions> = {},
+  limits?: Partial<RequestLimits>,
 ) {
   let clock = 1_000_000
   const now = () => clock
@@ -90,6 +92,7 @@ export async function setup(
   const members = ['alice@example.com', 'bob@remote.test']
   const sent: ListMail[] = []
   const { log, lines } = logger()
+  const limiter = limits && createRequestLimiter({ kv: new SqlKeyValueStore(db, now, 'list_kv'), log, limits })
   const directory = {
     async principal(id: PrincipalId) {
       return id === LIST.id ? LIST : null
@@ -111,11 +114,18 @@ export async function setup(
       domain === 'strict.test' ? 'reject' : domain === 'down.test' ? Promise.reject(new Error('SERVFAIL')) : 'none',
     log,
     now,
+    ...(limiter && { limiter }),
     ...extra,
   })
-  const deliver = (raw: string, detail: string | null = null, from = 'alice@example.com', size?: number) => {
+  const deliver = (
+    raw: string,
+    detail: string | null = null,
+    from = 'alice@example.com',
+    size?: number,
+    ip: string | null = '192.0.2.1',
+  ) => {
     const d: ListDelivery = {
-      item: item(from),
+      item: item(from, ip),
       address: toAddress(detail ? `team+${detail}@example.com` : 'team@example.com'),
       list: LIST,
       detail,
@@ -143,6 +153,7 @@ export async function setup(
     deliver,
     text,
     directory,
+    limiter,
     tick: (ms: number) => {
       clock += ms
     },
