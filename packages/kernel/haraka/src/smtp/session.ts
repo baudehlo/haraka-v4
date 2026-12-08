@@ -411,6 +411,11 @@ export class SessionDriver implements CompatHost {
         return this.#auth(c.mechanism, c.initialResponse)
       case 'UNKNOWN':
         if (c.name.toUpperCase() === 'XCLIENT') return this.#xclient(c.rest)
+        // the listener reads a PROXY header before the session starts; a PROXY line now came from the client
+        if (c.name.toUpperCase() === 'PROXY') {
+          const why = this.session.proxy ? 'PROXY already applied' : 'PROXY not allowed'
+          return this.#submit(r(421, '4.7.0', why), 'close')
+        }
         return this.#unrecognized(c.name, c.rest)
       // RFC 5321 §4.1.1.8: HELP answers 214, as in v3
       case 'HELP':
