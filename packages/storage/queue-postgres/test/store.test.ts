@@ -298,13 +298,13 @@ test('a failed wake is logged and retried', async () =>
     const clock = testClock()
     const store = await open(ref, { log: logTo(lines), clock })
     try {
-      await store.enqueue({ ...request({ rcpts: ['a@x.example'] }), holdUntil: clock.now() + 30 })
       await sql(
         ref,
         `CREATE FUNCTION no_promote() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
            RAISE EXCEPTION 'no' USING ERRCODE = '23514'; END $$;
          CREATE TRIGGER no_promote BEFORE UPDATE ON items FOR EACH ROW EXECUTE FUNCTION no_promote()`,
       )
+      await store.enqueue({ ...request({ rcpts: ['a@x.example'] }), holdUntil: clock.now() + 30 })
       await waitFor(() => lines.some((l) => l.includes('queue wake failed')), 'the failed wake')
       await assert.rejects(store.stats(), { code: 'QUEUE_IO' })
     } finally {

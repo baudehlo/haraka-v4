@@ -83,8 +83,13 @@ export const SCHEMA_VERSION = MIGRATIONS.length
 /** A schema name that needs no quoting: it comes from config. */
 export const SAFE_NAME = /^[a-z_][a-z0-9_]{0,62}$/
 
-/** SQLSTATEs of two processes creating the same object at once: the loser runs the migration again. */
-const RACED = new Set(['23505', '42P06', '42P07', '42710'])
+/**
+ * SQLSTATEs of two processes creating the same object at once, and of YugabyteDB's conflicting DDL (40001): the loser
+ * runs the migration again.
+ */
+const RACED = new Set(['23505', '42P06', '42P07', '42710', '40001', '40P01'])
+/** YugabyteDB can take seconds to settle a concurrent DDL, so the loser waits a little more each time. */
+const MIGRATE_ATTEMPTS = 8
 
 /**
  * Creates `schema` and brings it to SCHEMA_VERSION. The version row is locked while a migration runs, so processes
@@ -109,7 +114,8 @@ export async function migrateQueueSchema(client: pg.ClientBase, schema: string):
       return { from, to: Math.max(from, SCHEMA_VERSION) }
     } catch (err) {
       await client.query('ROLLBACK')
-      if (attempt >= 3 || !RACED.has(String((err as { code?: unknown }).code))) throw err
+      if (attempt >= MIGRATE_ATTEMPTS || !RACED.has(String((err as { code?: unknown }).code))) throw err
+      await new Promise((r) => setTimeout(r, 50 * 2 ** attempt * Math.random()))
     }
   }
 }
