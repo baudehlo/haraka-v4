@@ -26,7 +26,9 @@ const DOMAIN = 'example.test'
 const HOST = `mail.${DOMAIN}`
 const ADMIN = { user: `admin@${DOMAIN}`, pass: 'admin-password-1' }
 const BOB = { user: `bob@${DOMAIN}`, pass: 'bob-password-e2e-1' }
-/** The remote sender domain: SPF, DKIM and DMARC records for mail it sends to the MX from 127.0.0.1. */
+/** The internet client the MX hears over XCLIENT: SPF skips the loopback peer, a private address. */
+const REMOTE_IP = '1.1.1.10'
+/** The remote sender domain: SPF, DKIM and DMARC records for mail it sends to the MX from `REMOTE_IP`. */
 const SENDER = 'sender.test'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-e2e-'))
@@ -59,7 +61,7 @@ function zoneOf(result: QuickstartResult): Zone {
     }
   }
   const spki = senderKey.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
-  zone[SENDER] = { TXT: ['v=spf1 ip4:127.0.0.1 -all'] }
+  zone[SENDER] = { TXT: [`v=spf1 ip4:${REMOTE_IP} -all`] }
   zone[`s1._domainkey.${SENDER}`] = { TXT: [`v=DKIM1; k=rsa; p=${spki}`] }
   zone[`_dmarc.${SENDER}`] = { TXT: ['v=DMARC1; p=reject'] }
   return zone as Zone
@@ -101,6 +103,7 @@ before(async () => {
   setIni('outbound.ini', 'relay', 'port', sink.port)
   setIni('ban.ini', 'main', 'allowlist', '192.0.2.0/24')
   setIni('ban.ini', 'main', 'ip_threshold', 3)
+  setIni('smtp.ini', 'xclient', 'hosts', '127.0.0.1')
   await bootServer()
 })
 after(async () => {
@@ -259,6 +262,10 @@ async function smtpSend(
     assert.match(await c.smtp('STARTTLS'), /^220 /m)
     await c.starttls()
     await c.smtp('EHLO client.test')
+    if (listener === 'mx') {
+      assert.match(await c.smtp(`XCLIENT ADDR=${REMOTE_IP}`), /^220 /m)
+      await c.smtp('EHLO client.test')
+    }
     if (opts.auth) {
       const plain = Buffer.from(`\0${opts.auth.user}\0${opts.auth.pass}`).toString('base64')
       assert.match(await c.smtp(`AUTH PLAIN ${plain}`), /^235 /m)
@@ -688,7 +695,7 @@ describe('the quickstart install, end to end', () => {
   })
   test('graceful drain: SIGTERM to `haraka -c` lets a session in DATA finish; the message is delivered', async () => {
     await server.close()
-    const cli = path.join(import.meta.dirname, '..', '..', 'packages', 'kernel', 'haraka', 'src', 'cli.ts')
+    const cli = path.join(import.meta.dirname, '..', '..', 'packages', 'kernel', 'haraka', 'src', 'bin.ts')
     const child = spawn(process.execPath, [cli, '-c', root], { stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''
     child.stdout.on('data', (d: Buffer) => {
