@@ -6,7 +6,14 @@ import { after, test } from 'node:test'
 import { createLogger, type QueueId } from '@haraka/core'
 import type { Destination, QueueItem } from '@haraka/queue'
 import { waitFor } from '@haraka/testing'
-import { delivered, EventLog, readBody, remote, request, testClock } from '../../../../conformance/server/queue/kit.ts'
+import {
+  delivered,
+  EventLog,
+  readBody,
+  remote,
+  request,
+  type TestClock,
+} from '../../../../conformance/server/queue/kit.ts'
 import {
   createPostgresQueueStore,
   destKey,
@@ -33,6 +40,21 @@ async function open(ref: QueueRef, opts: Partial<PostgresQueueStoreOptions> = {}
   const store = createPostgresQueueStore({ url: ref.url, schema: ref.schema, dir: ref.dir, ...opts })
   await store.opened
   return store
+}
+
+/**
+ * A clock that moves only when the test advances it. With the wall clock, an enqueue slower than the hold (a body fsync
+ * under load) queues the item already due, so it is ready at once and never waits for a wake.
+ */
+function frozenClock(): TestClock {
+  let now = Date.now()
+  return {
+    now: () => now,
+    monotonic: () => now,
+    advance: (ms) => {
+      now += ms
+    },
+  }
 }
 
 const logTo = (lines: string[]) =>
@@ -126,7 +148,7 @@ test('hint(): a hint source wakes the scheduler for work another process queued'
 
 test('without any hint, a deferred item another process queued is promoted by the timer and the poll', async () =>
   withQueue(async (ref) => {
-    const clock = testClock()
+    const clock = frozenClock()
     const store = await open(ref, { clock })
     const other = await open(ref, { clock })
     try {
@@ -135,7 +157,7 @@ test('without any hint, a deferred item another process queued is promoted by th
       await other.enqueue({ ...request({ rcpts: ['a@x.example'] }), holdUntil: clock.now() + 50 })
       await other.close()
       // the other process is gone before the item is due: this one's poll (ready()) finds and promotes it
-      await new Promise((r) => setTimeout(r, 60))
+      clock.advance(50)
       const ready = await store.ready()
       assert.equal(ready[0]?.count, 1)
       assert.deepEqual(woke, ['x.example'])
@@ -295,7 +317,7 @@ test('a serialization failure runs the transaction again; another failure is QUE
 test('a failed wake is logged and retried', async () =>
   withQueue(async (ref) => {
     const lines: string[] = []
-    const clock = testClock()
+    const clock = frozenClock()
     const store = await open(ref, { log: logTo(lines), clock })
     try {
       await sql(
@@ -305,7 +327,11 @@ test('a failed wake is logged and retried', async () =>
          CREATE TRIGGER no_promote BEFORE UPDATE ON items FOR EACH ROW EXECUTE FUNCTION no_promote()`,
       )
       await store.enqueue({ ...request({ rcpts: ['a@x.example'] }), holdUntil: clock.now() + 30 })
-      await waitFor(() => lines.some((l) => l.includes('queue wake failed')), 'the failed wake')
+      clock.advance(30)
+      await waitFor(
+        () => lines.filter((l) => l.includes('queue wake failed')).length >= 2,
+        'the failed wake and its retry',
+      )
       await assert.rejects(store.stats(), { code: 'QUEUE_IO' })
     } finally {
       await store.close()
