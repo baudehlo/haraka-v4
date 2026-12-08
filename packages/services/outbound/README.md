@@ -16,6 +16,7 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 - Pools: RSET on checkout, `max_messages` per connection, idle QUIT; reuse only when the TLS policy is still met.
 - Scheduler: per-destination leases, `max_connections`, `max_per_destination`, per-class limits (`dsn`, `report`);
   a throttle reply halves a destination's limit; wakes on `onReady` plus a poll; crash → defer → quarantine after N.
+  With traffic shaping on, also limits per (egress source, MX site) (below).
 - Retries: replies classified (greylist, throttle, dns, connection, timeout, tls, protocol, transient, permanent);
   schedule with `*n` repeats, jitter and class minimums; past `max_age` it bounces 5.4.7 with the last error.
 - DSNs: RFC 3464 multipart/report, RET FULL/HDRS, ENVID, ORCPT, NOTIFY; one delay DSN per recipient after
@@ -46,7 +47,8 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 
 - Service: `outboundService(options?)` → `ServiceFactory` (options `transports`, `dialer`, `stsFetch`, `ca`,
   `hostname`, `configDir` for dkim_sign.ini `keys_dir`, `beforeQueue` for generated mail). Needs `queueStoreRef` and `dnsServiceRef`; uses `kvServiceRef`, `clockServiceRef`,
-  `metricsServiceRef`, `directoryServiceRef` and `dkimKeyStoreRef` when present. Provides `tlsReportsServiceRef` and
+  `metricsServiceRef`, `directoryServiceRef` and `dkimKeyStoreRef` when present; `shaping` gives a supervised worker
+  its `ShapingBackend` (`ipcShapingBackend`) and the worker count. Provides `tlsReportsServiceRef` and
   `dsnReporterRef` (DSNs for the delivery step's final outcomes). `main.me` defaults to the server's name (config/me).
 - `dkimSignPlugin(options?)`, `dkimKeyStoreRef`, `dkimSignConfigShape`, `fileKeyStore`, `memoryKeyStore`,
   `signMessage`, `signHeaders`, `BodyHasher`.
@@ -54,6 +56,8 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 - Building blocks: `OutboundRunner`, `SmtpTransport`, `ConnectionPool`, `StsResolver`, `httpsStsFetch`,
   `TlsReportCollector`, `sendTlsReports`, `stubResolver`, `matchTlsa`, the MX resolver, the DSN builder, the reply
   classifier, `outboundHookTable`, `deliveryContext`.
+- Traffic shaping: `TrafficShaper`, `SiteResolver`, `compileShaping`, `validateLayer`, `mergeLayers`,
+  `MemoryShapingCoordinator`, `ShapingBackend`, `ipcShapingBackend`, `shapingHub`, `TokenBucket`, `parseRate`.
 - `outboundConfigShape`, `toSettings`, `hostPort`.
 
 ## Configuration
@@ -72,6 +76,7 @@ timeouts apply at start). `enabled=false` on a reload stops new deliveries; atte
 | `[tls]` | `mode` (`opportunistic`; `none`, `required`: STARTTLS with any certificate, else the next MX; `verify`), `verify_domains`, `no_tls_domains` (recipient domains), `verify_hosts`, `no_tls_hosts` (MX names, addresses, CIDRs), `key`, `cert` (client certificate PEM files in config/, read at start, sent when an MX asks), `mta_sts` (true), `dane` (false), `dane_resolver`, `min_version` (`TLSv1.2`), `ca` |
 | `[tls_rpt]` | `enabled` (false), `org`, `contact`, `from` |
 | `[relay]` | `host`, `port` (25), `user`, `pass` (sent only over TLS unless `[tls] mode=none`), `lmtp` (false), `implicit_tls` (false) |
+| `[shaping]` | `enabled` (false): traffic shaping, see below |
 
 v3's keys (top level or `[main]`) are read for the v4 key they map to when that is unset: `disabled`, `tls` (`verified` is `verify`), `enable_tls`,
 `concurrency_max`, `inet_prefer`, `connect_timeout`, `pool_timeout`, `temp_fail_intervals`, `maxTempFailures`
@@ -93,6 +98,71 @@ with the item's `queue_id`. `DsnReporter.unverified` gives the setting to the va
 `dkim_sign.ini [main]`: `canonicalization` (`relaxed/relaxed`), `headers`, `oversign`, `expire` (0 = no `x=`),
 `keys_dir` (`dkim`, relative to the config directory). Add `dkim_sign` to `config/plugins` to sign.
 
+## Traffic shaping
+
+Off by default (`outbound.ini [shaping] enabled = false`): delivery then keeps v3's limits per destination and makes no
+extra DNS lookup. On, it adds limits per **egress path**, an (egress source, MX site) pair:
+
+- **MX site**: the MX hosts a domain's mail goes to. A provider site from the rules (`google` for every Gmail and
+  Workspace domain), else the sorted MX host set (`mx:mx1.example.net,mx2.example.net`), so domains sharing MX hosts
+  share one limit. A smarthost is `relay:<host>:<port>`; a domain with `mx_rollup: false`, an address literal or a
+  failed MX lookup is `domain:<name>`. Sites are cached for the MX TTL (1 min – 1 h, 50k domains).
+- **Egress sources and pools**: a source is a local address with its EHLO name (its PTR), optional warm-up schedule;
+  a pool is a weighted list of sources, picked in smooth weighted rotation among those with room now. An item's pool
+  comes from the pool header (authenticated senders only; the header is removed before delivery), its tenant, its
+  sender's domain, its recipient domain, else `default`. Without sources there is one, `default`, with the system's
+  address and `main.me`.
+- **Limits per path**: `max_connections` (one source to the site), `max_site_connections` (all sources),
+  `max_connection_rate`, `max_message_rate` (token buckets; `100/s`, `10/min`, `5000/h`, `500/day`, bursting at most one
+  second's worth), `max_deliveries_per_connection` (replaces `[pool] max_messages`). Under `smtp.ini nodes = N` each
+  worker keeps 1/N of every connection and rate limit.
+- **Automated backoff**: automation rules match the deferral and bounce replies of a path (`<code> <enhanced> <text>`)
+  in a sliding window; at `threshold` matches within `window` the coordinator sets an override for `duration`:
+  `throttle` (lower limits on the path), `suspend` (the path), `suspend_site` (every source to the site) or
+  `suspend_source` (the source everywhere: its IP is blocklisted). A repeat while the last override is live doubles the
+  duration, up to 8 times. The coordinator runs in the supervisor and reaches every worker over IPC (in the process
+  itself without a supervisor); `ShapingBackend` is the interface a cluster backend implements.
+- Leasing waits for room: the runner leases no more items of a site than its paths can take now, and an item whose
+  pool has no room after all is put off (`delayed`) without using an attempt.
+
+Rules are YAML or JSON with `version: 1`: the shipped baseline (`data/shaping.yaml`: Gmail, Microsoft 365, Outlook.com,
+Yahoo/AOL, iCloud, Fastmail, Proofpoint, Mimecast), then `config/shaping.json`, then `config/shaping.yaml`, each
+merged over the one before and reloaded live (a bad reload keeps the old rules). Every regex is compiled with re2js
+(linear time). `haraka shaping import kumo <shaping.toml>` converts a KumoMTA shaping file.
+
+```yaml
+version: 1
+default:                    # every site; limits merge key by key, automation is appended
+  max_connections: 10
+  sources: { ip2: { max_connections: 2 } }
+sites:
+  google:
+    mx_suffix: [.google.com, .googlemail.com]   # or `mx:` re2js regexes
+    max_message_rate: 100/s
+    automation:
+      - { match: '^421 4\.7\.28 ', threshold: 3, window: 10m, action: throttle, max_connections: 2, duration: 30m }
+domains:
+  example.net: { mx_rollup: false, max_connections: 1 }   # rollup (default): applies to the domain's site
+sources:
+  ip1: { address: 192.0.2.10, ehlo: mta1.example.com }
+  ip2:
+    address: 192.0.2.11
+    ehlo: mta2.example.com
+    warmup: { start: 2026-12-01, schedule: [{ day: 1, per_hour: 50, per_day: 500 }, { day: 8, per_day: 5000 }] }
+pools:
+  default: [ip1]
+  bulk: [{ source: ip1, weight: 1 }, { source: ip2, weight: 3 }]
+pool_selection:
+  header: X-Haraka-Pool
+  tenants: { acme: bulk }
+  sender_domains: { news.example.com: bulk }
+```
+
+`replace_base: true` on a site or domain entry drops the earlier layers' entry; `sources` and `pools` entries replace
+earlier ones by name. `GET /api/v1/outbound/shaping` (operator) shows the sources, pools, busy sites with their
+limits, and the live overrides, as one worker sees them. Metrics: `outbound_shaping_delayed_total{reason}`,
+`outbound_shaping_matches_total{action}`, `outbound_shaping_overrides{action}`, `outbound_egress_attempts_total{source}`.
+
 ## Standards
 
 RFC 5321, 1870, 2033, 2034, 2920, 3207, 3461 and 3464 (DSN), 3463, 3834, 4954, 6152, 6376 (DKIM), 6522, 6531, 6533,
@@ -102,7 +172,7 @@ RFC 5321, 1870, 2033, 2034, 2920, 3207, 3461 and 3464 (DSN), 3463, 3834, 4954, 6
 ## Depends on / used by
 
 - Depends on: `@haraka/core`, `@haraka/config/schema`, `@haraka/queue` (sender verdict),
-  `@haraka/smtp`, `@haraka/wire`, `@haraka/sasl`, `haraka` (service types).
+  `@haraka/smtp`, `@haraka/wire`, `@haraka/sasl`, `haraka` (service types), `re2js` and `yaml` (shaping rules).
 - Used by: `haraka` (built-in `outbound` service and `dkim_sign` plugin), `onboard` (DKIM keys), `plugin-bundled`.
 
 ## Tests
@@ -121,3 +191,6 @@ The tests deliver to a v4-engine SMTP sink over TCP (`conformance/outbound`), wi
 - After a mid-DATA failure the next MX is tried on the next attempt.
 - An expired lease from a crashed process becomes a deferral in the store; outbound fires no `deferred` hook for it.
 - DANE needs a DNSSEC-validating resolver on a trusted path (`dane_resolver`).
+- Shaping: the site of an item is known before leasing, its pool only after (it may depend on a header), so with
+  several pools a leased item can find its own pool full and is put off; limits are per host (shared by workers), not
+  per cluster; the `route` and `get_mx` hooks do not change the site an attempt was counted against.

@@ -20,7 +20,9 @@
     "@haraka/smtp": "*",
     "@haraka/utils": "3.0.1",
     "@haraka/wire": "*",
-    "haraka": "*"
+    "haraka": "*",
+    "re2js": "^2.10.0",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@haraka/testing": "*",

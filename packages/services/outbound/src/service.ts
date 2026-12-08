@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
+import { parse as parseYaml } from 'yaml'
 import { schema } from '@haraka/config/schema'
 import {
   clockServiceRef,
@@ -21,6 +23,9 @@ import { dsnReporter, dsnReporterRef, type GeneratedMessage, type PrepareGenerat
 import { httpsStsFetch, kvStsCache, memoryStsCache, type StsFetch, StsResolver } from './mta-sts.ts'
 import { ConnectionPool } from './pool.ts'
 import { OutboundRunner } from './runner.ts'
+import { compileShaping, ShapingError, type ShapingLayer, validateLayer } from './shaping.ts'
+import { TrafficShaper } from './traffic.ts'
+import { MemoryShapingCoordinator, type ShapingBackend } from './tsa.ts'
 import { TlsReportCollector, tlsReportsServiceRef } from './tls-rpt.ts'
 import { sendTlsReports, untilUtcMidnight } from './tls-rpt-send.ts'
 import { SmtpTransport } from './transport.ts'
@@ -51,6 +56,30 @@ export interface OutboundServiceOptions {
   readonly configDir?: string
   /** Runs before a DSN or TLS report is signed and queued: haraka runs `pre_send_trans_email` here, as v3 did. */
   readonly beforeQueue?: PrepareGenerated
+  /**
+   * Where shaping overrides live (a supervised worker: the supervisor, over IPC) and how many workers share this
+   * host's limits. Unset: a coordinator in this process, one worker.
+   */
+  readonly shaping?: { readonly backend: ShapingBackend; readonly workers: number }
+}
+
+/** The shipped rules, under config/shaping.json and config/shaping.yaml. */
+export const SHAPING_BASELINE = path.join(import.meta.dirname, '../data/shaping.yaml')
+
+/** One rules file for the config loader: checked on its own; layers are merged and cross-checked on compile. */
+export const shapingLayerSchema = {
+  '~standard': {
+    version: 1 as const,
+    vendor: 'haraka',
+    validate(value: unknown) {
+      try {
+        return { value: validateLayer(value) }
+      } catch (err) {
+        if (!(err instanceof ShapingError)) throw err
+        return { issues: [{ message: err.message, path: err.path }] }
+      }
+    },
+  },
 }
 
 /** A PEM file in config/, as v3 read tls.ini's `key` and `cert`. */
@@ -125,6 +154,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
         ...(clock && { now: () => clock.now() }),
         ...(dane && { dane }),
         tlsHosts: () => settings.tlsHosts,
+        egress: () => shaping(),
         implicitTls: (host) =>
           settings.relay?.implicitTls === true &&
           host.exchange === settings.relay.host &&
@@ -162,6 +192,51 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       const info = await ctx.services.find(directoryServiceRef)?.domain(domain)
       return ['local', 'alias'].includes(String(info?.kind))
     }
+    const coordinator = opts.shaping ? null : new MemoryShapingCoordinator(clock ? () => clock.now() : undefined)
+    const backend = opts.shaping?.backend ?? (coordinator as MemoryShapingCoordinator)
+    const baseline = validateLayer(parseYaml(readFileSync(SHAPING_BASELINE, 'utf8')))
+    const ruleFiles = [
+      await ctx.config.load('shaping.json', shapingLayerSchema),
+      await ctx.config.load('shaping.yaml', shapingLayerSchema),
+    ]
+    const rules = () => compileShaping([baseline, ...ruleFiles.map((f) => f.current().value as ShapingLayer)])
+    const makeShaper = () =>
+      new TrafficShaper({
+        dns,
+        shaping: rules(),
+        backend,
+        workers: opts.shaping?.workers ?? 1,
+        log,
+        ...(clock && { now: () => clock.now() }),
+        ...(ctx.services.find(metricsServiceRef) && { metrics: ctx.services.find(metricsServiceRef) }),
+      })
+    // made when shaping is first on, so an install that never enables it pays nothing; bad rules at boot fail the boot
+    let shaper: TrafficShaper | null = settings.shaping ? makeShaper() : null
+    let broken = false
+    const shaping = (): TrafficShaper | null => {
+      if (!settings.shaping) return null
+      if (shaper === null && !broken) {
+        try {
+          shaper = makeShaper()
+        } catch (err) {
+          broken = true
+          log.error(`traffic shaping stays off until the rules are fixed: ${(err as Error).message}`)
+        }
+      }
+      return shaper
+    }
+    for (const file of ruleFiles) {
+      file.subscribe(() => {
+        broken = false
+        if (!shaper) return
+        try {
+          shaper.setShaping(rules())
+          log.info(`${file.current().name} reloaded`)
+        } catch (err) {
+          log.error(`${file.current().name} reload ignored: ${(err as Error).message}`)
+        }
+      })
+    }
     const runner = new OutboundRunner({
       store,
       // HarakaHooks extends OutboundHooks: the composed kernel serves every outbound hook
@@ -176,6 +251,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       prepare,
       ...(ctx.services.find(metricsServiceRef) && { metrics: ctx.services.find(metricsServiceRef) }),
       localDomain,
+      shaper: shaping,
     })
     let reportTimer: NodeJS.Timeout | undefined
     const sendReports = async () => {
@@ -202,6 +278,17 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
     }
     return {
       name: 'outbound',
+      http: [
+        {
+          prefix: '/api/v1/outbound/shaping',
+          auth: 'operator',
+          async handle(request) {
+            if (request.method !== 'GET') return new Response('method not allowed\n', { status: 405 })
+            const s = shaping()
+            return Response.json(s ? { enabled: true, ...s.snapshot() } : { enabled: false })
+          },
+        },
+      ],
       provides: [
         { ref: tlsReportsServiceRef, impl: reports },
         {
@@ -225,6 +312,8 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
         delivering = null
         await runner.drain(deadlineMs)
         await pool.close()
+        shaper?.close()
+        backend.close()
       },
       health: () => [
         {

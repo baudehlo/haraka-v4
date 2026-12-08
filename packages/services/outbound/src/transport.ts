@@ -47,6 +47,17 @@ export interface SmtpTransportOptions {
   readonly clientCert?: TlsOptions['clientCert']
   /** TLS host lists by MX name or address (outbound.ini `[tls] verify_hosts`, `no_tls_hosts`), read per attempt. */
   readonly tlsHosts?: () => TlsHostLists
+  /** Traffic shaping, when on: an egress source's EHLO name, its connection rate, transactions per connection. */
+  readonly egress?: () => EgressShaping | null
+}
+
+/** What the transport asks of traffic shaping (`TrafficShaper`) for the item being delivered. */
+export interface EgressShaping {
+  /** The EHLO name of the source with this local address. */
+  ehlo(localAddress: string | undefined): string | undefined
+  /** Resolves when the item's path may open one more connection. */
+  connect(item: QueueItem, signal?: Cancellable): Promise<void>
+  maxMessages(item: QueueItem): number | undefined
 }
 
 /** A recipient's outcome with the host that gave the reply, for a DSN's Remote-MTA. */
@@ -161,7 +172,7 @@ export class SmtpTransport implements OutboundTransport {
         const ip = pooled.target.ip
         try {
           const result = await this.#send(pooled, item, pending, host, ip, policyAt(ip), body, null)
-          this.#o.pool.give(key, pooled)
+          this.#o.pool.give(key, pooled, this.#o.egress?.()?.maxMessages(item))
           return { ...result, tlsAttempts: attempts, tlsa }
         } catch (err) {
           if (!(err instanceof SmtpFailure)) throw err
@@ -196,7 +207,7 @@ export class SmtpTransport implements OutboundTransport {
           const session = await this.#session(item, ip, host, ipPolicy, attempts, log, signal)
           client = session.client
           const result = await this.#send(client, item, pending, host, ip, ipPolicy, body, session.attempt)
-          this.#o.pool.give(key, client)
+          this.#o.pool.give(key, client, this.#o.egress?.()?.maxMessages(item))
           return { ...result, tlsAttempts: attempts, tlsa }
         } catch (err) {
           if (!(err instanceof SmtpFailure)) throw err
@@ -242,10 +253,12 @@ export class SmtpTransport implements OutboundTransport {
     }
   }
 
-  async #connect(ip: string, host: MxHost, policy: TlsPolicy, log: Logger, signal?: Cancellable) {
+  async #connect(item: QueueItem, ip: string, host: MxHost, policy: TlsPolicy, log: Logger, signal?: Cancellable) {
+    const egress = this.#o.egress?.()
+    await egress?.connect(item, signal)
     return SmtpClient.connect(
       this.#target(ip, host, policy),
-      { helo: this.#o.helo, mode: this.#o.mode, timeouts: this.#o.timeouts },
+      { helo: egress?.ehlo(host.bindIp) ?? this.#o.helo, mode: this.#o.mode, timeouts: this.#o.timeouts },
       this.#dial,
       log,
       signal as AbortSignal | undefined,
@@ -304,7 +317,7 @@ export class SmtpTransport implements OutboundTransport {
 
   /** Opens a new connection with STARTTLS and AUTH as the policy and host require. */
   async #session(
-    _item: QueueItem,
+    item: QueueItem,
     ip: string,
     host: MxHost,
     policy: TlsPolicy,
@@ -327,7 +340,7 @@ export class SmtpTransport implements OutboundTransport {
       attempts.push(a)
       return a
     }
-    let client = await this.#connect(ip, host, policy, log, signal)
+    let client = await this.#connect(item, ip, host, policy, log, signal)
     let step: Step = this.#step(policy, client, host)
     if (step.step === 'starttls') {
       try {
@@ -340,7 +353,7 @@ export class SmtpTransport implements OutboundTransport {
         record('failure', null, failure)
         if (!policy.fallbackToCleartext) throw new SmtpFailure('starttls', tlsFailureReply(failure, policy), false)
         log.info(`${host.exchange}[${ip}]: STARTTLS failed (${err.message}); retrying in cleartext`)
-        client = await this.#connect(ip, host, { ...policy, mode: 'none' }, log, signal)
+        client = await this.#connect(item, ip, host, { ...policy, mode: 'none' }, log, signal)
         step = { step: 'proceed', report: 'cleartext' }
       }
     }

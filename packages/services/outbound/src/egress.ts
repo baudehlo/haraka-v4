@@ -1,0 +1,100 @@
+import type { QueueItem } from '@haraka/queue'
+import type { EgressSource, PoolMember, PoolSelection, WarmupStep } from './shaping.ts'
+
+const HOUR = 3_600_000
+const DAY = 86_400_000
+
+/**
+ * The egress pool for an item: a header naming the pool (authenticated senders only: anyone else could pick an
+ * operator's best-reputation IPs), else its tenant, its sender's domain, its recipient domain, else the default.
+ */
+export function choosePool(
+  sel: PoolSelection,
+  pools: ReadonlyMap<string, readonly PoolMember[]>,
+  item: QueueItem,
+  header: string | null,
+): string {
+  const named = header?.trim()
+  if (named && item.origin.auth !== null && pools.has(named)) return named
+  return (
+    (item.tenant !== null ? sel.tenants.get(item.tenant) : undefined) ??
+    (item.mailFrom.host ? sel.senderDomains.get(item.mailFrom.host.toLowerCase()) : undefined) ??
+    sel.domains.get(item.destination.domain.toLowerCase()) ??
+    sel.default
+  )
+}
+
+/** A source's warm-up caps today, or null once its schedule is over. Day 1 is the start date; before it, day 1. */
+export function warmupCaps(
+  source: EgressSource,
+  now: number,
+): { perHour: number | null; perDay: number | null } | null {
+  const w = source.warmup
+  if (!w || w.steps.length === 0) return null
+  const day = Math.max(1, Math.floor((now - w.start) / DAY) + 1)
+  if (day > (w.steps.at(-1) as WarmupStep).day) return null
+  let step = w.steps[0] as WarmupStep
+  for (const s of w.steps) if (s.day <= day) step = s
+  return { perHour: step.perHour, perDay: step.perDay }
+}
+
+/** Messages a source sent this UTC hour and day. */
+export class SendCounter {
+  #hour = -1
+  #day = -1
+  hourCount = 0
+  dayCount = 0
+
+  #roll(now: number): void {
+    const hour = Math.floor(now / HOUR)
+    const day = Math.floor(now / DAY)
+    if (hour !== this.#hour) {
+      this.#hour = hour
+      this.hourCount = 0
+    }
+    if (day !== this.#day) {
+      this.#day = day
+      this.dayCount = 0
+    }
+  }
+
+  add(now: number): void {
+    this.#roll(now)
+    this.hourCount++
+    this.dayCount++
+  }
+
+  /** Ms until the caps let one more message out; 0 now. */
+  waitMs(caps: { perHour: number | null; perDay: number | null }, now: number): number {
+    this.#roll(now)
+    if (caps.perDay !== null && this.dayCount >= caps.perDay) return DAY - (now % DAY)
+    if (caps.perHour !== null && this.hourCount >= caps.perHour) return HOUR - (now % HOUR)
+    return 0
+  }
+}
+
+/**
+ * Smooth weighted round robin (as nginx's upstream): weights 3:1 give a a b a, a a b a, ... with no burst on one
+ * source, and a member left out (busy, suspended) simply does not take part in that pick.
+ */
+export class WeightedRotation {
+  readonly #current = new Map<string, number>()
+
+  pick(candidates: readonly PoolMember[]): string | null {
+    let total = 0
+    let best: PoolMember | null = null
+    let bestWeight = Number.NEGATIVE_INFINITY
+    for (const c of candidates) {
+      const w = (this.#current.get(c.source) ?? 0) + c.weight
+      this.#current.set(c.source, w)
+      total += c.weight
+      if (w > bestWeight) {
+        best = c
+        bestWeight = w
+      }
+    }
+    if (!best) return null
+    this.#current.set(best.source, bestWeight - total)
+    return best.source
+  }
+}

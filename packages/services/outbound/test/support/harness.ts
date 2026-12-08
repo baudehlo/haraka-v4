@@ -9,13 +9,17 @@ import {
   envelopeAddress,
   OutboundRunner,
   outboundHookTable,
+  compileShaping,
+  MemoryShapingCoordinator,
   type RunnerSettings,
+  type ShapingBackend,
   type StsFetch,
   StsResolver,
   SmtpTransport,
   socketDialer,
   type TlsHostLists,
   TlsReportCollector,
+  TrafficShaper,
 } from '../../src/index.ts'
 
 export const settings = (over: Partial<RunnerSettings> = {}): RunnerSettings => ({
@@ -52,6 +56,11 @@ export interface HarnessOptions {
   readonly clientCert?: { readonly key: string; readonly cert: string }
   /** Speak implicit TLS to every MX. */
   readonly implicitTls?: boolean
+  /** Dial without the source address (sources with documentation addresses, told apart by their EHLO names). */
+  readonly dropLocalAddress?: boolean
+  /** Traffic shaping on, with this rules document over nothing (no baseline). */
+  readonly shaping?: object
+  readonly shapingBackend?: ShapingBackend
 }
 
 /** A runner on the real kernel, a memory queue, a zone resolver and the SMTP transport dialling `port` on every MX. */
@@ -63,6 +72,10 @@ export function harness(opts: HarnessOptions) {
     plugins: opts.plugins ?? [],
     ...(opts.onLine && { onLine: opts.onLine }),
   })
+  const backend = opts.shapingBackend ?? new MemoryShapingCoordinator()
+  const shaper = opts.shaping
+    ? new TrafficShaper({ dns, shaping: compileShaping([{ version: 1, ...opts.shaping }]), backend, log: kit.log })
+    : null
   const pool = new ConnectionPool({
     maxMessages: opts.pool?.maxMessages ?? 100,
     idleMs: opts.pool?.idleMs ?? 2000,
@@ -82,9 +95,14 @@ export function harness(opts: HarnessOptions) {
       ...(opts.clientCert && { clientCert: opts.clientCert }),
       ...(opts.implicitTls && { implicitTls: () => true }),
       ...(opts.tlsHosts && { tlsHosts: () => opts.tlsHosts as TlsHostLists }),
-      dialer: (target, handler, log, signal) =>
+      ...(shaper && { egress: () => shaper }),
+      dialer: ({ localAddress, ...target }, handler, log, signal) =>
         socketDialer(
-          { ...target, port: opts.ports?.[target.servername] ?? opts.ports?.['*'] ?? target.port },
+          {
+            ...target,
+            ...(localAddress && !opts.dropLocalAddress && { localAddress }),
+            port: opts.ports?.[target.servername] ?? opts.ports?.['*'] ?? target.port,
+          },
           handler,
           log,
           signal,
@@ -111,6 +129,7 @@ export function harness(opts: HarnessOptions) {
     settings: () => s,
     log: kit.log,
     random: () => 0.5,
+    ...(shaper && { shaper: () => shaper }),
   })
   return {
     dns,
@@ -119,10 +138,14 @@ export function harness(opts: HarnessOptions) {
     pool,
     runner,
     reports,
+    shaper,
+    backend,
     async close() {
       await runner.drain(100)
       await pool.close()
       await store.close()
+      shaper?.close()
+      backend.close()
     },
   }
 }
@@ -140,6 +163,8 @@ export interface Mail {
   readonly notes?: QueueItem['notes']
   /** Set for mail received over SMTP; null (the default) for mail made here. */
   readonly remoteIp?: string
+  /** The sender authenticated (SMTP AUTH). */
+  readonly auth?: boolean
 }
 
 export const message = (subject = 'hello') =>
@@ -171,7 +196,7 @@ export async function enqueue(store: ReturnType<typeof memoryQueue>, mail: Mail)
       session: null,
       txn: (mail.txn ?? null) as QueueItem['origin']['txn'],
       remoteIp: mail.remoteIp ?? null,
-      auth: null,
+      auth: mail.auth ? ({ user: 'sender', mechanism: 'PLAIN' } as unknown as QueueItem['origin']['auth']) : null,
     },
     dsn: mail.dsn ?? {},
     body: new ReadableStream({

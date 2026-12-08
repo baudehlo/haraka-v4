@@ -26,7 +26,7 @@ import type {
   TlsAttempt,
   TlsPolicy,
 } from '@haraka/queue'
-import { readHeaderBlock, tlsRequiredNo } from './headers.ts'
+import { headerValue, readHeaderBlock, stripHeader, tlsRequiredNo } from './headers.ts'
 import { classify, type ClassRule, defaultClassRules, planRetry } from './classify.ts'
 import { providerOf } from './providers.ts'
 import { isLocal, localReply } from './client.ts'
@@ -37,6 +37,8 @@ import { resolveMx, type RouteFailure } from './mx.ts'
 import type { UnverifiedPolicy } from '@haraka/queue'
 import { basePolicy, filterMx, raiseTls, type TlsSettings } from './tls-policy.ts'
 import type { TlsReportCollector } from './tls-rpt.ts'
+import type { Site } from './site.ts'
+import type { TrafficShaper } from './traffic.ts'
 
 export interface RelaySettings {
   readonly host: string
@@ -88,6 +90,14 @@ export interface RunnerOptions {
   readonly localDomain?: (domain: string) => Promise<boolean>
   /** Counts scheduler failures (`outbound_errors_total`). */
   readonly metrics?: Metrics
+  /** Traffic shaping (outbound.ini `[shaping] enabled`); null or unset: limits per destination only, as v3. */
+  readonly shaper?: () => TrafficShaper | null
+}
+
+/** The shaper and site an attempt was leased under. */
+interface Egress {
+  readonly shaper: TrafficShaper
+  readonly site: Site
 }
 
 type Outcome = RecipientOutcome['outcome']
@@ -236,9 +246,24 @@ export class OutboundRunner {
 
   async #fill(d: Destination, key: string): Promise<void> {
     const s = this.#o.settings()
+    const shaper = this.#o.shaper?.() ?? null
+    const egress = shaper && {
+      shaper,
+      site: await shaper.sites.resolve(viaRelay(d, s), this.#abort.signal),
+    }
     for (;;) {
-      const n = Math.min(this.#limit(d) - (this.#active.get(key) ?? 0), s.maxConnections - this.#total)
+      let n = Math.min(this.#limit(d) - (this.#active.get(key) ?? 0), s.maxConnections - this.#total)
       if (n <= 0 || !this.#running) return
+      if (egress) {
+        const room = egress.shaper.room(egress.site)
+        if (room.n === 0) {
+          egress.shaper.wait(egress.site, () => this.kick(d), room.waitMs)
+          return
+        }
+        n = Math.min(n, room.n)
+        // held until each leased item has its path (`#reserve`), so other destinations of the site see them
+        egress.shaper.hold(egress.site, n)
+      }
       // slots are taken before the lease awaits, so concurrent fills of other destinations see them
       this.#take(key, n)
       let leases: readonly Lease[] = []
@@ -248,7 +273,8 @@ export class OutboundRunner {
         this.#o.log.warn(`lease for ${d.domain} failed: ${(err as Error).message}`)
       }
       this.#take(key, -n)
-      for (const lease of leases) this.#start(lease, key, d)
+      egress?.shaper.hold(egress.site, leases.length - n)
+      for (const lease of leases) this.#start(lease, key, d, egress)
       if (leases.length < n) return
     }
   }
@@ -260,20 +286,21 @@ export class OutboundRunner {
     else this.#active.delete(key)
   }
 
-  #start(lease: Lease, key: string, d: Destination): void {
+  #start(lease: Lease, key: string, d: Destination, egress: Egress | null): void {
     this.#take(key, 1)
-    const p = this.#attempt(lease)
+    const p = this.#attempt(lease, egress)
       .catch((err: unknown) => this.#schedulerFailed('attempt', err))
       .finally(() => {
         this.#inflight.delete(p)
         this.#take(key, -1)
+        egress?.shaper.release(lease.item)
         this.kick(d)
       })
     this.#inflight.add(p)
   }
 
   /** Runs one attempt of a leased item; resolves when its outcome is recorded. */
-  async #attempt(lease: Lease): Promise<void> {
+  async #attempt(lease: Lease, egress: Egress | null): Promise<void> {
     const item = lease.item
     const attempt: DeliveryAttempt = { item, attempt: item.attempts + 1, startedAt: this.#now }
     const log = this.#o.log.child({
@@ -303,7 +330,7 @@ export class OutboundRunner {
     timer.unref()
     const signal = AbortSignal.any([this.#abort.signal, deadline.signal])
     try {
-      await this.#run(lease, attempt, log, signal)
+      await this.#run(lease, attempt, log, signal, egress)
       this.#crashes.delete(item.id)
     } catch (err) {
       await this.#crashed(lease, attempt, log, err)
@@ -370,11 +397,24 @@ export class OutboundRunner {
     }
   }
 
-  async #run(lease: Lease, attempt: DeliveryAttempt, log: Logger, signal: AbortSignal): Promise<void> {
+  async #run(
+    lease: Lease,
+    attempt: DeliveryAttempt,
+    log: Logger,
+    signal: AbortSignal,
+    egress: Egress | null,
+  ): Promise<void> {
     const { kernel } = this.#o
     const item = lease.item
     const pending = item.rcpts.filter(isPending)
     const all = (outcome: Outcome, reply: Reply): Ended[] => pending.map((rcpt) => ({ rcpt, outcome, reply }))
+
+    if (egress) {
+      const held = await this.#reserve(egress, item, signal)
+      if ('waitMs' in held) {
+        return this.#delay(lease, attempt, held.waitMs, pending, log, `shaping (${held.reason} at ${egress.site.id})`)
+      }
+    }
 
     const sent = await kernel.decide('send_email', attempt)
     const sd = sent.decision
@@ -388,11 +428,7 @@ export class OutboundRunner {
     }
 
     const settings = this.#o.settings()
-    const start: Destination =
-      item.destination.relay === null && item.destination.class !== 'local' && settings.relay
-        ? { ...item.destination, relay: { host: settings.relay.host, port: settings.relay.port } }
-        : item.destination
-    const dest = (await kernel.transform('route', attempt, start)).value
+    const dest = (await kernel.transform('route', attempt, viaRelay(item.destination, settings))).value
     const routed = await this.#route(attempt, dest, settings, signal)
     if ('failure' in routed) {
       log.info(`routing ${dest.domain} failed: ${routed.failure.reply.lines[0]}`)
@@ -424,8 +460,14 @@ export class OutboundRunner {
       const reply = localReply(451, '4.3.5', `no outbound transport '${transportName}'`)
       return this.#finish(lease, attempt, all('deferred', reply), null, log)
     }
-    const body = await this.#o.store.body(item.id, signal)
-    const result = await transport.deliver(item, hosts, tls.policy, body, log, signal)
+    const source = egress?.shaper.reservation(item)?.source
+    const egressHosts = source?.address
+      ? hosts.map((h) => (h.bindIp ? h : { ...h, bindIp: source.address as string }))
+      : hosts
+    const header = egress?.shaper.shaping.poolSelection.header
+    const stored = await this.#o.store.body(item.id, signal)
+    const body = header ? stripHeader(stored, header) : stored
+    const result = await transport.deliver(item, egressHosts, tls.policy, body, log, signal)
     const extra = result as Partial<{
       tlsAttempts: readonly TlsAttempt[]
       peerDsn: boolean
@@ -525,9 +567,30 @@ export class OutboundRunner {
     return { policy, hosts: filtered.hosts }
   }
 
-  async #delay(lease: Lease, attempt: DeliveryAttempt, ms: number, rcpts: readonly QueueRecipient[], log: Logger) {
+  /** Picks the item's egress pool and a source with room; the item's lease no longer counts as held. */
+  async #reserve(egress: Egress, item: QueueItem, signal: AbortSignal) {
+    try {
+      const name = egress.shaper.shaping.poolSelection.header
+      const header =
+        name && item.origin.auth !== null
+          ? headerValue(await readHeaderBlock(await this.#o.store.body(item.id, signal)), name)
+          : null
+      return egress.shaper.reserve(egress.site, item, egress.shaper.pool(item, header))
+    } finally {
+      egress.shaper.hold(egress.site, -1)
+    }
+  }
+
+  async #delay(
+    lease: Lease,
+    attempt: DeliveryAttempt,
+    ms: number,
+    rcpts: readonly QueueRecipient[],
+    log: Logger,
+    by = 'send_email',
+  ) {
     await this.#o.store.defer(lease, this.#now + ms, lease.item.rcpts)
-    log.info(`delayed ${Math.round(ms / 1000)}s by send_email`)
+    log.info(`delayed ${Math.round(ms / 1000)}s by ${by}`)
     this.#terminal(attempt, 'delayed', 1, null, rcpts.length)
     this.#o.kernel.observe('delayed', attempt, { retryAfterMs: ms, rcpts })
   }
@@ -553,6 +616,12 @@ export class OutboundRunner {
     const delivered = ended.filter((e) => e.outcome === 'delivered')
     let nextAt: number | null = null
     let deferInfo: DeferInfo | null = null
+    const failed = [deferred[0], bounced[0]].filter((e) => e !== undefined)
+    if (failed.length)
+      this.#o.shaper?.()?.observe(
+        item,
+        failed.map((e) => e.reply),
+      )
     if (deferred.length) {
       const first = (deferred[0] as Ended).reply
       const cls = classify(first, this.#o.classRules ?? defaultClassRules)
@@ -701,6 +770,10 @@ export class OutboundRunner {
     await Promise.allSettled([...this.#inflight])
   }
 }
+
+/** The destination with the smarthost (`[relay]`) for remote mail that has no relay of its own. */
+const viaRelay = (d: Destination, s: RunnerSettings): Destination =>
+  d.relay === null && d.class !== 'local' && s.relay ? { ...d, relay: { host: s.relay.host, port: s.relay.port } } : d
 
 const expired = (last: Reply): Reply => ({
   code: 550,

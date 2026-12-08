@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { after, describe, it } from 'node:test'
+import {
+  clockServiceRef,
+  createKernel,
+  createLogger,
+  dnsServiceRef,
+  type HookTable,
+  jsonSink,
+  ServiceRegistry,
+} from '@haraka/core'
+import { createConfigLoader } from '@haraka/config/schema'
+import { type OutboundHooks, queueStoreRef } from '@haraka/queue'
+import { waitFor } from '@haraka/testing'
+import type { HttpMount, ServiceContext } from 'haraka'
+import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
+import { memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
+import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
+import { MemoryShapingCoordinator, outboundHookTable, outboundService } from '../src/index.ts'
+import { enqueue } from './support/harness.ts'
+
+const dirs: string[] = []
+const sinks: Sink[] = []
+after(async () => {
+  await Promise.all(sinks.map((s) => s.close()))
+  for (const d of dirs) fs.rmSync(d, { recursive: true, force: true })
+})
+
+function setup(files: Record<string, string>) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 's-outbound-shaping-'))
+  dirs.push(dir)
+  const write = (name: string, text: string) => fs.writeFileSync(path.join(dir, name), text)
+  for (const [name, text] of Object.entries(files)) write(name, text)
+  const lines: string[] = []
+  const log = createLogger({ sinks: [jsonSink((l) => lines.push(l))], level: 'debug' }, { scope: 'worker:0' })
+  const services = new ServiceRegistry()
+  const store = memoryQueue()
+  services.provide(queueStoreRef, store)
+  services.provide(dnsServiceRef, zoneResolver({ 'relay.test': { A: ['127.0.0.1'] } }))
+  services.provide(clockServiceRef, { now: () => Date.now(), monotonic: () => performance.now() })
+  const kernel = createKernel<OutboundHooks>({
+    hooks: outboundHookTable as HookTable<OutboundHooks>,
+    plugins: [],
+    services,
+    log,
+  })
+  const config = createConfigLoader({ kind: 'directory', dir, watch: false }, log)
+  const ctx = { config, log, services, kernel, signal: new AbortController().signal } as unknown as ServiceContext
+  return { ctx, store, lines, config, write }
+}
+
+const ini = (port: number, shaping: boolean) =>
+  `[main]\nme=out.test\nlocal_mx_ok=true\npoll=20ms\n[tls]\nmode=none\n[relay]\nhost=relay.test\nport=${port}\n[shaping]\nenabled=${shaping}\n`
+
+const get = async (mount: HttpMount | undefined, method = 'GET') =>
+  (await mount?.handle(
+    new Request('http://x/api/v1/outbound/shaping', { method }),
+    new AbortController().signal,
+  )) as Response
+
+describe('outbound service with traffic shaping', () => {
+  it('sends from the configured source and shows its state to operators', async () => {
+    const s = await startSink()
+    sinks.push(s)
+    const rules = 'version: 1\nsources:\n  a:\n    address: 127.0.0.1\n    ehlo: a.out.test\n'
+    const { ctx, store, config, write, lines } = setup({ 'outbound.ini': ini(s.port, true), 'shaping.yaml': rules })
+    const svc = await outboundService()(ctx)
+    const mount = svc.http?.[0]
+    assert.equal(mount?.auth, 'operator')
+    await svc.start?.()
+    await enqueue(store, { to: ['x@example.test'] })
+    await waitFor(() => store.size === 0, 'delivery')
+    assert.ok(s.commands.some((c) => c.endsWith('EHLO a.out.test')))
+    const view = (await (await get(mount)).json()) as {
+      enabled: boolean
+      sources: { name: string }[]
+      sites: { site: string }[]
+    }
+    assert.equal(view.enabled, true)
+    assert.deepEqual(
+      view.sources.map((x) => x.name),
+      ['a'],
+    )
+    assert.deepEqual(
+      view.sites.map((x) => x.site),
+      [`relay:relay.test:${s.port}`],
+    )
+    assert.equal((await get(mount, 'DELETE')).status, 405)
+
+    write('shaping.json', JSON.stringify({ version: 1, sources: { b: {} } }))
+    await config.reload('shaping.json')
+    assert.ok(lines.some((l) => l.includes('shaping.json reloaded')))
+    write('shaping.json', JSON.stringify({ version: 1, pools: { p: ['nope'] } }))
+    await config.reload('shaping.json')
+    assert.ok(lines.some((l) => l.includes("shaping.json reload ignored: pools.p.0: no source 'nope'")))
+    const after = (await (await get(mount)).json()) as { sources: { name: string }[] }
+    assert.deepEqual(after.sources.map((x) => x.name).toSorted(), ['a', 'b'])
+    await svc.drain?.(100)
+    await config.close()
+  })
+
+  it('is off unless enabled, and refuses to boot on bad rules', async () => {
+    const off = setup({ 'outbound.ini': ini(25, false) })
+    const svc = await outboundService({ shaping: { backend: new MemoryShapingCoordinator(), workers: 2 } })(off.ctx)
+    assert.deepEqual(await (await get(svc.http?.[0])).json(), { enabled: false })
+    await svc.drain?.(10)
+    await off.config.close()
+
+    const bad = setup({ 'outbound.ini': ini(25, true), 'shaping.yaml': 'version: 1\npools:\n  p: [nope]\n' })
+    await assert.rejects(async () => outboundService()(bad.ctx), /no source 'nope'/)
+    await bad.config.close()
+    const invalid = setup({ 'outbound.ini': ini(25, true), 'shaping.yaml': 'version: 3\n' })
+    await assert.rejects(async () => outboundService()(invalid.ctx), /version: expected 1/)
+    await invalid.config.close()
+  })
+
+  it('stays off when enabled by a reload with bad rules, until they are fixed', async () => {
+    const { ctx, config, write, lines } = setup({
+      'outbound.ini': ini(25, false),
+      'shaping.yaml': 'version: 1\npools:\n  p: [nope]\n',
+    })
+    const svc = await outboundService()(ctx)
+    write('outbound.ini', ini(25, true))
+    await config.reload('outbound.ini')
+    assert.deepEqual(await (await get(svc.http?.[0])).json(), { enabled: false })
+    assert.deepEqual(await (await get(svc.http?.[0])).json(), { enabled: false })
+    assert.equal(lines.filter((l) => l.includes('traffic shaping stays off until the rules are fixed')).length, 1)
+    write('shaping.yaml', 'version: 1\n')
+    await config.reload('shaping.yaml')
+    assert.equal(((await (await get(svc.http?.[0])).json()) as { enabled: boolean }).enabled, true)
+    write('shaping.yaml', 'version: 1\nsources: {x: {}}\n')
+    await config.reload('shaping.yaml')
+    await svc.drain?.(10)
+    await config.close()
+  })
+})
