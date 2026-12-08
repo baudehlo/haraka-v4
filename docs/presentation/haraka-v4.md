@@ -209,24 +209,26 @@ A production v3 project was ported with **no plugin or config change**:
 ## A new plugin system, alongside
 
 ```ts
-import { tempfail } from '@haraka/core'
-import { definePlugin, valueFile } from './define.ts'
+import { tempfail } from "@haraka/core";
+import { definePlugin, valueFile } from "./define.ts";
 
 // v3's toobusy, as a native v4 plugin (the real one, slightly trimmed)
 export const toobusy = definePlugin<number>({
-  name: 'toobusy',
-  config: { file: 'toobusy.maxlag', schema: valueFile(70) },
+  name: "toobusy",
+  config: { file: "toobusy.maxlag", schema: valueFile(70) },
   setup(env) {
-    lags = lagMeter()
-    env.onShutdown(() => lags.stop())
+    lags = lagMeter();
+    env.onShutdown(() => lags.stop());
   },
   hooks: {
     connect(ctx) {
-      if (lags.lag() <= ctx.config) return
-      return tempfail(421, '4.3.2', 'Too busy; please try again later', { disconnect: true })
+      if (lags.lag() <= ctx.config) return;
+      return tempfail(421, "4.3.2", "Too busy; please try again later", {
+        disconnect: true,
+      });
     },
   },
-})
+});
 ```
 
 <div class="cols3">
@@ -272,18 +274,18 @@ key = ${file:/etc/haraka/tls/key.pem}
 
 ## v3 and v4 at a glance
 
-| | v3 | v4 |
-| --- | --- | --- |
-| Language | JavaScript, callbacks | TypeScript, promises |
-| Plugins | v3 hooks | v3 hooks unchanged, plus typed native plugins |
-| Config | INI / JSON / YAML | the same files, plus typed schemas and validated hot reload |
-| Queue durability | no fsync | fsync before every `250` (default) |
-| Queue stores | files | files, SQLite, Postgres / YugabyteDB |
-| Large messages | spooled to disk | streamed through every step, spool encrypted |
-| Outbound limits | per domain | per MX site and egress IP, shaping, automatic backoff |
-| TLS outbound | STARTTLS | plus post-quantum key exchange, DANE, MTA-STS, REQUIRETLS |
-| Mailboxes | pair with another server | optional suite: IMAP, JMAP, DAV, webmail |
-| Licence | MIT | MIT |
+|                  | v3                       | v4                                                          |
+| ---------------- | ------------------------ | ----------------------------------------------------------- |
+| Language         | JavaScript, callbacks    | TypeScript, promises                                        |
+| Plugins          | v3 hooks                 | v3 hooks unchanged, plus typed native plugins               |
+| Config           | INI / JSON / YAML        | the same files, plus typed schemas and validated hot reload |
+| Queue durability | no fsync                 | fsync before every `250` (default)                          |
+| Queue stores     | files                    | files, SQLite, Postgres / YugabyteDB                        |
+| Large messages   | spooled to disk          | streamed through every step, spool encrypted                |
+| Outbound limits  | per domain               | per MX site and egress IP, shaping, automatic backoff       |
+| TLS outbound     | STARTTLS                 | plus post-quantum key exchange, DANE, MTA-STS, REQUIRETLS   |
+| Mailboxes        | pair with another server | optional suite: IMAP, JMAP, DAV, webmail                    |
+| Licence          | MIT                      | MIT                                                         |
 
 <p class="muted">Every behaviour difference is listed in <code>v3-to-v4.md</code>, with the reason.</p>
 
@@ -293,12 +295,12 @@ key = ${file:/etc/haraka/tls/key.pem}
 
 EC2 c7i.4xlarge pair, same load generator, same messages. **v4 fsyncs before every `250`; v3 cannot.**
 
-| Workload | v3 | v4 (durable) | v4 (no fsync) |
-| --- | --- | --- | --- |
-| SMTP in → relay, 2 KB, delivered msg/s | 3,107 | 2,612 | **8,471** |
-| The same with STARTTLS, msg/s | 1,921 | **2,174** | 3,093 |
-| Outbound drain, 20k × 4 KB, msg/s | 4,287 | **8,786** | 14,771 |
-| Peak memory, relay (MB) | 2,930 | **1,323** | 1,750 |
+| Workload                               | v3    | v4 (durable) | v4 (no fsync) |
+| -------------------------------------- | ----- | ------------ | ------------- |
+| SMTP in → relay, 2 KB, delivered msg/s | 3,107 | 2,612        | **8,471**     |
+| The same with STARTTLS, msg/s          | 1,921 | **2,174**    | 3,093         |
+| Outbound drain, 20k × 4 KB, msg/s      | 4,287 | **8,786**    | 14,771        |
+| Peak memory, relay (MB)                | 2,930 | **1,323**    | 1,750         |
 
 <p class="muted">Full method, competitors (Postfix, KumoMTA, Stalwart, Dovecot) and min–max ranges in docs/BENCHMARKS.md.</p>
 
