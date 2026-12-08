@@ -1,7 +1,7 @@
 # Routing lanes
 
 Haraka v4's recipient lanes follow Haraka v3's [haraka/Haraka#3709](https://github.com/haraka/Haraka/pull/3709)
-(`docs/Routing-Lanes.md`, head `45dc575`, still open), so a v3 plugin written for it runs unchanged. This page is that
+(its Routing-Lanes.md, head `45dc575`, still open), so a v3 plugin written for it runs unchanged. This page is that
 document for v4, with the native API beside v3's and the places v4 differs.
 
 A recipient's lane names the plugin that decides where the message goes for that recipient. Plugins accept recipients

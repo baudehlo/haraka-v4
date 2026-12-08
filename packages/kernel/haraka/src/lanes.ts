@@ -20,7 +20,7 @@ const CORE_LANES: readonly Lane[] = [
   { name: 'outbound', kind: 'outbound', owner: null },
 ]
 
-/** The registered lanes (haraka/Haraka#3709 docs/Routing-Lanes.md): core's, and one per plugin with a `lane` spec. */
+/** The registered lanes (haraka/Haraka#3709, docs/reference/routing-lanes.md): core's, and one per plugin with a `lane` spec. */
 export class Lanes {
   readonly #byName = new Map<string, Lane>(CORE_LANES.map((l) => [l.name, l]))
 
