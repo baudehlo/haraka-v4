@@ -4,6 +4,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(store): legal hold at the removal choke point
+- feat(retention): retention policies and archiving
+- feat(retention): legal holds with an audit trail
+- feat(retention): mailbox export for offboarding
+- feat(retention): opt-in tombstone trimming
+- feat(suite): retention API and store CLI commands
+- feat(admin-ui): retention screens
 - feat(outbound): traffic shaping by MX site and pool
 - feat(outbound): automated backoff with TTL overrides
 - feat(haraka): haraka shaping import kumo
