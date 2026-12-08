@@ -114,7 +114,9 @@ print nothing of the sort.
 field. `transaction.header.get()` and `headers` give a v3 plugin the value as v3 did: folds as `\n` + WSP, ending in
 `\n`; `get_decoded()` and `headers_decoded` have the line breaks removed and nothing appended, as in v3. A header a
 plugin adds with `add_header`/`add_leading_header` keeps the folds it was given (a line break that is not a fold
-becomes one, trailing line breaks go, as v3's `Header.add`).
+becomes one, trailing line breaks go, as v3's `Header.add`). A non-ASCII value is written as RFC 2047 Q-encoded words,
+byte for byte as v3 (`libmime.encodeWords(value, 'Q')`); `get()` gives the encoded value and `get_decoded()` the text.
+It is encoded when added because whether the next hop offers SMTPUTF8 is known only once outbound connects.
 
 ## Config mapping
 

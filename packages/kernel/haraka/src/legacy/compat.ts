@@ -3,17 +3,22 @@ import type { Writable } from 'node:stream'
 import type { Reply } from '@haraka/core'
 import { decodeWords } from '@haraka/message-index'
 import { Connection as LegacyConnection, Transaction } from '@haraka/legacy'
+import libmime from 'libmime'
 import type { MessageBody } from '../smtp/body.ts'
 import type { Headers } from '../smtp/headers.ts'
 
 /**
- * A value a v3 plugin adds, as v3 `Header.add`/`add_end` left it (`trimNewlines`, `foldContinuations`): trailing line
- * breaks go, a line break before WSP stays a fold, and any other line break becomes one, so the value stays one field.
+ * A value a v3 plugin adds, as v3 `Header.add`/`add_end` left it (`trimNewlines`, `encodeWords`, `foldContinuations`):
+ * trailing line breaks go, non-ASCII becomes RFC 2047 Q-encoded words, a line break before WSP stays a fold, and any
+ * other line break becomes one, so the value stays one field.
  */
 function v3Added(value: string): string {
   let end = value.length
   while (end > 0 && value.charCodeAt(end - 1) === 0x0a) end -= value.charCodeAt(end - 2) === 0x0d ? 2 : 1
-  return value.slice(0, end).replace(/\r\n(?![ \t])|\r(?![\n \t])|\n(?![ \t])/g, '\r\n ')
+  let added = value.slice(0, end)
+  // Encoded at add time: whether the next hop offers SMTPUTF8 is known only once outbound connects
+  if (/[\u0080-\uffff]/.test(added)) added = libmime.encodeWords(added, 'Q')
+  return added.replace(/\r\n(?![ \t])|\r(?![\n \t])|\n(?![ \t])/g, '\r\n ')
 }
 
 /**

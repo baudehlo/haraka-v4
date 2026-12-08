@@ -50,7 +50,8 @@ exports.hook_data_post = function (next, connection) {
   const subject = txn.header.get('Subject').trim()
   txn.add_header('X-Legacy-Subject', subject.toUpperCase())
   if (/^fold/.test(subject)) {
-    server.notes.fold = { subject: txn.header.get('Subject'), decoded: txn.header.get_decoded('Subject'), early: txn.header.get('X-Early'), empty_fold: txn.header.get('X-Empty-Fold'), trail: txn.header.get('X-Trail') }
+    txn.add_header('X-Greeting', 'Grüße aus Köln 👍')
+    server.notes.fold = { subject: txn.header.get('Subject'), decoded: txn.header.get_decoded('Subject'), early: txn.header.get('X-Early'), empty_fold: txn.header.get('X-Empty-Fold'), trail: txn.header.get('X-Trail'), greeting: txn.header.get('X-Greeting'), greeting_decoded: txn.header.get_decoded('X-Greeting') }
     if (/^fold\\s+edit$/.test(subject)) {
       txn.remove_header('X-Edit-Me')
       txn.add_header('X-Edit-Me', 'edited one\\r\\n edited two\\r\\n\\tthree\\r\\n')
@@ -288,8 +289,12 @@ describe('v3 plugins through the real server (legacy stage, 00 §5)', () => {
       early: 'early one\n early two\n',
       empty_fold: 'foo\n',
       trail: 'v  \n',
+      // v3 Header.add Q-encodes a non-ASCII value (libmime.encodeWords); get_decoded gives it back
+      greeting: '=?UTF-8?Q?Gr=C3=BC=C3=9Fe_aus_K=C3=B6ln_=F0=9F=91=8D?=\n',
+      greeting_decoded: 'Grüße aus Köln 👍',
     })
     const kept = notes.fold_data as string
+    assert.ok(kept.includes('X-Greeting: =?UTF-8?Q?Gr=C3=BC=C3=9Fe_aus_K=C3=B6ln_=F0=9F=91=8D?=\r\n'), kept)
     assert.match(kept, /^Received: /)
     assert.ok(kept.includes('X-Early: early one\r\n early two\r\n'), kept)
     assert.ok(kept.includes('Subject: fold\r\n keep\r\n'), kept)

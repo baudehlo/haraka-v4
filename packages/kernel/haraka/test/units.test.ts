@@ -280,6 +280,7 @@ interface V3Header {
   get_decoded(key: string): string
   headers: Record<string, string[]>
   headers_decoded: Record<string, string[]>
+  add(key: string, value: string): void
   add_end(key: string, value: string): void
   remove(key: string): void
   lines(): string[]
@@ -400,6 +401,50 @@ describe('legacy header and message_stream views', () => {
     assert.equal(view.toString(), v3Header.toString().replace(/\r\n/g, '\n'))
     assert.deepEqual(view.get_all('x-trail-nl'), ['value\n'])
     // the message as written: v3 re-renders header_list with CRLF line endings (haraka-message-stream)
+    const written = `${v3Header
+      .lines()
+      .map((l) => l.replace(/\r?\n/g, '\r\n'))
+      .join('')}\r\n`
+    assert.equal(h.render().toString(), written)
+  })
+
+  // v3 Header.add/add_end: a non-ASCII value goes through libmime.encodeWords(value, 'Q') before foldContinuations
+  it('Q-encodes a non-ASCII value a v3 plugin adds, as v3 Header.add did', () => {
+    const values: readonly string[] = [
+      'café',
+      '日本語のテキスト',
+      'ok 👍 done',
+      'plain ascii then naïve and résumé words end',
+      `${'ü'.repeat(60)} tail ${'漢'.repeat(40)}`,
+      'a\nb é',
+      'é\n\tfold',
+      '=?x?= é',
+      'é_?=  two  spaces',
+      'plain',
+    ]
+    const v3Header = new Transaction().header as V3Header
+    v3Header.parse(['Subject: s\n'])
+    const h = Headers.parse('Subject: s\r\n')
+    const view = new LegacyHeader(() => h)
+    for (const [i, value] of values.entries()) {
+      v3Header.add_end(`X-End-${i}`, value)
+      view.add_end(`X-End-${i}`, value)
+      v3Header.add(`X-Top-${i}`, value)
+      view.add(`X-Top-${i}`, value)
+    }
+    // a fold inside the non-ASCII run is encoded as =0D=0A; decoded, v3 drops the CR LF and @haraka/message-index
+    // makes each a space, so only the encoded value is compared
+    v3Header.add_end('X-Fold-In-Word', 'first é\r\n second ü\r\n')
+    view.add_end('X-Fold-In-Word', 'first é\r\n second ü\r\n')
+    assert.equal(view.get('x-fold-in-word'), 'first =?UTF-8?Q?=C3=A9=0D=0A_second_=C3=BC?=\n')
+    for (const key of Object.keys(v3Header.headers).filter((k) => k !== 'x-fold-in-word')) {
+      // v3 keeps an added value as added (CRLF folds, no trailing `\n`); the view reads every field as parsed
+      const v3All = v3Header.get_all(key).map((v) => v.replace(/\r\n/g, '\n').replace(/\n?$/, '\n'))
+      assert.deepEqual(view.get_all(key), v3All, `get_all ${key}`)
+      assert.equal(view.get_decoded(key), v3Header.get_decoded(key), `get_decoded ${key}`)
+    }
+    assert.equal(view.get('x-end-2'), 'ok =?UTF-8?Q?=F0=9F=91=8D?= done\n')
+    assert.equal(view.get_decoded('x-top-0'), 'café')
     const written = `${v3Header
       .lines()
       .map((l) => l.replace(/\r?\n/g, '\r\n'))
