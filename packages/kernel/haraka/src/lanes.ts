@@ -1,4 +1,4 @@
-import { type Address, type AnyPluginDefinition, HarakaError, type KernelPlugin, type Recipient } from '@haraka/core'
+import { type Address, type AnyPluginDefinition, HarakaError, type KernelPlugin } from '@haraka/core'
 import type { DeliveryAttempt } from '@haraka/queue'
 import type { RecipientMeta } from './smtp/state.ts'
 
@@ -66,9 +66,9 @@ export function ownerRoutes(plugins: readonly KernelPlugin[], lanes: Lanes): Ker
   })
 }
 
-/** Recipients that share a lane, a key and (for v3 plugins) a `queue.next_hop` are delivered together. */
-export const laneGroup = (r: Pick<Recipient, 'lane' | 'laneKey'> & { readonly nextHop?: string }): string =>
-  `${r.lane ?? ''}\0${r.laneKey ?? ''}\0${r.nextHop ?? ''}`
+/** Recipients that share a lane, a key and (for v3 plugins) a `queue.next_hop` and relaying are delivered together. */
+export const laneGroup = (r: Pick<RecipientMeta, 'lane' | 'laneKey' | 'nextHop' | 'relay'>): string =>
+  `${r.lane ?? ''}\0${r.laneKey ?? ''}\0${r.nextHop ?? ''}\0${r.relay === true ? 'relay' : ''}`
 
 /** One lane's share of a transaction: the recipients the queue step hands on together. */
 export interface Share {
@@ -77,6 +77,8 @@ export interface Share {
   readonly name: string | undefined
   readonly lane: Lane | undefined
   readonly nextHop: string | undefined
+  /** A v3 plugin turned relaying on for these recipients (relay `dest_domains`). */
+  readonly relay: boolean
   /** The share's entries of the v3 `rcpt_to` list. */
   readonly rcpts: Address[]
 }
@@ -87,7 +89,7 @@ export interface Share {
  */
 export function laneShares(
   rcptTo: readonly Address[],
-  meta: (a: Address) => Pick<RecipientMeta, 'lane' | 'laneKey' | 'nextHop'> | undefined,
+  meta: (a: Address) => Pick<RecipientMeta, 'lane' | 'laneKey' | 'nextHop' | 'relay'> | undefined,
   lanes: Lanes,
 ): Share[] {
   const shares = new Map<string, Share>()
@@ -101,6 +103,7 @@ export function laneShares(
         name: m.lane,
         lane: m.lane === undefined ? undefined : lanes.get(m.lane),
         nextHop: m.nextHop,
+        relay: m.relay === true,
         rcpts: [],
       }
       shares.set(group, share)

@@ -103,6 +103,8 @@ export interface RecipientMeta {
   laneKey?: string
   /** The `queue.next_hop` a v3 plugin wrote for this recipient; its share of the message is queued with it. */
   nextHop?: string
+  /** A v3 plugin turned relaying on while accepting this recipient. */
+  relay?: true
 }
 
 /** A recipient a plugin put straight into the v3 `rcpt_to` list. */

@@ -44,7 +44,7 @@ import type { HarakaHooks } from '../hooks.ts'
 import type { CompatHost } from '../legacy/compat.ts'
 import { bindLegacy } from '../legacy/plugins.ts'
 import { DISCARD_LANE, type Lanes, laneGroup, laneShares, type Share } from '../lanes.ts'
-import { shareNotes } from '../legacy/lanes.ts'
+import { shareView, type V3Route, watchRcptRoute } from '../legacy/lanes.ts'
 import { jsonNotes, tryDirectLocal } from '../queue-default.ts'
 import { recordSenderAuth, refusalDecision } from './backscatter.ts'
 import { mapReply } from './replies.ts'
@@ -522,14 +522,18 @@ export class SessionDriver implements CompatHost {
     txn.meta.set(rcpt, { params, status: 'pending', scopeDomain: null })
     list.push(rcpt)
     const recipient = txn.recipientOf(rcpt) as Parameters<Kernel<HarakaHooks>['decide']>[2]
-    const out = await this.#rt.kernel.decide('rcpt', txn, recipient as never)
-    let decision: Decision | undefined = out.decision
-    let decidedBy = out.decidedBy
-    if (decision === undefined) {
-      ;({ decision, decidedBy } = await this.#defaultRcpt(txn, rcpt))
+    const stop = watchRcptRoute(txn.legacy, txn.v3Mapped)
+    let decision: Decision | undefined
+    let decidedBy: DecidedBy | null
+    let route: V3Route
+    try {
+      const out = await this.#rt.kernel.decide('rcpt', txn, recipient as never)
+      ;({ decision, decidedBy } = out.decision === undefined ? await this.#defaultRcpt(txn, rcpt) : out)
+    } finally {
+      route = stop()
     }
     if (decision?.action === 'accept' && (decidedBy?.plugin !== 'core' || !(decision as { text?: unknown }).text)) {
-      const split = this.#laneOf(txn, rcpt, decision, decidedBy)
+      const split = this.#laneOf(txn, rcpt, decision, decidedBy, route)
       if (split !== null) {
         const m = this.#answer('rcpt', split, decidedBy, rcpt)
         return this.#rcptDone(txn, rcpt, m.reply as Reply)
@@ -548,7 +552,13 @@ export class SessionDriver implements CompatHost {
    * a recipient in an exclusive lane holds no recipient outside that lane and key: the in-session delivery has one
    * reply to DATA. The later recipient is deferred, as smtp_forward's split deferral did.
    */
-  #laneOf(txn: SmtpTransaction, rcpt: Address, decision: Accept, decidedBy: DecidedBy | null): Tempfail | null {
+  #laneOf(
+    txn: SmtpTransaction,
+    rcpt: Address,
+    decision: Accept,
+    decidedBy: DecidedBy | null,
+    route: V3Route,
+  ): Tempfail | null {
     const lanes = this.#rt.rules.lanes
     const m = txn.meta.get(rcpt) as RecipientMeta
     const name = decision.lane === undefined ? lanes.ownedBy(decidedBy?.plugin ?? '')?.name : decision.lane
@@ -558,12 +568,27 @@ export class SessionDriver implements CompatHost {
       if (lanes.get(name) === undefined)
         this.#log.warn(`${decidedBy?.plugin} put ${rcpt.address} in lane '${name}', which no plugin owns`)
     }
+    // the v3 notes route the recipient whose chain wrote them; an explicit lane beats them
+    const v3 = txn.v3Mapped
+    if (name === undefined && route.discard) {
+      m.lane = DISCARD_LANE.name
+      v3.discard = true
+    } else if (name === undefined && route.wants !== undefined) {
+      m.lane = route.wants
+      v3.wants.add(route.wants)
+    }
+    if (route.nextHop !== undefined) {
+      m.nextHop = route.nextHop
+      v3.nextHops.add(route.nextHop)
+    }
+    if (route.relay) m.relay = true
     const group = laneGroup(m)
     const exclusive = m.lane !== undefined && lanes.get(m.lane)?.exclusive === true
     const ex = txn.exclusiveGroup
     if ((ex !== null && ex !== group) || (exclusive && [...txn.laneGroups].some((g) => g !== group))) {
       delete m.lane
       delete m.laneKey
+      delete m.nextHop
       return tempfail(450, '4.4.0', 'Split transaction, retry soon')
     }
     txn.laneGroups.add(group)
@@ -885,7 +910,6 @@ export class SessionDriver implements CompatHost {
    * message again), so that share goes to the default queue instead.
    */
   async #queueShares(txn: SmtpTransaction, shares: readonly Share[]): Promise<void> {
-    const hook = txn.relaying ? 'queue_outbound' : 'queue'
     const inSession = shares.some((s) => s.lane?.exclusive)
     let receipt: QueueReceipt | undefined
     for (const share of shares) {
@@ -894,10 +918,10 @@ export class SessionDriver implements CompatHost {
         this.#log.info(`discarded ${who}: lane discard`)
         continue
       }
-      let out = await this.#withShare(txn, share, () => this.#offer(txn, hook, share, inSession))
+      let out = await this.#withShare(txn, share, () => this.#offer(txn, share, inSession))
       if ('refused' in out && receipt !== undefined) {
         this.#log.warn(`lane ${share.name ?? '(none)'} refused ${who} after other recipients were delivered: queued`)
-        out = await this.#withShare(txn, share, () => this.#enqueueShare(txn, hook))
+        out = await this.#withShare(txn, share, () => this.#enqueueShare(txn))
         if ('refused' in out) this.#log.error(`${who} not queued; the client may send the others the message again`)
       }
       if ('refused' in out) {
@@ -912,10 +936,10 @@ export class SessionDriver implements CompatHost {
     this.#finish('queued')
   }
 
-  /** The queue chain sees only the share's recipients and notes (`shareNotes`) while `fn` runs. */
+  /** The queue chain sees only the share's recipients, notes and relaying (`shareView`) while `fn` runs. */
   async #withShare<T>(txn: SmtpTransaction, share: Share, fn: () => Promise<T>): Promise<T> {
     const all = txn.legacy.rcpt_to
-    const undo = shareNotes(txn.legacy.notes, share, txn.v3Mapped)
+    const undo = shareView(txn.legacy, share, txn.v3Mapped)
     txn.legacy.rcpt_to = [...share.rcpts]
     try {
       return await fn()
@@ -926,8 +950,9 @@ export class SessionDriver implements CompatHost {
   }
 
   /** One share through the queue chain, else the default queue. */
-  async #offer(txn: SmtpTransaction, hook: 'queue' | 'queue_outbound', share: Share, inSession: boolean) {
+  async #offer(txn: SmtpTransaction, share: Share, inSession: boolean) {
     const { kernel } = this.#rt
+    const hook: 'queue' | 'queue_outbound' = txn.relaying ? 'queue_outbound' : 'queue'
     // alias targets added at DATA to an in-session forward are queued apart: the forward never widens after RCPT
     if (!(inSession && share.lane === undefined)) {
       const out = hook === 'queue' ? await kernel.provide('queue', txn) : await kernel.provide('queue_outbound', txn)
@@ -939,16 +964,16 @@ export class SessionDriver implements CompatHost {
       }
       if (d !== undefined) return { refused: { hook, decision: d as Decision, decidedBy: out.decidedBy } }
     }
-    return this.#enqueueShare(txn, hook)
+    return this.#enqueueShare(txn)
   }
 
   async #enqueueShare(
     txn: SmtpTransaction,
-    hook: 'queue' | 'queue_outbound',
   ): Promise<
     | { readonly receipt: QueueReceipt }
     | { readonly refused: { hook: RespondHook; decision: Decision | undefined; decidedBy: DecidedBy | null } }
   > {
+    const hook: 'queue' | 'queue_outbound' = txn.relaying ? 'queue_outbound' : 'queue'
     const enqueue = hook === 'queue' && (await this.#localDeliveryMissing(txn.rcpts)) ? null : this.#rt.rules.enqueue
     if (enqueue === null) return { refused: { hook: 'queue', decision: undefined, decidedBy: null } }
     if (hook === 'queue_outbound') {
