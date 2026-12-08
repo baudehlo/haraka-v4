@@ -105,14 +105,15 @@ deadline (N28): `timeout_ms=` on its config/plugins line, else (legacy plugins) 
 `register()` sets. Other plugins get smtp.ini `[main] plugin_timeout`, else v3's `config/plugin_timeout`, else 30 s.
 A timeout of 0 means no timeout of its own, as in v3; the phase deadline (`plugin_timeout`) still ends the hook.
 
-**The iconv notice waits for the first message.** v3 printed `Using iconv-lite only. To support rare encodings: npm
+**The iconv notice waits for the first connection.** v3 printed `Using iconv-lite only. To support rare encodings: npm
 install iconv` at startup, when haraka-email-message loaded. v4 loads that module with the first transaction, so the
-line comes once per process with the first message; `haraka --version`, `--help`, `config check` and the queue flags
+line comes once per process with the first connection that opens one; `haraka --version`, `--help`, `config check` and the queue flags
 print nothing of the sort.
 
 **Header folds stay as v3 kept them.** A message keeps the header folds it arrived with, unless a plugin replaces that
 field. `transaction.header.get()` and `headers` give a v3 plugin the value as v3 did: folds as `\n` + WSP, ending in
-`\n`; `get_decoded()` and `headers_decoded` have the line breaks removed and nothing appended, as in v3. A header a
+`\n`; `get_decoded()` and `headers_decoded` have the line breaks removed, as in v3, but v3's decoded RFC 2231 parameters
+(`; name="…"` appended to the value) are not added. A header a
 plugin adds with `add_header`/`add_leading_header` keeps the folds it was given (a line break that is not a fold
 becomes one, trailing line breaks go, as v3's `Header.add`). A non-ASCII value is written as RFC 2047 Q-encoded words,
 byte for byte as v3 (`libmime.encodeWords(value, 'Q')`); `get()` gives the encoded value and `get_decoded()` the text.
