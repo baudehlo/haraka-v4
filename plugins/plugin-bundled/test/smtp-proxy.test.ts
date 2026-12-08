@@ -99,6 +99,38 @@ describe('queue/smtp_proxy', () => {
     }
   })
 
+  it('releases the downstream connection when the transaction resets without RSET (v3 #3693)', async () => {
+    fs.writeFileSync(
+      path.join(root, 'plugins', 'deny_late.js'),
+      "exports.hook_mail = function (next, connection, params) { next(params[0].user === 'late' ? DENY : CONT) }\n",
+    )
+    const down = await sink()
+    const s = await serve(`host=127.0.0.1\nport=${down.port}\n`, ['queue/smtp_proxy', 'deny_late'])
+    const quits = () => down.commands.filter((l) => / QUIT/.test(l)).length
+    try {
+      const c = await Client.connect(s.port)
+      await c.read()
+      await c.send('EHLO client.test')
+      const resets: [string, RegExp][] = [
+        ['EHLO client.test', /^250-/],
+        ['HELO client.test', /^250 /],
+      ]
+      for (const [command, reply] of resets) {
+        const before = quits()
+        assert.match(await c.send('MAIL FROM:<a@remote.test>'), /^250 /)
+        assert.match(await c.send(command), reply)
+        await waitFor(() => quits() === before + 1, `QUIT downstream after ${command}`)
+      }
+      assert.match(await c.send('EHLO client.test'), /^250-/)
+      const before = quits()
+      assert.match(await c.send('MAIL FROM:<late@remote.test>'), /^550 /)
+      await waitFor(() => quits() === before + 1, 'QUIT downstream after a refused MAIL')
+      c.close()
+    } finally {
+      await s.stop()
+    }
+  })
+
   it('answers 451 when the downstream host is unreachable, and refuses a downstream DATA', async () => {
     const closed = net.createServer()
     await new Promise<void>((r) => closed.listen(0, '127.0.0.1', r))

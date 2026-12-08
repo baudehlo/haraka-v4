@@ -20,8 +20,8 @@ const outcome = (reply: Reply): Outcome =>
 /**
  * Native `queue/smtp_proxy` (v3 semantics, smtp_proxy.ini `[main]` and `[tls]`): the downstream connection opens at
  * MAIL FROM and each command goes on as the client's arrives, so the client sees the downstream verdict on MAIL, on
- * each accepted RCPT (rcpt_ok), on DATA and after the message. The connection closes after the message, on RSET, QUIT
- * and disconnect.
+ * each accepted RCPT (rcpt_ok), on DATA and after the message. The connection closes when the transaction ends (after
+ * the message, on RSET or any other reset), on QUIT and disconnect.
  */
 export function smtpProxyPlugin() {
   const open = new WeakMap<Session, SmtpClient>()
@@ -67,6 +67,8 @@ export function smtpProxyPlugin() {
       queue: (ctx) => proxyQueue(ctx.session, ctx.txn.id, ctx.txn.body, step, release),
       queue_outbound: (ctx) => proxyQueue(ctx.session, ctx.txn.id, ctx.txn.body, step, release),
       rset: (ctx) => release(ctx.session),
+      // EHLO, HELO, STARTTLS, AUTH and every refusal end the transaction without an RSET
+      reset_transaction: (ctx) => release(ctx.session),
       quit: (ctx) => release(ctx.session),
       disconnect: (ctx) => release(ctx.session),
     },
