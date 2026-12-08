@@ -25,7 +25,7 @@
     "@haraka/bulk-events": "*",
     "@haraka/bulk-inject": "*",
     "@haraka/bundle": "*",
-    "@haraka/config": "^2.1.0",
+    "@haraka/config": "^2.2.0",
     "@haraka/core": "*",
     "@haraka/dav": "*",
     "@haraka/deliver": "*",

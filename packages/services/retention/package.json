@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@haraka/blob-s3": "*",
-    "@haraka/config": "^2.1.0",
+    "@haraka/config": "^2.2.0",
     "@haraka/core": "*",
     "@haraka/groupware": "*",
     "@haraka/store": "*"

@@ -18,7 +18,7 @@
     "dev": "node src/build.ts && node test/support/dev-server.ts --port 31500"
   },
   "dependencies": {
-    "@haraka/config": "^2.1.0",
+    "@haraka/config": "^2.2.0",
     "@haraka/core": "*",
     "haraka": "*",
     "preact": "^11.2.0",
