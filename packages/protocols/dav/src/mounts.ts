@@ -2,7 +2,7 @@ import type { CollectionKind } from '@haraka/groupware'
 import type { Actor, SharingService } from '@haraka/store'
 import type { DavRequest, Mount } from './resource.ts'
 
-/** The URL segment of a mount: `shared-<owner login>-<collection name>` (docs/s0-share/DESIGN.md §5.3, SH30). */
+/** The URL segment of a mount: `shared-<owner login>-<collection name>` (docs/reference/sharing.md §5.3). */
 export const mountName = (owner: string, collection: string): string => `shared-${owner}-${collection}`
 
 /**

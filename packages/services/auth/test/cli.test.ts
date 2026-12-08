@@ -147,7 +147,7 @@ test('the default io writes to stdout and stderr', async () => {
   assert.equal(await runAuthCli(['-c', root, 'bogus']), 2)
 })
 
-test('credential changes end the sessions a running server holds (sec-auth2 C1)', async () => {
+test('credential changes end the sessions a running server holds', async () => {
   assert.equal((await cli('domain add example.org')).code, 0)
   assert.equal((await cli('user add dave@example.org --password-stdin', 'dave-password')).code, 0)
   const db = openSqliteDb(path.join(root, 'data', 'directory.sqlite'))

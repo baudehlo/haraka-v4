@@ -51,7 +51,7 @@ export interface Difference {
   item: string
   ours: string
   reference: string
-  /** the documented reason (docs/t2-imap/index-diff.md), or null */
+  /** the documented reason (README.md), or null */
   reason: string | null
 }
 
@@ -122,7 +122,7 @@ export function indexOf(bytes: string): MessageIndex {
   return b.end({ blob: 'diff' as BlobId, internalDate: 0 })
 }
 
-/** A documented difference: `reason` names the docs/t2-imap/index-diff.md entry. */
+/** A documented difference: `reason` names its README.md entry. */
 export interface Explanation {
   reason: string
   test(d: Difference, ours: MessageIndex): boolean
@@ -155,7 +155,7 @@ const reEncoded = (d: Difference) => {
   return isDeepStrictEqual(parseValues(d.ours)[0], latin1AsUtf8(JSON.parse(d.reference) as ImapValue))
 }
 
-/** The differences docs/t2-imap/index-diff.md explains. */
+/** The differences README.md explains. */
 export const EXPLANATIONS: Explanation[] = [
   {
     reason: '8-bit header text that is not UTF-8 is sent as UTF-8 of its Latin-1 reading (RFC 6532 §3)',

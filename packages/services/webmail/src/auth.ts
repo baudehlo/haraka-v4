@@ -1,7 +1,7 @@
 import type { FetchLike } from './jmap/client.ts'
 
 /**
- * The sign-in endpoints the webmail uses (s-auth's `/auth`; docs/webmail/DECISIONS.md D5):
+ * The sign-in endpoints the webmail uses (s-auth's `/auth`):
  * `POST login {username, password}` sets an HttpOnly, SameSite=Strict session cookie and returns a CSRF token;
  * `GET session` returns the same for a live cookie, 401 otherwise; `POST logout` ends the session.
  * The token stays in memory and goes out as `X-CSRF-Token` on every POST; nothing is written to storage.
@@ -27,7 +27,7 @@ export interface AuthOptions {
   readonly fetch?: FetchLike
   /**
    * `cookie` (default): the `/auth` endpoints above. `basic`: HTTP Basic on every JMAP request, checked at sign-in
-   * against the JMAP session resource; for a server without those endpoints (DECISIONS.md D19). The credentials stay
+   * against the JMAP session resource; for a server without those endpoints. The credentials stay
    * in this object's memory only, so a reload asks to sign in again.
    */
   readonly mode?: 'cookie' | 'basic'

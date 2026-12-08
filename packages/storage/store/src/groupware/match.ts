@@ -1,7 +1,7 @@
 import type { CalendarIndex, CollectionId, GroupwareQuery, Span } from '@haraka/groupware'
 import type { ObjectRow } from '../core/groupware-tables.ts'
 
-/** Floating and all-day times are indexed as UTC; the true instant is within the widest zone offsets (D12). */
+/** Floating and all-day times are indexed as UTC; the true instant is within the widest zone offsets. */
 export const FLOATING_PAD_MS = 14 * 3_600_000
 
 /** RFC 4791 §9.9: a zero-length span matches when it starts inside the range, else the two must overlap. */

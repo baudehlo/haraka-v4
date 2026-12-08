@@ -61,7 +61,7 @@ export interface RunnerSettings {
   readonly delayNoticeMs: number
   readonly dsnRet: 'FULL' | 'HDRS'
   readonly dsnMaxFullBytes: number
-  /** `[dsn] unverified`: DSNs to unverified senders (docs/x-backscatter/DECISIONS.md). Default `drop`. */
+  /** `[dsn] unverified`: DSNs to unverified senders. Default `drop`. */
   readonly dsnUnverified?: UnverifiedPolicy
   readonly tls: TlsSettings
   /** Smarthost for every remote destination without its own relay. */
@@ -100,7 +100,7 @@ interface Ended {
   readonly discarded?: boolean
 }
 
-/** What one attempt did to its recipients, by final outcome (WP0 `AttemptEnd`). */
+/** What one attempt did to its recipients, by final outcome (`AttemptEnd`). */
 export type AttemptResults = Readonly<Record<'delivered' | 'bounced' | 'deferred' | 'delayed', number>>
 
 /** `node:diagnostics_channel` messages of outbound delivery (core `DiagnosticChannels` style; tools/log-ids marks). */
@@ -144,7 +144,7 @@ const replyOf = (d: { code: number; enhanced: EnhancedStatus; text: string | rea
 /**
  * The outbound scheduler: leases ready items per destination within the concurrency limits, runs each attempt through
  * the outbound hooks and a transport, and records the outcome. Every attempt ends in terminal events covering each
- * recipient once (WP0 `AttemptEnd`): `delivered`, `bounce`, `deferred`, or `delayed` for a `send_email` DELAY. A crash
+ * recipient once (`AttemptEnd`): `delivered`, `bounce`, `deferred`, or `delayed` for a `send_email` DELAY. A crash
  * inside an attempt defers the item, and quarantines it after `quarantineAfterCrashes`; it never ends the process.
  */
 export class OutboundRunner {
@@ -671,7 +671,7 @@ export class OutboundRunner {
         reply: e.reply,
         ...(remote && { remoteMta: e.host }),
         // a local reason (a get_mx refusal, DNS, a connection failure) is the sender's only clue, so it is reported
-        // too; without Remote-MTA it names no peer (N25)
+        // too; without Remote-MTA it names no peer
         ...(!ok(e.reply) && { diagnostic: e.reply }),
       }
     })

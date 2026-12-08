@@ -49,8 +49,8 @@ function notificationOf(e: ShareEvent): Record<string, unknown> {
 }
 
 /**
- * The user's ShareEvents (kept by the sharing service in its own account, SH46) mirrored as metadata-backed objects
- * (J7), so ShareNotification has states and /changes like Identity: new events are created, dismissed ones destroyed.
+ * The user's ShareEvents (kept by the sharing service in its own account) mirrored as metadata-backed objects
+ *, so ShareNotification has states and /changes like Identity: new events are created, dismissed ones destroyed.
  */
 export async function syncNotifications(account: JmapAccount, sharing: SharingService, signal?: Cancellable) {
   if (!account.access || !account.isOwn) return

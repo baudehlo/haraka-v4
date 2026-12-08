@@ -8,8 +8,8 @@ import { after, before, describe, test } from 'node:test'
 import type { LogRecord, Server } from 'haraka'
 import { createServer } from 'haraka-suite'
 
-// The HTTP auth paths of a composed server over TLS: JMAP's HTTP Basic (FINDINGS.md A4) and its WebSocket upgrade
-// (A5). 127.0.0.1 is not allowlisted here, so auto-ban counts it.
+// The HTTP auth paths of a composed server over TLS: JMAP's HTTP Basic and its WebSocket upgrade
+//. 127.0.0.1 is not allowlisted here, so auto-ban counts it.
 const fixtures = path.join(import.meta.dirname, '..', '..', '..', '..', 'test', 'fixtures', 'tls')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-auth-http-paths-'))
 const records: LogRecord[] = []
@@ -104,7 +104,7 @@ function upgrade(headers: Record<string, string>): Promise<string> {
   })
 }
 
-describe('JMAP over WebSocket with the session cookie (A5)', () => {
+describe('JMAP over WebSocket with the session cookie', () => {
   test('a cross-origin page cannot open the channel; the own origin can', async () => {
     const origin = `https://127.0.0.1:${port}`
     const login = await request(
@@ -122,7 +122,7 @@ describe('JMAP over WebSocket with the session cookie (A5)', () => {
   })
 })
 
-describe('operator routes (A6)', () => {
+describe('operator routes', () => {
   test('a loopback peer needs the admin token like any other', async () => {
     for (const headers of [{}, { 'X-Forwarded-For': '203.0.113.9' }] as Record<string, string>[])
       assert.equal((await request('GET', '/api/v1/explain/nothing', headers)).status, 401)
@@ -132,7 +132,7 @@ describe('operator routes (A6)', () => {
 })
 
 // last: it bans 127.0.0.1
-describe('JMAP HTTP Basic counts failures by the client IP (A4)', () => {
+describe('JMAP HTTP Basic counts failures by the client IP', () => {
   test('a password guesser is banned; before the fix every JMAP guess had an empty IP', async () => {
     assert.equal((await request('GET', '/jmap/session', basic('bob@suite.test', 'bob-password'))).status, 200)
     for (let i = 0; i < THRESHOLD; i++)

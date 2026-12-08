@@ -61,7 +61,7 @@ what the server forwards), 9989 (DMARC), 8601 (Authentication-Results).
 The sealer is a native port of [haraka-plugin-arc](https://github.com/baudehlo/haraka-plugin-arc) (MIT, Matt
 Sergeant), whose logic it keeps: mailauth's `authenticate` with `seal`, a header block on top of the message, no
 verdict ever. The plugin itself runs at a v3 session's `data_post`, where v4's delivery-time forwards (alias, list,
-Sieve `redirect`) are not known yet (N34).
+Sieve `redirect`) are not known yet.
 
 ## Depends on / used by
 
@@ -84,6 +84,3 @@ timeout, no key, Ed25519); `packages/kernel/haraka/test/arc-seal.test.ts` sends 
 - ARC seals only what delivery forwards (aliases, lists, Sieve `redirect`); a relaying session (submission,
   `queue/smtp_forward`) is not sealed, and a name's domain is not checked against the sealing domain.
 - No DMARC aggregate or failure reports.
-
-Details: [docs/s-outbound/STATUS.md](../../docs/s-outbound/STATUS.md) (mail authentication section),
-[docs/s-outbound/DECISIONS.md](../../docs/s-outbound/DECISIONS.md).

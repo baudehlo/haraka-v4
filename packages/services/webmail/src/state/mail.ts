@@ -369,7 +369,7 @@ export class MailModel {
 
   /**
    * The addresses the user may send from: its own identities, then those of each other account in the session that
-   * grants a send right (the server lists them only then, SH12), marked with that account.
+   * grants a send right (the server lists them only then), marked with that account.
    */
   async #identities(): Promise<Identity[]> {
     const inAccount = (accountId: Id) =>

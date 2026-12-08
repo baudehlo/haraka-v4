@@ -130,7 +130,12 @@ interface Building {
   readonly comps: JCalComponent[]
 }
 
-/** Parses one VCALENDAR (RFC 5545 §3.4) into jCal. Tolerances are listed in docs/d1-codec/DECISIONS.md. */
+/**
+ * Parses one VCALENDAR (RFC 5545 §3.4) into jCal. Client quirks it accepts: CRLF, bare LF or bare CR line ends (folds
+ * removed on the bytes), non-UTF-8 input as Windows-1252, lower-case names, blank lines, no VERSION/PRODID, DATE values
+ * in DATE-TIME properties, GEO with a comma. A malformed value of a property other than the date, recurrence and
+ * trigger ones becomes `unknown` and keeps its raw text.
+ */
 export function parseICalendar(bytes: Uint8Array): JCal {
   const stack: Building[] = []
   let root: JCal | null = null

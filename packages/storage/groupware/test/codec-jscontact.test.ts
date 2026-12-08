@@ -6,7 +6,7 @@ import { contains, dec, sameTree, vcard } from './support/codec.ts'
 
 const card = (...lines: string[]) => toJSContact(parseVCard(vcard('4.0', ...lines)))
 const text = (doc: VCardDocument) => dec(serializeVCard(doc)).replaceAll('\r\n ', '')
-/** vCard → JSContact → vCard gives the same jCard, up to property order (D15: lossless). */
+/** vCard → JSContact → vCard gives the same jCard, up to property order (lossless). */
 const lossless = (version: '3.0' | '4.0', ...lines: string[]) => {
   const doc = parseVCard(vcard(version, ...lines))
   const out = fromJSContact(toJSContact(doc), version)

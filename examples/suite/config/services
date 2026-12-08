@@ -1,4 +1,4 @@
-# Services in start order (docs/s-server/DECISIONS.md S1): the directory and SASL first, then the store.
+# Services in start order: the directory and SASL first, then the store.
 @haraka/auth
 @haraka/onboard/dkim
 store

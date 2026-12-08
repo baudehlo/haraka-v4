@@ -98,7 +98,7 @@ describe('dav composition: store-sqlite groupware in store processes, dav.ini, t
     assert.equal(big.status, 403)
   })
 
-  it('counts groupware bytes against the directory STORAGE quota (D28)', async () => {
+  it('counts groupware bytes against the directory STORAGE quota', async () => {
     const sizes: number[] = []
     let refused: Response | null = null
     for (let n = 0; n < 20 && refused === null; n++) {

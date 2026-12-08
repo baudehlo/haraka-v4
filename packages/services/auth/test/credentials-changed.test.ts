@@ -14,9 +14,9 @@ import {
 import type { AuthIdentity, PrincipalId } from '@haraka/core'
 import { authenticator, ctx, fixture } from './support.ts'
 
-// sec-auth2 C1: every credential change goes through `Credentials.changed`, which ends what the old credentials opened
+// Every credential change goes through `Credentials.changed`, which ends what the old credentials opened
 // (web sessions but the one that made the change, OAuth grants, protocol logins) and keeps app passwords. One world
-// per site; each row of the audit table in docs/sec-auth2/FINDINGS.md is a test here.
+// per site; each site that holds credentials is a test here.
 const ORIGIN = 'https://mail.example.com'
 const PEER = { ip: '192.0.2.1', secure: true }
 

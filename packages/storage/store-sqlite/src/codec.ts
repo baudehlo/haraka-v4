@@ -5,7 +5,7 @@ import { StoreError, type StoreErrorCode } from '@haraka/store'
  * JSON for the store-process RPC, plus the types the store API carries that JSON lacks: bigint (MODSEQ), Uint8Array
  * (METADATA values), Uint32Array (UID lists) and Map (quota resources). Tagged objects use `$`-keys, which no store
  * type has. The tags are applied and removed by a walk in JS, not by a JSON.stringify replacer or JSON.parse reviver:
- * those call back into JS for every key, and decoding is about 4× faster without the reviver (docs/p-perf).
+ * those call back into JS for every key, and decoding is about 4× faster without the reviver.
  */
 export function encode(value: unknown): string {
   return JSON.stringify(tag(value))

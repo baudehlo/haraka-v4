@@ -13,8 +13,8 @@ const BOB = 'bob@t1.example'
 const CAROL = 'carol@t1.example'
 const SUPPORT = 'support@t1.example'
 
-/** SH12/SH35: SMTP submission sends only as the user's addresses and those it holds a send right for. */
-describe('submission sender check (SH35)', () => {
+/** SMTP submission sends only as the user's addresses and those it holds a send right for. */
+describe('submission sender check', () => {
   let s: MailServer
   let delivered = 0
   before(async () => {

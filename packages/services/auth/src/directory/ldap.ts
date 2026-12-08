@@ -112,7 +112,7 @@ const unavailable = (err: unknown) =>
 
 /**
  * ldapts loads on the first LDAP directory, synchronously (the filters are checked in the constructor): every process
- * imports @haraka/auth (docs/p-perf/DECISIONS.md P26).
+ * imports @haraka/auth.
  */
 const require = createRequire(import.meta.url)
 let ldaptsModule: typeof import('ldapts') | undefined

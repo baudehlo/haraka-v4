@@ -6,8 +6,8 @@ export const PHONES = [
   { name: 'android', use: { ...devices['Galaxy S24'] } },
 ]
 
-/** `PHONE_SHOTS=1` refreshes the reviewed screenshots; otherwise they go with the run's artifacts. */
-const SHOTS = new URL('../../../../docs/mobile/shots/', import.meta.url).pathname
+/** `PHONE_SHOTS=1` writes the screenshots to test-results/phone-shots; otherwise they go with the run's artifacts. */
+const SHOTS = new URL('../test-results/phone-shots/', import.meta.url).pathname
 
 /** WCAG 2.5.5 and Apple's minimum touch target. */
 const TAP = 44

@@ -20,7 +20,7 @@ const T1 = 't1' as TenantId
 const T2 = 't2' as TenantId
 
 /**
- * The cast of docs/s0-share/DESIGN.md §6 in a directory: alice owns the objects, erin the account of the template
+ * The cast of docs/reference/sharing.md §6 in a directory: alice owns the objects, erin the account of the template
  * rows, bob is the grantee (in `team`, inside `staff`), carol a colleague, dave in another tenant, support a shared
  * account. Logins are principal ids and account ids, as `fixtureSasl` makes them.
  */
@@ -150,8 +150,8 @@ export async function appendVia(view: MailView, mailbox: MailboxId, text: string
 
 /**
  * An actor who knows nothing of the object (none, another tenant, revoked, a grant without a known right) may be told
- * it does not exist whatever the row's refusal (rule 2), and a revoked actor still selected gets NOPERM (SH16,
- * RFC 4314 §5.1.1): the IMAP reading of the store kit's `acceptable`.
+ * it does not exist whatever the row's refusal (rule 2), and a revoked actor still selected gets NOPERM (RFC 4314
+ * §5.1.1): the IMAP reading of the store kit's `acceptable`.
  */
 export function acceptable(c: MatrixCase, selects: boolean): readonly string[] {
   const blind =

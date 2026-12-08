@@ -75,7 +75,7 @@ const SPOOL_FAILED = reply(452, '4.3.1', 'Insufficient system storage, try again
  * LMTP-in (RFC 2033): the SMTP engine in `lmtp` mode, delivering each message straight through the DeliverService
  * and answering one reply per accepted recipient after the data. Nothing is queued: a deferred recipient gets its
  * 4xx and the LMTP client retries. A message past `maxInMemory` is spooled (encrypted, unlinked) as it arrives, so
- * memory per connection stays bounded (docs/stream ST9).
+ * memory per connection stays bounded.
  */
 export function createLmtpHandler(opts: LmtpHandlerOptions): ProtocolHandler<SmtpServerInput, SmtpServerEvent> {
   const maxBytes = opts.maxMessageBytes ?? 50 * 1024 * 1024
@@ -136,7 +136,7 @@ export function createLmtpHandler(opts: LmtpHandlerOptions): ProtocolHandler<Smt
       mailFrom: txn.from,
       mailParams: txn.params,
       rcpts: rcpts.map((r) => ({ address: r.address, params: r.params, status: 'pending', attempts: 0 })),
-      // the front MTA is a trusted relay: it accepted the mail and owns the backscatter policy (docs/x-backscatter D8)
+      // the front MTA is a trusted relay: it accepted the mail and owns the backscatter policy
       notes: { [SENDER_AUTH_NOTE]: { verified: true, by: 'relay', spf: null } },
       origin: { session: conn.id, txn: txn.id, remoteIp: conn.info.remote.ip, auth: null },
       size: txn.size,

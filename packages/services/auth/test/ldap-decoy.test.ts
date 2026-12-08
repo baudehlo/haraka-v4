@@ -5,7 +5,7 @@ import { waitFor } from '@haraka/testing'
 import { ctx, testLog } from './support.ts'
 import { type FakeLdap, type LdapOp, startFakeLdap } from './fake-ldap.ts'
 
-// FINDINGS.md A8 residual, sec-auth2 L1: an unknown LDAP login must make the server do what a known one does, so its
+// An unknown LDAP login must make the server do what a known one does, so its
 // answer time cannot tell whether the account exists. Measured as the operations the server answers, not wall-clock.
 const BASE = 'dc=example,dc=com'
 const ADMIN = `cn=admin,${BASE}`

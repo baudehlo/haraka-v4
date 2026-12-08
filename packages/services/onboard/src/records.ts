@@ -5,7 +5,7 @@ import { type DkimKeyFile, dkimRecordValue } from './dkim.ts'
 
 export type RecordType = 'MX' | 'TXT' | 'CNAME' | 'SRV' | 'TLSA' | 'A' | 'AAAA'
 
-/** One record to publish, in presentation form (docs/s-admin/api.md). */
+/** One record to publish, in presentation form (docs/reference/onboard-api.md). */
 export interface DnsRecord {
   readonly id: string
   readonly type: RecordType

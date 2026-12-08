@@ -52,7 +52,7 @@ file haraka-config would stat it again on every `get()`, and plugins and haraka-
 
 ## Standards
 
-Haraka v3.4.2 plugin API and hook semantics (`docs/Plugins.md` in the Haraka core repo).
+Haraka v3.4.2 plugin API and hook semantics ([Plugins.md](https://github.com/haraka/Haraka/blob/v3.4.2/docs/Plugins.md)).
 
 ## Depends on / used by
 
@@ -68,7 +68,7 @@ node --test 'packages/kernel/legacy/test/**/*.test.ts'
 ```
 
 `runner.diff.test.ts` runs differential scenarios against v3's own `plugins.js` (`test/v3/`); `parity.test.ts` loads
-the bundled v3 plugins through `createServer`. The v3.4.2-vs-v4 harness is in `docs/x-parity/harness`. The runner is
+the bundled v3 plugins through `createServer`. The v3.4.2-vs-v4 run of npm plugins is `test/parity/npm-plugins.ts`. The runner is
 on the 100% coverage list.
 
 ## Limits and gaps
@@ -79,5 +79,4 @@ on the 100% coverage list.
   plugins, `hmail.path`, hooks registered after `register()` returns.
 - v4 behaviour changes for v3 operators: [packages/kernel/haraka/v3-to-v4.md](../haraka/v3-to-v4.md).
 
-Details: [docs/x-parity/STATUS.md](../../../docs/x-parity/STATUS.md), [docs/x-parity/parity.md](../../../docs/x-parity/parity.md),
-[docs/x-parity/DECISIONS.md](../../../docs/x-parity/DECISIONS.md), [docs/t1-kernel/STATUS.md](../../../docs/t1-kernel/STATUS.md).
+Details: [docs/reference/v3-plugin-parity.md](../../../docs/reference/v3-plugin-parity.md).

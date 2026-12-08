@@ -14,7 +14,7 @@ const corpus = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtur
 /** RFC figures indent continuation lines for layout; a fold is one blank. */
 const lines = (text: string) => text.replace(/\n\s+/g, '\n ').split('\n')
 
-/** Figures this codec converts differently, with the reason (docs/d1-codec/DECISIONS.md). */
+/** Figures this codec converts differently, with the reason. */
 const DEVIATIONS: Readonly<Record<number, string>> = {
   3: 'LANGUAGE/ALTID alternatives are kept in vCardProps, not converted to localizations',
   4: 'LANGUAGE/ALTID alternatives are kept in vCardProps, not converted to localizations',

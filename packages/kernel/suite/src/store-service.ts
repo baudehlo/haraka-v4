@@ -58,7 +58,7 @@ import type { SuiteHooks } from './hooks.ts'
 import { type Factory, type StoreDriverRegistry, storeDriverRegistry } from './store-drivers.ts'
 
 // blob-s3, store-postgres and search-postgres are imported only when store.ini selects them: a worker without them
-// does not load their code (docs/p-perf/DECISIONS.md P22)
+// does not load their code
 const storeShape = {
   ...storeConfigShape,
   sqlite: { dir: 'string=store/accounts', fullfsync: 'bool=false' },
@@ -200,7 +200,7 @@ export async function startSharedStore(
 /**
  * With workers, the SQLite store, FTS5 and the hub, the supervisor indexes every account in one FTS5 process, kicked by
  * each beacon the workers publish; the workers' indexes only answer searches. One indexer per worker read every
- * change once per worker and raced the others to apply it (docs/p-perf/DECISIONS.md P23).
+ * change once per worker and raced the others to apply it.
  */
 const supervisorIndexes = (cfg: StoreSettings) =>
   cfg.main.driver === 'sqlite' && cfg.main.search === 'fts5' && cfg.main.notifier === 'in-process'
@@ -227,7 +227,7 @@ function sharedIndexer(procs: StoreProcesses, dir: string, log: Logger, shards: 
 
 /**
  * store.ini `[main] search`: `fts5` (default) runs the FTS5 index in its own process (08 §6.2), `fts5-inline` in this
- * process (tests, tiny installs), `postgres` in the shared database (clusters, decision N14), `none` scans stored
+ * process (tests, tiny installs), `postgres` in the shared database (clusters), `none` scans stored
  * indexes on every text search.
  */
 async function searchIndex(
@@ -319,7 +319,7 @@ export async function storeService(
   const closers: (() => Promise<unknown> | undefined)[] = []
   let driver: MailStoreDriver
   let groupwareDriver: GroupwareDriver
-  // the share index (SH15): sharing.sqlite beside the SQLite accounts, Postgres tables, else in this process
+  // the share index: sharing.sqlite beside the SQLite accounts, Postgres tables, else in this process
   let shareIndex: ShareIndexDriver | undefined
   // With processes.count === 0, store-sqlite runs the pack's segment fsyncs in its own commit rounds; with count > 0,
   // each store process owns its exclusive blob-pack shard (<pack.dir>/shard-<i>/) and syncs locally.
@@ -481,7 +481,7 @@ export async function storeService(
         kind === 'calendar'
           ? groupwareParser.parseObject('calendar', bytes, name, { window: window ?? indexWindow(clock.now()) })
           : groupwareParser.parseObject('addressbook', bytes, name, { window: indexWindow(clock.now()) }),
-      // D28: the directory's STORAGE limit less what mail uses; the directory may be composed after the store
+      // the directory's STORAGE limit less what mail uses; the directory may be composed after the store
       storageQuota: async (account, signal) => {
         const owner = await ctx.services.find(directoryServiceRef)?.principalByAccount?.(account, signal)
         const limit = owner?.quota?.storage ?? null
@@ -515,7 +515,7 @@ export async function storeService(
         freebusy: cfg.sharing.freebusy,
       },
     })
-    /** `haraka store verify` (POST /api/v1/store/verify?account=…&repair=true): mail, then the share index (SH15). */
+    /** `haraka store verify` (POST /api/v1/store/verify?account=…&repair=true): mail, then the share index. */
     const verify = async (request: Request, signal: Cancellable): Promise<Response> => {
       const url = new URL(request.url)
       if (url.pathname !== '/api/v1/store/verify') return Response.json({ type: 'not-found' }, { status: 404 })

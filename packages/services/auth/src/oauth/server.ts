@@ -168,7 +168,7 @@ const oauthError = (error: string, description: string, status = 400) =>
   json({ error, error_description: description }, status, { 'access-control-allow-origin': '*' })
 
 /**
- * OAuth 2.1 authorization server for Haraka's own resources (the MCP endpoint, N17): RFC 8414 metadata, the code flow
+ * OAuth 2.1 authorization server for Haraka's own resources (the MCP endpoint): RFC 8414 metadata, the code flow
  * with PKCE S256 only, RFC 9207 `iss`, refresh tokens with rotation, RFC 7009 revocation, RFC 7591 registration and
  * client ID metadata documents. Users sign in with the web session (`/auth/login`); tokens, codes and grants live in
  * the auth KV store as hashes.

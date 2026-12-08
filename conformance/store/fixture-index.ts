@@ -2,7 +2,7 @@ import type { BlobId } from '@haraka/core'
 import type { EnvelopeAddress, IndexBuilder, MessageIndex, MessageIndexer, MimePart } from '@haraka/message-index'
 
 /**
- * A small stand-in for @haraka/message-index's indexer (WP4, built in parallel): one text part, header fields
+ * A small stand-in for @haraka/message-index's indexer (built in parallel): one text part, header fields
  * unfolded, addresses split naively. Enough for the store's search, sort and thread paths to have real keys.
  */
 export function fixtureIndexer(): Pick<MessageIndexer, 'builder'> {

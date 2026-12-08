@@ -14,7 +14,7 @@ export interface PostTarget {
 }
 
 /**
- * Sieve `fileinto "Other Users/<owner>/<folder>"` and `"Shared Folders/<account>/<folder>"` (SH36): the target when
+ * Sieve `fileinto "Other Users/<owner>/<folder>"` and `"Shared Folders/<account>/<folder>"`: the target when
  * the script owner holds `p` there (`MailView.postTarget`); `personal` for a name in the owner's own namespace; null
  * when the account or mailbox is unknown or the right is missing, which keeps the message (RFC 5228 §4.1).
  */

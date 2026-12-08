@@ -41,7 +41,7 @@ function allSrcFiles(): string[] {
 describe('repo-wide security guards', () => {
   it('forbids unsafe two-argument new URL(req.url, base) in HTTP servers', () => {
     const offenders: string[] = []
-    // Two-arg `new URL(req.url, base)` lets `//evil/path` or `http://evil/path` replace the server origin (SD3/R2-7)
+    // Two-arg `new URL(req.url, base)` lets `//evil/path` or `http://evil/path` replace the server origin
     const unsafePattern = /\bnew\s+URL\s*\(\s*(?:req|request)\.url(?:\s*\?\?\s*['"][^'"]*['"])?\s*,/
     for (const file of allSrcFiles()) {
       const lines = readFileSync(file, 'utf8').split('\n')

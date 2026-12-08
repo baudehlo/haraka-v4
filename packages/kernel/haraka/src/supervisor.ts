@@ -72,7 +72,7 @@ const wrap = (c: ChildProcess | { process: ChildProcess; kill(sig?: string): voi
 /**
  * A worker's V8 young generation, per semi-space. V8 sizes it for a process alone on the machine, and N workers each
  * kept ~100 MB of it under load; with 8 MiB a relay worker peaked at ~125 MB instead of ~230 MB, at the same CPU per
- * message (docs/p-perf/DECISIONS.md P17).
+ * message.
  */
 export const WORKER_SEMI_SPACE_MB = 8
 

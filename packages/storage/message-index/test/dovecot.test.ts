@@ -6,7 +6,7 @@ import { compareMessage, type Reference } from '../../../../conformance/imap/ind
 
 /**
  * Dovecot 2.4's FETCH output (ENVELOPE, BODYSTRUCTURE, RFC822.SIZE and every BODY[section]) for hand-made broken and
- * unusual messages, recorded with conformance/imap/index-diff (docs/t2-imap/index-diff.md).
+ * unusual messages, recorded with conformance/imap/index-diff (its README).
  */
 const refs = JSON.parse(
   fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'dovecot-fetch.json'), 'utf8'),

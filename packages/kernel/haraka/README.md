@@ -3,7 +3,7 @@
 The Haraka v4 mail server (MTA): the `haraka` CLI daemon, the `createServer()` library entry, and the plugin-author
 entry point (`import { definePlugin, reject } from 'haraka'`). It composes the services into one server process (or a
 supervisor plus `nodes` workers) and runs the SMTP session itself. The mailbox suite (store, local delivery, IMAP,
-POP3, JMAP, DAV, webmail, admin UI) is [haraka-suite](../suite/README.md), which extends this package (decision N46).
+POP3, JMAP, DAV, webmail, admin UI) is [haraka-suite](../suite/README.md), which extends this package.
 
 ## What it does
 
@@ -36,14 +36,14 @@ POP3, JMAP, DAV, webmail, admin UI) is [haraka-suite](../suite/README.md), which
 - Relay rules from the directory (`directoryServiceRef`, provided by haraka-suite's `@haraka/auth`) or `smtp.ini [main]
   host_list`; authenticated sessions relay. Without the suite, local mail goes to a `queue` plugin (LMTP, `smtp_forward`)
   or gets 451, as in v3.
-- Backscatter rule (docs/x-backscatter): on sessions that do not relay, RCPT to a local address is refused when the
+- Backscatter rule: on sessions that do not relay, RCPT to a local address is refused when the
   delivery step's check (`@haraka/queue` `recipientCheckRef`, provided by haraka-suite's `deliver`) says delivery would refuse it (disabled mailbox, alias loop, full
   mailbox), and the end of DATA of a one-recipient local message is refused for the message size against the quota and
   the recipient's Sieve `reject`/`ereject`. After data_post the sender verdict (`sender_auth` note: authenticated,
   relaying, SPF pass or aligned DKIM pass) goes into the transaction notes; for an unverified sender `NOTIFY=SUCCESS`
   is removed and `RET=FULL` becomes `HDRS`. A bounce to an SRS address made for an unverified sender is refused (550
   5.7.1) unless `outbound.ini [dsn] unverified = send`.
-- Submission sender check (SH35, `@haraka/core/submission` `checkSubmission`, the rule JMAP uses): on listeners with
+- Submission sender check (`@haraka/core/submission` `checkSubmission`, the rule JMAP uses): on listeners with
   `sender_check`, an authenticated session's MAIL FROM, From and Sender must be its own addresses or those of accounts
   it holds a send right for (550 5.7.1, the send rights through `sendRightsRef`, which haraka-suite's store provides);
   sending on behalf adds `Sender:` naming the user when absent.
@@ -58,7 +58,7 @@ POP3, JMAP, DAV, webmail, admin UI) is [haraka-suite](../suite/README.md), which
   worker binds every port. An extension's `beforeWorkers` step runs in the supervisor (haraka-suite: the shared store
   processes). Each worker's FS queue is a partition: it leases and watches
   only the items whose id hashes to it (`@haraka/queue` `partition`). Workers run with `--max-semi-space-size=8`
-  unless the operator's flags or `NODE_OPTIONS` set it (docs/p-perf/DECISIONS.md P17).
+  unless the operator's flags or `NODE_OPTIONS` set it.
 - Crash containment: a plugin crash is a 4xx; an unhandled rejection is logged at crit and counted
   (`haraka_unhandled_rejections_total`); an uncaught exception exits for the supervisor to restart.
 - Drain order: protocol services drain beside their listeners (SMTP 421, IMAP/ManageSieve BYE), the rest in reverse
@@ -153,5 +153,4 @@ npm run dev:suite                  # run examples/suite (haraka-suite)
   process, kicked by the notifier hub).
 - A plain v3 plugin's `server` global is one object per process.
 
-Details: [docs/s-server/STATUS.md](../../../docs/s-server/STATUS.md), [docs/s-server/DECISIONS.md](../../../docs/s-server/DECISIONS.md),
-[docs/wp0/README.md](../../../docs/wp0/README.md), [v3-to-v4.md](v3-to-v4.md) (upgrading from v3), [internals-v3-to-v4.md](internals-v3-to-v4.md) (v3 code → v4 code).
+Details: [v3-to-v4.md](v3-to-v4.md) (upgrading from v3), [internals-v3-to-v4.md](internals-v3-to-v4.md) (v3 code → v4 code).

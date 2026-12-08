@@ -159,7 +159,7 @@ export function bodyOptions(args: Args): BodyOptions {
   }
 }
 
-/** `MULTIPART_ONLY` in `props`: `subParts` only on multipart parts (the default bodyStructure, J32). */
+/** `MULTIPART_ONLY` in `props`: `subParts` only on multipart parts (the default bodyStructure). */
 export const MULTIPART_ONLY = 'subParts?'
 
 export function bodyPart(part: JmapBodyPart, props: readonly string[]): Record<string, unknown> {

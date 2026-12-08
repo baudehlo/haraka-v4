@@ -1,5 +1,5 @@
 name: imaptest + Dovecot differential
-# Manual (N22). Dovecot runs only as a black-box container.
+# Manual. Dovecot runs only as a black-box container.
 on:
   workflow_dispatch:
     inputs:
@@ -23,7 +23,7 @@ jobs:
         run: |
           node conformance/imap/server.ts --data "$RUNNER_TEMP/imap" --log "$RUNNER_TEMP/server.log" &
           node --input-type=module -e "await (await import('./tools/lib/net.ts')).waitForGreeting(23143, '* OK', 30000)"
-      # uidbatches: imaptest disagrees with the RFC on 7 commands (docs/s-imap/STATUS.md)
+      # uidbatches: imaptest disagrees with the RFC on 7 commands
       - run: npm run conformance:imaptest -- --network host --host 127.0.0.1 --port 23143 --output imaptest.out --max-failed 7
       - run: npm run conformance:imaptest -- --network host --host 127.0.0.1 --port 23143 --mode stress --secs "${{ inputs.stress-secs }}"
       - run: >

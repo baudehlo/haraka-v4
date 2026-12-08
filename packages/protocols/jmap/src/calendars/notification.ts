@@ -37,8 +37,8 @@ export interface NotificationInput {
 }
 
 /**
- * Records a draft-35 §7 notification: a change someone else made (an applied iTIP message, D6). Kept in account
- * metadata like s-jmap's JMAP-only objects (J7).
+ * Records a draft-35 §7 notification: a change someone else made (an applied iTIP message). Kept in account
+ * metadata like the other JMAP-only objects.
  */
 export async function recordCalendarEventNotification(account: JmapAccount, n: NotificationInput): Promise<string> {
   const id = newObjectId('n')
@@ -107,7 +107,7 @@ export function notificationMethods(resolve: AccountResolver): [string, MethodSp
     }
   }
 
-  /** As s-jmap J14. */
+  /** As Email/queryChanges: everything changed since the old state is removed, then added back where it now sits. */
   async function queryChanges(args: Args, ctx: MethodContext) {
     const since = stateNumber(str(args, 'sinceQueryState'))
     if (since === null) throw new MethodError('cannotCalculateChanges')

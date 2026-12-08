@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 
 /**
  * A child SIGKILLed while NODE_V8_COVERAGE is set can leave an empty coverage file, and node:test then drops the whole
- * report (decision N7). Loaded into every Node process of a coverage run (`--import` in NODE_OPTIONS), this records
+ * report. Loaded into every Node process of a coverage run (`--import` in NODE_OPTIONS), this records
  * each SIGKILL aimed at a live child that inherited NODE_V8_COVERAGE, so the gate can fail and name the spawn site.
  */
 // Symbol.for and a global slot: the preload and a test may load this file as two module instances

@@ -463,7 +463,7 @@ export function serveDriver(
 
 /**
  * Lines written to `socket` during one loop turn go out as one write, in order: a worker sends many small requests at
- * once, and one write per request was a syscall each (docs/p-perf/DECISIONS.md P25).
+ * once, and one write per request was a syscall each.
  */
 export function lineWriter(socket: Pick<net.Socket, 'write'>): (line: string) => void {
   let queued: string[] = []

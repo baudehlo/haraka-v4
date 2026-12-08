@@ -23,7 +23,7 @@ const CODES: Readonly<Record<StoreErrorCode, ResponseCode['code'] | null>> = {
 
 /**
  * Refusals answer with fixed texts: the store's name internal ids, and an unknown mailbox must read exactly as a
- * missing one (docs/s0-share/DESIGN.md §6 invariant 2).
+ * missing one (docs/reference/sharing.md §6 invariant 2).
  */
 const TEXTS: Partial<Record<StoreErrorCode, string>> = {
   STORE_NO_MAILBOX: 'Mailbox does not exist',

@@ -111,12 +111,12 @@ npm run e2e -w @haraka/webmail          # Playwright against an in-memory JMAP s
 npm run e2e:suite -w @haraka/webmail    # the app against the real server (npm run e2e:webmail at the root), calendar included;
                                         # the calendar views on both phones
 npm run e2e:filters -w @haraka/webmail  # the filter editor against the suite (desktop and both phones)
-npm run shots -w @haraka/webmail        # screenshots against the suite into docs/u-webmail/shots/
+npm run shots -w @haraka/webmail        # screenshots against the suite into test-results/shots/
 npm run dev -w @haraka/webmail          # http://127.0.0.1:26080/webmail/  alice@example.com / alice-password
 ```
 
 The UI components in `ui/` are outside the node coverage gate; Playwright tests them. `PHONE_SHOTS=1` makes the
-phone tests write their screenshots (light and dark) to `docs/mobile/shots/`.
+phone tests write their screenshots (light and dark) to `test-results/phone-shots/`.
 
 ## Limits and gaps
 
@@ -128,7 +128,3 @@ phone tests write their screenshots (light and dark) to `docs/mobile/shots/`.
 - Contacts: no groups, no vCard import/export.
 - Phones: the mini month's days are 44 px tall but a seventh of the drawer wide (about 31 px on a 360 px phone);
   there is no swipe to archive or pull to refresh.
-
-Details: [docs/webmail/STATUS.md](../../../docs/webmail/STATUS.md), [docs/webmail/DECISIONS.md](../../../docs/webmail/DECISIONS.md),
-calendar and contacts: [docs/d8-webcal/STATUS.md](../../../docs/d8-webcal/STATUS.md),
-[docs/d8-webcal/DECISIONS.md](../../../docs/d8-webcal/DECISIONS.md).

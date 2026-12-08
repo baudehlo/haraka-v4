@@ -62,7 +62,7 @@ export const defaultRoute: SubmissionRoute = (rcpt) => ({
 export type DomainLookup = (domain: string, signal?: Cancellable) => Promise<{ readonly kind: string } | null>
 
 /**
- * Routes like the SMTP queue default (s-server S11): recipients in a local or alias domain of the directory go to the
+ * Routes like the SMTP queue default: recipients in a local or alias domain of the directory go to the
  * `local` class (the delivery step), the rest to `remote` by MX.
  */
 export function directoryRoute(lookup: DomainLookup): SubmissionRoute {
@@ -278,7 +278,7 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
       index.jmap.bodyStructure.headers.filter((h) => h.name.toLowerCase() === name).flatMap((h) => asAddresses(h.value))
     const from = header('from')
     const actor = await opts.shared.actor(ctx)
-    // SH12: one rule with SMTP submission; sending on behalf replaces any Sender the client wrote (`withSender`)
+    // one rule with SMTP submission; sending on behalf replaces any Sender the client wrote (`withSender`)
     const verdict = await checkSubmission(
       opts.shared.sharing,
       actor,

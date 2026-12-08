@@ -4,7 +4,7 @@ import { migrate, openSqliteDb, scramMechanism, SqlDirectory } from '@haraka/aut
 import type { DomainName } from '@haraka/core'
 import { authenticator, ctx, drive, type Fixture, fixture, scramClient, text } from './support.ts'
 
-// FINDINGS.md A8: an unauthenticated client must not learn whether an account exists or is disabled, from the answer
+// An unauthenticated client must not learn whether an account exists or is disabled, from the answer
 // or from its timing.
 let f: Fixture
 before(async () => {

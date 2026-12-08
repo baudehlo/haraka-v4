@@ -7,7 +7,7 @@ export type { ShareKind }
 export type SendRight = 'as' | 'on-behalf'
 export type SeenMode = 'per-user' | 'shared'
 
-/** `@haraka/auth` sharing-admin routes (docs/s0-share/DESIGN.md §2 account shares), as JSON. */
+/** `@haraka/auth` sharing-admin routes (docs/reference/sharing.md §2 account shares), as JSON. */
 export interface AccountShare {
   /** A principal id or `anyone`. */
   readonly grantee: string
@@ -96,7 +96,7 @@ export const SEEN_LABELS: Readonly<Record<SeenMode, string>> = {
 }
 
 /**
- * A refused grant in plain words. The server gives one answer for unknown, other-tenant and non-target names (SH6), so
+ * A refused grant in plain words. The server gives one answer for unknown, other-tenant and non-target names, so
  * the message lists what may be named.
  */
 export function shareProblem(err: unknown, who: string): string {

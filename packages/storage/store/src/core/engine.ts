@@ -45,7 +45,7 @@ export type CopyMove = {
 
 /**
  * An account opened for a principal other than its owner (`AccountOpenOptions.perUser`): its subscriptions and
- * `/private` metadata are its own, and with `seen` its \Seen too (docs/s0-share/DESIGN.md §4).
+ * `/private` metadata are its own, and with `seen` its \Seen too (docs/reference/sharing.md §4).
  */
 export interface UserScope {
   readonly principal: PrincipalId

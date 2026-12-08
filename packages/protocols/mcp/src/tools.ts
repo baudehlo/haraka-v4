@@ -2,7 +2,7 @@ import type { Cancellable, Logger } from '@haraka/core'
 import type { Principal } from '@haraka/auth'
 import type { JsonSchema } from './schema.ts'
 
-/** OAuth scopes, one per tool group (N17). `mail:send` is separate so a client can draft without sending. */
+/** OAuth scopes, one per tool group. `mail:send` is separate so a client can draft without sending. */
 export const SCOPES = {
   'mail:read': 'Read and search your mail',
   'mail:write': 'Write drafts, move, flag and delete mail',
@@ -110,7 +110,7 @@ export const complete = (structured: Record<string, unknown>, text?: string): To
 })
 
 /**
- * Marks third-party mail content in tool output (N17): the structured result says so in a field, and the text form
+ * Marks third-party mail content in tool output: the structured result says so in a field, and the text form
  * opens with the warning. Prompt injection in mail is the threat; a client can filter on `contentTrust`.
  */
 export const UNTRUSTED = {

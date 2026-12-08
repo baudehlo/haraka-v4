@@ -113,7 +113,7 @@ describe('tsdav client', () => {
     assert.equal((await client.deleteCalendarObject({ calendarObject: fresh })).status, 204)
     assert.equal((await client.fetchCalendarObjects({ calendar: work })).length, 1)
   })
-  it('sees a calendar shared with it in its own home, writes there, and the owner sees the event (SH30)', async () => {
+  it('sees a calendar shared with it in its own home, writes there, and the owner sees the event', async () => {
     const auth = (u: string) => ({ authorization: `Basic ${Buffer.from(`${u}:${u}`).toString('base64')}` })
     assert.equal(
       (await fetch(`${base}/dav/calendars/user03/team/`, { method: 'MKCALENDAR', headers: auth('user03') })).status,

@@ -49,5 +49,5 @@ export function home(a: Access): View {
   return (sections(a)[0] as Section).view
 }
 
-/** What a tenant admin may change: no new domains, no DKIM or certificates (docs/s-auth D27, docs/s-admin/api.md). */
+/** What a tenant admin may change: no new domains, no DKIM or certificates (docs/reference/onboard-api.md). */
 export const canManageDomains = (a: Access): boolean => a.operator

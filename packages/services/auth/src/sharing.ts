@@ -2,7 +2,7 @@ import type { AccountId, Cancellable, PrincipalId } from '@haraka/core'
 import type { PrincipalResolver, SharingPrincipal } from '@haraka/store'
 import type { DirectoryBackend } from '@haraka/sasl'
 
-/** s-auth D9: groups nest at most this deep. */
+/** Groups nest at most this deep. */
 const MAX_DEPTH = 8
 
 /** Answers nothing: the directory a server runs before (or without) its directory service. */
@@ -17,7 +17,7 @@ const EMPTY: DirectoryBackend = {
 }
 
 /**
- * The directory as sharing reads it (docs/s0-share/DESIGN.md §2): principals by id, account and login or address,
+ * The directory as sharing reads it (docs/reference/sharing.md §2): principals by id, account and login or address,
  * `$name` for a group, transitive group memberships, and the tenant's principals for share dialogs. A function is
  * called on every lookup: the store is composed before the directory service exists.
  */

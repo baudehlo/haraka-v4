@@ -60,7 +60,5 @@ MODEL_RUNS=200 node --test packages/storage/store-postgres/test/contract.test.ts
 - Text columns cannot hold NUL (`STORE_CANNOT`); a lone surrogate becomes U+FFFD.
 - An aborted signal stops between statements; a running statement is not cancelled.
 - Writes to one account are serialised on the account row.
-- Sharing: the account's sharing rows (`gw_sharing`) work; `open(…, { perUser })` is ignored and there is no share
-  index table yet (WP-S1 milestone 2, docs/s1-store/STATUS.md).
-
-Details: [docs/t2-store/wp5c.md](../../../docs/t2-store/wp5c.md), [docs/d3-gwstore/DECISIONS.md](../../../docs/d3-gwstore/DECISIONS.md).
+- Sharing: the account's sharing rows (`gw_sharing`), a sharee's per-user state (`open(…, { perUser })`) and the
+  share index (`share_index`) live in the same schema.

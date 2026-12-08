@@ -12,8 +12,8 @@ import { expandScopes } from '../src/tools.ts'
 import { call, caller } from './support.ts'
 
 /**
- * The `mcp` rows of ENFORCEMENT_MATRIX (docs/s0-share/DESIGN.md §6): the user tools over the JMAP method layer of the
- * whole server (`createServer`), called through the MCP server core as an OAuth grant would (SH28).
+ * The `mcp` rows of ENFORCEMENT_MATRIX (docs/reference/sharing.md §6): the user tools over the JMAP method layer of the
+ * whole server (`createServer`), called through the MCP server core as an OAuth grant would.
  */
 const tool = (server: McpServer, who: Principal, name: string, args: Record<string, unknown>) =>
   call(server, caller(['mail:read', 'mail:write', 'mail:send', 'contacts:read'], who), name, args)
@@ -56,7 +56,7 @@ describe('sharing enforcement matrix: MCP rows end to end', () => {
     },
   }
 
-  it('finds colleagues in the company directory book (SH34)', async () => {
+  it('finds colleagues in the company directory book', async () => {
     const r = await tool(server, CAST.bob, 'contacts_search', { text: 'carol' })
     assert.equal(r.isError, false, r.content[0]?.text)
     assert.deepEqual(

@@ -8,10 +8,13 @@ import { MESSAGE, startSharingServer } from './support/sharing.ts'
 /**
  * Black-box differential of ACL and NAMESPACE responses against Dovecot 2.4 in a container (07 §10a.3: run, never
  * read). Not part of `npm test`: `node packages/protocols/imap/test/dovecot-acl-diff.ts` prints both servers' replies side by
- * side; docs/s2-imap/dovecot-acl.md records the reading.
+ * side. Where Haraka differs on purpose: SELECT with `lrs` is `[READ-ONLY]` (RFC 4314 §5.2); STORE of a flag the
+ * grantee may not set, LISTRIGHTS without `a` and DELETEACL of a non-target are `NO [NOPERM]`; SETACL on the owner is
+ * `NO [CANNOT]` (the owner holds every right); GETACL lists the owner first. The rest of the differences
+ * (NAMESPACE shared, LIST of other users, GETQUOTAROOT) come from this Dovecot configuration.
  */
 const PORT = 53143
-const conf = path.join(import.meta.dirname, '..', '..', '..', '..', 'docs', 's2-imap', 'dovecot-acl.conf')
+const conf = path.join(import.meta.dirname, 'dovecot-acl.conf')
 
 const OWNER = [
   'APPEND INBOX',

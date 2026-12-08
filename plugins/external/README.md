@@ -1,6 +1,6 @@
 # @haraka/external
 
-Out-of-process plugins (decision 4C): a milter client, a Postfix policy-delegation client and an MTA Hooks client.
+Out-of-process plugins: a milter client, a Postfix policy-delegation client and an MTA Hooks client.
 The plugins ship with the server (`externalPlugins` in `builtinPlugins`) and run in the SMTP session when
 `config/plugins` names them:
 
@@ -34,7 +34,7 @@ mtahooks
 
 ## Configuration
 
-All three read `config/external.ini`. Design decisions: [docs/x-milter/DECISIONS.md](../../docs/x-milter/DECISIONS.md).
+All three read `config/external.ini`.
 
 ### Milter (`[milter.<name>]`)
 
@@ -129,5 +129,3 @@ node conformance/external/reference-scanner.ts      # an MTA Hooks scanner (HTTP
   per label. No third-party scanner was available to test against.
 - The policy client does not support FILTER.
 - OpenDKIM was not run (no maintained container image).
-
-Details: [docs/x-milter/STATUS.md](../../docs/x-milter/STATUS.md).

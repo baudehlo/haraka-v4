@@ -44,7 +44,7 @@ beforeEach(async () => {
 })
 
 describe('namespaces and LIST', () => {
-  it('NAMESPACE names the personal, other users and shared prefixes (RFC 2342, SH22)', async () => {
+  it('NAMESPACE names the personal, other users and shared prefixes (RFC 2342)', async () => {
     const c = await connect('bob')
     assert.match(
       await text(c, 'NAMESPACE'),
@@ -120,7 +120,7 @@ describe('namespaces and LIST', () => {
   })
 })
 
-describe('ACL commands (RFC 4314, SH2, SH4)', () => {
+describe('ACL commands (RFC 4314)', () => {
   it('GETACL names the owner and grantees by login, groups as $name; MYRIGHTS adds c and d', async () => {
     await grant(inbox, 'bob', 'lrsa')
     await grant(inbox, 'team', 'lr')
@@ -197,7 +197,7 @@ describe('per-user state, rights in selected state', () => {
     assert.equal(wire(await c.run('STORE 1 +FLAGS (\\Flagged)')), 'NO [NOPERM]')
   })
 
-  it('shared seen mode: one \\Seen for the team (SH20)', async () => {
+  it('shared seen mode: one \\Seen for the team', async () => {
     const support = await s.actor('support')
     const team = await s.sharing.openMail(support, 'support' as AccountId)
     const sinbox = (await team.find('INBOX'))?.id as MailboxId
@@ -226,7 +226,7 @@ describe('per-user state, rights in selected state', () => {
     assert.match(await text(c, `EXAMINE ${AI}`), /PERMANENTFLAGS \(\)/)
   })
 
-  it('a revocation while selected answers NO [NOPERM] and keeps the session (SH16)', async () => {
+  it('a revocation while selected answers NO [NOPERM] and keeps the session', async () => {
     await appendVia(alice, inbox, MESSAGE(`rev-${n}`))
     await grant(inbox, 'bob', 'lr')
     const c = await connect('bob')
@@ -238,7 +238,7 @@ describe('per-user state, rights in selected state', () => {
     assert.equal(wire(await c.run('CLOSE')), 'allowed')
   })
 
-  it("QRESYNC on a shared mailbox reports the actor's own flag changes, never the owner's \\Seen (SH19)", async () => {
+  it("QRESYNC on a shared mailbox reports the actor's own flag changes, never the owner's \\Seen", async () => {
     const mb = await box(`qr-${n}`)
     await appendVia(alice, mb, MESSAGE(`qr-${n}`))
     await grant(mb, 'bob', 'lrsw')
@@ -308,7 +308,7 @@ describe('across accounts', () => {
     await erin.close()
   })
 
-  it('COPY and MOVE between accounts keep the blob (SH18, invariant 10); APPEND counts against the owner', async () => {
+  it('COPY and MOVE between accounts keep the blob (invariant 10); APPEND counts against the owner', async () => {
     const mb = await box(`copy-${n}`)
     await appendVia(alice, mb, MESSAGE(`copy-${n}`))
     await grant(mb, 'bob', 'lrite')
@@ -333,7 +333,7 @@ describe('across accounts', () => {
       await text(c, `GETQUOTAROOT "Other Users/alice/copy-${n}"`),
       /QUOTAROOT "Other Users\/alice\/copy-\d+" "Other Users\/alice"/,
     )
-    // the owner's limits (SH10), not the actor's (bob has none)
+    // the owner's limits, not the actor's (bob has none)
     assert.match(
       await text(c, 'GETQUOTA "Other Users/alice"'),
       /\* QUOTA "Other Users\/alice" \(STORAGE \d+ 10240 MESSAGE \d+ 1000\)/,

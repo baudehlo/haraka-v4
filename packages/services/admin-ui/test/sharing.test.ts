@@ -74,7 +74,7 @@ test('a new shared account in a tenant: the operator names its group by address,
   const other = await op.directory.createPrincipal({ name: 'eve@admin.test', emails: ['eve@admin.test'] })
   const account = support.account as string
   const empty = await op.sharing.shares(account)
-  // the account did not exist until now: managing it creates it, with the default free/busy template (SH13)
+  // the account did not exist until now: managing it creates it, with the default free/busy template
   assert.deepEqual(
     empty.items.map((s) => [granteeLabel(s), levelOf('calendar', s.rights.calendar).label]),
     [['Everyone in the tenant', 'Can see free/busy only']],

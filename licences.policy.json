@@ -1,5 +1,5 @@
 {
-  "$comment": "Licence gate (07 \u00a73). docs/dev/licences.md explains the choice. Review every change to this file.",
+  "$comment": "Licence gate (07 \u00a73). docs/dev/README.md (Licence gate) explains the choice. Review every change to this file.",
   "allow": [
     "MIT",
     "MIT-0",

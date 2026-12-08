@@ -21,7 +21,7 @@ export interface SharingCrashResult {
 /**
  * kill -9 while a process writes ACLs through the sharing service, over and over: every acknowledged grant must
  * survive with its rights (the one in flight may or may not), the store must verify, and `verifyIndex` must repair
- * whatever index rows the kill left behind and then find nothing (SH15).
+ * whatever index rows the kill left behind and then find nothing.
  */
 export async function sharingCrashLoop(dir: string, iterations: number): Promise<SharingCrashResult> {
   const acked = new Map<string, string | null>()

@@ -56,8 +56,8 @@ function same(a: unknown, b: unknown): boolean {
 }
 
 /**
- * A Mailbox as the user sees it: `myRights` from its RFC 4314 rights (SH1, maySubmit = `p` SH41), `shareWith` only for
- * holders of `a` (SH42, draft-ietf-jmap-mail-sharing §2), the user's own subscription.
+ * A Mailbox as the user sees it: `myRights` from its RFC 4314 rights (maySubmit = `p`), `shareWith` only for
+ * holders of `a` (draft-ietf-jmap-mail-sharing §2), the user's own subscription.
  */
 export function mailboxObject(
   account: JmapAccount,
@@ -83,7 +83,7 @@ async function shareWithFor(account: JmapAccount, mailbox: MailboxId, rights: st
   return rights.includes('a') ? shareWithOf('mailbox', await account.store.getAcl(mailbox, ctx.signal)) : null
 }
 
-/** Writes `shareWith` changes through the view's grant rules (SH4, SH6, `max_grants`). */
+/** Writes `shareWith` changes through the view's grant rules (`max_grants`). */
 async function writeShares(
   account: JmapAccount,
   mailbox: MailboxId,
@@ -232,7 +232,7 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
     }
   }
 
-  /** RFC 8620 §5.6 as for Email (J14): every changed mailbox is removed, and added back where it now sorts. */
+  /** RFC 8620 §5.6 as for Email: every changed mailbox is removed, and added back where it now sorts. */
   async function queryChanges(args: Args, ctx: MethodContext) {
     const { account, ids } = await results(args, ctx)
     const raw = str(args, 'sinceQueryState')
@@ -320,7 +320,7 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
         await writeShares(account, mb.id, shares, ctx)
         await view.sync(ctx.signal)
         ctx.createdIds.set(cid, mb.id)
-        // a sharee holding only `k` on the parent may not see what it created (RFC 4314 §5.1.1, SH45)
+        // a sharee holding only `k` on the parent may not see what it created (RFC 4314 §5.1.1)
         const made = view.mailboxes.get(mb.id) ?? mb
         const rights = await account.store.myRights(mb.id, ctx.signal)
         const full2 = mailboxObject(account, made, rights, await shareWithFor(account, mb.id, rights, ctx))

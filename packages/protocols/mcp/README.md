@@ -1,6 +1,6 @@
 # @haraka/mcp
 
-The Model Context Protocol server (decision N17): AI assistants read and organise a user's mail, calendars, contacts
+The Model Context Protocol server: AI assistants read and organise a user's mail, calendars, contacts
 and Sieve filters, and operators run the server, through MCP tools. The `mcp` service (`config/services` line
 `@haraka/mcp`) mounts Streamable HTTP at `/mcp` on the shared listener.
 
@@ -27,7 +27,7 @@ and Sieve filters, and operators run the server, through MCP tools. The `mcp` se
   | `filters:write` | `filters_get`, `filters_update` (validated, then activated; a script that can send mail (`redirect`, `vacation`, mailto `notify`, `reject`, `ereject`, also in included personal scripts) also needs `mail:send`) |
 
   `x:write` implies `x:read`. `mail:send` is separate and unticked on the consent page.
-- Sharing (SH28, docs/s3-jmap): the mail, calendar and contacts tools take an optional `account` (an id from
+- Sharing: the mail, calendar and contacts tools take an optional `account` (an id from
   `mail_list_accounts`: the user's own account and the shared or delegated ones in its JMAP session); JMAP's sharing
   views decide what the user sees and may do there. `mail_save_draft`/`mail_send` accept any `from`: sending as
   another account's address needs `mail:send` and a send right for it (`forbiddenFrom` otherwise).
@@ -103,5 +103,5 @@ over stdio.
 - Rate limits and redeemed confirmation state live in process memory (per server process). A process holds at most
   10,000 confirmations redeemed in the last 10 minutes; past that, a confirmation gets 429 until the oldest expires.
 
-Details: [docs/x-mcp/STATUS.md](../../../docs/x-mcp/STATUS.md), [docs/x-mcp/DECISIONS.md](../../../docs/x-mcp/DECISIONS.md),
-[docs/guide/ai-assistants.md](../../../docs/guide/ai-assistants.md).
+Details: [docs/guide/ai-assistants.md](../../../docs/guide/ai-assistants.md),
+[docs/reference/mcp-threat-model.md](../../../docs/reference/mcp-threat-model.md).

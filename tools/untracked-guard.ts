@@ -13,7 +13,7 @@ export function untracked(cwd = process.cwd()): Set<string> {
 }
 
 /**
- * Runs `command` and fails when it leaves new untracked files: tests must write only to temp dirs they remove (N11),
+ * Runs `command` and fails when it leaves new untracked files: tests must write only to temp dirs they remove,
  * and a stray file would otherwise be committed by the next `git add -A`.
  */
 export async function runClean(

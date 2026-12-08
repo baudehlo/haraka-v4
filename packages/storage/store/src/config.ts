@@ -18,7 +18,7 @@ export const storeConfigShape = {
     fsync: 'bool=true',
   },
   processes: {
-    /** store-sqlite only. One process measured ≥4,000 msg/s; the second spreads accounts (decided B7). */
+    /** store-sqlite only. One process measured ≥4,000 msg/s; the second spreads accounts. */
     count: 'int=2',
     socket_dir: 'path?',
   },
@@ -28,19 +28,19 @@ export const storeConfigShape = {
     /** store-sqlite: the longest a commit group waits for more calls. */
     group_commit_window: 'duration=2ms',
   },
-  /** docs/s0-share/DESIGN.md "Config". */
+  /** docs/reference/sharing.md "Config". */
   sharing: {
     /** False: every protocol sees only the actor's own account, as before sharing. */
     enabled: 'bool=true',
-    /** How long a session trusts the group memberships it read (SH8). */
+    /** How long a session trusts the group memberships it read. */
     membership_ttl: 'duration=60s',
     /** Entries per object ACL (jmap-mail-sharing §3.5). */
     max_grants: 'int=100',
-    /** Users may grant `anyone` (admins always may, SH6). */
+    /** Users may grant `anyone` (admins always may). */
     users_may_share_with_anyone: 'bool=false',
-    /** `tenant`: a new account's calendar template gives `anyone` free/busy (SH13). */
+    /** `tenant`: a new account's calendar template gives `anyone` free/busy. */
     freebusy: 'enum:tenant|none=tenant',
-    /** The read-only company address book (SH34). */
+    /** The read-only company address book. */
     directory_book: 'bool=true',
   },
   defaults: {

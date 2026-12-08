@@ -8,10 +8,10 @@ import { email, ics, sharingServer, type SharingServer, type Who } from './shari
 import { find, props, text } from './support.ts'
 
 /**
- * The DAV rows of the enforcement matrix (docs/s0-share/DESIGN.md §6), every case of `expandMatrix`, end to end: a
+ * The DAV rows of the enforcement matrix (docs/reference/sharing.md §6), every case of `expandMatrix`, end to end: a
  * real server (createServer with the store and DAV services), HTTP requests as the actor, grants set through the
  * sharing service. Each case runs on the owner's URLs and, where the row applies to a collection, through the mount
- * in the actor's own home (SH30).
+ * in the actor's own home.
  */
 
 const CAL = '/dav/calendars'
@@ -215,7 +215,7 @@ export const MOUNTED = new Set([
   'dav.card.get',
 ])
 
-/** An actor who knows nothing of the object may also get the 404 of a missing one (SH5). */
+/** An actor who knows nothing of the object may also get the 404 of a missing one. */
 export function acceptable(c: MatrixCase): readonly string[] {
   const blind =
     c.actor === 'none' ||
@@ -227,7 +227,7 @@ export function acceptable(c: MatrixCase): readonly string[] {
 
 /**
  * Through the mount, an unknown collection is a missing one in the actor's own home: PUT into it is 409 (RFC 4918
- * §9.7.1), as for any missing collection (SH5).
+ * §9.7.1), as for any missing collection.
  */
 function acceptableMounted(c: MatrixCase): readonly string[] {
   const base = acceptable(c)
@@ -304,7 +304,7 @@ async function runCase(x: SharingServer, c: MatrixCase, mounted: boolean): Promi
       })
   }
   if (c.grant !== null) await grant(c.grant)
-  // a mount exists once subscribed: group and anyone grants start unsubscribed (SH25)
+  // a mount exists once subscribed: group and anyone grants start unsubscribed
   if (mounted && grantee !== null && c.grant !== null) {
     const view = await x.sharing.openGroupware(await x.actor(actor), f.owner as never).catch(() => null)
     const id = await x.collectionId(f.owner, f.kind, f.name)

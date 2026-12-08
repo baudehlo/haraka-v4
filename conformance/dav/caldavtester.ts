@@ -26,7 +26,7 @@ export const FEATURES = [
   'implicit-scheduling',
 ] as const
 
-/** What the sharing suites need besides `FEATURES` (WP-S4): delegation, sharing and principal search. */
+/** What the sharing suites need besides `FEATURES`: delegation, sharing and principal search. */
 export const SHARING_FEATURES = [
   'proxy',
   'shared-calendars',
@@ -36,7 +36,7 @@ export const SHARING_FEATURES = [
 ] as const
 
 /**
- * The sharing, delegation and ACL suites (WP-S4, `--suite sharing`). Sharing here is instant (SH31): the suites built on
+ * The sharing, delegation and ACL suites (`--suite sharing`). Sharing here is instant: the suites built on
  * CalendarServer's invitations and notification collection fail by design; expected.json names each difference.
  */
 export const SHARING_FILES = [
@@ -86,7 +86,7 @@ export const CALDAV_FILES = [
 ].map((f) => `CalDAV/${f}.xml`)
 
 /**
- * Substitutions that map CalendarServer's URL layout onto `/dav/` (d0-dav D6): principals and homes are keyed by
+ * Substitutions that map CalendarServer's URL layout onto `/dav/`: principals and homes are keyed by
  * account id, which the test accounts make equal to the login, so `__uids__` and `users` paths coincide.
  */
 export const SUBSTITUTIONS: Readonly<Record<string, string>> = {
@@ -137,7 +137,7 @@ export function serverInfo(
 
 /**
  * A test file adapted to this server: a `<start>` that deletes an address book or calendar re-creates it at once,
- * because a deleted default collection is not re-created (d0-dav D22) and the rest of the start PUTs into it.
+ * because a deleted default collection is not re-created and the rest of the start PUTs into it.
  */
 export function adaptTest(xml: string): string {
   return xml.replace(/<start>[\s\S]*?<\/start>/, (start) =>

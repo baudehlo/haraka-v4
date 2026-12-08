@@ -26,7 +26,7 @@ export function decodeBytes(bytes: Uint8Array): string {
   }
 }
 
-/** Header bytes read: past this, the complete lines in it are the header block (stream ST5, ST10). */
+/** Header bytes read: past this, the complete lines in it are the header block. */
 export const MAX_HEADER_BYTES = 1 << 20
 
 /** Where the line holding the first blank line (`\r*\n`) begins and where the body after it starts, or null. */

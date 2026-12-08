@@ -14,7 +14,7 @@ const ALICE = 'alice' as AccountId
 const BOB = CAST.bob.id
 const code = (c: string) => (err: unknown) => err instanceof GroupwareError && err.code === c
 
-/** `AccountSharingDriver` over a groupware driver: the rows every store driver keeps for sharing (S1-5). */
+/** `AccountSharingDriver` over a groupware driver: the rows every store driver keeps for sharing. */
 export function sharingRowsTests(
   name: string,
   open: () => Promise<{ readonly groupware: GroupwareDriver; destroy(): Promise<void> }>,

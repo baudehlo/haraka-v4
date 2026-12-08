@@ -89,7 +89,7 @@ const SUBJECT: Readonly<Record<string, string>> = {
 /** RFC 6047 §2: a multipart/alternative mail with a text summary and the iTIP part, `method` on its Content-Type. */
 export function imipMail(o: {
   from: string
-  /** RFC 5322 §3.6.2: a delegate sending for `from` (SH33). */
+  /** RFC 5322 §3.6.2: a delegate sending for `from`. */
   sender?: string
   to: string
   method: string
@@ -152,7 +152,7 @@ async function findByUid(store: GroupwareStore, uid: string, signal?: Cancellabl
   return null
 }
 
-/** The default calendar: one always exists (the last calendar cannot be deleted, d3-gwstore G12 moves the role). */
+/** The default calendar: one always exists (the last calendar cannot be deleted; deleting the default moves the role). */
 async function defaultCalendar(store: GroupwareStore, signal?: Cancellable): Promise<Collection> {
   return (await store.collections('calendar', signal)).find((c) => c.role === 'default') as Collection
 }
@@ -211,7 +211,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
 
   /** Files the iTIP message in the account's scheduling inbox (RFC 6638 §4.1) for clients that process it. */
   async function deposit(store: GroupwareStore, msg: ItipMessage, signal?: Cancellable): Promise<string> {
-    // every account has its inbox, and it cannot be deleted (d0-dav D7)
+    // every account has its inbox, and it cannot be deleted
     const inbox = (await store.collections('calendar', signal)).find((c) => c.role === 'inbox') as Collection
     const name = `${randomUUID()}.ics`
     const bytes = icalendarCodec.serialize(msg.parsed.ical)
@@ -401,7 +401,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     return { calendarAddress: recipient, status: '1.1', ...(item && { queueId: item.id }) }
   }
 
-  /** A principal other than the account's owner sends as its delegate: Sender is its own address (SH33). */
+  /** A principal other than the account's owner sends as its delegate: Sender is its own address. */
   async function senderOf(outbound: ImipOutbound, signal?: Cancellable): Promise<{ sender: string } | null> {
     if (outbound.principal === null) return null
     const actor = await opts.directory()?.principal(outbound.principal, signal)

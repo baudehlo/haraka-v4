@@ -37,7 +37,7 @@ export interface DavPrincipal {
 }
 
 /**
- * A shared collection mounted in the user's own home (docs/s0-share/DESIGN.md §5.3, SH30): `shared-<owner login>-<name>`
+ * A shared collection mounted in the user's own home (docs/reference/sharing.md §5.3): `shared-<owner login>-<name>`
  * names the owner's collection, reached under the user's rights.
  */
 export interface Mount {
@@ -62,10 +62,10 @@ export interface DavRequest {
   /** A calendar-query's CALDAV:timezone(-id): floating times in its calendar-data are read in it. */
   readonly floatingZone?: string | null
   readonly scheduler: Scheduler | undefined
-  /** D2's expander; with it the parser's index holds every recurrence instance in its window. */
+  /** The recurrence expander; with it the parser's index holds every recurrence instance in its window. */
   readonly expander: RecurrenceExpander | undefined
   /**
-   * An account as the user sees it, its own included (SH14): `GW_NO_COLLECTION` when the user knows nothing there.
+   * An account as the user sees it, its own included: `GW_NO_COLLECTION` when the user knows nothing there.
    * Every check of the user's rights is the view's.
    */
   store(account: AccountId): Promise<GroupwareView>
@@ -87,7 +87,7 @@ export interface Resource {
   readonly kind: CollectionKind | null
   /** The account whose data it is (a mount's owner); null for the root and the principal collection. */
   readonly account: AccountId | null
-  /** The user's rights on it; null when the user owns it (d0-dav's fixed privileges). */
+  /** The user's rights on it; null when the user owns it (the fixed owner privileges). */
   readonly rights: Rights | null
   /** A collection's rights on its home, for bind and unbind (MKCOL, DELETE): the account template. */
   readonly parentRights?: Rights | null
@@ -121,7 +121,7 @@ const gone = (err: unknown) => {
 /**
  * The resource a path names, or a 404. Collections and objects that do not exist come back with `exists: false` so
  * PUT and MKCOL can create them; an object whose collection is missing is a 409 (RFC 4918 §9.7.1). Another account
- * answers through the user's `GroupwareView`: what the user knows nothing of is a 404, exactly like a missing one (SH5).
+ * answers through the user's `GroupwareView`: what the user knows nothing of is a 404, exactly like a missing one.
  */
 export async function resolve(req: DavRequest, path: DavPath, fields: ObjectFields = {}): Promise<Resource> {
   const href = davHref(path)

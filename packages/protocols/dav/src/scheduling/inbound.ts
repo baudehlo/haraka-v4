@@ -109,7 +109,7 @@ async function readAll(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> 
 const decoder = new TextDecoder()
 
 /**
- * iMIP inbound (d0-dav D19): after a mail with an iTIP part is stored for a local recipient, the scheduling service
+ * iMIP inbound: after a mail with an iTIP part is stored for a local recipient, the scheduling service
  * applies it to the recipient's calendars. It never affects the delivery: failures are logged.
  */
 export const imipPlugin = definePluginFor<DeliverHooks>()({

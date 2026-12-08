@@ -83,7 +83,7 @@ const SERIES_ONLY = [
   'method',
 ]
 
-/** Not allowed in a single occurrence's change (draft-35 §5.9; one calendar per event, D16). */
+/** Not allowed in a single occurrence's change (draft-35 §5.9; one calendar per event). */
 const NOT_PER_OCCURRENCE = ['calendarIds', 'recurrenceRule', 'recurrenceOverrides']
 
 const without = (o: object, keys: readonly string[]): Record<string, unknown> =>
@@ -469,7 +469,7 @@ export class CalendarModel {
     }
   }
 
-  /** Deletes a calendar with its events (`onDestroyRemoveEvents`); the default calendar cannot go (J7-7). */
+  /** Deletes a calendar with its events (`onDestroyRemoveEvents`); the default calendar cannot go. */
   async destroyCalendar(id: Id): Promise<void> {
     const res = await this.client.call<SetResponse<unknown>>('Calendar/set', {
       destroy: [id],

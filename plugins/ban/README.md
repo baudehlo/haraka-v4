@@ -74,5 +74,3 @@ node --test 'plugins/ban/test/**/*.test.ts'   # redis-kv.test.ts starts and remo
 - A failure recorded while the IP is already banned still counts toward the next, doubled ban.
 - `haraka:ban` diagnostics: each ban, lock, lift and refusal by scope (`ip`, `range`, `account`) and origin (`auto`, `manual`), for the metrics (docs/METRICS.md); a KV outage logs one warning per lookup.
 - One Redis endpoint: no Cluster, Sentinel or TLS.
-
-Details: [docs/s-auth/ban.md](../../docs/s-auth/ban.md).

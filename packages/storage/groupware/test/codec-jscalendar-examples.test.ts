@@ -61,7 +61,7 @@ function exampleICalendar(text: string): Uint8Array {
 const entriesOf = (expected: Obj): Obj[] => (expected['@type'] === 'Group' ? (expected.entries as Obj[]) : [expected])
 
 /**
- * Figures whose round trip differs on purpose, with the reason (docs/d1-codec/DECISIONS.md). The iCalendar →
+ * Figures whose round trip differs on purpose, with the reason. The iCalendar →
  * JSCalendar direction has no deviations.
  */
 const DEVIATIONS: Readonly<Record<number, string>> = {

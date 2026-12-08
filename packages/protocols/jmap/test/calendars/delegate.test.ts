@@ -8,7 +8,7 @@ import { ALICE, BOB, type Harness, harness, type Json, only } from '../support.t
 const A = ALICE.accountId
 const USING = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:calendars']
 
-/** A delegate's changes in the owner's calendar schedule as the owner with SENT-BY (SH33). */
+/** A delegate's changes in the owner's calendar schedule as the owner with SENT-BY. */
 describe('JMAP Calendars: scheduling for the owner', () => {
   let h: Harness
   const sent: { principal: string; sentBy: string | null; after: JCal | null }[] = []

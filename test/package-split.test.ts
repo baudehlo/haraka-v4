@@ -5,7 +5,7 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 
 /**
- * The npm split (decision N46, docs/npm/PUBLISHING.md): `haraka` is the MTA and reaches no package of the mailbox
+ * The npm split (docs/plans/publishing.md): `haraka` is the MTA and reaches no package of the mailbox
  * suite; `haraka-suite` adds them. Every package `haraka` depends on, directly or not, imports (also type-only, for its
  * published .d.ts) only what its package.json declares, so the dependency closure is the import closure.
  */
@@ -95,7 +95,7 @@ const sources = (dir: string): string[] =>
         .map((f) => path.join(dir, f))
     : []
 
-describe('the haraka / haraka-suite split (N46)', () => {
+describe('the haraka / haraka-suite split', () => {
   const pkgs = workspace()
   const mta = closure(pkgs, 'haraka')
 

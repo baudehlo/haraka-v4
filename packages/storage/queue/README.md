@@ -31,6 +31,21 @@ deliver step lease from it.
   same index).
 - `holdUntil` on an item keeps it from being leased before that time.
 
+## On-disk format
+
+Each file is a 4-byte big-endian header length, a JSON header, then the raw message, as in v3 (`build_todo`).
+
+- Native files: header `{ "v": 1, ...QueueItem }` without `nextAttemptAt`/`attempts`. The state lives in the name,
+  `q4_<fmt>_<id>_<rev>_<state>_<nextAttemptAt>_<attempts>_<expires>_<token>`: `fmt` 4 (3 for a v3 file leased but
+  not rewritten yet), `rev` the content revision, `state` `R` ready/deferred, `L` leased, `C` committing or `Q`
+  quarantined, `attempts` the attempts finished, `expires`/`token` the lease or commit deadline. v3 ignores these
+  files (`qfile.parts` accepts only 4 or 7 `_`-fields).
+- Temp files are `__tmp__.q4t_<pid>_<host>_<nonce>_<n>`; `.suspended.json` holds suspensions; unreadable files are
+  renamed `error.<name>`.
+- v3 files (`<queueTime>_<nextAttempt>_<attempts>_<pid>_<uniq>_<counter>_<host>` and the pre-2017 4-field form) are
+  `remote` items with id `v3.<queueTime>.<pid>.<uniq>.<counter>`. Every recipient is `pending` (`deferred` when
+  attempts > 0): v3 kept no per-recipient state.
+
 ## Public API
 
 - `queueStoreRef` (`queue.store`): the `ServiceRef` the server provides.
@@ -43,7 +58,7 @@ deliver step lease from it.
   `report`), `QueueRecipient`, `Lease`, `QueueFilter`, `QueueStats`, `QueueErrorCode`, `TlsPolicy`,
   `TlsFailureType`, `MxHost`, `DeliveryReport`, `AttemptEnd`, `OutboundTransport`, `OutboundOptions`,
   `V3QueueFileName`.
-- Local delivery seam (decision N46): `recipientCheckRef`, `directDeliverRef` (`DirectDeliverHandle`),
+- Local delivery seam: `recipientCheckRef`, `directDeliverRef` (`DirectDeliverHandle`),
   `PendingMessage`, `MessageSource`, `RefusalRequest`, `LocalOutcome`, `LocalDeliveryChannels`; `@haraka/deliver`
   provides them, the SMTP session uses them when present.
 - Sender verdict the session notes and outbound and deliver read: `SENDER_AUTH_NOTE` (`sender_auth`), `SenderAuth`,
@@ -92,5 +107,3 @@ cross-process cases.
 - A partitioned store whose watch misses an event (or fails) learns of a peer's enqueue only at the next rescan.
 - On macOS, a watch started anywhere in the process restarts libuv's FSEvents stream, and changes made meanwhile reach
   the other watches only at the next rescan.
-
-Format and decisions: [docs/s-server/queue.md](../../../docs/s-server/queue.md).

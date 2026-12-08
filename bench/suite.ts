@@ -355,7 +355,7 @@ export async function startImapServer(): Promise<ImapServer> {
   const script = path.join(import.meta.dirname, '..', 'conformance', 'imap', 'server.ts')
   const args = [script, '--port', '0', '--lmtp-port', '0', '--store', 'sqlite', '--search', 'fts5']
   args.push('--data', data, '--level', 'warn')
-  // SIGKILLed at stop: no coverage file to lose (N7)
+  // SIGKILLed at stop: no coverage file to lose
   const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env: withoutCoverage(process.env) })
   const port = await new Promise<number>((resolve, reject) => {
     let buf = ''

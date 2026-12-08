@@ -91,7 +91,7 @@ export function summarize(r: PebbleResult): string {
   return lines.join('\n')
 }
 
-// Needs Docker and a pulled image; run by hand, the result is recorded in docs/s-admin/acme/STATUS.md.
+// Needs Docker and a pulled image; run by hand.
 /* node:coverage disable */
 async function until(probe: () => Promise<boolean>, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs

@@ -48,5 +48,3 @@ node conformance/mailauth/blackbox.ts   # real ClamAV (EICAR), Rspamd and Redis 
 ## Limits and gaps
 
 - One connection per message; no clamd connection reuse.
-
-Details: [docs/s-outbound/STATUS.md](../../docs/s-outbound/STATUS.md) (Rspamd and ClamAV section).

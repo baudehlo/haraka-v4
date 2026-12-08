@@ -11,7 +11,7 @@ import type {
 } from '@haraka/groupware'
 
 /**
- * A tiny iCalendar/vCard writer and reader for the store kit, standing in for D1's codecs and D2's expander: one
+ * A tiny iCalendar/vCard writer and reader for the store kit, standing in for the groupware codecs and the recurrence expander: one
  * component, UTC or floating DATE-TIMEs, absolute alarm triggers, and a non-recurring expander (an RRULE is recorded
  * and leaves the end open, but only the first instance is indexed).
  */

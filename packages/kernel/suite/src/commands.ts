@@ -72,7 +72,7 @@ export async function mcpCommand(args: readonly string[], io: McpIo): Promise<nu
 
 /**
  * `haraka store verify`: the running server checks each account (UID/MODSEQ/quota/change-log invariants, blobs) and
- * the share index against the ACLs (SH15); `--repair` rewrites the index rows that differ. Exit 1 on what is left.
+ * the share index against the ACLs; `--repair` rewrites the index rows that differ. Exit 1 on what is left.
  */
 export async function storeVerify(
   dir: string,

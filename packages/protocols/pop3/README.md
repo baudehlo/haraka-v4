@@ -66,5 +66,3 @@ node --test 'packages/protocols/pop3/test/**/*.test.ts'   # needs openssl on PAT
 - `exclusive` is per process, not cluster-wide.
 - A RETR to a client slower than the driver's idle timeout can be cut.
 - If the expunge after QUIT fails, the messages keep `\Deleted` and QUIT answers `-ERR [SYS/TEMP]`.
-
-Details: [docs/s-imap/pop3.md](../../../docs/s-imap/pop3.md).

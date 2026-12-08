@@ -22,7 +22,7 @@ export interface DirectoryBookSource {
 
 export const DIRECTORY_BOOK_ID = 'directory' as CollectionId
 
-/** The directory is read again at most this often per account (it has no change log, SH34). */
+/** The directory is read again at most this often per account (it has no change log). */
 const TTL_MS = 60_000
 const KINDS = new Set(['individual', 'shared', 'group'])
 const encoder = new TextEncoder()
@@ -31,7 +31,7 @@ const encoder = new TextEncoder()
 const cardId = (id: string) => `D${Buffer.from(id, 'utf8').toString('base64url')}` as ObjectId
 
 /**
- * The company directory as a read-only address book `directory` in the user's own account (SH34, as CardDAV serves
+ * The company directory as a read-only address book `directory` in the user's own account (as CardDAV serves
  * it, `@haraka/dav` `directoryCard`): the individual, shared and group principals of the user's tenant, groups with
  * their members. Reads (AddressBook/get, ContactCard/get and /query, address lookups) see it; writes are refused
  * (`forbidden`); `/changes` does not report it, as the directory keeps no change log.

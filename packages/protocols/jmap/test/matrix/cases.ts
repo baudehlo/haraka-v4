@@ -51,7 +51,7 @@ export const isBlind = (c: MatrixCase) =>
 
 /**
  * What the wire may answer. An actor who knows nothing in the owner's account gets RFC 8620's `accountNotFound` for
- * every call there, the account answering as a missing one (SH5); that is the row's `hidden` answer one level up.
+ * every call there, the account answering as a missing one; that is the row's `hidden` answer one level up.
  */
 export function acceptable(c: MatrixCase): readonly string[] {
   if (c.expect === 'allowed' || !isBlind(c)) return [c.expect]

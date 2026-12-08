@@ -408,7 +408,7 @@ describe('laziness and limits', () => {
   })
 })
 
-describe('the index with the expander (09 §4, D12)', () => {
+describe('the index with the expander (09 §4)', () => {
   const window = { start: Date.UTC(2024, 0, 1), end: Date.UTC(2026, 0, 1) }
   const parse = (b: Uint8Array) => groupwareParser.parseObject('calendar', b, 'x.ics', { window })
 

@@ -7,7 +7,7 @@ import type { HarakaHooks } from './hooks.ts'
 import type { ServiceProvision } from './server.ts'
 
 /**
- * How a protocol or feature package plugs into a server (docs/decisions N3). Each package exports a
+ * How a protocol or feature package plugs into a server. Each package exports a
  * `ServiceFactory`; only the `haraka` package composes them, so assembly has one owner.
  */
 export interface ServiceContext {
@@ -47,7 +47,7 @@ export interface ListenSpec {
   readonly maxConnectionsPerIp?: number
 }
 
-/** Listener caps against connection floods (sec-input SI-4); `[listener:*] max_connections`, `max_connections_per_ip`. */
+/** Listener caps against connection floods; `[listener:*] max_connections`, `max_connections_per_ip`. */
 export const DEFAULT_MAX_CONNECTIONS = 2000
 export const DEFAULT_MAX_CONNECTIONS_PER_IP = 100
 

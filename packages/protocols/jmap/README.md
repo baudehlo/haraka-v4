@@ -30,7 +30,7 @@ process; the webmail is its main client.
 - Authentication: `@haraka/auth`'s web session verifier (cookie, Bearer, OIDC, Basic with app passwords) when
   present, else directory Basic and Bearer. `Authenticator(request, signal, client)` gets the HTTP peer (`ip`,
   `secure`) for auto-ban and the TLS rule.
-- Sharing (docs/s0-share/DESIGN.md §5.2, docs/s3-jmap): every account, the user's own included, opens through
+- Sharing (docs/reference/sharing.md §5.2): every account, the user's own included, opens through
   `SharingService` views, so every right is checked by the store. The session lists the own account and each shared
   account with a subscribed object (`isPersonal: false`, `isReadOnly`, per-account capabilities, never vacation or
   Sieve; RFC 9670 §1.4); unsubscribed shares answer too and are found through Principal/get. Principal/get, /query,
@@ -40,7 +40,7 @@ process; the webmail is its main client.
   on-behalf in EmailSubmission (`Sender:` added; a client-written Sender must be an address the user may send as;
   MDN/send checks its identity the same way at send time); per-user \Seen, calendar colours, event alerts and keywords; push
   (EventSource, WebSocket, Web Push, CalendarAlert) of shared accounts to every user who sees them; the company
-  directory as a read-only `directory` address book (SH34, `store.ini [sharing] directory_book`).
+  directory as a read-only `directory` address book (`store.ini [sharing] directory_book`).
 - Metrics (docs/METRICS.md): an authenticated HTTP request counts as a `jmap` session (`haraka:session:*`) and each
   method call as a command (`haraka:command`, `ok` or `error`).
 
@@ -62,7 +62,7 @@ process; the webmail is its main client.
   `principalFromDirectory`.
 - Submission routing: `defaultRoute`, `directoryRoute`.
 - `jmapConfigShape`, `JmapConfig`, `VACATION_DEFAULT`, `METADATA_ROOT`, and the protocol and error types.
-- Sharing surface (`sharing.ts`, docs/s0-share/DESIGN.md §5.2; served from WP-S3): `JMAP_SHARING_CAPABILITIES`,
+- Sharing surface (`sharing.ts`, docs/reference/sharing.md §5.2): `JMAP_SHARING_CAPABILITIES`,
   `JMAP_SHARING_METHODS`, `PrincipalObject`, `ShareNotificationObject`, `MailboxRights`, `AddressBookRights`,
   `jmapPrincipalId`, `granteeOfJmapId`, `principalType`.
 
@@ -105,11 +105,8 @@ node conformance/jmap/run.ts   # JMAP-TestSuite (see conformance/jmap/README.md)
 - After a restart, Thread/changes can answer `cannotCalculateChanges` for a thread this process never saw.
 - Web Push subscriptions are capped at 20 per account (`WebPushOptions.maxSubscriptions`, returning `overQuota`), validate P-256 curve membership on `p256dh`, refuse HTTP redirects, and enforce a 10 s HTTP timeout; subscriptions re-arm when their account is next used after a restart; without configured VAPID keys,
   subscriptions made before a restart stop verifying.
-- Sharing: see [docs/s3-jmap/STATUS.md](../../../docs/s3-jmap/STATUS.md) (per-occurrence per-user overrides, availability
-  details, directory book changes in `/changes`).
+- Sharing: per-occurrence per-user overrides are not read or written; `Principal/getAvailability` never shows event
+  details; the directory book's changes are not in `/changes`.
 - Calendars: no recurrence expander is wired, so `expandRecurrences` over a rule answers `cannotCalculateOccurrences`
   and time-range filters of recurring events are approximate; `sendSchedulingMessages` to other participants is
   refused; per-occurrence per-user alerts of shared events are not read.
-
-Details: [docs/s-jmap/STATUS.md](../../../docs/s-jmap/STATUS.md), [docs/s-jmap/DECISIONS.md](../../../docs/s-jmap/DECISIONS.md),
-[docs/d7-jmapcal/STATUS.md](../../../docs/d7-jmapcal/STATUS.md), [docs/d7-jmapcal/DECISIONS.md](../../../docs/d7-jmapcal/DECISIONS.md).

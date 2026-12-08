@@ -7,7 +7,7 @@ import { after, test } from 'node:test'
 import { ADMIN_TOKEN_FILE, ensureAdminToken, readAdminToken } from '../src/admin-token.ts'
 import { adminTokenOf } from '../src/cli.ts'
 
-// sec-auth A6/R1: operator access is a token, never an address; local tools find it in the install root.
+// Operator access is a token, never an address; local tools find it in the install root.
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-admin-token-'))
 after(() => fs.rmSync(tmp, { recursive: true, force: true }))
 

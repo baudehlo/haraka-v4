@@ -26,7 +26,7 @@ export interface DomainInput {
 }
 
 /**
- * The per-domain onboarding wizard (docs/s-admin/api.md). Every step calls the real API and keeps the answer; the UI
+ * The per-domain onboarding wizard (docs/reference/onboard-api.md). Every step calls the real API and keeps the answer; the UI
  * only renders `store` and calls the actions. Opening the wizard on an existing domain resumes at the DKIM step.
  */
 export class OnboardingWizard {

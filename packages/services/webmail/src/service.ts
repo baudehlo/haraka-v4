@@ -29,7 +29,7 @@ const SECURITY_HEADERS = {
 } as const
 
 /**
- * The webmail as a service (docs/decisions N3): one HTTP mount serving the built single-page app and its runtime
+ * The webmail as a service: one HTTP mount serving the built single-page app and its runtime
  * config, without authentication. The app signs in through the auth endpoints and talks only JMAP.
  */
 export function webmailService(opts: WebmailServiceOptions = {}): ServiceFactory {

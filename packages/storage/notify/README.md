@@ -43,8 +43,8 @@ resync covers it; a publisher-only break (the hub or Redis stays up) can lose th
 
 ## Configuration
 
-None read by the package. `store.ini [main] notifier` does not select `redis` or `ipc` (docs/x-wiring/DECISIONS.md
-W15); a plugin can register them through `storeDriversExtensionPoint`.
+None read by the package. `store.ini [main] notifier` does not select `redis` or `ipc`; a plugin can register them
+through `storeDriversExtensionPoint`.
 
 ## Standards
 
@@ -70,5 +70,3 @@ node --test test/conformance/notifier-kit.test.ts
 - No `rediss://` (TLS), Redis Cluster or Sentinel.
 - The drivers do not log; Redis errors go to `onError`.
 - `redis` and `ipc` are not built-in `store.ini` choices.
-
-Details: [docs/t2-store/wp5d.md](../../../docs/t2-store/wp5d.md).

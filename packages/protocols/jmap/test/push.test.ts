@@ -188,7 +188,7 @@ describe('JMAP push', () => {
     assert.deepEqual(d.destroyed, [id])
   })
 
-  it("pushes a shared account's changes to the sharee's subscription (SH17)", async () => {
+  it("pushes a shared account's changes to the sharee's subscription", async () => {
     const sub = push.subscribe('/sub/bob', { applicationServerKey: vapid.publicKey })
     const made = only(
       await h.call(

@@ -17,7 +17,7 @@ test:coverage, build.
 ## Repo layout
 
 One npm workspace. The root `package.json` `workspaces` (`packages/*/*`, `plugins/*`) is the list of package
-directories; the directories group packages and do not change their names (decision N19).
+directories; the directories group packages and do not change their names.
 
 | Directory             | Packages                                                                                                                                |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -29,6 +29,12 @@ directories; the directories group packages and do not change their names (decis
 | `plugins/`            | mailauth, rspamd, clamav, ban, external, plugin-bundled                                                                                 |
 
 Root tooling: `tools/` (gates), `bench/`, `conformance/`, `test/`, `examples/`, `docs/`.
+
+`docs/` holds the user guide (`guide/`), `METRICS.md`, `BENCHMARKS.md`, reference pages (`reference/`), plans for
+unbuilt work (`plans/`) and `OPEN-QUESTIONS.md`. A question that needs someone's decision goes in
+`OPEN-QUESTIONS.md`; when it is settled, delete the entry and write the reason as a code comment where the behaviour is.
+Behaviour belongs in the owning package's README; `test/doc-links.test.ts` checks every `docs/` path and relative
+Markdown link.
 
 Code that walks packages reads `workspaces` through `tools/lib/workspaces.ts` (build, `test/workspace-resolution`).
 Globs cannot, so a new group directory must also be added to: the `test` script in `package.json`,
@@ -104,13 +110,13 @@ package.json on disk) and evaluates SPDX expressions (`OR` = either, `AND` = bot
 
 - **Adapter.** The harness needs one thing from a logger: every line it writes. A `LogSource` is
   `{ name, attach(write) => detach }`. Built in: `writerSource()` (hand its `write` to a text/JSON/logfmt logger),
-  `recordSource()` (its `sink` is shaped like WP0's `LogSink`, `core/log.ts`) and `stdioSource()` (captures
+  `recordSource()` (its `sink` is shaped like `LogSink`, `core/log.ts`) and `stdioSource()` (captures
   `process.stdout`/`stderr`, so `console.*` and stray writes are caught).
 - **Session marks.** `capture.sessionStart(conn)`, `txnStart(conn, n)`, `txnEnd`, `sessionEnd`, `deliveryStart(queue)`,
   or `marksFromChannels(capture, names)` from `diagnostics_channel` (default names `haraka:session:start` …; bind
-  WP0's channel names there).
+  the core's channel names there).
 - **Check.** `assertLogIds(capture)` walks the timeline: every non-empty line must carry an allowed scope marker
-  (WP0's `ProcessScope`) or the ID of a session/transaction/delivery that has started. It flags `[-]`, empty slots,
+  (`ProcessScope`) or the ID of a session/transaction/delivery that has started. It flags `[-]`, empty slots,
   unparsable lines (console output), unknown connections, transactions that never started, and a transaction ID used
   after a later transaction of the same connection opened (a missed MAIL/RSET rebind). Stack-trace lines are checked
   one by one. `assertLineIds(capture, /pattern/, { conn, txn })` checks that a given line has the right ID.

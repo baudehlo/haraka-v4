@@ -380,7 +380,7 @@ describe('the DNS adapter', () => {
   })
 })
 
-describe('mailauth security limits (R2-4)', () => {
+describe('mailauth security limits', () => {
   it('enforces min_bits on earlier ARC-Seal hops as well as the newest AMS', async () => {
     const rsa1024 = generateKeyPairSync('rsa', { modulusLength: 1024 })
     const rsa1024Txt = `v=DKIM1; k=rsa; p=${rsa1024.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')}`

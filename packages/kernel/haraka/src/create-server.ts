@@ -251,7 +251,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
             fsync: queueCfg.fsync,
             // one process (nodes=0) owns the directory: leases stay in memory, no watcher
             ...(single ? { exclusive: true, watch: false } : {}),
-            // each worker of a supervisor leases its own share of the items (decision XW7)
+            // each worker of a supervisor leases its own share of the items
             ...(!single && worker > 0 ? { partition: { index: worker - 1, count: workers } } : {}),
           }))
     if (queue) registry.provide(queueStoreRef, queue)
@@ -280,7 +280,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   const legacyServer = legacyRegistry.server as Record<string, any>
   // v3 sets server.cluster only in cluster mode; v4 plugin processes are always workers, never the primary. A v3 worker
   // reported to plugins in the primary (process_title's counters); v4's supervisor runs no plugins, so nothing listens
-  // and `send` drops the message (decision N23)
+  // and `send` drops the message
   legacyServer.cluster =
     worker === 0 ? undefined : { isPrimary: false, isMaster: false, worker: { id: worker, send: () => true } }
   legacyLogger.add_log_methods(legacyServer, 'server')

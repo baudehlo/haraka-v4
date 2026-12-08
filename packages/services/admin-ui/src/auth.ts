@@ -1,7 +1,7 @@
 import { ApiError, type FetchLike } from './api.ts'
 import type { CredentialJson, LoginOptionsJson, RegisterOptionsJson } from './webauthn.ts'
 
-/** What `/auth/login` and `/auth/session` answer for a cookie session (docs/s-auth/DECISIONS.md D21-D24). */
+/** What `/auth/login` and `/auth/session` answer for a cookie session. */
 export interface AuthSession {
   readonly principal: string
   readonly account: string | null

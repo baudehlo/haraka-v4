@@ -64,7 +64,7 @@ export function createOidcVerifier(options: OidcOptions): TokenVerifier {
       if (!JWT_SHAPE.test(token)) return null
       if (signal?.aborted) throw signal.reason
       let payload: Record<string, unknown>
-      // jose loads only for an OIDC issuer: every process imports @haraka/auth (docs/p-perf/DECISIONS.md P26)
+      // jose loads only for an OIDC issuer: every process imports @haraka/auth
       const { errors, jwtVerify } = await import('jose')
       try {
         const verified = await jwtVerify(token, await jwks(), {

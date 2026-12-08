@@ -74,5 +74,3 @@ chunk-split invariance and fuzzes the parser.
 - Bare LF in commands is refused (v3 accepted it); nested MAIL gets 503; unknown MAIL/RCPT parameters get 555.
 - `planTls` fails a `dane` policy with `dane-required`; TLSA matching is not here.
 - XCLIENT attributes are parsed; applying them to the session is the server's job.
-
-Details: [docs/t1-smtp/STATUS.md](../../../docs/t1-smtp/STATUS.md).

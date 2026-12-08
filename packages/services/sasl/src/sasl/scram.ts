@@ -5,7 +5,7 @@ import { preparePassword } from '../password.ts'
 
 const pbkdf2 = promisify(pbkdf2Cb)
 
-/** RFC 7677 asks for at least 4096; the client pays this once per login (docs/s-auth/DECISIONS.md D5). */
+/** RFC 7677 asks for at least 4096; the client pays this once per login. */
 export const DEFAULT_SCRAM_ITERATIONS = 16384
 
 const hmac = (key: Uint8Array, data: Uint8Array | string) => createHmac('sha256', key).update(data).digest()

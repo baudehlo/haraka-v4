@@ -1,7 +1,7 @@
 import { type ApiClient, seg } from './api.ts'
 import type { DomainStatus } from './dns-status.ts'
 
-/** The onboard admin API (docs/s-admin/api.md), mounted at `/api/v1/onboard`. */
+/** The onboard admin API (docs/reference/onboard-api.md), mounted at `/api/v1/onboard`. */
 export type RecordType = 'MX' | 'TXT' | 'CNAME' | 'SRV' | 'TLSA' | 'A' | 'AAAA'
 
 export interface DnsRecord {

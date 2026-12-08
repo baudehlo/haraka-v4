@@ -13,7 +13,7 @@ const toEntry = (r: Row): ShareIndexEntry => ({
   rights: r.rights as string,
 })
 
-/** The share index of a Postgres installation (SH15): two tables in the store schema, shared by every node. */
+/** The share index of a Postgres installation: two tables in the store schema, shared by every node. */
 export function postgresShareIndex(pool: Db, retries: number): ShareIndexDriver {
   return {
     async find(grantees, tenant, signal) {

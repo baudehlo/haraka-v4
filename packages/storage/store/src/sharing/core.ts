@@ -25,10 +25,10 @@ import type {
   SharingPrincipal,
 } from './contract.ts'
 
-/** `store.ini [sharing]` as the service uses it (docs/s0-share/DESIGN.md "Config"). */
+/** `store.ini [sharing]` as the service uses it (docs/reference/sharing.md "Config"). */
 export interface SharingConfig {
   readonly enabled: boolean
-  /** Milliseconds a cached group membership is trusted (SH8). */
+  /** Milliseconds a cached group membership is trusted. */
   readonly membershipTtl: number
   readonly maxGrants: number
   readonly usersMayShareWithAnyone: boolean
@@ -51,7 +51,7 @@ export interface Ctx {
   readonly isOwner: boolean
   /** The actor's own principal, for its addresses (organizer checks, ShareEvent `changedBy`). */
   readonly self: SharingPrincipal
-  /** The actor's groups; `SharingCore.refresh` re-reads them once `membership_ttl` passed (SH8). */
+  /** The actor's groups; `SharingCore.refresh` re-reads them once `membership_ttl` passed. */
   groups: readonly PrincipalId[]
 }
 
@@ -70,7 +70,7 @@ export interface GrantTarget {
   readonly name: string
   readonly acl: readonly AclEntry[]
   write(entry: AclEntry | { readonly identifier: string; readonly rights: null }): Promise<void>
-  /** SH25: a direct grant of `l` to an individual subscribes it. */
+  /** A direct grant of `l` to an individual subscribes it. */
   subscribe(principal: PrincipalId): Promise<void>
 }
 
@@ -132,7 +132,7 @@ export class SharingCore {
     return this.driver.index
   }
 
-  /** SH8: memberships are re-read at most `membershipTtl` apart. */
+  /** Memberships are re-read at most `membershipTtl` apart. */
   async groupsOf(principal: PrincipalId, signal?: Cancellable): Promise<readonly PrincipalId[]> {
     const cached = this.#memberships.get(principal)
     if (cached && this.now() - cached.at < this.config.membershipTtl) return cached.groups
@@ -218,7 +218,7 @@ export class SharingCore {
     return (await (await this.sharing(account, signal)).shares(signal)).settings as AccountSharingSettings
   }
 
-  /** SH13, once per account: the settings row and, with `freebusy = tenant`, free/busy for the tenant. */
+  /** Once per account: the settings row and, with `freebusy = tenant`, free/busy for the tenant. */
   async prepare(account: AccountId, owner: SharingPrincipal, signal?: Cancellable): Promise<void> {
     if (this.#prepared.has(account)) return
     const sd = await this.sharing(account, signal)
@@ -248,7 +248,7 @@ export class SharingCore {
     )
   }
 
-  /** SH6: who may be named. One refusal for unknown, foreign, disabled and non-target principals. */
+  /** Who may be named. One refusal for unknown, foreign, disabled and non-target principals. */
   async checkTarget(ctx: Ctx, grantee: Grantee, refuse: Refusals, signal?: Cancellable): Promise<void> {
     if (grantee === ctx.owner.id) throw refuse.cannot("the owner's rights cannot change")
     if (grantee === 'anyone') {
@@ -262,7 +262,7 @@ export class SharingCore {
   }
 
   /**
-   * One ACL entry through the grant rules (SH4, SH6, `max_grants`): `actorRights` are what the actor holds on the
+   * One ACL entry through the grant rules (`max_grants`): `actorRights` are what the actor holds on the
    * object. Removing needs only `a`.
    */
   async grant(
@@ -324,7 +324,7 @@ export class SharingCore {
     await this.publishAccess(grantee, ctx.owner.tenant)
   }
 
-  /** SH46: ShareEvents go to individuals named directly, into their own account. */
+  /** ShareEvents go to individuals named directly, into their own account. */
   async shareEvent(
     ctx: Ctx,
     to: SharingPrincipal,

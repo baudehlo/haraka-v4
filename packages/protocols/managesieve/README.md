@@ -73,5 +73,3 @@ SRS redirects end to end.
 - No SASL security layers; SCRAM-SHA-1 (the RFC 5804 MUST) is offered only if `@haraka/auth` registers it.
 - STARTTLS is advertised from the listener setting without checking that a certificate loads.
 - No WARNINGS, REFERRAL or LANGUAGE; `max_redirects` must match the delivery runner by hand.
-
-Details: [docs/s-sieve/managesieve.md](../../../docs/s-sieve/managesieve.md), [docs/s-sieve/DECISIONS.md](../../../docs/s-sieve/DECISIONS.md).

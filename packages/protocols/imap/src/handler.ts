@@ -37,7 +37,7 @@ export interface ImapHandler extends ProtocolHandler<ImapEngineInput, ImapEngine
   readonly sessions: ReadonlySet<ImapSession>
 }
 
-/** Binds the IMAP engine and session to the wire driver (08 §3, WP9). */
+/** Binds the IMAP engine and session to the wire driver (08 §3). */
 export function createImapHandler(opts: ImapHandlerOptions): ImapHandler {
   const current = (): ImapSettings => ({
     ...defaultSettings,

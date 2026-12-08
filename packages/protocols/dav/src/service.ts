@@ -39,13 +39,13 @@ import { createScheduler, itipAppliedRef } from './scheduling/scheduler.ts'
 /**
  * The DAV header (RFC 4918 §10.1): no locking (class 2), so Finder-style WebDAV mounts are read-only; calendar and
  * contacts clients do not lock. `calendar-proxy`, `resource-sharing` (draft-pot) and `calendarserver-sharing` tell
- * clients about delegation and sharing (SH31, SH32).
+ * clients about delegation and sharing.
  */
 export const DAV_COMPLIANCE =
   '1, 3, access-control, calendar-access, addressbook, extended-mkcol, calendar-auto-schedule, calendar-no-timezone, calendar-proxy, resource-sharing, calendarserver-sharing'
 
 /**
- * `davService(options)` returns the `ServiceFactory` s-server lists in `config/services` (D4). Its service mounts
+ * `davService(options)` returns the `ServiceFactory` s-server lists in `config/services`. Its service mounts
  * `/dav` (`auth: 'user'`: Basic with app passwords, Bearer, or the webmail cookie through `webAuthServiceRef`) and
  * the well-known redirects, and reads `groupwareServiceRef` and `imipServiceRef` from the context's services.
  * The options are seams for tests; production takes them from the services and `dav.ini`.
@@ -135,7 +135,7 @@ export const davService: DavServiceFactory =
         )
       return fromPrincipal(null)
     }
-    // the directory book switch is the sharing config's (SH34, SH43); unknown store.ini keys are ignored here
+    // the directory book switch is the sharing config's; unknown store.ini keys are ignored here
     const store = await ctx.config.load('store.ini', schema({ sharing: storeConfigShape.sharing }))
     const parser = options.parser ?? groupwareParser
     const clock = ctx.services.find(clockServiceRef)
@@ -187,7 +187,7 @@ export const davService: DavServiceFactory =
       },
       config: current,
       log: ctx.log.child({ origin: 'dav' }),
-      // groupwareParser expands recurrences with recurrenceExpander by default (d2-recur)
+      // groupwareParser expands recurrences with recurrenceExpander by default
       parser,
       scheduler,
       vcard: vcardCodec,

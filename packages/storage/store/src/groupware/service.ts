@@ -32,7 +32,7 @@ export interface GroupwareServiceOptions {
   readonly limits?: Partial<GroupwareLimits>
   readonly defaults?: Partial<GroupwareDefaults>
   /**
-   * D28: the bytes the account's groupware data may occupy, i.e. the directory's STORAGE limit minus the mail usage;
+   * The bytes the account's groupware data may occupy, i.e. the directory's STORAGE limit minus the mail usage;
    * null is unlimited. Without it there is no quota.
    */
   readonly storageQuota?: (account: AccountId, signal?: Cancellable) => Promise<number | null>

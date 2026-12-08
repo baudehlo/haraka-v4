@@ -85,6 +85,3 @@ kill -9s both the host and a store process under load.
 
 - Every opened account file stays open (no LRU); `verify` reads the whole change log.
 - Power loss is not tested; Linux throughput is not measured.
-
-Details: [docs/t2-store/STATUS.md](../../../docs/t2-store/STATUS.md), [docs/s-blobpack/STATUS.md](../../../docs/s-blobpack/STATUS.md),
-[docs/d3-gwstore/DECISIONS.md](../../../docs/d3-gwstore/DECISIONS.md).

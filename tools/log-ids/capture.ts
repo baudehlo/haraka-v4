@@ -35,7 +35,7 @@ export function writerSource(name = 'logger'): LogSource & { write(chunk: string
 }
 
 /**
- * A structural match for WP0's `LogSink` (core/log.ts): hand `sink` to the logger and every record becomes a JSON
+ * A structural match for `LogSink` (core/log.ts): hand `sink` to the logger and every record becomes a JSON
  * line, checked by its `conn_id`/`txn_id`/`queue_id`/`scope` fields.
  */
 export function recordSource(name = 'records'): LogSource & { sink: { format: 'json'; write(record: object): void } } {
@@ -119,7 +119,7 @@ export class LogCapture {
   }
 }
 
-/** diagnostics_channel names whose messages carry `{ conn, txn?, queue? }`; WP0's names bind here */
+/** diagnostics_channel names whose messages carry `{ conn, txn?, queue? }`; the core's names bind here */
 export interface MarkChannels {
   sessionStart: string
   sessionEnd: string

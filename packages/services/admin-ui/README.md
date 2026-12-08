@@ -40,7 +40,7 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
 - Directory: accounts (individual, shared, resource) with password, quota, addresses, tenant and roles at creation
   (operators may grant `operator`; tenant admins are offered `tenant-admin` only) and on the account page;
   enable/disable, app passwords, sign out everywhere; groups and lists (LDAP groups read-only); aliases; tenants.
-- Sharing (docs/s0-share): on an account's page, who may use it (a shared mailbox's team, a person's delegates):
+- Sharing: on an account's page, who may use it (a shared mailbox's team, a person's delegates):
   people, groups or everyone in the tenant, a plain-word level per kind (mail, calendars, contacts) and a send right
   (as / on behalf); the read/unread mode (per person or shared). Shared mailboxes have no password.
 - Queue: filters, paging, retry, detail, delete, and `explain` (decisions and changes).
@@ -97,6 +97,3 @@ The UI components in `ui/` are outside the node coverage gate; Playwright tests 
 - Banning an allow-listed target answers 500 from the auth API; the UI shows "The server answered 500".
 - Account locks cannot be listed; unlock is by username.
 - No audit view; admin changes are only logged.
-
-Details: [docs/s-admin/admin-ui/STATUS.md](../../../docs/s-admin/admin-ui/STATUS.md),
-[docs/s-admin/admin-ui/DECISIONS.md](../../../docs/s-admin/admin-ui/DECISIONS.md).

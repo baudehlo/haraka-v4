@@ -20,7 +20,7 @@ import { parseVCard, serializeVCard } from './vcard.ts'
 export interface CodecOptions {
   /**
    * Recurring events index every instance in the window, and RDATEs are told from rule instances. Default: D2's
-   * `recurrenceExpander`; null indexes the first instance, RDATEs and overrides only (C34).
+   * `recurrenceExpander`; null indexes the first instance, RDATEs and overrides only.
    */
   readonly expander?: RecurrenceExpander | null
 }

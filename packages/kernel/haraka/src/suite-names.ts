@@ -10,6 +10,6 @@ export const SUITE_COMMANDS: ReadonlySet<string> = new Set(suiteCommands)
 /** src/cli.ts is the MTA's main: only the `haraka` bin (src/bin.ts) hands over to an installed haraka-suite. */
 export const SUITE_HINT = 'install haraka-suite and run the haraka command (npx haraka), not src/cli.ts'
 
-/** `ResolveOptions.notFound`: the install's own plugin of a suite plugin's name still wins (N27). */
+/** `ResolveOptions.notFound`: the install's own plugin of a suite plugin's name still wins. */
 export const suitePluginMissing = (name: string): string | undefined =>
   SUITE_PLUGINS.has(name) ? `config/plugins names ${name}, a haraka-suite plugin: ${SUITE_HINT}` : undefined

@@ -91,7 +91,7 @@ function locate(cfg: ConfigLike, name: string): Location {
 /**
  * Keeps haraka-config's get() results in memory. For a missing file haraka-config re-arms its watcher on every call
  * (`statSync` of the file and its directory), and v3 plugins (`rcpt_to.host_list_base` per MAIL) and haraka-results
- * (per transaction) call get() on the hot path: a third of v4's CPU per message in the bench (docs/p-perf; research 05
+ * (per transaction) call get() on the hot path: a third of v4's CPU per message in the bench (research 05
  * §3.2). A result is served from memory while its files exist or not as before (one `existsSync` each, so a file
  * created now is read now, as in v3) and until haraka-config reloads it (its watcher calls the callback registered
  * here). Patches the module's `Config` prototype once, so `module_config()` instances are covered too. JSON/HJSON

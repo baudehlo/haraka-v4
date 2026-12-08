@@ -6,7 +6,7 @@ import { createFsQueueStore } from '../src/index.ts'
 
 /**
  * Enqueue throughput of the FS store: `node packages/storage/queue/test/bench-enqueue.ts [count] [concurrency...]`.
- * One recipient, a 2 KB message, fsync on (and off for comparison). Results are recorded in docs/s-server/queue.md.
+ * One recipient, a 2 KB message, fsync on (and off for comparison).
  */
 export async function benchEnqueue(count: number, concurrency: number, fsync: boolean, dir?: string) {
   const root = dir ?? (await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-queue-bench-')))

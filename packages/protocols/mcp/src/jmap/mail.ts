@@ -357,7 +357,7 @@ export function mailTools(
     }[]
     const from = typeof args.from === 'string' ? parseAddress(args.from) : null
     const fromAddress = from?.email.toLowerCase() ?? null
-    // another address (an account the caller may send as, SH12) goes out with the primary identity; submission checks it
+    // another address (an account the caller may send as) goes out with the primary identity; submission checks it
     const identity = identities.find((i) => i.email.toLowerCase() === fromAddress) ?? identities[0]
     if (!identity) throw new ToolError('no identity')
     let subject = typeof args.subject === 'string' ? args.subject : ''

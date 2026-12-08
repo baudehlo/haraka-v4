@@ -7,7 +7,7 @@ import type { ServiceFactory } from './service.ts'
 export type CliCommand = (args: readonly string[], io: CliIo) => Promise<number>
 
 /**
- * What a package adds to `haraka` (decision N46): haraka-suite adds the store, local delivery, IMAP, DAV and their
+ * What a package adds to `haraka`: haraka-suite adds the store, local delivery, IMAP, DAV and their
  * commands. `haraka` imports no extension; the extension's package passes itself to `createServer` and `main`.
  */
 export interface HarakaExtension {

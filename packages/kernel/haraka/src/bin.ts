@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The `haraka` bin. It hands over to haraka-suite's CLI when the install has it (decision N46), so `npx haraka` runs
+ * The `haraka` bin. It hands over to haraka-suite's CLI when the install has it, so `npx haraka` runs
  * the suite in a suite install; this is the only place haraka names the suite.
  * Without the suite it runs the MTA's CLI (`cli.ts`).
  */

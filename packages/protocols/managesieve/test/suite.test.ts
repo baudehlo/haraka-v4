@@ -55,7 +55,7 @@ describe('examples/suite: a script uploaded over ManageSieve runs at delivery', 
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-v4-sieve-suite-'))
     server = await createServer({
       config: { dir: suiteCopy(root), watch: false },
-      // SPF pass for the test sender: vacation answers only verified senders (docs/x-backscatter D8)
+      // SPF pass for the test sender: vacation answers only verified senders
       services: [
         { ref: dnsServiceRef, impl: zoneResolver({ 'remote.example': { TXT: ['v=spf1 ip4:1.1.1.10 -all'] } }) },
       ],

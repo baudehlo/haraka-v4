@@ -17,7 +17,7 @@ export const imapConfigShape = {
     imap: 'string=[::]:143',
     imaps: 'string=[::]:993',
   },
-  /** RFC 2342 prefixes of other users' and shared accounts (docs/s0-share/DESIGN.md SH22). */
+  /** RFC 2342 prefixes of other users' and shared accounts (docs/reference/sharing.md). */
   namespace: {
     other: 'string=Other Users',
     shared: 'string=Shared Folders',
@@ -52,7 +52,7 @@ export const imapConfigShape = {
     metadata: 'bool=true',
     notify: 'bool=true',
     catenate: 'bool=true',
-    /** Off by default (decision N16): URLAUTH only serves BURL, which Haraka does not implement; less to attack. */
+    /** Off by default: URLAUTH only serves BURL, which Haraka does not implement; less to attack. */
     urlauth: 'bool=false',
     multisearch: 'bool=true',
     uidonly: 'bool=false',

@@ -39,7 +39,7 @@ const nonce = (frame: number): Buffer => {
 /**
  * A message body on disk (v3 `spool_after`), unreadable to anyone but this process: the file is unlinked as soon as
  * it is open, and every 64 KiB frame is sealed with AES-256-GCM under a key that lives only in this object, with the
- * frame number as nonce. A crash leaves no file, and the blocks it used hold only ciphertext (docs/stream ST1). The
+ * frame number as nonce. A crash leaves no file, and the blocks it used hold only ciphertext. The
  * SMTP session and LMTP-in (deliver) spill bodies to it; deliver copies a body it cannot re-read to it.
  *
  * `write` never waits: frames queue in memory and one writer drains them; `backlog` is what is still in memory, and
@@ -219,7 +219,7 @@ export interface SpoolReader {
 }
 
 /**
- * Socket backpressure for a spool (docs/stream ST3): `check` stops the connection's reader while more than
+ * Socket backpressure for a spool: `check` stops the connection's reader while more than
  * `SPOOL_WINDOW` bytes wait for the disk, and resumes it once half of that is left. Memory per message stays bounded
  * whatever the disk does.
  */

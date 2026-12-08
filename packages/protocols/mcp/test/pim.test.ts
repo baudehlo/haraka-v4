@@ -249,7 +249,7 @@ describe('filter tools', () => {
   })
 })
 
-describe('filter tools: a script that sends mail needs mail:send (M25)', () => {
+describe('filter tools: a script that sends mail needs mail:send', () => {
   let w: World
   before(async () => {
     w = await world()
@@ -337,7 +337,7 @@ describe('filter tools: a script that sends mail needs mail:send (M25)', () => {
   })
 })
 
-describe('calendar tools and scheduling (D6): participants are told only with mail:send', () => {
+describe('calendar tools and scheduling: participants are told only with mail:send', () => {
   const sent: string[] = []
   let w: World
   before(async () => {

@@ -48,14 +48,14 @@ export interface AccountAccess {
   readonly listed: AccessibleAccount
   /** The actor's `GroupwareView` of the account (rejects when the actor knows no calendar or address book there). */
   readonly groupware: (signal?: Cancellable) => Promise<GroupwareStore>
-  /** The user subscribed to or unsubscribed from something here: its session's account list may change (SH24). */
+  /** The user subscribed to or unsubscribed from something here: its session's account list may change. */
   readonly subscriptionsChanged: () => void
 }
 
 /**
  * One JMAP account as one user sees it: the store account (a sharing `MailView` for the server's accounts), its view,
  * and the objects kept in its metadata. The server opens one per (user, account); another user's account is opened
- * through the same views as the user's own (SH14).
+ * through the same views as the user's own.
  */
 export class JmapAccount {
   readonly id: AccountId

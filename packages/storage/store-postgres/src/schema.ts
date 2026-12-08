@@ -85,8 +85,8 @@ CREATE TABLE metadata (
 `
 
 /**
- * The groupware tables (WP-D3), keyed by their own account row: calendars and contacts need no mail account. Bytes
- * stay in the row exactly (D24); the index columns and `gw_instances` narrow a query in SQL.
+ * The groupware tables, keyed by their own account row: calendars and contacts need no mail account. Bytes
+ * stay in the row exactly; the index columns and `gw_instances` narrow a query in SQL.
  */
 export const V1_TO_V2 = `
 CREATE TABLE gw_accounts (
@@ -156,8 +156,8 @@ CREATE INDEX gw_changes_collection ON gw_changes (gid, collection, token);
 `
 
 /**
- * Sharing (docs/s0-share/DESIGN.md §3–§4): a sharee's own \Seen, subscriptions and `/private` metadata, the share
- * index of the installation (SH15), and each account's sharing rows (templates, settings, collection ACLs, per-user calendar data, share events) as keyed JSON.
+ * Sharing (docs/reference/sharing.md §3–§4): a sharee's own \Seen, subscriptions and `/private` metadata, the share
+ * index of the installation, and each account's sharing rows (templates, settings, collection ACLs, per-user calendar data, share events) as keyed JSON.
  */
 export const V2_TO_V3 = `
 CREATE TABLE user_seen (

@@ -43,7 +43,7 @@ async function start(root: string): Promise<() => Promise<void>> {
   await cp(path.join(repo, 'examples/suite'), root, { recursive: true })
   await symlink(path.join(repo, 'node_modules'), path.join(root, 'node_modules'))
   const dir = path.join(root, 'config')
-  // The suite as `npm run dev:suite` runs it, every service included, moved to OS-chosen ports (N8) and to data
+  // The suite as `npm run dev:suite` runs it, every service included, moved to OS-chosen ports and to data
   // directories inside this run's temp dir. JMAP's public URL is pinned to the example's port, so it goes.
   for (const file of await readdir(dir)) {
     if (!file.endsWith('.ini')) continue
@@ -66,7 +66,7 @@ async function start(root: string): Promise<() => Promise<void>> {
     `${await readFile(path.join(dir, 'dav.ini'), 'utf8')}\n[scheduling]\nimip=false\n`,
   )
   await writeFile(path.join(dir, 'log.ini'), '[main]\nlevel=warn\n')
-  // group changes the sharing tests make apply at once instead of after the 60 s membership cache (SH8)
+  // group changes the sharing tests make apply at once instead of after the 60 s membership cache
   await writeFile(
     path.join(dir, 'store.ini'),
     `${await readFile(path.join(dir, 'store.ini'), 'utf8')}\n[sharing]\nmembership_ttl=0\n`,

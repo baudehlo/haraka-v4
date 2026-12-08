@@ -33,7 +33,7 @@ function shareBody(body: Record<string, unknown>): Pick<AccountShare, 'rights' |
 }
 
 /**
- * Account shares and sharing settings for owners and admins (docs/s0-share/DESIGN.md §7, SH4, SH11, SH20):
+ * Account shares and sharing settings for owners and admins (docs/reference/sharing.md §7):
  * `GET accounts/:account/shares`, `PUT`/`DELETE accounts/:account/shares/:grantee`,
  * `GET`/`PUT accounts/:account/sharing-settings`. The grantee is a principal id, a login, an address, `$group` or
  * `anyone`. Owners manage their own account, tenant admins their tenant's, operators all; nobody gains data access.

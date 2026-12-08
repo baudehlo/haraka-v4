@@ -4,7 +4,7 @@ import type { AclEntry, Flag, SpecialUse, UidSet } from './model.ts'
 /**
  * One entry of the per-account change log (08 §6.4), ordered by `modseq`. JMAP `state` is a position in this log.
  * Every entry is written in the same atomic commit as the change it describes. `principal` marks a change to one
- * sharee's per-user state (\Seen, subscription, `/private` metadata; docs/s0-share/DESIGN.md §4): only an account
+ * sharee's per-user state (\Seen, subscription, `/private` metadata; docs/reference/sharing.md §4): only an account
  * opened for that principal (`AccountOpenOptions.perUser`) reads it.
  */
 export type Change =

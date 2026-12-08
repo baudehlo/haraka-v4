@@ -112,7 +112,7 @@ describe('mail tools over JMAP', () => {
     const drafts = await call(s, writer, 'mail_search', { mailbox: 'drafts' })
     assert.equal(drafts.structuredContent.total, 1)
     assert.equal(w.queue.items.length, 0)
-    // any From may be drafted; sending checks it (SH12: the caller may hold a send right for another account)
+    // any From may be drafted; sending checks it (the caller may hold a send right for another account)
     const otherFrom = await call(s, writer, 'mail_save_draft', {
       draftId: d2.structuredContent.draftId,
       to: ['a@b.c'],

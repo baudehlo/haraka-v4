@@ -12,7 +12,7 @@ const back = (events: readonly JSCalendarEvent[], opts = {}) => fromJSCalendar(e
 const text = (j: JCal) => dec(serializeICalendar(j)).replaceAll('\r\n ', '')
 const roundTrip = (events: readonly JSCalendarEvent[]) =>
   toJSCalendar(parseICalendar(serializeICalendar(back(events)))).events
-/** A VALARM without UID gains one on the way back (DECISIONS); compare alerts without it. */
+/** A VALARM without UID gains one on the way back; compare alerts without it. */
 const withoutAlarmUids = (e: unknown): unknown =>
   JSON.parse(JSON.stringify(e), (_k, v) =>
     Array.isArray(v) ? v.filter((p) => !(Array.isArray(p) && p[0] === 'uid')) : v,

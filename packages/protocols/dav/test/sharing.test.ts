@@ -29,7 +29,7 @@ const prop = async (who: Parameters<SharingServer['dav']>[0], path: string, name
   return [...props(ms).values()][0]?.get(name)
 }
 
-describe('calendar-proxy delegation (SH32)', () => {
+describe('calendar-proxy delegation', () => {
   it('lists the proxy groups of a principal and sets delegates by PROPPATCH of group-member-set', async () => {
     const ms = await x.multistatus('alice', 'PROPFIND', `${P}/alice/`, propfind('<d:resourcetype/>'), { depth: '1' })
     assert.deepEqual(
@@ -196,7 +196,7 @@ const shareBody = (who: string, access: string) =>
   `<d:share-resource xmlns:d="DAV:"><d:sharee><d:href>${who}</d:href><d:share-access><d:${access}/></d:share-access></d:sharee></d:share-resource>`
 const SHARING = { 'content-type': 'application/davsharing+xml' }
 
-describe('sharing a collection (SH30, SH31)', () => {
+describe('sharing a collection', () => {
   before(async () => {
     assert.equal((await x.dav('alice', 'MKCALENDAR', `${CAL}/alice/team/`)).status, 201)
     assert.equal(
@@ -274,7 +274,7 @@ describe('sharing a collection (SH30, SH31)', () => {
     assert.equal(get.status, 200)
     const body = await get.text()
     assert.match(body, /UID:t1/)
-    // SH21: the owner's alarm is the owner's
+    // the owner's alarm is the owner's
     assert.doesNotMatch(body, /VALARM/)
     const multi = await x.multistatus(
       'bob',
@@ -303,7 +303,7 @@ describe('sharing a collection (SH30, SH31)', () => {
     assert.deepEqual([...props(next).keys()], [`${CAL}/bob/shared-alice-team/t2.ics`])
   })
 
-  it('keeps alarms and TRANSP per user (SH21) and writes the rest into the owner event', async () => {
+  it('keeps alarms and TRANSP per user and writes the rest into the owner event', async () => {
     const mine = ics('t1', { alarm: 'bobs' }).replace('END:VEVENT', 'TRANSP:TRANSPARENT\r\nEND:VEVENT')
     const put = await x.dav('bob', 'PUT', `${CAL}/bob/shared-alice-team/t1.ics`, mine, ICS)
     assert.equal(put.status, 204)
@@ -431,7 +431,7 @@ describe('sharing a collection (SH30, SH31)', () => {
   })
 })
 
-describe('unknown is missing (invariant 2, SH5)', () => {
+describe('unknown is missing (invariant 2)', () => {
   it('answers a collection and object the user knows nothing of byte for byte as missing ones', async () => {
     assert.equal((await x.dav('alice', 'MKCALENDAR', `${CAL}/alice/secret/`)).status, 201)
     assert.equal((await x.dav('alice', 'PUT', `${CAL}/alice/secret/s.ics`, ics('s'), ICS)).status, 201)
@@ -455,7 +455,7 @@ describe('unknown is missing (invariant 2, SH5)', () => {
   })
 })
 
-describe('the directory address book (SH34)', () => {
+describe('the directory address book', () => {
   it("lists the user's tenant in a read-only book of its own home", async () => {
     const home = await x.multistatus(
       'bob',

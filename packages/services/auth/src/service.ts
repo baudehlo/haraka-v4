@@ -339,7 +339,7 @@ async function bootstrap(cfg: AuthConfig, directory: DirectoryBackend, root: str
 }
 
 /**
- * The auth service (docs/overnight/PLAN.md, s-auth): the directory, the shared SASL service, web sessions (`/auth`),
+ * The auth service (s-auth): the directory, the shared SASL service, web sessions (`/auth`),
  * the directory admin API (`/api/v1/directory`, `/api/v1/me`, `/api/v1/bans`, `/api/v1/accounts` shares) and auto-ban. Provides
  * `saslServiceRef`, `directoryServiceRef`, `authFailureSinkRef`, `banServiceRef`, `webAuthServiceRef` and haraka's
  * `operatorAuthRef` (the admin API's web sign-in).
@@ -540,5 +540,5 @@ export async function createAuthService(ctx: AuthServiceContext, given: AuthServ
 
 export const authServiceFactory = (ctx: AuthServiceContext): Promise<AuthService> => createAuthService(ctx)
 
-/** `config/services` loads a package's `service` export (docs/s-server/DECISIONS.md S1). */
+/** `config/services` loads a package's `service` export. */
 export const service = authServiceFactory

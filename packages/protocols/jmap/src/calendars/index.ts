@@ -23,7 +23,7 @@ export function calendarMethods(
   ]
 }
 
-/** draft-35 §1.5.1 account capability; `maxCalendarsPerEvent` 1 (d0-dav D16). */
+/** draft-35 §1.5.1 account capability; `maxCalendarsPerEvent` 1. */
 export const calendarsAccountCapability = (limits: CalendarLimits) => ({
   maxCalendarsPerEvent: 1,
   ...limits,

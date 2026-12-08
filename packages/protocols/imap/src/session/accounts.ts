@@ -18,7 +18,7 @@ export function normalName(name: string): string {
 const hidden = (err: unknown) => err instanceof StoreError && err.code === 'STORE_NO_MAILBOX'
 
 /**
- * The accounts one session sees (docs/s0-share/DESIGN.md §5.1): its own at the root, other users' under
+ * The accounts one session sees (docs/reference/sharing.md §5.1): its own at the root, other users' under
  * `<other>/<owner login>/` and shared accounts' under `<shared>/<account name>/`. Every account, the own one too, is
  * a `MailView`, so the store decides every right; the account list only places names and may be stale (a grant
  * fires `watchAccess`, a miss re-reads it once).

@@ -93,7 +93,7 @@ export interface SieveRunner {
 export interface SieveInput {
   /** The account whose script runs. */
   readonly account: AccountId
-  /** Its owner: the actor of `fileinto` and `mailboxexists` on other accounts' mailboxes (SH36). */
+  /** Its owner: the actor of `fileinto` and `mailboxexists` on other accounts' mailboxes. */
   readonly principal?: PrincipalId
   /** Bound to this copy's queue, transaction and account ids. */
   readonly log: Logger

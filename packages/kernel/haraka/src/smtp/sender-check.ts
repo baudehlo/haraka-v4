@@ -6,7 +6,7 @@ import { type SubmissionActor, sendRightsRef } from '../server.ts'
 import type { Headers } from './headers.ts'
 
 /**
- * SH35: on listeners with `sender_check`, an authenticated session sends only as addresses it owns or holds a send
+ * On listeners with `sender_check`, an authenticated session sends only as addresses it owns or holds a send
  * right for (`checkSubmission`, the rule JMAP EmailSubmission uses too).
  */
 export interface Submitter {

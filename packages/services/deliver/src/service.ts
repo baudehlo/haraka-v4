@@ -58,7 +58,7 @@ export interface DeliverServiceOptions {
   readonly kernel?: HookKernel<DeliverHooks>
   /** Without one every account gets `keep`. */
   readonly sieve?: SieveRunner
-  /** Sieve `fileinto` into other accounts' mailboxes (SH36); without it such names are personal ones. */
+  /** Sieve `fileinto` into other accounts' mailboxes; without it such names are personal ones. */
   readonly shared?: SharedFolders
   /** Without one, forwards and redirects defer with 451 4.3.5 (system not configured). */
   readonly forward?: (req: ForwardRequest, signal?: Cancellable) => Promise<readonly QueueId[]>
@@ -593,7 +593,7 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
         const filed = target && (await fileShared(delivery, target, name as string, copy.flags, bytes, alog))
         if (filed) out.push(filed)
         else {
-          // SH36, RFC 5228 §4.1: a fileinto that cannot be done keeps the message
+          // RFC 5228 §4.1: a fileinto that cannot be done keeps the message
           alog.info(`fileinto ${name}: not permitted, kept`)
           own.push({ place: keep, flags: copy.flags })
         }
@@ -639,7 +639,7 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
 
     /**
      * One copy into another account's mailbox through the script owner's view, which posts only with `p`; quota is
-     * the target owner's (SH10). Null when it cannot be stored there (full, refused, the store failing): the caller
+     * the target owner's. Null when it cannot be stored there (full, refused, the store failing): the caller
      * keeps the message instead (RFC 5228 §2.10.6).
      */
     async function fileShared(

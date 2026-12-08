@@ -73,7 +73,7 @@ const submit =
     const sent = Buffer.from(x.w.queue.items[before]?.body ?? []).toString()
     const sender = /^Sender: (.*)$/m.exec(sent)?.[1]?.trim()
     const isOwner = x.who === x.owner
-    // SH12: on behalf names the actor as Sender; as the owner it does not
+    // on behalf names the actor as Sender; as the owner it does not
     if (!isOwner && (onBehalf ? sender !== x.who.emails[0] : sender !== undefined)) return `Sender: ${sender}`
     return 'allowed'
   }

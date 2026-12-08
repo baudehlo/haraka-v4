@@ -48,7 +48,7 @@ export type DavResourceType =
 
 /**
  * Who is asking about a resource of `account`: its owner, with the fixed sets below, or another authenticated
- * principal, whose privileges come from its rights (`sharedPrivileges`). There is no ACL method (SH31).
+ * principal, whose privileges come from its rights (`sharedPrivileges`). There is no ACL method.
  */
 export type DavAccess = 'owner' | 'authenticated'
 
@@ -84,7 +84,7 @@ const DELIVER = [
   'schedule-deliver-reply',
   'schedule-query-freebusy',
 ].map(C)
-/** RFC 3744 §3.6, §3.11 and draft-pot §4.2: the owner reads the ACL and shares (SH31, SH42). */
+/** RFC 3744 §3.6, §3.11 and draft-pot §4.2: the owner reads the ACL and shares. */
 const SHARE = [D('read-acl'), D('write-acl'), D('share')]
 const SEND = ['schedule-send', 'schedule-send-invite', 'schedule-send-reply', 'schedule-send-freebusy'].map(C)
 
@@ -92,7 +92,7 @@ const OWNER: Readonly<Record<DavResourceType, readonly DavPrivilege[]>> = {
   root: READ,
   'principal-collection': READ,
   principal: READ,
-  // the owner sets its delegates by PROPPATCH of DAV:group-member-set (SH32)
+  // the owner sets its delegates by PROPPATCH of DAV:group-member-set
   'calendar-proxy': [...READ, D('write-properties')],
   'calendar-home': [...READ, D('write-properties'), D('bind'), D('unbind')],
   'addressbook-home': [...READ, D('write-properties'), D('bind'), D('unbind')],
@@ -159,7 +159,7 @@ export function supportedPrivileges(resource: DavResourceType): readonly Privile
 
 /**
  * A privilege and the rights letters that grant it to a non-owner; `known` means any of `KNOWN_RIGHTS`
- * (docs/s0-share/DESIGN.md §1). Collections and objects read their own ACL; homes, the scheduling inbox and the
+ * (docs/reference/sharing.md §1). Collections and objects read their own ACL; homes, the scheduling inbox and the
  * outbox read the owner's calendar account template.
  */
 type RightsRule = readonly [privilege: DavPrivilege, letters: Rights | 'known']
@@ -222,7 +222,7 @@ const SHARED_RULES: Readonly<Partial<Record<DavResourceType, readonly RightsRule
 }
 
 /**
- * DAV:current-user-privilege-set of another principal's resource from its rights (docs/s0-share/DESIGN.md §1), on top
+ * DAV:current-user-privilege-set of another principal's resource from its rights (docs/reference/sharing.md §1), on top
  * of what every authenticated principal holds (inbox delivery, principals).
  */
 export function sharedPrivileges(resource: DavResourceType, rights: Rights): readonly DavPrivilege[] {

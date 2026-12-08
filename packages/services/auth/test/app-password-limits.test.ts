@@ -8,7 +8,7 @@ import { createConfigLoader } from '@haraka/config/schema'
 import { ServiceRegistry, type TenantId } from '@haraka/core'
 import { testLog } from './support.ts'
 
-// FINDINGS.md A3: an app password is a device credential for mail and DAV data. It, and a session token made from it,
+// An app password is a device credential for mail and DAV data. It, and a session token made from it,
 // must not manage the account (credentials, passkeys, TOTP, connected apps, shares) or reach the admin API.
 const BASE = 'https://mail.example.com'
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-auth-apppw-'))

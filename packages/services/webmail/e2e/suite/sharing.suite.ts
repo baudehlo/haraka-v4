@@ -268,12 +268,12 @@ test('support@ is a shared account alice and bob both use', async ({ page, brows
   ] as const) {
     await login(p, who)
     const group = p.getByRole('region', { name: 'Support' })
-    // a new group membership reaches a signed-in user's account list within 10 s (s3-jmap's cache, SH8)
+    // a new group membership reaches a signed-in user's account list within 10 s (s3-jmap's cache)
     await expect(async () => {
       await p.reload()
       await expect(group).toBeVisible({ timeout: 1000 })
     }).toPass({ timeout: 20_000 })
-    // a group grant starts unsubscribed (SH25): pick the folder once
+    // a group grant starts unsubscribed: pick the folder once
     await group.getByRole('button', { name: 'Manage Support' }).click()
     await group.getByLabel('Show Inbox').check()
     await group.getByRole('button', { name: 'Done' }).click()
@@ -290,7 +290,7 @@ test('support@ is a shared account alice and bob both use', async ({ page, brows
     await compose.getByRole('button', { name: 'Send', exact: true }).click()
     await expect(p.getByRole('status')).toContainText('Message sent', { timeout: 20_000 })
   }
-  // send as: From support@, no Sender (SH12)
+  // send as: From support@, no Sender
   await expect
     .poll(() => fromAndSender(BOB, 'Reply as support from'))
     .toEqual(['support@suite.test|', 'support@suite.test|'])

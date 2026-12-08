@@ -14,7 +14,7 @@ import { horizonMs, type RuleCase, ruleCase, startMs } from '../support/rule-arb
  */
 const N = 40
 
-/** Where dateutil and RFC 5545 part ways (docs/d2-recur/DECISIONS.md R10). */
+/** Where dateutil and RFC 5545 part ways. */
 export function knownDeviation(rule: string): string | null {
   if (/BYDAY=[^;]*\d[A-Z]{2}/.test(rule) && /BYDAY=([^;]*,)?[A-Z]{2}(,|;|$)/.test(rule))
     return 'numbered and plain BYDAY'

@@ -83,7 +83,4 @@ node --test 'packages/services/autoconfig/test/**/*.test.ts'
   openssl needs `-purpose any` for an ACME or Tailscale certificate: its serverAuth-only EKU fails the S/MIME purpose.
 - Autodiscover (Outlook) carries no calendar or contacts settings; Outlook does not speak CalDAV/CardDAV.
 - Thunderbird finds calendars and address books by RFC 6764 as well; whether a given release reads `<addressBook>` /
-  `<calendar>` from the file is not verified (docs/d9-autocfg/DECISIONS.md).
-
-Details: [docs/s-admin/STATUS.md](../../../docs/s-admin/STATUS.md), [docs/s-admin/DECISIONS.md](../../../docs/s-admin/DECISIONS.md),
-[docs/d9-autocfg/DECISIONS.md](../../../docs/d9-autocfg/DECISIONS.md) (calendars and contacts).
+  `<calendar>` from the file is not verified.

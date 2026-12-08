@@ -68,12 +68,9 @@ node --test 'packages/protocols/wire/test/**/*.test.ts'
 
 ## Limits and gaps
 
-- A `write-stream` to a peer that stops reading has no write-stall timer; only the idle timeout bounds it
-  ([docs/fix-wire/STATUS.md](../../../docs/fix-wire/STATUS.md)).
+- A `write-stream` to a peer that stops reading has no write-stall timer; only the idle timeout bounds it.
 - `connect()` uses fixed settings: idle 300 s, write stall 60 s, 1 MiB read and write high-water marks, no client
   certificate.
 - `readHighWaterMark` must exceed the longest line an engine may hold (12288 octets for SMTP AUTH), or a partial line
-  stalls ([docs/t1-smtp/STATUS.md](../../../docs/t1-smtp/STATUS.md)).
+  stalls.
 - The driver logs outgoing protocol lines (`S:`) only; sessions log incoming commands from engine events.
-
-Design notes: [docs/wp0/README.md](../../../docs/wp0/README.md), [docs/fix-wire/DECISIONS.md](../../../docs/fix-wire/DECISIONS.md).

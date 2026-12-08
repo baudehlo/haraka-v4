@@ -473,7 +473,7 @@ describe('a v3 install without config/services', () => {
       )
   })
 
-  it("without haraka-suite, the install's own plugin of a suite plugin's name runs (N27)", async () => {
+  it("without haraka-suite, the install's own plugin of a suite plugin's name runs", async () => {
     fs.mkdirSync(work, { recursive: true })
     const root = fs.mkdtempSync(path.join(work, 'own-imip-'))
     fs.mkdirSync(path.join(root, 'config'))

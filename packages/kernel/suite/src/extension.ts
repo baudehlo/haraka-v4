@@ -6,7 +6,7 @@ import { suiteHookTable } from './hooks.ts'
 import { storeDriverRegistry } from './store-drivers.ts'
 
 /**
- * The mailbox suite as an extension of `haraka` (decision N46). Each service and plugin loads its packages when the
+ * The mailbox suite as an extension of `haraka`. Each service and plugin loads its packages when the
  * config names it, so a v3 config dir and the CLI commands load none of them.
  */
 export const suite: HarakaExtension = {
@@ -30,7 +30,7 @@ export const suite: HarakaExtension = {
     return {
       store: async (c) => (await import('./store-service.ts')).storeService(c, drivers),
       deliver: async (c) => (await import('./deliver-service.ts')).deliverService(c),
-      // CalDAV with D2's expander (expand, free-busy, time ranges beyond the index window); @haraka/jmap defaults to it
+      // CalDAV with the recurrence expander (expand, free-busy, time ranges beyond the index window); @haraka/jmap defaults to it
       '@haraka/dav': async (c) => {
         const [{ davService }, { recurrenceExpander }] = await Promise.all([
           import('@haraka/dav'),

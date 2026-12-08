@@ -15,7 +15,7 @@ import { adminConfigShape, appCsp, runtimeConfig } from '../src/config.ts'
 import { adminUiService, DEFAULT_ASSETS, service as defaultService } from '../src/index.ts'
 import { asset, assetName, pickEncoding } from '../src/static.ts'
 
-/** Config directories made by `service()`, removed after the suite (N11). */
+/** Config directories made by `service()`, removed after the suite. */
 const confDirs: string[] = []
 after(async () => {
   for (const d of confDirs) await rm(d, { recursive: true, force: true })

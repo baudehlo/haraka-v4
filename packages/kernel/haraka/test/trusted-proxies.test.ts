@@ -9,7 +9,7 @@ import { createServer } from 'haraka-suite'
 import type { LogRecord, Server } from '../src/index.ts'
 import { clientAddress, type ProxyTrust, proxyTrust } from '../src/client-address.ts'
 
-// sec-auth2 P1: one place decides the client address of an HTTP request, and proxy headers count only from trusted
+// One place decides the client address of an HTTP request, and proxy headers count only from trusted
 // proxies, read right to left.
 const xff = proxyTrust(['127.0.0.1', '10.0.0.0/8'], 'x-forwarded-for') as ProxyTrust
 const fwd = proxyTrust(['127.0.0.1', '10.0.0.0/8'], 'forwarded') as ProxyTrust

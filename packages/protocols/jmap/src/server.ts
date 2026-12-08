@@ -106,32 +106,32 @@ export interface JmapServerOptions {
   readonly pushAllow?: readonly string[]
   /** Sieve scripts for RFC 9661 (s-sieve's store); default: scripts in account metadata, as s-sieve's delivery reads them. */
   readonly sieveScripts?: ScriptStore
-  /** Calendars and contacts (d0-dav); without it JMAP Contacts and Calendars are not offered. */
+  /** Calendars and contacts; without it JMAP Contacts and Calendars are not offered. */
   readonly groupware?: GroupwareService
-  /** D2's recurrence expander for the groupware parser and JMAP Calendars. */
+  /** The recurrence expander for the groupware parser and JMAP Calendars. */
   readonly expander?: RecurrenceExpander
-  /** D6 scheduling for `sendSchedulingMessages`; without it scheduling changes are refused. */
+  /** The scheduling service for `sendSchedulingMessages`; without it scheduling changes are refused. */
   readonly schedule?: SchedulingSender
-  /** JMAP Calendars (`jmap.ini [calendars] enabled`); needs `groupware`. Default on (d0-dav D16). */
+  /** JMAP Calendars (`jmap.ini [calendars] enabled`); needs `groupware`. Default on. */
   readonly calendars?: boolean
   /** draft-35 §1.5.1 account limits; default `DEFAULT_CALENDAR_LIMITS`. */
   readonly calendarLimits?: Partial<CalendarLimits>
   /**
-   * The access layer (docs/s0-share/DESIGN.md §3): every account, the user's own included, opens through it. A
+   * The access layer (docs/reference/sharing.md §3): every account, the user's own included, opens through it. A
    * mail-only server may leave it out: it then makes a standalone one whose directory is the authenticated users
    * (`standaloneSharing`). Required with `groupware`.
    */
   readonly sharing?: SharingService
   /** The directory for Principal/get and /query (RFC 9670); required with `sharing`. */
   readonly principals?: PrincipalResolver
-  /** The company directory as a read-only address book in each user's own account (SH34). */
+  /** The company directory as a read-only address book in each user's own account. */
   readonly directoryBook?: DirectoryBookSource
   /** `store.ini [sharing] users_may_share_with_anyone`: the `anyone` principal's `mayShareWith`. */
   readonly shareWithAnyone?: boolean
   readonly now?: () => number
 }
 
-/** How long a user's account list is trusted when no access change was announced (group memberships, SH8). */
+/** How long a user's account list is trusted when no access change was announced (group memberships). */
 const ACCOUNTS_TTL_MS = 10_000
 const MAX_PUSH_CHANNELS_PER_USER = 16
 const MAX_WS_PUSH_STATES = 256
@@ -266,7 +266,7 @@ export interface JmapServer {
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, client?: JmapClient): Promise<void>
   /** Open accounts and live push channels. */
   stats(): { accounts: number; channels: number }
-  /** Records a draft-35 §7 CalendarEventNotification for `principal`'s account (an applied iTIP message, D6). */
+  /** Records a draft-35 §7 CalendarEventNotification for `principal`'s account (an applied iTIP message). */
   calendarNotification(principal: JmapPrincipal, n: NotificationInput): Promise<string>
   close(): Promise<void>
 }
@@ -447,7 +447,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     return pending
   }
 
-  /** RFC 8620 §3.6.2: an account the user knows nothing in is `accountNotFound`, as if it did not exist (SH5). */
+  /** RFC 8620 §3.6.2: an account the user knows nothing in is `accountNotFound`, as if it did not exist. */
   const resolve: AccountResolver = async (ctx: MethodContext, accountId: string) => {
     const id = accountId as AccountId
     if (
@@ -567,7 +567,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
   }
 
   /**
-   * RFC 8620 §2 Account for one accessible account (SH24): the own account has everything; another's has mail,
+   * RFC 8620 §2 Account for one accessible account: the own account has everything; another's has mail,
    * submission, contacts and calendars only for what the user reaches there, quota read-only, never vacation or Sieve.
    * Every account names its owner (RFC 9670 §1.5.2) for Principal/get in the user's own account.
    */
@@ -840,7 +840,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
 
   /** RFC 8620 §7.3 EventSource. */
   /**
-   * CalendarAlerts of the user's own account and of each shared account with a subscribed calendar (SH21), following
+   * CalendarAlerts of the user's own account and of each shared account with a subscribed calendar, following
    * the user's access.
    */
   async function watchAlerts(

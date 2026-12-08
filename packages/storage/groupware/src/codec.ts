@@ -20,7 +20,7 @@ export interface TimeZoneSource {
 }
 
 /**
- * iCalendar ⇄ jCal ⇄ JSCalendar (D1). Every method throws `GroupwareError` `GW_INVALID_DATA` with a reason for input it
+ * iCalendar ⇄ jCal ⇄ JSCalendar. Every method throws `GroupwareError` `GW_INVALID_DATA` with a reason for input it
  * refuses. JSCalendar conversion follows draft-ietf-calext-jscalendar-icalendar, lossless (the `iCalendar` property).
  */
 export interface ICalendarCodec {
@@ -71,7 +71,7 @@ export interface ExpandedInstance {
 }
 
 /**
- * Recurrence and time-zone expansion (D2): RRULE (via `rrule`, BSD-3), RDATE, EXDATE, overrides incl.
+ * Recurrence and time-zone expansion: RRULE (via `rrule`, BSD-3), RDATE, EXDATE, overrides incl.
  * THISANDFUTURE, floating and all-day times, DST gaps and overlaps. CalDAV time-range and `expand`, free-busy, JMAP
  * `expandRecurrences` and the index all use it.
  */

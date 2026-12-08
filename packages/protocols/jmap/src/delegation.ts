@@ -9,7 +9,7 @@ import type { SharingContext } from './share.ts'
 import { granteeOfJmapId, jmapPrincipalId } from './sharing.ts'
 import { type AccountResolver, applyPatch, checkState, getArgs, pick, SetResult, setArgs } from './standard.ts'
 
-/** Vendor capability for account shares (SH27): delegation and team mailboxes from the JMAP-only webmail (N4). */
+/** Vendor capability for account shares: delegation and team mailboxes from the JMAP-only webmail. */
 export const DELEGATION_CAPABILITY = 'https://harakamail.com/jmap/delegation'
 
 export const DELEGATION_PROPERTIES = ['id', 'principalId', 'rights', 'send']
@@ -18,7 +18,7 @@ const KINDS: readonly ShareKind[] = ['mailbox', 'calendar', 'addressbook']
 
 /**
  * A Delegation is one `AccountShare` of the account: `rights` are the per-kind templates as RFC 4314 letters (the
- * stored form, SH1; `PRESETS` in `@haraka/core` names the usual ones), `send` the send right (SH12). The id is the
+ * stored form; `PRESETS` in `@haraka/core` names the usual ones), `send` the send right. The id is the
  * grantee's JMAP principal id.
  */
 const delegationOf = (s: AccountShare) => ({
@@ -95,7 +95,7 @@ export function delegationMethods(shared: SharingContext): [string, MethodSpec][
       try {
         await shared.sharing.setAccountShare(actor, account.id, share, ctx.signal)
       } catch (err) {
-        // SH6: unknown, foreign and non-target principals get one answer
+        // unknown, foreign and non-target principals get one answer
         if (err instanceof StoreError && err.code === 'STORE_NO_PERMISSION')
           throw new SetError('forbidden', err.message)
         if (err instanceof StoreError && err.code === 'STORE_CANNOT')

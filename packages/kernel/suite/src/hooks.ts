@@ -23,7 +23,7 @@ export const suiteHookTable: Readonly<Record<Exclude<keyof SuiteHooks, keyof Har
   message_expunged: targetHook('observe'),
   mailbox_changed: targetHook('observe'),
   ...(deliverHookTable as unknown as Record<keyof DeliverHooks, HookInfo<never>>),
-  // the scheduling service's hooks (d0-dav D21): the target is an ImipEvent, whose `account` the log lines carry
+  // the scheduling service's hooks: the target is an ImipEvent, whose `account` the log lines carry
   imip_send: targetHook('transform', ['discard', 'reject']),
   imip_sent: targetHook('observe'),
   imip_receive: targetHook('decide', ['accept', 'discard']),

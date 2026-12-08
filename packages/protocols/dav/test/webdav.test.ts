@@ -131,7 +131,7 @@ describe('WebDAV core', () => {
     assert.equal((await f.request('PROPFIND', '/dav/nowhere/', { headers: { depth: '0' } })).status, 404)
   })
 
-  it('lists the address book home with the default book (D22)', async () => {
+  it('lists the address book home with the default book', async () => {
     const f = davFixture()
     const ms = props(
       await f.multistatus(
@@ -438,7 +438,7 @@ describe('objects', () => {
     assert.equal(
       (await f.request('MOVE', `${AB}/work/m.vcf`, { headers: dest('/dav/addressbooks/acct-bob/default/z.vcf') }))
         .status,
-      // alice knows nothing in bob's account: it is absent for her (SH5)
+      // alice knows nothing in bob's account: it is absent for her
       404,
     )
     assert.equal((await f.request('MOVE', `${AB}/work/m.vcf`, { headers: dest(`${CALS}/default/z.ics`) })).status, 403)
@@ -572,7 +572,7 @@ describe('collections', () => {
     for (const [, v] of cal ?? []) assert.equal(v.status, 200)
   })
 
-  it('answers 403 per property on objects, homes and principals (D18)', async () => {
+  it('answers 403 per property on objects, homes and principals', async () => {
     const f = davFixture()
     await f.request('PUT', `${AB}/default/a.vcf`, { body: card('a', 'A') })
     const body =

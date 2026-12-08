@@ -67,7 +67,7 @@ function seed(account: JmapAccount) {
 }
 
 /**
- * A From address may be used in `account` (SH12) when the shared rule allows it (`submissionRight`); in another's
+ * A From address may be used in `account` when the shared rule allows it (`submissionRight`); in another's
  * account only that account's addresses.
  */
 export function usableIn(account: JmapAccount, right: SubmissionRight | null): boolean {

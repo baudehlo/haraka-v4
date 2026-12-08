@@ -1,5 +1,0 @@
-{"server":"haraka-v4-A","row":"imap-stress","rep":0,"metrics":{"commands":195530,"commands_per_s":651.7666666666667,"errors":0,"cpu_ms_per_command":12.0979172658927,"peak_anon_mb":1995}}
-{"server":"haraka-v4-D","row":"imap-stress","rep":0,"metrics":{"commands":183452,"commands_per_s":611.5066666666667,"errors":0,"cpu_ms_per_command":12.231401701807558,"peak_anon_mb":2007}}
-{"server":"haraka-v4-D","row":"imap-stress","rep":0,"metrics":{"commands":182880,"commands_per_s":609.6,"errors":0,"cpu_ms_per_command":12.257520740376204,"peak_anon_mb":1992}}
-{"server":"haraka-v4-A","row":"imap-stress","rep":0,"metrics":{"commands":195682,"commands_per_s":652.2733333333333,"errors":0,"cpu_ms_per_command":12.08828488568187,"peak_anon_mb":2002}}
-{"server":"haraka-v4-A","row":"imap-stress","rep":0,"metrics":{"commands":194826,"commands_per_s":649.42,"errors":0,"cpu_ms_per_command":12.105853705357601,"peak_anon_mb":1992}}

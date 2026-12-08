@@ -61,7 +61,7 @@ async function configPem(ctx: ServiceContext, file: string): Promise<Uint8Array>
 }
 
 /**
- * The outbound delivery service (docs/decisions N3): it reads `outbound.ini`, takes the queue store, DNS and
+ * The outbound delivery service: it reads `outbound.ini`, takes the queue store, DNS and
  * optionally KV and clock services by ref, and provides the TLS-RPT collector (`tlsReportsServiceRef`) and the DSN
  * reporter for the delivery step's final outcomes (`dsnReporterRef`). Pool and
  * timeout settings apply at start; `enabled`, scheduling, retry, DSN and TLS settings follow config reloads.
@@ -143,7 +143,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       ...(clock && { clock }),
     })
     // as dkim_sign and the ARC sealer: the key store service (@haraka/onboard/dkim), else dkim_sign.ini keys_dir; a
-    // domain without keys there is signed only by a v3 signer in `beforeQueue` (haraka-plugin-dkim, N48)
+    // domain without keys there is signed only by a v3 signer in `beforeQueue` (haraka-plugin-dkim)
     const keys =
       ctx.services.find(dkimKeyStoreRef) ??
       fileKeyStore(

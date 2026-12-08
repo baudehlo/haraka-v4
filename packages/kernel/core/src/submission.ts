@@ -15,7 +15,7 @@ export interface SendAs<A> {
 }
 
 /**
- * # Who may send as whom (SH12, SH35)
+ * # Who may send as whom
  *
  * One rule for every submission path: SMTP submission, JMAP EmailSubmission (and MCP through it), iMIP. The actor
  * sends as its own addresses (`ownsAddress`, or an alias the directory resolves to it), or as an account it holds a
@@ -82,7 +82,7 @@ export type SubmissionVerdict =
     }
 
 /**
- * The submission check (SH12, SH35): every From address needs a right; a Sender, when given, too, and it must be the
+ * The submission check: every From address needs a right; a Sender, when given, too, and it must be the
  * actor's own when any From is sent on behalf (no Sender given: `addSender`); MAIL FROM must be one of the From
  * addresses or have a right of its own.
  */

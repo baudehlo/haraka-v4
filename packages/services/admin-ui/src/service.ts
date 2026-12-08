@@ -29,7 +29,7 @@ const SECURITY_HEADERS = {
 } as const
 
 /**
- * The admin UI as a service (docs/decisions N3): one HTTP mount serving the built single-page app and its runtime
+ * The admin UI as a service: one HTTP mount serving the built single-page app and its runtime
  * config, without authentication. The app signs in through s-auth's `/auth` endpoints and calls the admin API.
  */
 export function adminUiService(opts: AdminUiServiceOptions = {}): ServiceFactory {

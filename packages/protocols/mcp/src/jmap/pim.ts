@@ -129,7 +129,7 @@ async function eventsIn(jmap: Jmap, args: Record<string, unknown>, limit: number
 }
 
 /**
- * Changing or deleting an event with other participants sends them iTIP mail (D6) as the user, so it needs `mail:send`
+ * Changing or deleting an event with other participants sends them iTIP mail as the user, so it needs `mail:send`
  * as `mail_send` does. Without it the change is made with `sendSchedulingMessages: false` and the result says so.
  */
 async function setScheduled(
@@ -253,7 +253,7 @@ export function calendarTools(backend: JmapBackend): Tool[] {
         const r = await jmap.run(USING.calendars, [
           [
             'CalendarEvent/set',
-            // no participants: nothing to send, and never by default (D6 scheduling needs mail:send)
+            // no participants: nothing to send, and never by default (scheduling needs mail:send)
             {
               create: { e: { calendarIds: { [calendarId]: true }, ...eventObject(args, true) } },
               sendSchedulingMessages: false,
@@ -450,7 +450,7 @@ function compiled(source: string, label = ''): CompiledScript {
 }
 
 /**
- * Refuses a script that can send mail (DECISIONS M25): the script itself and every personal script it includes,
+ * Refuses a script that can send mail: the script itself and every personal script it includes,
  * read from the store, or the new source when it includes the script being written. Global scripts are the
  * operator's and are not followed.
  */

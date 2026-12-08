@@ -10,7 +10,7 @@ const TEAM = 'p-team' as PrincipalId
 const T1 = 't1' as TenantId
 const T2 = 't2' as TenantId
 
-/** The `ShareIndexDriver` contract (docs/s0-share/DESIGN.md §3): every index driver passes it unchanged. */
+/** The `ShareIndexDriver` contract (docs/reference/sharing.md §3): every index driver passes it unchanged. */
 export function shareIndexTests(
   name: string,
   open: () => Promise<{ index: ShareIndexDriver; destroy(): Promise<void> }>,

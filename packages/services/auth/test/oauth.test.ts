@@ -287,7 +287,7 @@ describe('OAuth 2.1 authorization server', () => {
     )
   })
 
-  it('binds tokens only to resources on this server (FINDINGS.md A2)', async () => {
+  it('binds tokens only to resources on this server', async () => {
     const clientId = await register()
     const { challenge } = pkce()
     const cookie = await login('alice@example.com', 'alice-password')
@@ -307,7 +307,7 @@ describe('OAuth 2.1 authorization server', () => {
     assert.equal(own.status, 200)
   })
 
-  it('a replayed code or refresh token ends the grant (FINDINGS.md A10)', async () => {
+  it('a replayed code or refresh token ends the grant', async () => {
     const oauth = svc.oauth
     assert.ok(oauth)
     const clientId = await register()
@@ -335,7 +335,7 @@ describe('OAuth 2.1 authorization server', () => {
     assert.equal((await tokensOf(await refresh('hkr_never-issued'))).error, 'invalid_grant')
   })
 
-  it('a credential change ends the grant: access, refresh and the connected-apps list (sec-auth2 C1)', async () => {
+  it('a credential change ends the grant: access, refresh and the connected-apps list', async () => {
     const oauth = svc.oauth
     assert.ok(oauth)
     const clientId = await register()
@@ -370,7 +370,7 @@ describe('OAuth 2.1 authorization server', () => {
     assert.ok(await oauth.verifyAccessToken(again.access_token, RESOURCE))
   })
 
-  it('a consent request answers only to the session it was shown to (FINDINGS.md A10)', async () => {
+  it('a consent request answers only to the session it was shown to', async () => {
     const clientId = await register()
     const { challenge } = pkce()
     const alice = await login('alice@example.com', 'alice-password')
@@ -386,7 +386,7 @@ describe('OAuth 2.1 authorization server', () => {
     assert.equal(r.headers.get('location'), null)
   })
 
-  it('limits unauthenticated registrations per address (FINDINGS.md A10)', async () => {
+  it('limits unauthenticated registrations per address', async () => {
     const reg = (ip: string) =>
       svc.oauth?.handle(
         new Request(`${BASE}/oauth/register`, {
@@ -722,7 +722,7 @@ describe('OAuth server options', () => {
     }
   })
 
-  it('fetches client ID metadata documents from public addresses only by default (FINDINGS.md A9)', async () => {
+  it('fetches client ID metadata documents from public addresses only by default', async () => {
     const { log } = testLog()
     const dir = fs.mkdtempSync(path.join(tmp, 'cimd-'))
     const config = createConfigLoader(

@@ -8,7 +8,7 @@ import { granteeInfo, granteeText } from './sharing.ts'
 import { textOf, type XmlElement, x } from './xml.ts'
 
 /**
- * Calendar delegation as Apple's caldav-proxy group principals (docs/s0-share/DESIGN.md §5.3, SH32). The groups are
+ * Calendar delegation as Apple's caldav-proxy group principals (docs/reference/sharing.md §5.3). The groups are
  * views of the owner's account shares: a grantee whose calendar template holds the write preset is in
  * `calendar-proxy-write`, one with the read preset (and not write) in `calendar-proxy-read`. Setting a group's members
  * sets those templates; the other kinds of a share stay as they are. A proxy is an individual or a group, never the
@@ -73,9 +73,9 @@ export const proxyTypes = (r: Resource): string[] =>
   r.type === 'calendar-proxy' ? [CS(`calendar-proxy-${(r.path as { access: ProxyAccess }).access}`)] : []
 
 /**
- * PROPPATCH DAV:group-member-set by the owner (SH32): the listed principals hold the group's preset as their calendar
+ * PROPPATCH DAV:group-member-set by the owner: the listed principals hold the group's preset as their calendar
  * template; members left out lose their calendar template. Unknown or unshareable members fail with 403, before any
- * change (SH6).
+ * change.
  */
 export async function setProxyMembers(r: Resource, req: DavRequest, value: XmlElement): Promise<boolean> {
   const p = r.path as { account: AccountId; access: ProxyAccess }

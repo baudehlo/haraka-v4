@@ -10,7 +10,7 @@ import { type DavRequest, type Resource, requirePrivilege, resolve } from './res
 import { child, elements, parseXml, textOf, type XmlElement, x } from './xml.ts'
 
 /**
- * Sharing over WebDAV (docs/s0-share/DESIGN.md §5.3, SH31): draft-pot-webdav-resource-sharing-04 `DAV:share-resource`
+ * Sharing over WebDAV (docs/reference/sharing.md §5.3): draft-pot-webdav-resource-sharing-04 `DAV:share-resource`
  * and Apple's `CS:share` (CalendarServer caldav-sharing) both set the same grant, instantly: no invitation to accept.
  * `DAV:invite`, `CS:invite` and `DAV:acl` show the grants to holders of `a`; the RFC 3744 ACL method stays
  * unsupported.
@@ -215,8 +215,8 @@ export async function granteeText(req: DavRequest, href: string): Promise<string
 }
 
 /**
- * POST of a sharing request to a calendar or address book (SH31): each sharee's grant becomes the preset of its
- * access (read, write; no-access removes it), cut to what the user holds when it is not the owner (SH4). Unknown,
+ * POST of a sharing request to a calendar or address book: each sharee's grant becomes the preset of its
+ * access (read, write; no-access removes it), cut to what the user holds when it is not the owner. Unknown,
  * foreign and unshareable sharees get one answer, 403, before anything changes.
  */
 export async function shareResource(req: DavRequest, path: DavPath, bytes: Uint8Array): Promise<Response> {
@@ -244,7 +244,7 @@ export async function shareResource(req: DavRequest, path: DavPath, bytes: Uint8
     await view
       .setAcl(id, { identifier: g.grantee, rights: g.rights || null } as never, req.origin, req.signal)
       .catch((err: unknown) => {
-        // beyond what the store lets the user grant (SH4), or the owner named as a sharee
+        // beyond what the store lets the user grant, or the owner named as a sharee
         if (err instanceof GroupwareError && (err.code === 'GW_NO_PERMISSION' || err.code === 'GW_FORBIDDEN'))
           throw new DavError(403)
         throw err
@@ -253,8 +253,8 @@ export async function shareResource(req: DavRequest, path: DavPath, bytes: Uint8
 }
 
 /**
- * Apple's CS:invite-reply (caldav-sharing) POSTed to the user's calendar home. Shares are already in place (SH31), so
- * accepting subscribes the user (the mount appears, SH30) and answers its URL in CS:shared-as; declining unsubscribes.
+ * Apple's CS:invite-reply (caldav-sharing) POSTed to the user's calendar home. Shares are already in place, so
+ * accepting subscribes the user (the mount appears) and answers its URL in CS:shared-as; declining unsubscribes.
  */
 export async function inviteReply(req: DavRequest, bytes: Uint8Array): Promise<Response> {
   const body = xmlOf(bytes)

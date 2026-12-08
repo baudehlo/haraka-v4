@@ -127,7 +127,7 @@ Other docs read: [Docker](https://stalw.art/docs/install/platform/docker/),
 [plan format](https://stalw.art/docs/management/cli/plan-format/),
 [actions](https://stalw.art/docs/management/tasks-actions/actions/), [performance](https://stalw.art/docs/performance/),
 [CPU](https://stalw.art/docs/performance/cpu/), [RocksDB](https://stalw.art/docs/storage/backends/rocksdb/), and
-the `docs/ref/object/*` pages of the objects above.
+the `stalw.art/docs/ref/object/*` pages of the objects above.
 
 ## KumoMTA
 
@@ -298,7 +298,7 @@ Choices and their reasons:
 - The v3 `tls` plugin generates `dhparams.pem` with openssl; the Node image has none, so `run.sh` makes one
   (`openssl dhparam -dsaparam`) next to the certificate.
 - Mailbox rows: v4 runs as bench/mailbox/run.ts configures it, with `HARAKA_NODES` workers sharing `STORE_PROCESSES`
-  store processes and FTS5 indexing (the product default); docs/p-perf/COMPARISON.md lists the settings measured.
+  store processes and FTS5 indexing (the product default); docs/BENCHMARKS.md lists the settings measured.
   `DIRECT_LOCAL=1` turns on `deliver.ini [main] direct_local` (opt-in): the message goes to the store at end of DATA,
   committed and synced (with `store.ini fsync = true`) before the 250, with no queue file; `start.json` records it.
 - `haraka-v4-nofsync` (relay rows, outbound-drain and mailbox rows, in the default `SERVERS` after `haraka-v4`):

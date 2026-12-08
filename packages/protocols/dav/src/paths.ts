@@ -2,10 +2,10 @@ import type { AccountId } from '@haraka/core'
 import type { CollectionKind } from '@haraka/groupware'
 
 /**
- * The URL layout under `/dav/` (decisions D6–D8):
+ * The URL layout under `/dav/`:
  *
  *   /dav/principals/<account>/                      principal (RFC 3744 §2, RFC 5397 current-user-principal)
- *   /dav/principals/<account>/calendar-proxy-read/  delegates' group principals (Apple caldav-proxy, SH32); and
+ *   /dav/principals/<account>/calendar-proxy-read/  delegates' group principals (Apple caldav-proxy); and
  *   /dav/principals/<account>/calendar-proxy-write/ -write
  *   /dav/calendars/<account>/                       CALDAV:calendar-home-set
  *   /dav/calendars/<account>/<collection>/          calendar; `inbox` and `outbox` are the RFC 6638 boxes

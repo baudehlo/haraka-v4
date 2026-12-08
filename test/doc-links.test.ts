@@ -1,0 +1,34 @@
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+// AGENTS.md is the Haraka family's shared file; its docs/ paths name files in other repos.
+const SHARED = new Set(['AGENTS.md'])
+const TEXT = /\.(md|ts|tsx|js|cjs|mjs|json|jsonc|ya?ml|sh|ini|lua)$|(^|\/)(services|Dockerfile)$/
+
+const root = path.resolve(import.meta.dirname, '..')
+const files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' })
+  .split('\n')
+  .filter((f) => TEXT.test(f) && !SHARED.has(f) && fs.existsSync(path.join(root, f)))
+
+/** Paths a file points at: `docs/...` from the repo root anywhere, relative Markdown links in `.md` files. */
+function targets(file: string, text: string): string[] {
+  const found = [...text.matchAll(/(?<![\w./@-])docs\/[\w./-]*[\w/]/g)].map((m) => m[0])
+  if (file.endsWith('.md')) {
+    for (const [, link] of text.matchAll(/\]\(([^)\s#]+)(?:#[^)]*)?\)/g)) {
+      if (link && !/^[a-z][a-z0-9+.-]*:/i.test(link)) found.push(path.join(path.dirname(file), link))
+    }
+  }
+  return found
+}
+
+test('every docs/ path and relative Markdown link points at a file in the repo', () => {
+  const missing = files.flatMap((file) =>
+    targets(file, fs.readFileSync(path.join(root, file), 'utf8'))
+      .filter((target) => !fs.existsSync(path.join(root, target)))
+      .map((target) => `${file}: ${target}`),
+  )
+  assert.deepEqual(missing, [])
+})

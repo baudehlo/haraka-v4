@@ -267,7 +267,7 @@ describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
       await w.call(bob, [['ShareNotification/changes', { accountId: bob.account, sinceState: set.oldState }, 'c']]),
     )
     assert.deepEqual(after.destroyed, [granted.id])
-    // a group grant writes none (SH46)
+    // a group grant writes none
     const { o: o2, account: a2, mailbox: m2 } = await owner()
     one(await share(o2, a2, m2, { mayReadItems: true }, CAST.team))
     const later = one(
@@ -278,7 +278,7 @@ describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
     assert.deepEqual(later.ids, [])
   })
 
-  it('manages account shares with Delegation/get and /set (SH27); a send right makes identities and submission', async () => {
+  it('manages account shares with Delegation/get and /set; a send right makes identities and submission', async () => {
     const { o, account } = await owner()
     const D = 'https://harakamail.com/jmap/delegation'
     const set = one(
@@ -357,7 +357,7 @@ describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
     assert.equal((await session(bob)).accounts[account], undefined)
   })
 
-  it('sends as another account from the own account with a send right, adding Sender on behalf (SH12)', async () => {
+  it('sends as another account from the own account with a send right, adding Sender on behalf', async () => {
     const { o, account } = await owner()
     const D = 'https://harakamail.com/jmap/delegation'
     const send = async () => {
@@ -405,7 +405,7 @@ describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
     void D
   })
 
-  it('keeps \\Seen and calendar alerts per user (SH19, SH21) and colours per user (draft-35 §4.3)', async () => {
+  it('keeps \\Seen and calendar alerts per user and colours per user (draft-35 §4.3)', async () => {
     const { o, account, mailbox } = await owner()
     one(await share(o, account, mailbox, { mayReadItems: true, maySetSeen: true }))
     const id = one(await w.call(bob, [['Email/query', { accountId: account, filter: { inMailbox: mailbox } }, 'q']]))
@@ -487,7 +487,7 @@ describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
     assert.equal(owners[1][1].list[0].color, 'red')
   })
 
-  it('pushes the owner account to the sharee, and a new share as it happens (SH17, RFC 8620 §7)', async () => {
+  it('pushes the owner account to the sharee, and a new share as it happens (RFC 8620 §7)', async () => {
     const { o, account, mailbox } = await owner()
     const res = await fetch(`${w.url}/jmap/eventsource?types=*&closeafter=no&ping=0`, {
       headers: { authorization: `Basic ${Buffer.from(`${bob.name}:pw-${bob.id}`).toString('base64')}` },
@@ -536,7 +536,7 @@ describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
     }
   })
 
-  it('refuses to change the owner in shareWith and returns the normalised rights (SH4, RFC 8620 §5.3)', async () => {
+  it('refuses to change the owner in shareWith and returns the normalised rights (RFC 8620 §5.3)', async () => {
     const { o, account, mailbox } = await owner()
     const r = one(
       await w.call(o, [
@@ -552,7 +552,7 @@ describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
       ]),
     )
     assert.deepEqual(r.notUpdated[mailbox].properties, ['shareWith'])
-    // x needs mayRename and mayDelete (SH40): only lr is granted, and the server says so
+    // x needs mayRename and mayDelete: only lr is granted, and the server says so
     assert.equal(r.created.n.shareWith[pid(bob)].mayRename, false)
     assert.equal(r.created.n.shareWith[pid(bob)].mayReadItems, true)
   })
@@ -812,7 +812,7 @@ describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
     assert.equal(q.ids.length, q.total)
   })
 
-  it('offers the company directory as a read-only address book in the own account (SH34)', async () => {
+  it('offers the company directory as a read-only address book in the own account', async () => {
     const books = one(await w.call(bob, [['AddressBook/get', { accountId: bob.account }, 'b']]))
     const dir = books.list.find((b: Json) => b.id === 'directory')
     assert.deepEqual(
@@ -887,7 +887,7 @@ describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
     assert.equal(moved.notUpdated[own].type, 'forbidden')
   })
 
-  it('does not autosave colleagues the directory already has (SH34 with s-jmap J30)', async () => {
+  it('does not autosave colleagues the directory already has', async () => {
     const drafts = one(await w.call(bob, [['Mailbox/get', { accountId: bob.account }, 'm']])).list.find(
       (m: Json) => m.role === 'drafts',
     ).id
@@ -921,7 +921,7 @@ describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
     assert.equal(saved[1][1].ids.length, 1, 'only the directory card')
   })
 
-  it("fires the user's own alerts of a subscribed shared calendar, never the owner's (SH21)", async () => {
+  it("fires the user's own alerts of a subscribed shared calendar, never the owner's", async () => {
     const { o, account } = await owner()
     const start = new Date(w.now() + 3_600_000).toISOString().slice(0, 19)
     const made = await w.call(o, [

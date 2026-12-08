@@ -109,7 +109,7 @@ export type DavAuthenticator = (
 export interface DavHandlerOptions {
   /**
    * Looked up per request: the store service may be listed after this one. Every account, the user's own included, is
-   * opened through it (docs/s0-share/DESIGN.md SH14).
+   * opened through it (docs/reference/sharing.md).
    */
   readonly sharing: () => SharingService
   readonly authenticate: DavAuthenticator
@@ -121,7 +121,7 @@ export interface DavHandlerOptions {
   /** vCard 3.0 ⇄ 4.0 conversion and address-data property selection (RFC 6352 §10.4). */
   readonly vcard?: VCardCodec
   /**
-   * D2's expander: with it, the parser's index holds every recurrence instance in the window and time ranges are
+   * The recurrence expander: with it, the parser's index holds every recurrence instance in the window and time ranges are
    * exact; without it a recurring object always matches a time range.
    */
   readonly expander?: RecurrenceExpander
@@ -130,7 +130,7 @@ export interface DavHandlerOptions {
   readonly maxOpenAccounts?: number
   /** RFC 6638 implicit scheduling and the outbox; without it calendar writes schedule nothing. */
   readonly scheduler?: Scheduler
-  /** The company directory address book (SH34): off when absent or `enabled` says so. */
+  /** The company directory address book: off when absent or `enabled` says so. */
   readonly directory?: {
     enabled(): boolean
     /** The principals of a tenant. */
@@ -196,7 +196,7 @@ const collectionHref = (path: Extract<DavPath, { type: 'object' }>) =>
   davHref({ type: 'collection', kind: path.kind, account: path.account, name: path.collection })
 
 /**
- * Who a calendar write schedules as (SH33): the user, for its own calendars and for events it organizes itself; the
+ * Who a calendar write schedules as: the user, for its own calendars and for events it organizes itself; the
  * owner otherwise, with the user as SENT-BY.
  */
 async function schedulingAs(req: DavRequest, r: Resource, ical: JCal): Promise<SchedulingAs> {
@@ -413,7 +413,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
   const open = new Map<string, Promise<GroupwareView>>()
   const search: PrincipalSearch = opts.principalSearch ?? (async () => [])
 
-  /** The user's view of an account, kept for reuse: a view checks the user's rights on every call (SH16). */
+  /** The user's view of an account, kept for reuse: a view checks the user's rights on every call. */
   function viewOf(principal: PrincipalId, actor: () => Promise<Actor>, account: AccountId, signal: Cancellable) {
     const key = `${principal}\n${account}`
     let s = open.get(key)
@@ -446,7 +446,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     MOVE: (req, path) => copyOrMove(req, path, true),
     REPORT: report,
     POST: async (req, path) =>
-      // a collection's POST is a sharing request (SH31); the outbox's a free-busy request (RFC 6638 §5)
+      // a collection's POST is a sharing request; the outbox's a free-busy request (RFC 6638 §5)
       path.type === 'collection' && !(path.kind === 'calendar' && path.name === SCHEDULE_OUTBOX) && isXml(req.request)
         ? shareResource(req, path, await readBody(req.request, MAX_XML_BODY))
         : path.type === 'home' && path.account === req.principal.account && isXml(req.request)
@@ -637,7 +637,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     const r = found(await resolve(req, path))
     requirePrivilege(r, '{DAV:}write-properties')
     if (r.type === 'calendar-proxy') return proxyPatch(req, r, changes)
-    // D18: dead properties live on collections only; homes and principals have no writable properties
+    // dead properties live on collections only; homes and principals have no writable properties
     if (!isStoredCollection(r))
       return multistatus([propstatResponse(r.href, grouped(changes.map(([el]) => [el, 403] as const)))])
     const result = collectionChanges(r, changes, false)
@@ -668,7 +668,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     ])
   }
 
-  /** SH32: the owner sets a proxy group's members; nothing else of it is writable. */
+  /** The owner sets a proxy group's members; nothing else of it is writable. */
   async function proxyPatch(
     req: DavRequest,
     r: Resource,
@@ -840,7 +840,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     const contentType = path.kind === 'addressbook' ? 'text/vcard; charset=utf-8' : 'text/calendar; charset=utf-8'
     const was = r.object && original(r.object)
     const before = (was?.parsed as ParsedCalendar | undefined)?.ical ?? null
-    // SH21: a sharee's alarms and TRANSP are its own; a change of nothing else is its per-user row alone
+    // a sharee's alarms and TRANSP are its own; a change of nothing else is its per-user row alone
     let mine: PerUserEvent | null = null
     if (r.rights !== null && parsed.kind === 'calendar') {
       mine = perUserRow(before, parsed.ical)

@@ -7,7 +7,7 @@ import { memorySharingHarness, openWorld, type World } from '../../../../conform
 
 const BOB = CAST.bob.emails
 
-describe('submission rights (SH12, SH35)', () => {
+describe('submission rights', () => {
   let w: World
   let bob: Actor
   before(async () => {

@@ -117,8 +117,8 @@ export function calendarserverPrincipalSearch(req: DavRequest, search: Principal
 }
 
 /**
- * RFC 3744 §9.3 principal-match with DAV:self: the user's principal and the groups it is in (its proxy groups,
- * SH32). Matching a principal property instead of self is not implemented (501).
+ * RFC 3744 §9.3 principal-match with DAV:self: the user's principal and the groups it is in (its proxy groups).
+ * Matching a principal property instead of self is not implemented (501).
  */
 export async function principalMatch(req: DavRequest, body: XmlElement, memberships: () => Promise<readonly string[]>) {
   if (!child(body, D('self'))) throw new DavError(501)

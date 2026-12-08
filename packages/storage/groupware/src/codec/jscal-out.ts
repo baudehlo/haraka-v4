@@ -30,7 +30,7 @@ export interface FromJSCalendarOptions {
   readonly prodId?: string
   /**
    * True when `recurrenceId` is an instance of the event's `recurrenceRule`; decides RDATE versus override for a
-   * `recurrenceOverrides` key with no `rdate` entry in `iCalendar.convertedProperties`. D2's expander supplies it;
+   * `recurrenceOverrides` key with no `rdate` entry in `iCalendar.convertedProperties`. The recurrence expander supplies it;
    * without it such a key is taken as a rule instance.
    */
   readonly isRuleInstance?: (event: JSCalendarEvent, recurrenceId: string) => boolean
