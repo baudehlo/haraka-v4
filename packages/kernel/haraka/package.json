@@ -32,6 +32,7 @@
     "@haraka/queue-sqlite": "*",
     "@haraka/results": "3.0.1",
     "@haraka/rspamd": "*",
+    "@haraka/shaping-cluster": "*",
     "@haraka/sasl": "*",
     "@haraka/smtp": "*",
     "@haraka/utils": "3.0.1",

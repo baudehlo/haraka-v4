@@ -24,7 +24,7 @@ directories; the directories group packages and do not change their names.
 | `packages/kernel/`        | core, legacy, testing, haraka, suite (`haraka-suite`), bundle                                                                           |
 | `packages/protocols/`     | wire, smtp, imap, pop3, managesieve, sieve, jmap, dav, mcp                                                                              |
 | `packages/storage/`       | store, store-sqlite, store-postgres, blob-fs, blob-pack, blob-s3, search-fts5, search-postgres, notify, groupware, message-index, queue, queue-sqlite, queue-postgres |
-| `packages/services/`      | sasl, auth, deliver, lists, outbound, autoconfig, onboard, webmail, admin-ui, retention                                                 |
+| `packages/services/`      | sasl, auth, deliver, lists, outbound, shaping-cluster, autoconfig, onboard, webmail, admin-ui, retention                                                 |
 | `packages/observability/` | otel (OpenTelemetry traces, opt-in through `config/services`)                                                                           |
 | `plugins/`                | mailauth, rspamd, clamav, ban, external, plugin-bundled                                                                                 |
 

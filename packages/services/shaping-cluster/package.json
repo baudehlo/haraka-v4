@@ -1,0 +1,23 @@
+{
+  "name": "@haraka/shaping-cluster",
+  "version": "4.0.0-dev.0",
+  "private": true,
+  "description": "Outbound shaping state shared by several Haraka hosts, in PostgreSQL or YugabyteDB",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.22"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@haraka/core": "*",
+    "@haraka/outbound": "*",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@haraka/testing": "*",
+    "@types/pg": "^8.23.1"
+  }
+}

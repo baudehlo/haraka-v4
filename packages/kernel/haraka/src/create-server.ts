@@ -116,6 +116,7 @@ import {
 } from './service.ts'
 import { BodyBudget } from './smtp/body.ts'
 import { createSmtpHandler } from './smtp/handler.ts'
+import { clusterShaping } from './shaping-backend.ts'
 import { createWorkerMetricsBridge, firstProcess, listenForQueueHints, supervisedWorker } from './supervisor.ts'
 import { dkimSignPlugin, ipcShapingBackend, outboundService } from '@haraka/outbound'
 import { rspamdCheck } from '@haraka/rspamd'
@@ -462,15 +463,24 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     smtp: smtpService,
     // dkim_sign.ini keys_dir is relative to the config directory, as for dkim_sign
     // the IPC backend listens on the process channel, so it is made only when outbound is one of the services
-    outbound: (c) =>
-      outboundService({
+    outbound: async (c) => {
+      // a supervised worker reaches the supervisor's coordinator; one process runs the configured one itself
+      const supervised = supervisedWorker() && typeof process.send === 'function'
+      const cluster = supervised ? null : await clusterShaping(c.config, boot)
+      if (cluster)
+        teardown.push(async () => {
+          cluster.close()
+          await cluster.ended
+        })
+      return outboundService({
         ...(configDir !== null && { configDir }),
         beforeQueue: transEmail,
-        ...(supervisedWorker() &&
-          typeof process.send === 'function' && {
-            shaping: { backend: ipcShapingBackend(), workers: Number(process.env.HARAKA_WORKERS) || 1 },
-          }),
-      })(c),
+        ...(supervised && {
+          shaping: { backend: ipcShapingBackend(), workers: Number(process.env.HARAKA_WORKERS) || 1 },
+        }),
+        ...(cluster && { shaping: { backend: cluster, workers: 1 } }),
+      })(c)
+    },
     ...extensionServices,
   }
   try {

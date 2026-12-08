@@ -2,7 +2,7 @@ import { type ChildProcess, fork } from 'node:child_process'
 import cluster from 'node:cluster'
 import { randomBytes } from 'node:crypto'
 import type { Logger } from '@haraka/core'
-import { MemoryShapingCoordinator, shapingHub } from '@haraka/outbound'
+import { MemoryShapingCoordinator, type ShapingBackend, shapingHub } from '@haraka/outbound'
 import { isQueueHint, type QueueHintTarget } from '@haraka/queue'
 import { REUSEPORT_ENV } from '@haraka/wire'
 import { mergeSnapshots, type MetricsSnapshot, type Registry, renderSnapshot } from './metrics.ts'
@@ -19,6 +19,8 @@ export interface SupervisorOptions {
   /** Restart a worker that exits on its own after this delay, doubling with each crash of that worker (max 30 s). */
   readonly restartDelayMs?: number
   readonly platform?: NodeJS.Platform
+  /** The automated-backoff coordinator every worker reports to: a cluster backend, or one in this process. */
+  readonly shaping?: ShapingBackend
 }
 
 export interface Supervisor {
@@ -212,7 +214,7 @@ export function supervise(opts: SupervisorOptions): Supervisor {
   >()
   let stopping = false
   // one backoff coordinator for every worker: a provider throttles this host's IPs, whichever worker it answered
-  const shaping = shapingHub(new MemoryShapingCoordinator(), (msg) => {
+  const shaping = shapingHub(opts.shaping ?? new MemoryShapingCoordinator(), (msg) => {
     for (const c of ready) c.send(msg)
   })
   const finishScrape = (id: string) => {
