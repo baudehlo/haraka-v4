@@ -43,7 +43,7 @@ export interface Result {
 
 async function runV4(
   sink: Sink,
-  o: { messages: number; size: number; concurrency: number; queue: 'fs' | 'fs-nofsync' | 'memory' },
+  o: { messages: number; size: number; concurrency: number; queue: 'fs' | 'fs-nofsync' | 'memory'; shaping: boolean },
   entry: string,
 ): Promise<Result> {
   const before = await sink.count()
@@ -108,7 +108,7 @@ async function runV3(
 }
 
 /**
- * `node bench/outbound/run.ts [--messages 2000] [--size 4096] [--concurrency 10] [--queue fs|fs-nofsync|memory]`: the same queued messages drained by
+ * `node bench/outbound/run.ts [--messages 2000] [--size 4096] [--concurrency 10] [--queue fs|fs-nofsync|memory] [--shaping]`: the same queued messages drained by
  * v4 outbound and by Haraka v3.4.2 to one v4-engine sink in its own process. v3's time includes its start-up and queue
  * load (it delivers its queue at boot); v4's starts with a filled FS queue.
  */
@@ -122,6 +122,8 @@ export async function main(argv: string[], v3Bin?: string, v4Entry = path.join(h
       concurrency: { type: 'string', default: '10' },
       only: { type: 'string' },
       queue: { type: 'string', default: 'fs' },
+      /** v4 with traffic shaping on (the shipped rules), to compare with a run without. */
+      shaping: { type: 'boolean', default: false },
       /** Give up on v3 after this many ms. */
       'v3-limit': { type: 'string', default: '600000' },
     },
@@ -131,6 +133,7 @@ export async function main(argv: string[], v3Bin?: string, v4Entry = path.join(h
     size: Number(values.size),
     concurrency: Number(values.concurrency),
     queue: values.queue as 'fs' | 'fs-nofsync' | 'memory',
+    shaping: values.shaping,
   }
   const sink = await startSinkProcess()
   try {
