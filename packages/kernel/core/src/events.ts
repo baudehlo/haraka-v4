@@ -42,7 +42,7 @@ export interface DeliveryEvent {
   /** `deferred`: when the next attempt is due (ISO 8601). */
   readonly nextAttempt?: string
   /** `dsn`: the notification's action and its own queue id. */
-  readonly dsn?: { readonly action: 'failed' | 'delayed' | 'relayed'; readonly queueId: string }
+  readonly dsn?: { readonly action: 'failed' | 'delayed' | 'delivered' | 'relayed'; readonly queueId: string }
 }
 
 /** A batch handed to a sink: the events, and the same events as NDJSON (one JSON object per line, each line ending in LF). */

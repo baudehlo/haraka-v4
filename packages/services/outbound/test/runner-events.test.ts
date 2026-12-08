@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict'
+import diagnostics_channel from 'node:diagnostics_channel'
+import { after, describe, it } from 'node:test'
+import { waitFor } from '@haraka/testing'
+import type { OutboundTransport } from '@haraka/queue'
+import type { DsnChannels, RecipientsEnded } from '../src/index.ts'
+import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
+import { enqueue, harness } from './support/harness.ts'
+
+const zone = {
+  'example.test': { MX: [{ exchange: 'mx.example.test', priority: 10 }] },
+  'mx.example.test': { A: ['127.0.0.1'] },
+  'src.test': { MX: [{ exchange: 'mx.src.test', priority: 10 }] },
+  'mx.src.test': { A: ['127.0.0.1'] },
+}
+
+type Seen = { channel: string; msg: RecipientsEnded & Partial<{ nextAttemptAt: number }> }
+const names = ['delivered', 'deferred', 'bounced', 'expired'].map((n) => `haraka:delivery:${n}`)
+
+function listen() {
+  const seen: Seen[] = []
+  const dsns: DsnChannels['haraka:dsn:queued'][] = []
+  const fns = names.map(
+    (channel) => [channel, (m: unknown) => void seen.push({ channel, msg: m as Seen['msg'] })] as const,
+  )
+  const onDsn = (m: unknown) => void dsns.push(m as DsnChannels['haraka:dsn:queued'])
+  for (const [c, fn] of fns) diagnostics_channel.subscribe(c, fn)
+  diagnostics_channel.subscribe('haraka:dsn:queued', onDsn)
+  return {
+    seen,
+    dsns,
+    stop() {
+      for (const [c, fn] of fns) diagnostics_channel.unsubscribe(c, fn)
+      diagnostics_channel.unsubscribe('haraka:dsn:queued', onDsn)
+    },
+  }
+}
+
+const brief = (s: Seen) => [
+  s.channel.slice('haraka:delivery:'.length),
+  s.msg.recipients.map((r) => `${r.address} ${r.reply.code} ${r.host}`).join(','),
+]
+
+describe('runner: recipient outcome channels', () => {
+  const sinks: Sink[] = []
+  after(() => Promise.all(sinks.map((s) => s.close())))
+
+  it('publishes delivered, bounced and deferred recipients with the Message-ID, and the DSN', async () => {
+    const sink = await startSink({
+      onRcpt: (to) =>
+        to.startsWith('bad')
+          ? { code: 550, enhanced: '5.1.1', lines: ['no such user'] }
+          : to.startsWith('later')
+            ? { code: 451, enhanced: '4.2.0', lines: ['try later'] }
+            : undefined,
+    })
+    sinks.push(sink)
+    const l = listen()
+    const h = harness({ zone, ports: { '*': sink.port } })
+    const [item] = await enqueue(h.store, { to: ['ok@example.test', 'bad@example.test', 'later@example.test'] })
+    h.runner.start()
+    await waitFor(() => l.seen.length >= 3 && l.dsns.length >= 1, 'outcomes and the bounce DSN')
+    await h.close()
+    l.stop()
+    const first = l.seen.filter((s) => s.msg.item.id === item?.id && s.msg.attempt === 1)
+    assert.deepEqual(first.map(brief).sort(), [
+      ['bounced', 'bad@example.test 550 mx.example.test'],
+      ['deferred', 'later@example.test 451 mx.example.test'],
+      ['delivered', 'ok@example.test 250 mx.example.test'],
+    ])
+    for (const s of first) {
+      assert.equal(s.msg.messageId, '<m1@src.test>')
+      assert.equal(s.msg.ip, '127.0.0.1')
+      assert.equal(s.msg.site, null)
+      assert.equal(s.msg.source, null)
+    }
+    assert.ok((first.find((s) => s.channel.endsWith('deferred'))?.msg.nextAttemptAt ?? 0) > Date.now() - 1000)
+    const dsn = l.dsns[0] as DsnChannels['haraka:dsn:queued']
+    assert.deepEqual(
+      [dsn.item.id, dsn.action, dsn.recipients, dsn.messageId],
+      [item?.id, 'failed', ['bad@example.test'], '<m1@src.test>'],
+    )
+    assert.equal(dsn.queued[0]?.destination.class, 'dsn')
+  })
+
+  it('publishes recipients out of queue lifetime as expired, not bounced', async () => {
+    const sink = await startSink({ onRcpt: () => ({ code: 451, enhanced: '4.2.0', lines: ['try later'] }) })
+    sinks.push(sink)
+    const l = listen()
+    const h = harness({ zone, ports: { '*': sink.port }, settings: { maxAgeMs: 1 } })
+    const [item] = await enqueue(h.store, { to: ['slow@example.test'] })
+    h.runner.start()
+    await waitFor(() => l.seen.some((s) => s.msg.item.id === item?.id), 'the outcome')
+    await h.close()
+    l.stop()
+    const mine = l.seen.filter((s) => s.msg.item.id === item?.id)
+    assert.deepEqual(mine.map(brief), [['expired', 'slow@example.test 550 mx.example.test']])
+    assert.equal(mine[0]?.msg.recipients[0]?.reply.enhanced, '5.4.7')
+  })
+
+  it('publishes a crashed attempt as deferred with the internal error', async () => {
+    const l = listen()
+    const thrower: OutboundTransport = {
+      name: 'thrower',
+      deliver() {
+        throw new Error('boom')
+      },
+    }
+    const h = harness({ zone, transports: [thrower] })
+    const [item] = await enqueue(h.store, { to: ['x@example.test'], destination: { transport: 'thrower' } })
+    h.runner.start()
+    await waitFor(() => l.seen.some((s) => s.msg.item.id === item?.id), 'the outcome')
+    await h.close()
+    l.stop()
+    const s = l.seen.find((x) => x.msg.item.id === item?.id) as Seen
+    assert.deepEqual(brief(s), ['deferred', 'x@example.test 451 null'])
+    assert.equal(s.msg.messageId, '<m1@src.test>')
+  })
+
+  it('names the MX site and egress source under traffic shaping', async () => {
+    const sink = await startSink()
+    sinks.push(sink)
+    const l = listen()
+    const h = harness({
+      zone,
+      ports: { '*': sink.port },
+      shaping: { sources: { a: { address: '127.0.0.1', ehlo: 'a.out.test' } } },
+    })
+    const [item] = await enqueue(h.store, { to: ['ok@example.test'] })
+    h.runner.start()
+    await waitFor(() => l.seen.some((s) => s.msg.item.id === item?.id), 'the outcome')
+    await h.close()
+    l.stop()
+    const s = l.seen.find((x) => x.msg.item.id === item?.id) as Seen
+    assert.deepEqual([s.channel, s.msg.site, s.msg.source], ['haraka:delivery:delivered', 'mx:mx.example.test', 'a'])
+  })
+
+  it('an unreadable body costs the event its Message-ID, not the attempt its record', async () => {
+    const l = listen()
+    const lines: string[] = []
+    const thrower: OutboundTransport = {
+      name: 'thrower',
+      deliver() {
+        throw new Error('boom')
+      },
+    }
+    const h = harness({ zone, transports: [thrower], onLine: (line) => void lines.push(line) })
+    const [item] = await enqueue(h.store, { to: ['x@example.test'], destination: { transport: 'thrower' } })
+    h.store.body = () => Promise.reject(new Error('gone'))
+    h.runner.start()
+    await waitFor(() => l.seen.some((s) => s.msg.item.id === item?.id), 'the outcome')
+    await h.close()
+    l.stop()
+    assert.equal(l.seen.find((x) => x.msg.item.id === item?.id)?.msg.messageId, null)
+    assert.ok(lines.some((x) => x.includes(`Message-ID of ${item?.id} unread: gone`)))
+  })
+})

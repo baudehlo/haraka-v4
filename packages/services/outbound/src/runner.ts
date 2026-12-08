@@ -27,6 +27,7 @@ import type {
   TlsPolicy,
 } from '@haraka/queue'
 import { headerValue, readHeaderBlock, stripHeader, tlsRequiredNo } from './headers.ts'
+import { messageIdOf } from '@haraka/queue'
 import { classify, type ClassRule, defaultClassRules, planRetry } from './classify.ts'
 import { providerOf } from './providers.ts'
 import { isLocal, localReply } from './client.ts'
@@ -135,10 +136,47 @@ export interface OutboundChannels {
     readonly queuedMs: number
     readonly results: AttemptResults
   }
+  'haraka:delivery:delivered': RecipientsEnded
+  'haraka:delivery:deferred': RecipientsEnded & { readonly nextAttemptAt: number }
+  /** Refused, or dropped by a `deferred` handler's `discard`. */
+  'haraka:delivery:bounced': RecipientsEnded
+  /** Still deferred when the queue lifetime (`maxAgeMs`) ran out: bounced with 5.4.7. */
+  'haraka:delivery:expired': RecipientsEnded
+}
+
+/** The recipients of one attempt that ended in one outcome, published once the queue recorded it (event export). */
+export interface RecipientsEnded {
+  /** The item as leased for the attempt. */
+  readonly item: QueueItem
+  readonly attempt: number
+  /** The message's `Message-ID`, read only while someone subscribes. */
+  readonly messageId: string | null
+  readonly recipients: readonly {
+    readonly address: string
+    readonly reply: Reply
+    /** The host that gave the reply; null when no host was reached. */
+    readonly host: string | null
+  }[]
+  /** The address of the host the attempt delivered to; null when it delivered nothing. */
+  readonly ip: string | null
+  /** The MX site and egress source of the attempt (traffic shaping); null without shaping. */
+  readonly site: string | null
+  readonly source: string | null
 }
 
 const startChannel = diagnostics_channel.channel('haraka:delivery:start')
 const endChannel = diagnostics_channel.channel('haraka:delivery:end')
+const endedChannels = {
+  delivered: diagnostics_channel.channel('haraka:delivery:delivered'),
+  deferred: diagnostics_channel.channel('haraka:delivery:deferred'),
+  bounced: diagnostics_channel.channel('haraka:delivery:bounced'),
+  expired: diagnostics_channel.channel('haraka:delivery:expired'),
+}
+const endedSubscribed = () =>
+  endedChannels.delivered.hasSubscribers ||
+  endedChannels.deferred.hasSubscribers ||
+  endedChannels.bounced.hasSubscribers ||
+  endedChannels.expired.hasSubscribers
 
 const ok = (r: Reply) => r.code >= 200 && r.code < 300
 const destKey = (d: Destination) =>
@@ -369,6 +407,11 @@ export class OutboundRunner {
       )
       await this.#o.store.defer(lease, next, updated)
       this.#terminal(attempt, 'deferred', rcpts.length)
+      if (endedChannels.deferred.hasSubscribers) {
+        const msg = { item, attempt: attempt.attempt, messageId: await this.#messageId(item), ip: null }
+        const ended = rcpts.map((rcpt) => ({ rcpt, outcome: 'deferred' as const, reply }))
+        this.#publishEnded('deferred', { ...msg, ...this.#path(item), nextAttemptAt: next }, ended, null)
+      }
       void this.#o.kernel.decide('deferred', attempt, {
         delayMs: next - this.#now,
         error: reply.lines[0] as string,
@@ -627,6 +670,7 @@ export class OutboundRunner {
     const delivered = ended.filter((e) => e.outcome === 'delivered')
     let nextAt: number | null = null
     let deferInfo: DeferInfo | null = null
+    let timedOut: Ended[] = []
     const failed = [deferred[0], bounced[0]].filter((e) => e !== undefined)
     if (failed.length)
       this.#o.shaper?.()?.observe(
@@ -648,7 +692,8 @@ export class OutboundRunner {
       }).nextAttemptAt
       if (nextAt === null) {
         log.info(`giving up after ${attempt.attempt} attempts: ${first.lines[0]}`)
-        bounced = [...bounced, ...deferred.map((e) => ({ ...e, outcome: 'bounced' as const, reply: expired(e.reply) }))]
+        timedOut = deferred.map((e) => ({ ...e, outcome: 'bounced' as const, reply: expired(e.reply) }))
+        bounced = [...bounced, ...timedOut]
         deferred = []
       } else {
         deferInfo = { delayMs: nextAt - now, error: first.lines.join(' '), rcpts: deferred.map((e) => e.rcpt) }
@@ -713,11 +758,25 @@ export class OutboundRunner {
         now,
       )
 
+    // read before `complete`, which removes the body
+    const messageId = endedSubscribed() ? await this.#messageId(item) : null
     if (nextAt !== null) await this.#o.store.defer(lease, nextAt, rcpts)
     else await this.#o.store.complete(lease, rcpts)
 
     const k = this.#o.kernel
     const mx = report?.host ?? null
+    if (endedSubscribed()) {
+      const msg = { item, attempt: attempt.attempt, messageId, ip: report?.ip || null, ...this.#path(item) }
+      this.#publishEnded('delivered', msg, delivered, mx)
+      this.#publishEnded(
+        'bounced',
+        msg,
+        bounced.filter((e) => !timedOut.includes(e)),
+        mx,
+      )
+      this.#publishEnded('expired', msg, timedOut, mx)
+      if (nextAt !== null) this.#publishEnded('deferred', { ...msg, nextAttemptAt: nextAt }, deferred, mx)
+    }
     if (delivered.length) {
       this.#terminal(attempt, 'delivered', delivered.length, mx)
       log.info(`delivered ${delivered.length} recipient(s)${report ? ` to ${report.host}[${report.ip}]` : ''}`)
@@ -733,6 +792,37 @@ export class OutboundRunner {
         `deferred ${deferred.length} recipient(s) for ${Math.round(deferInfo.delayMs / 1000)}s: ${deferInfo.error}`,
       )
     }
+  }
+
+  async #messageId(item: QueueItem): Promise<string | null> {
+    try {
+      return messageIdOf(await readHeaderBlock(await this.#o.store.body(item.id)))
+    } catch (err) {
+      // an unreadable body costs the event its Message-ID, never the attempt its record
+      this.#o.log.warn(`Message-ID of ${item.id} unread: ${(err as Error).message}`)
+      return null
+    }
+  }
+
+  /** The MX site and egress source the attempt was reserved under. */
+  #path(item: QueueItem): { site: string | null; source: string | null } {
+    const r = this.#o.shaper?.()?.reservation(item)
+    return { site: r?.site.id ?? null, source: r?.source.name ?? null }
+  }
+
+  #publishEnded<N extends keyof typeof endedChannels>(
+    name: N,
+    msg: Omit<OutboundChannels[`haraka:delivery:${N}`], 'recipients'>,
+    ended: readonly Ended[],
+    mx: string | null,
+  ): void {
+    if (ended.length === 0) return
+    const recipients = ended.map((e) => ({
+      address: e.rcpt.address.address,
+      reply: e.reply,
+      host: e.host || mx || null,
+    }))
+    endedChannels[name].publish({ ...msg, recipients })
   }
 
   /** Halves a destination's concurrency on a throttle reply; each success gives one slot back (slow start). */

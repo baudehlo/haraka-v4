@@ -30,6 +30,8 @@ deliver step lease from it.
   watch. Admin calls read the whole directory. A dead worker's items wait for its restart (the supervisor restarts the
   same index).
 - `holdUntil` on an item keeps it from being leased before that time.
+- `haraka:queue:queued` (`QueueChannels`): every store publishes the items of an `enqueue` once durable, with the
+  message's `Message-ID` (`queuedEvents`, `messageIdOf`); without a subscriber the body is not watched.
 
 ## On-disk format
 

@@ -42,6 +42,12 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 - Log lines of a delivery carry `queue_id`, `trace_id`, the original `txn_id` and `tenant`; `haraka:delivery:start`/`end`
   diagnostics channels mark each attempt, the end one with the recipients by outcome, the destination's provider group
   (`providerOf`), the attempt's time and the item's age (docs/METRICS.md).
+- Event export channels (`RecipientsEnded`, published once the queue recorded the outcome, with the item, the
+  attempt, the `Message-ID`, each recipient's reply and host, the MX site and egress source):
+  `haraka:delivery:delivered`, `haraka:delivery:deferred` (with `nextAttemptAt`; a crashed attempt too),
+  `haraka:delivery:bounced` (also recipients a `deferred` handler discarded), `haraka:delivery:expired` (past
+  `max_age`). `queueDsn` publishes `haraka:dsn:queued` for every DSN. A `send_email` DELAY or a shaping delay is not an
+  attempt and publishes nothing. Without a subscriber nothing is built and the `Message-ID` is not read.
 
 ## Public API
 
