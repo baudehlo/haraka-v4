@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- build(deps): @haraka/config ^2.2.0
+- refactor(legacy): drop stopLegacyConfigWatchers
+- perf(legacy): memoise only an install's haraka-config
 - fix(testing): rename fixtures to @haraka/v3-test-fixtures
 - feat: suppression lists with bounces and FBL
 - feat(haraka): refuse suppressed recipients at RCPT
