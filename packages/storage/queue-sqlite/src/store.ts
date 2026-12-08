@@ -1124,11 +1124,12 @@ function prepare(db: DatabaseSync) {
     suspendedOne: q('SELECT until FROM suspended WHERE class = ? AND domain = ?'),
     suspend: q('INSERT OR REPLACE INTO suspended (class, domain, until) VALUES (?, ?, ?)'),
     unsuspend: q('DELETE FROM suspended WHERE class = ? AND domain = ?'),
-    nextDue: q(`SELECT min(
-        (SELECT min(wait_next) FROM dests WHERE wait_next IS NOT NULL),
-        (SELECT min(lease_expires) FROM items WHERE state = ${LEASED}),
-        (SELECT min(until) FROM suspended WHERE until IS NOT NULL)
-      ) AS at`),
+    // the aggregate min() skips NULLs; the multi-argument min() would be NULL when any part has nothing due
+    nextDue: q(`SELECT min(at) AS at FROM (
+        SELECT min(wait_next) AS at FROM dests WHERE wait_next IS NOT NULL
+        UNION ALL SELECT min(lease_expires) FROM items WHERE state = ${LEASED}
+        UNION ALL SELECT min(until) FROM suspended WHERE until IS NOT NULL
+      )`),
     lease: q(`UPDATE items SET state = ${LEASED}, lease_token = ?1 || '.' || seq, lease_expires = ?2, lease_holder = ?3
       WHERE seq IN (SELECT seq FROM items WHERE dest_id = ?4 AND state = ${READY}
         ORDER BY priority DESC, queued_at, id LIMIT ?5)

@@ -423,3 +423,21 @@ test('list by domain covers every destination of the domain, in age order; list 
       await store.close()
     }
   }))
+
+test('after one lease expires, the timer is armed for the next one even with nothing waiting', async () =>
+  withDir(async (dir) => {
+    const log = new EventLog()
+    const store = await open({ dir, onAttemptEnd: log.onAttemptEnd })
+    try {
+      const woke: string[] = []
+      store.onReady((d) => woke.push(d.domain))
+      await store.enqueue(request({ rcpts: ['a@x.example', 'b@y.example'] }))
+      woke.length = 0
+      await store.lease(remote('x.example'), 1, 30)
+      await store.lease(remote('y.example'), 1, 150)
+      await waitFor(() => woke.length === 2, 'both expiries', { timeoutMs: 3000 })
+      assert.deepEqual(woke, ['x.example', 'y.example'])
+    } finally {
+      await store.close()
+    }
+  }))
