@@ -181,15 +181,10 @@ const NEXT_HOP = 'smtp_forward.next_hop'
  * forward host of its route, and the downstream reply becomes ours. `check_sender` refuses a forwarded domain as sender
  * from a client without relaying; `check_recipient` accepts the routed domains and defers recipients whose route
  * differs from the transaction's first ("Split transaction, retry soon"). One connection per transaction.
- *
- * The recipients `check_recipient` accepts are in the exclusive lane `smtp_forward`: the forward runs in the session,
- * which has one reply to DATA, so core defers a recipient another plugin accepts beside them, and queues alias targets
- * added at DATA apart instead of forwarding them too.
  */
 export function smtpForwardPlugin() {
   return definePluginFor<SmtpHooks<MessageBody> & OutboundHooks>()<ForwardConfig>({
     name: 'queue/smtp_forward',
-    lane: { name: 'smtp_forward', exclusive: true },
     config: { file: 'smtp_forward.ini', schema: forwardSchema },
     hooks: {
       mail(ctx, from) {
@@ -206,8 +201,7 @@ export function smtpForwardPlugin() {
         const cfg = ctx.config
         if (!cfg.main.check_recipient || rcpt.address.host === null) return
         const notes = ctx.txn.notes.legacy
-        // relayed mail from a forwarded domain goes out by its route or MX, not in the session's lane
-        if (ctx.session.relaying && notes[LOCAL_SENDER] === true) return { action: 'accept', lane: null }
+        if (ctx.session.relaying && notes[LOCAL_SENDER] === true) return { action: 'accept' }
         const r = cfg.routes.get(rcpt.address.host.toLowerCase())
         if (r === undefined) return
         const hop = nextHop(r)

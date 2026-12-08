@@ -33,15 +33,11 @@ export interface SetupEnv<C> {
 }
 
 /**
- * A plugin that delivers the recipients its `rcpt` hook accepts. A consumer lane takes its share of the message in the
- * `queue` hook (discard, quarantine, qmail-queue); any other lane is queued for outbound, where the owner's `get_mx`
- * resolves the hop on each attempt. An exclusive lane delivers in the SMTP session, which has one reply to DATA, so a
- * transaction holds no recipient outside it.
+ * Makes the plugin the owner of the lane named after it, v3's `this.register_lane()`: a recipient its `rcpt` hook
+ * accepts is in that lane, queued for outbound and routed only by its `get_mx`, on every attempt. An exclusive lane's
+ * owner delivers the message in the session, from its `queue` hook, when it is the message's only lane.
  */
 export interface LaneSpec {
-  /** Default: the plugin's name. */
-  readonly name?: string
-  readonly consumer?: boolean
   readonly exclusive?: boolean
 }
 

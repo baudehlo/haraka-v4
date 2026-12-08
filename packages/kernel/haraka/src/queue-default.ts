@@ -167,11 +167,11 @@ export async function tryDirectLocal(
 
 /**
  * The core `queue`/`queue_outbound` default (00 §3.2.7, 07 §4.1): recipients in our local domains go to the `local`
- * class (the delivery step), the rest to `remote` per recipient domain. A recipient in a registered non-consumer lane
- * is queued with its lane and key, whatever its domain: its owner resolves the hop on each attempt. A consumer lane
- * that declined its share leaves it to the domain rules. Resolves once the queue store made it durable.
+ * class (the delivery step), the rest to `remote` per recipient domain. A recipient in a lane is queued with its lane
+ * and key, whatever its domain: on each attempt its owner's `get_mx` (for `outbound`, DNS) resolves the hop. Resolves
+ * once the queue store made it durable.
  */
-export function defaultEnqueue(queue: QueueStore, rules: Pick<DeliveryRules, 'domain' | 'lanes'>) {
+export function defaultEnqueue(queue: QueueStore, rules: Pick<DeliveryRules, 'domain'>) {
   return async (
     session: SmtpSession,
     txn: SmtpTransaction,
@@ -181,15 +181,14 @@ export function defaultEnqueue(queue: QueueStore, rules: Pick<DeliveryRules, 'do
     const rcpts: EnqueueRequest['rcpts'][number][] = []
     for (const rcpt of onlyRcpts ?? txn.rcpts) {
       const domain = String(rcpt.address.host).toLowerCase()
-      const lane = rcpt.lane === undefined ? undefined : rules.lanes.get(rcpt.lane)
       const destination: Destination =
-        lane !== undefined && !lane.consumer
+        rcpt.lane !== undefined
           ? {
               class: 'remote',
               domain,
               transport: 'smtp',
               relay: null,
-              lane: lane.name,
+              lane: rcpt.lane,
               ...(rcpt.laneKey === undefined ? {} : { laneKey: rcpt.laneKey }),
             }
           : (await rules.domain(domain, signal)) === 'local'

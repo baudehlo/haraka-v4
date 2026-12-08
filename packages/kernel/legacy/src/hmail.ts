@@ -46,6 +46,8 @@ export class HMailItem implements LegacyHMailItem {
       notes: this.notes,
       uuid: item.id,
       force_tls: false,
+      ...(item.destination.lane !== undefined && { lane: item.destination.lane }),
+      ...(item.destination.laneKey !== undefined && { lane_key: item.destination.laneKey }),
     }
   }
 }

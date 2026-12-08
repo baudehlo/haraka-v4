@@ -7,6 +7,7 @@ import {
   deliveredParams,
   type HMailItem,
   type LegacyResult,
+  legacyDecision,
   mxHosts,
   toShape,
 } from '@haraka/legacy'
@@ -63,6 +64,18 @@ const seconds = (msg: unknown): number | undefined => {
 
 const lastRcpt = (txn: any) => txn.rcpt_to[txn.rcpt_to.length - 1]
 
+/** `next(OK, { lane, key })` (lanes.mjs choice_in): a plain object with either key. */
+function laneChoice(msg: unknown): { lane?: string; key?: string } | undefined {
+  if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) return
+  const { lane, key } = msg as { lane?: unknown; key?: unknown }
+  if (!('lane' in msg) && !('key' in msg)) return
+  return {
+    ...(typeof lane === 'string' && { lane }),
+    // v4 keeps a key as text: an object key reaches get_mx as its JSON
+    ...(key !== undefined && { key: typeof key === 'string' ? key : JSON.stringify(key) }),
+  }
+}
+
 /**
  * Every hook v3.4.2 runs (`run_hooks` in connection.js, server.js, logger.js, plugins.js and outbound/), with v3's
  * call shape. A v3 plugin's hook outside this table never ran in v3 and is not wrapped. Compat objects are built from
@@ -95,10 +108,18 @@ export function v3Hooks(verdicts: WeakMap<object, LegacyResult>): Readonly<Recor
       toShape(c.transaction.mail_from, shape),
       v3Params(args[1] as Record<string, string | true>),
     ]),
-    rcpt: conn((args, c, shape) => [
-      toShape(lastRcpt(c.transaction), shape),
-      v3Params((args[0] as { params: Record<string, string | true> }).params),
-    ]),
+    rcpt: {
+      ...conn((args, c, shape) => [
+        toShape(lastRcpt(c.transaction), shape),
+        v3Params((args[0] as { params: Record<string, string | true> }).params),
+      ]),
+      // connection.js rcpt_respond: OK may name the recipient's lane and key, and is then no reply text
+      answer: (r) => {
+        const choice = r.retval === ok ? laneChoice(r.msg) : undefined
+        if (choice === undefined) return legacyDecision('rcpt', r)
+        return { action: 'accept', ...choice }
+      },
+    },
     rcpt_ok: conn((_args, c, shape) => toShape(lastRcpt(c.transaction), shape)),
     data: conn(),
     data_post: conn(),

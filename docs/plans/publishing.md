@@ -59,4 +59,4 @@ package is the suite's. All share one version number with `haraka`. v4 uses the 
   quickstart, and `npx haraka` / `npx haraka-suite` in both.
 - [ ] Package metadata (`files`, `repository`, `engines`, READMEs) and a release-ready CHANGELOG.
 
-Related: [bulk outbound plan](bulk-outbound.md), [recipient lanes (haraka/Haraka#3706)](recipient-lanes.md).
+Related: [bulk outbound plan](bulk-outbound.md), [routing lanes](../reference/routing-lanes.md).

@@ -30,18 +30,10 @@ POP3, JMAP, DAV, webmail, admin UI) is [haraka-suite](../suite/README.md), which
   local recipients as class `local`, others as `remote`), queue_ok, RSET, NOOP, VRFY, QUIT, `unrecognized_command`,
   STARTTLS, AUTH through `saslServiceRef` and the `auth` hook, submission `auth=required`, XCLIENT from trusted peers,
   PROXY v1/v2, implicit TLS, SRS bounce reversal, the ban check at connect (421 4.7.0).
-- Recipient lanes (haraka/Haraka#3706): a plugin with `lane: { name?, consumer?, exclusive? }` (a v3 plugin:
-  `this.register_lane(spec)` in `register()`) owns a lane; a recipient its `rcpt` hook accepts is in that lane, with
-  the optional `laneKey` of the accept, a token only the owner reads. Any accept may name a lane (`lane: 'discard'`
-  drops the recipient; `lane: null` gives none). A v3 `queue.wants`, `queue.next_hop`, `notes.discard` or relaying flip
-  written while one recipient's `rcpt` hooks ran routes that recipient; an explicit lane beats them. A message whose
-  recipients are in one lane (or none) is queued as before. Otherwise each share runs the `queue` chain alone, with
-  only its recipients and its `queue.wants` (the lane); consumer lanes first, and one that takes no share leaves it to
-  the default queue. The default queue stores a non-consumer lane and its key on the queue item, never the hop: on
-  every attempt only the owner's `get_mx` answers for it, and with no answer (an orphaned lane) the item is deferred,
-  never routed by DNS. An exclusive lane (an in-session forward) holds no recipient of another lane or key: a later
-  one is deferred at RCPT (450 4.4.0), and recipients added at DATA are queued apart. Two owners of one lane stop the
-  boot.
+- Recipient lanes, as v3's haraka/Haraka#3709 ([routing lanes](../../../docs/reference/routing-lanes.md)): a plugin
+  with `lane: {}` or `lane: { exclusive: true }` (a v3 plugin: `this.register_lane()` in `register()`) owns the lane
+  named after it. A recipient its `rcpt` hook accepts is in that lane; an accept may name another (`discard`,
+  `outbound`) and a `key`.
 - Reply mapping: v3 verdicts through `@haraka/smtp`'s v3 reply table, native decisions with their own codes.
 - Compat `Connection`/`Transaction` as a view over the v4 session for v3 plugins (shared notes and results, the v3
   header API and `message_stream`), and `outbound.send_email` for v3 plugins into the v4 queue.

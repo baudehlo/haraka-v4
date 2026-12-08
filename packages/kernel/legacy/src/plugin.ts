@@ -108,7 +108,7 @@ export class Plugin {
   last_err = ''
   server: Record<string, unknown> = { notes: {} }
   address_shape: AddressShape = 'modern'
-  lane: { name?: string; consumer?: boolean; exclusive?: boolean } | undefined
+  lane: { exclusive?: boolean } | undefined
 
   /** `timeout`: seconds when the plugin has no `<name>.timeout` file. */
   constructor(name: string, timeout?: number) {
@@ -200,12 +200,9 @@ export class Plugin {
     this.loginfo(`registered hook ${hook_name} to ${this.name}.${method_name} priority ${prio}`)
   }
 
-  /**
-   * v4: makes the plugin a lane owner, as a native plugin's `lane` (`{ name, consumer, exclusive }`): the recipients
-   * its `rcpt` hook accepts with OK are in its lane. Not in v3.
-   */
-  register_lane(spec: { name?: string; consumer?: boolean; exclusive?: boolean } = {}) {
-    this.lane = spec
+  /** Owns the lane named after the plugin (haraka/Haraka#3709): the recipients its `rcpt` hook accepts are in it. */
+  register_lane({ exclusive = false }: { exclusive?: boolean } = {}) {
+    this.lane = { exclusive }
   }
 
   inherits(parent_name: string) {
