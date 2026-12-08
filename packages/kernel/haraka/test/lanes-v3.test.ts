@@ -120,7 +120,9 @@ describe('recipient lanes from v3 plugins', () => {
       queued().map((q) => q.rcpts),
       [['me@example.com']],
     )
+    // one way: the queue chain runs as in v3, and queue/discard drops the message
     assert.deepEqual(await send(['drop@example.com']), ['250', '354', '250'])
+    assert.deepEqual(shares(), [['queue', ['drop@example.com'], null, null]])
     assert.deepEqual(queued(), [])
   })
 

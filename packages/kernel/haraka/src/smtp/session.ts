@@ -837,7 +837,8 @@ export class SessionDriver implements CompatHost {
     const { kernel } = this.#rt
     const shares = laneShares(txn.legacy.rcpt_to, (a) => txn.meta.get(a), this.#rt.rules.lanes)
     if (shares.length > 1) return this.#queueShares(txn, shares)
-    if (shares[0]?.lane === DISCARD_LANE) {
+    // a v3 notes.discard on every recipient is v3's whole-message discard, left to queue/discard as in v3
+    if (shares[0]?.lane === DISCARD_LANE && !txn.v3Mapped.discard) {
       this.#log.info('message discarded: every recipient is in lane discard')
       this.#submit(r(250, '2.0.0', `Message Queued (${txn.id})`))
       return this.#finish('queued')
