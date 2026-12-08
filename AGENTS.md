@@ -167,8 +167,7 @@ Design: `/Users/matt/Dev/research/haraka-v4-2026/` (00-RECOMMENDATION.md, 07, 08
 - **Licences** (07 §3): every installed package must have an allow-listed licence (`licences.policy.json`) or a
   reviewed entry in `licences.exceptions.json`. A new dependency or a changed licence fails until
   `npm run licences:update` is run and the `licences.record.json` diff is reviewed. Anything imported must be
-  MIT-compatible permissive (the allow-list: MIT, MIT-0, ISC, BSD, Apache-2.0, 0BSD, CC0, BlueOak, PostgreSQL); decided
-  B6 in docs/wp0/decisions-needed.md.
+  MIT-compatible permissive (the allow-list: MIT, MIT-0, ISC, BSD, Apache-2.0, 0BSD, CC0, BlueOak, PostgreSQL).
 - **Benchmarks** (05 §8.4): `npm run bench` reports v4/v3 ratios against the pinned Haraka v3.4.2 in `bench/v3`.
 
 ### Errors (00 §9.1, 08 §11)
