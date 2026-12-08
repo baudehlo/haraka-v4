@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(examples): --local issues a local CA and leaf
 - fix(examples): verify profile with -purpose any
 - refactor: use @haraka/config/schema (N44)
 - fix(haraka): config check knows built-in plugins
