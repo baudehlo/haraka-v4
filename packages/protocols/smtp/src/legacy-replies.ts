@@ -129,6 +129,10 @@ export interface LegacyReply {
 const fill = (text: string, vars: Readonly<Record<string, string>>) =>
   text.replace(/\{(\w+)\}/g, (all, name: string) => vars[name] ?? all)
 
+/** v3 `respond()`'s reply lines: a string splits on LF, and blank lines are dropped (none left: the bare code). */
+export const legacyLines = (msg: string | readonly string[]): string[] =>
+  (typeof msg === 'string' ? msg.split('\n') : msg.map(String)).filter((l) => /\S/.test(l))
+
 /** Resolves a legacy verdict: the table cell, the plugin's msg (or the default text), a DSN override. */
 export function legacyReply(
   hook: RespondHook,
@@ -144,8 +148,8 @@ export function legacyReply(
       : { code: msg.code, lines: [msg.text] }
     return { reply, effects: r.effects }
   }
-  const given = typeof msg === 'string' ? (msg === '' ? [] : msg.split('\n')) : (msg ?? [])
-  const lines = given.length ? [...given] : [fill(r.defaultText ?? '', vars)]
+  // v3 `<hook>_respond`: `msg || default`, so only an empty string (or none) takes the default text
+  const lines = msg === undefined || msg === '' ? [fill(r.defaultText ?? '', vars)] : legacyLines(msg)
   return {
     reply: r.enhanced ? { code: r.code, enhanced: r.enhanced, lines } : { code: r.code, lines },
     effects: r.effects,

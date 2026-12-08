@@ -5,7 +5,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { formatReply } from '../src/index.ts'
+import type { Reply } from '@haraka/core'
+import { decorate, formatReply, legacyReply } from '../src/index.ts'
 import { acceptAll, Harness, inData, inTxn, r, ready } from './support.ts'
 
 const codesAfter = (h: Harness, reply = r(250, 'Message Queued', '2.0.0')) => {
@@ -231,6 +232,22 @@ describe('v3 test/connection.js: respond', () => {
   it('formats multi-line responses from an array and from newline-separated text', () => {
     assert.equal(formatReply({ code: 250, lines: ['a', 'b'] }, false), '250-a\r\n250 b\r\n')
     assert.equal(formatReply({ code: 250, lines: ['a\nb'] }, false), '250-a\r\n250 b\r\n')
+  })
+
+  it('sends the bare code when the message is blank (RFC 5321 §4.2, #3703)', () => {
+    assert.equal(formatReply({ code: 250, lines: [] }, false), '250\r\n')
+    assert.equal(formatReply({ code: 250, enhanced: '2.0.0', lines: [] }, true), '250 2.0.0\r\n')
+    for (const blank of [' ', '\n', [], ['', ' ']]) {
+      const { reply } = legacyReply('mail', 'CONT', blank)
+      assert.equal(formatReply(reply as Reply, false), '250\r\n', JSON.stringify(blank))
+    }
+    assert.deepEqual(legacyReply('mail', 'CONT', 'a\n \nb').reply?.lines, ['a', 'b'])
+    assert.deepEqual(legacyReply('mail', 'CONT', '', { sender: '<a@b>' }).reply?.lines, ['<a@b> OK'])
+  })
+
+  it('keeps the uuid on a blank rejection', () => {
+    const r550 = decorate({ code: 550, lines: [] }, 'abcdef123', 'mx', 6)
+    assert.equal(formatReply(r550, false), '550 [abcdef@mx]\r\n')
   })
 })
 
