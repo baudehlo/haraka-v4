@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat: run queue store=sqlite without the suite
+- refactor: move BlobStore to @haraka/core/blob
 - test(mailauth): fix flaky second-hop ARC seal
 - test: fix two CI timing races
 - feat(queue-sqlite): QueueStore on node:sqlite
