@@ -329,9 +329,12 @@ describe('list subscriptions', () => {
     )
   })
 
-  it('an unknown subaddress is a post', async () => {
+  it('an unknown subaddress is a post; a post from another list goes on, a command from one does not', async () => {
     const s = await open()
     assert.equal((await s.deliver(POST, 'whatever')).outcome, 'forwarded')
+    const fromList = mail({ From: 'alice@example.com', Precedence: 'list', 'List-Id': '<other.else.test>' })
+    assert.equal((await s.deliver(fromList)).outcome, 'forwarded')
+    assert.equal((await s.deliver(fromList, 'help')).outcome, 'discarded')
   })
 })
 

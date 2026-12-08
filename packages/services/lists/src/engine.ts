@@ -112,11 +112,14 @@ const streamOf = (bytes: Uint8Array) =>
     },
   })
 
-/** An automatic message (RFC 3834 §2): never answered, never posted. */
-function automatic(msg: ListMessage): boolean {
+/**
+ * An automatic message (RFC 3834 §2): never answered, never posted. A post may carry `Precedence: list` (another
+ * list's member posting on); a command may not.
+ */
+function automatic(msg: ListMessage, post = false): boolean {
   const auto = msg.get('Auto-Submitted')?.toLowerCase()
   if (auto && !auto.startsWith('no')) return true
-  return /^(bulk|junk|list)$/i.test(msg.get('Precedence') ?? '')
+  return (post ? /^(bulk|junk)$/i : /^(bulk|junk|list)$/i).test(msg.get('Precedence') ?? '')
 }
 
 export function createListEngine(o: ListEngineOptions): ListEngine {
@@ -370,7 +373,7 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
       d.log.info(`${label}: own post came back, dropped`)
       return discarded('list loop')
     }
-    if (automatic(msg)) return discarded('automatic message to the list')
+    if (automatic(msg, true)) return discarded('automatic message to the list')
     const author = mailbox(msg.get('From'))?.address ?? d.item.mailFrom.address.toLowerCase()
     const moderator = s.owners.includes(author) || s.moderators.includes(author)
     const allowed =

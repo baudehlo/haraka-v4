@@ -124,9 +124,9 @@ describe('mailing lists end to end (SMTP in, queue out)', () => {
     // RFC 8058 §4: the one-click headers are under the list domain's DKIM signature, and the copy is ARC-sealed
     assert.match(
       far?.text as string,
-      /\r\nDKIM-Signature:[^]*d=local\.test;[^]*h=[^;]*list-unsubscribe:list-unsubscribe-post/i,
+      /\r\nDKIM-Signature:[\s\S]*d=local\.test;[\s\S]*h=[^;]*list-unsubscribe:list-unsubscribe-post/i,
     )
-    assert.match(far?.text as string, /^ARC-Seal: i=1; [^]*d=local\.test;/)
+    assert.match(far?.text as string, /^ARC-Seal: i=1; [\s\S]*d=local\.test;/)
     assert.ok(s.server.health().checks.some((c) => c.name === 'lists' && c.ok))
     const local = await waitFor(
       async () => (await inbox('alice')).includes('[team] Plans') && inbox('alice'),
