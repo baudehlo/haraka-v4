@@ -9,7 +9,6 @@ import {
   advertisedPorts,
   basic,
   expectCode,
-  host,
   LineClient,
   type Login,
   MAILPIT,
@@ -162,7 +161,7 @@ async function main(): Promise<void> {
     const res = await fetch(`${t.base}/.well-known/jmap`, { headers: { authorization: basic(USERS.alice) } })
     assert(res.ok, `session ${res.status}`)
     const session = (await res.json()) as Json
-    assert(String(session.apiUrl).startsWith(`https://${host}:${ports.https}/`), `apiUrl ${session.apiUrl}`)
+    assert(String(session.apiUrl).startsWith(`https://${t.host}:${ports.https}/`), `apiUrl ${session.apiUrl}`)
     const account = session.primaryAccounts['urn:ietf:params:jmap:mail']
     const api = await fetch(`${t.base}${new URL(session.apiUrl).pathname}`, {
       method: 'POST',
@@ -261,10 +260,10 @@ async function main(): Promise<void> {
     const carddav = byType('com.apple.carddav.account')
     assert(mail && caldav && carddav, `payloads ${payloads.map((p) => p.PayloadType)}`)
     const advertised = advertisedPorts(t)
-    assert(mail.IncomingMailServerHostName === host && mail.IncomingMailServerPortNumber === advertised.imaps, 'IMAP')
+    assert(mail.IncomingMailServerHostName === t.host && mail.IncomingMailServerPortNumber === advertised.imaps, 'IMAP')
     assert(mail.OutgoingMailServerPortNumber === advertised.submissions, 'SMTP port')
-    assert(caldav.CalDAVHostName === host && caldav.CalDAVPort === ports.https && caldav.CalDAVUseSSL, 'CalDAV')
-    assert(carddav.CardDAVHostName === host && carddav.CardDAVPort === ports.https, 'CardDAV')
+    assert(caldav.CalDAVHostName === t.host && caldav.CalDAVPort === ports.https && caldav.CalDAVUseSSL, 'CalDAV')
+    assert(carddav.CardDAVHostName === t.host && carddav.CardDAVPort === ports.https, 'CardDAV')
     return `${res.headers.get('content-type')}, signature verified, plutil -lint OK`
   })
 
@@ -275,12 +274,12 @@ async function main(): Promise<void> {
     const xml = await res.text()
     const advertised = advertisedPorts(t)
     for (const want of [
-      `<hostname>${host}</hostname>`,
+      `<hostname>${t.host}</hostname>`,
       `<port>${advertised.imaps}</port>`,
       `<port>${advertised.submissions}</port>`,
     ])
       assert(xml.includes(want), `missing ${want}`)
-    assert(xml.includes(`https://${host}:${ports.https}/dav/`), 'missing the DAV URL')
+    assert(xml.includes(`https://${t.host}:${ports.https}/dav/`), 'missing the DAV URL')
     return undefined
   })
 

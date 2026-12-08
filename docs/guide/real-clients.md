@@ -7,25 +7,42 @@ Apple Mail, Calendar and Contacts (macOS and iOS), Thunderbird, DAVx⁵ and Thun
 
 Needs: Tailscale connected on this Mac and on each device, HTTPS Certificates on (admin console → DNS), Docker.
 
+Tell the example this Mac's Tailscale name and addresses, in the environment or in `examples/clients/local.env`
+(ignored by git; the environment wins):
+
+```sh
+tailscale status --json   # Self.DNSName without the trailing dot: yourmac.tailnet.ts.net
+tailscale ip              # 100.x.y.z and fd7a:115c:a1e0::…
+cat > examples/clients/local.env <<'EOF'
+HARAKA_CLIENTS_HOST=yourmac.tailnet.ts.net
+HARAKA_CLIENTS_ADDRS=100.x.y.z,fd7a:115c:a1e0::…
+EOF
+```
+
+Without them `npm run dev:clients` stops and, when Tailscale answers, prints these two lines with this Mac's values.
+`tailscale cert` issues the certificate for `HARAKA_CLIENTS_HOST`. The tracked config in `examples/clients/config`
+holds the placeholders `yourmac.tailnet.ts.net` and `100.64.0.1,fd7a:115c:a1e0::1`; each start writes it to
+`.work/clients/config` with the real values, so edit `examples/clients/config` and restart.
+
 ```sh
 npm run dev:clients            # Ctrl-C stops the server; Mailpit keeps running
 node examples/clients/check.ts # in a second terminal: 11 end-to-end checks against the running server
 ```
 
-The script checks that Tailscale is up with the name and addresses the config expects, runs `tailscale cert` into
+The script checks that Tailscale is up with that name and those addresses, runs `tailscale cert` into
 `.work/clients/tls/`, starts Mailpit (`docker` container `c-clients-mailpit`), starts the server, creates the shared
 `support@` account and some sample mail, events and contacts on the first start, and prints the URLs below.
 
 - Reset everything: stop, `rm -rf .work/clients/{accounts,blobs-pack,search,queue,dkim} .work/clients/*.sqlite*`, start.
 - Remove Mailpit: `docker rm -f c-clients-mailpit`.
-- Without Tailscale: `npm run dev:clients -- --local` binds loopback with a self-signed certificate (for the scripted
-  checks only: `node examples/clients/check.ts --local`).
+- Without Tailscale: `npm run dev:clients -- --local` binds loopback with a self-signed certificate for the placeholder
+  name and needs neither variable (for the scripted checks only: `node examples/clients/check.ts --local`).
 
 ### Ports
 
 macOS lets an unprivileged process bind ports below 1024 only on the wildcard address, and this config must not listen
-on every interface. Every listener therefore binds the Tailscale addresses (`100.94.218.127` and
-`fd7a:115c:a1e0::1d36:da7f`) on a 58xxx port. The Apple profile and Thunderbird's autoconfig file carry these ports.
+on every interface. Every listener therefore binds this Mac's Tailscale addresses (`HARAKA_CLIENTS_ADDRS`) on a 58xxx
+port. The Apple profile and Thunderbird's autoconfig file carry these ports.
 
 **iOS Mail needs IMAPS on 993.** iOS 27.2.1 Mail verifies an account on another implicit-TLS port (login, ID, close),
 but its sync connections to that port open TCP and never send a TLS ClientHello. Dovecot on a non-standard port gets
@@ -45,7 +62,7 @@ Mac's own clients from a profile downloaded after `on`. `standard-ports.sh test`
 
 | Service | Host | Port | Security |
 | --- | --- | --- | --- |
-| IMAP | `matts-macbook-pro.tail4aab45.ts.net` | 58993 | SSL/TLS |
+| IMAP | `yourmac.tailnet.ts.net` | 58993 | SSL/TLS |
 | SMTP | same | 58465 (or 58587) | SSL/TLS (or STARTTLS) |
 | POP3 | same | 58995 | SSL/TLS |
 | ManageSieve | same | 58190 | STARTTLS |
@@ -62,7 +79,7 @@ Logins are the full address with the normal password. Plaintext PLAIN/LOGIN is o
 | `alice@suite.test` | `alice-dev-password` | alias `postmaster@suite.test`; 2 events, 2 contacts, 2 messages at first start |
 | `bob@suite.test` | `bob-dev-password` | |
 | `support@suite.test` | none (shared) | alice and bob through the `helpdesk@` group: read, write, delete, send as |
-| `admin@suite.test` | `admin-dev-password` | operator, for `https://matts-macbook-pro.tail4aab45.ts.net:58443/admin/` |
+| `admin@suite.test` | `admin-dev-password` | operator, for `https://yourmac.tailnet.ts.net:58443/admin/` |
 
 Mail to any other domain goes to Mailpit (<http://127.0.0.1:58825/>). Simulate mail from outside:
 `swaks --server 127.0.0.1:58025 --from carol@example.test --to alice@suite.test`.
@@ -93,7 +110,7 @@ timestamp and the connection id in the second bracket:
 
 ### iPhone (Mail, Calendar, Contacts)
 
-1. In Safari open `https://matts-macbook-pro.tail4aab45.ts.net:58443/mobileconfig?email=alice@suite.test`, allow the download.
+1. In Safari open `https://yourmac.tailnet.ts.net:58443/mobileconfig?email=alice@suite.test`, allow the download.
 2. Settings → Profile Downloaded → Install. The profile is signed with the Tailscale HTTPS certificate ("Signed by"
    its name; "Verified" before iOS 18). Enter `alice-dev-password` when asked (mail, CalDAV, CardDAV).
 3. Look for: a "Haraka v4 (clients)" mail account, a Calendar account with "Calendar", a Contacts account with
@@ -113,24 +130,24 @@ at the top of System Settings) → Install. Use bob's profile on one device if y
 
 ### Thunderbird (desktop)
 
-1. Account Setup: name, `alice@suite.test`, password → Configure manually. IMAP `matts-macbook-pro.tail4aab45.ts.net` 58993 SSL/TLS, Normal
-   password; SMTP `matts-macbook-pro.tail4aab45.ts.net` 58465 SSL/TLS; username `alice@suite.test`. Re-test, Done.
+1. Account Setup: name, `alice@suite.test`, password → Configure manually. IMAP `yourmac.tailnet.ts.net` 58993 SSL/TLS, Normal
+   password; SMTP `yourmac.tailnet.ts.net` 58465 SSL/TLS; username `alice@suite.test`. Re-test, Done.
    (Autoconfig cannot be found from the address: `suite.test` does not resolve. The file is at
-   `https://matts-macbook-pro.tail4aab45.ts.net:58443/.well-known/autoconfig/mail/config-v1.1.xml?emailaddress=alice@suite.test`.)
-2. Calendar: New Calendar → On the Network → username `alice@suite.test`, location `https://matts-macbook-pro.tail4aab45.ts.net:58443/dav/` → Find
+   `https://yourmac.tailnet.ts.net:58443/.well-known/autoconfig/mail/config-v1.1.xml?emailaddress=alice@suite.test`.)
+2. Calendar: New Calendar → On the Network → username `alice@suite.test`, location `https://yourmac.tailnet.ts.net:58443/dav/` → Find
    Calendars.
-3. Address book: New CardDAV Address Book → username, URL `https://matts-macbook-pro.tail4aab45.ts.net:58443/dav/`.
+3. Address book: New CardDAV Address Book → username, URL `https://yourmac.tailnet.ts.net:58443/dav/`.
 
 ### Android: DAVx⁵ (calendars, contacts)
 
-1. + → Login with URL and user name: base URL `https://matts-macbook-pro.tail4aab45.ts.net:58443/dav/`, user `alice@suite.test`, password.
+1. + → Login with URL and user name: base URL `https://yourmac.tailnet.ts.net:58443/dav/`, user `alice@suite.test`, password.
 2. Contact group method: "Groups are separate vCards" (the Apple style).
 3. Tick "Calendar" and "Contacts" (the read-only "Directory" book is optional), sync. They appear in the phone's
    calendar and contacts apps.
 
 ### Android: Thunderbird for Android / K-9 Mail
 
-Add account → manual setup: IMAP `matts-macbook-pro.tail4aab45.ts.net` 58993 SSL/TLS, Normal password, username `alice@suite.test`; SMTP 58465
+Add account → manual setup: IMAP `yourmac.tailnet.ts.net` 58993 SSL/TLS, Normal password, username `alice@suite.test`; SMTP 58465
 SSL/TLS, same login. Push: Settings → folders → push for Inbox (uses IDLE).
 
 ## Checklist

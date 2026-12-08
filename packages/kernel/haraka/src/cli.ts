@@ -17,7 +17,7 @@ import {
 } from '@haraka/core'
 import { readAdminToken } from './admin-token.ts'
 import { httpSchema, readListeners, readServices, readSmtpConfig, workerCount } from './config.ts'
-import { createServer } from './create-server.ts'
+import { builtinPlugins, createServer } from './create-server.ts'
 import type { Server } from './server.ts'
 import { startSharedStore } from './store-service.ts'
 import { supervise, supervisedWorker, WORKER_READY } from './supervisor.ts'
@@ -95,8 +95,11 @@ export async function checkConfig(dir: string): Promise<string[]> {
     const raw = (await loader.raw('plugins', 'binary')) as Buffer | null | undefined
     const file = renameV3Plugins(parsePluginsFile(raw ? raw.toString('utf8') : ''), () => undefined)
     const root = path.basename(dir) === 'config' ? path.dirname(dir) : dir
+    const builtins = await builtinPlugins(dir, new Set(file.bindings.map((b) => b.plugin)))
     for (const binding of file.bindings)
-      await step(`plugin ${binding.plugin}`, () => resolvePlugin(binding, { root, fallbackDirs: [bundledPluginsDir] }))
+      await step(`plugin ${binding.plugin}`, () =>
+        resolvePlugin(binding, { root, builtins, fallbackDirs: [bundledPluginsDir] }),
+      )
   })
   await loader.close()
   return problems

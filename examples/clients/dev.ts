@@ -6,19 +6,18 @@ import { parseArgs, promisify } from 'node:util'
 import { selfSignedCertificate } from '@haraka/onboard'
 import { createDAVClient } from 'tsdav'
 import {
-  exampleConfig,
-  host,
+  localEnvFile,
   MAILPIT,
   message,
   ports,
   repo,
   sendMail,
   type Target,
-  tailnetIps,
   target,
   trustLocalCert,
   USERS,
   advertisedPorts,
+  writeConfig,
 } from './lib.ts'
 
 const run = promisify(execFile)
@@ -39,48 +38,56 @@ function fail(why: string): never {
   process.exit(1)
 }
 
+type TailscaleStatus = { BackendState?: string; Self?: { DNSName?: string; TailscaleIPs?: string[] } }
+
+async function tailscaleStatus(): Promise<TailscaleStatus> {
+  return JSON.parse((await run(TAILSCALE, ['status', '--json'])).stdout)
+}
+
+/** The `local.env` lines for this Mac, when Tailscale answers. */
+async function localEnvHint(): Promise<string> {
+  const self = (await tailscaleStatus().catch(() => ({}) as TailscaleStatus)).Self
+  if (!self?.DNSName || !self.TailscaleIPs) return ''
+  return (
+    `\nFrom tailscale status, ${path.relative(process.cwd(), localEnvFile)} would be:\n` +
+    `HARAKA_CLIENTS_HOST=${self.DNSName.replace(/\.$/, '')}\nHARAKA_CLIENTS_ADDRS=${self.TailscaleIPs.join(',')}`
+  )
+}
+
 /** Tailscale is up, this Mac has the configured name and addresses, and the HTTPS certificate is current. */
 async function tailscaleCert(t: Target): Promise<void> {
-  let status: { BackendState?: string; Self?: { DNSName?: string; TailscaleIPs?: string[] } }
+  let status: TailscaleStatus
   try {
-    status = JSON.parse((await run(TAILSCALE, ['status', '--json'])).stdout)
+    status = await tailscaleStatus()
   } catch (err) {
     fail(`cannot run ${TAILSCALE} status: ${(err as Error).message}`)
   }
   if (status.BackendState !== 'Running')
     fail(`Tailscale is ${status.BackendState ?? 'not running'}: connect it, or run with --local`)
   const name = status.Self?.DNSName?.replace(/\.$/, '')
-  if (name !== host) fail(`this Mac is ${name} on the tailnet; examples/clients/config/me says ${host}`)
+  if (name !== t.host) fail(`this Mac is ${name} on the tailnet; HARAKA_CLIENTS_HOST is ${t.host}`)
   const mine = status.Self?.TailscaleIPs ?? []
-  const missing = tailnetIps.split(',').filter((ip) => !mine.includes(ip.trim()))
+  const missing = t.addrs.split(',').filter((ip) => !mine.includes(ip.trim()))
   if (missing.length)
-    fail(`the config binds ${missing.join(', ')}, which this Mac does not have (it has ${mine.join(', ')})`)
+    fail(`HARAKA_CLIENTS_ADDRS has ${missing.join(', ')}, which this Mac does not have (it has ${mine.join(', ')})`)
   fs.mkdirSync(path.dirname(t.certFile), { recursive: true })
   try {
     // tailscale keeps the certificate cached and renews it when due
-    await run(TAILSCALE, ['cert', '--cert-file', t.certFile, '--key-file', t.keyFile, host])
+    await run(TAILSCALE, ['cert', '--cert-file', t.certFile, '--key-file', t.keyFile, t.host])
   } catch (err) {
     fail(
       `tailscale cert failed: ${(err as { stderr?: string }).stderr || (err as Error).message}\n` +
         'Turn on HTTPS Certificates at https://login.tailscale.com/admin/dns',
     )
   }
-  say(`certificate for ${host} in ${path.relative(repo, t.certFile)}`)
+  say(`certificate for ${t.host} in ${path.relative(repo, t.certFile)}`)
 }
 
-/** --local: the example config with loopback instead of the Tailscale addresses, its own data and certificate. */
-function localConfig(t: Target): void {
-  fs.mkdirSync(t.configDir, { recursive: true })
-  for (const file of fs.readdirSync(exampleConfig)) {
-    const text = fs.readFileSync(path.join(exampleConfig, file), 'utf8')
-    fs.writeFileSync(
-      path.join(t.configDir, file),
-      text.replaceAll(tailnetIps, '127.0.0.1,::1').replaceAll('.work/clients/', '.work/clients-local/'),
-    )
-  }
+/** --local: a self-signed certificate for the name and `localhost`. */
+function localCert(t: Target): void {
   if (!fs.existsSync(t.certFile)) {
     fs.mkdirSync(path.dirname(t.certFile), { recursive: true })
-    const { key, cert } = selfSignedCertificate([host, 'localhost'], { days: 365 })
+    const { key, cert } = selfSignedCertificate([t.host, 'localhost'], { days: 365 })
     fs.writeFileSync(t.keyFile, key, { mode: 0o600 })
     fs.writeFileSync(t.certFile, cert)
   }
@@ -340,7 +347,7 @@ function urls(t: Target, mail: ReturnType<typeof advertisedPorts>): string {
   const b = t.base
   const lines = [
     '',
-    `Haraka v4 for real clients (${t.mode === 'local' ? 'LOCAL: loopback, self-signed certificate' : `Tailscale ${tailnetIps}`})`,
+    `Haraka v4 for real clients (${t.mode === 'local' ? 'LOCAL: loopback, self-signed certificate' : `Tailscale ${t.addrs}`})`,
     '',
     `  Webmail         ${b}/webmail/      alice@suite.test / alice-dev-password, bob@suite.test / bob-dev-password`,
     `  Admin           ${b}/admin/        admin@suite.test / admin-dev-password`,
@@ -349,10 +356,10 @@ function urls(t: Target, mail: ReturnType<typeof advertisedPorts>): string {
     `  CalDAV/CardDAV  ${b}/dav/          (DAVx5: "Login with URL and user name")`,
     `  JMAP session    ${b}/.well-known/jmap`,
     `  Thunderbird     ${b}/.well-known/autoconfig/mail/config-v1.1.xml?emailaddress=alice@suite.test`,
-    `  IMAP            ${host}:${mail.imaps}  SSL/TLS, normal password, login = full address`,
-    `  SMTP            ${host}:${mail.submissions} SSL/TLS, or :${mail.submission} STARTTLS; same login`,
-    `  POP3            ${host}:${mail.pop3s}  SSL/TLS`,
-    `  ManageSieve     ${host}:${mail.managesieve}  STARTTLS`,
+    `  IMAP            ${t.host}:${mail.imaps}  SSL/TLS, normal password, login = full address`,
+    `  SMTP            ${t.host}:${mail.submissions} SSL/TLS, or :${mail.submission} STARTTLS; same login`,
+    `  POP3            ${t.host}:${mail.pop3s}  SSL/TLS`,
+    `  ManageSieve     ${t.host}:${mail.managesieve}  STARTTLS`,
     `  Shared account  support@suite.test (alice and bob; the webmail From menu, IMAP "Other Users")`,
     `  Mailpit         http://127.0.0.1:${MAILPIT.ui}/   (every message to another domain)`,
     `  Inject inbound  swaks --server 127.0.0.1:${ports.mx} --from you@example.test --to alice@suite.test`,
@@ -372,8 +379,14 @@ async function main(): Promise<void> {
     options: { local: { type: 'boolean' }, 'no-mailpit': { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
   })
   if (values.help) return void process.stdout.write(`${USAGE}\n`)
-  const t = target(values.local === true)
-  if (t.mode === 'local') localConfig(t)
+  let t: Target
+  try {
+    t = target(values.local === true)
+  } catch (err) {
+    fail(`${(err as Error).message}${await localEnvHint()}`)
+  }
+  writeConfig(t)
+  if (t.mode === 'local') localCert(t)
   else await tailscaleCert(t)
   if (!values['no-mailpit']) await mailpit()
   const mail = advertisedPorts(t)

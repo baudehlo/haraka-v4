@@ -9,3 +9,4 @@ bench/v3/work/
 /data/
 .DS_Store
 admin.token
+examples/clients/local.env

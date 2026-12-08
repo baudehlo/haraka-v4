@@ -112,6 +112,15 @@ describe('the haraka CLI', () => {
     fs.writeFileSync(path.join(root, 'config', 'plugins'), 'present\n')
   })
 
+  it('config check accepts the built-in plugins quickstart writes', async () => {
+    fs.writeFileSync(path.join(root, 'config', 'plugins'), 'spf\ndkim\ndkim_sign\nimip\npresent\n')
+    try {
+      assert.deepEqual(await checkConfig(path.join(root, 'config')), [])
+    } finally {
+      fs.writeFileSync(path.join(root, 'config', 'plugins'), 'present\n')
+    }
+  })
+
   it('config check refuses a directory that does not exist, instead of passing an empty config', async () => {
     const a = io()
     const missing = path.join(root, 'nowhere')

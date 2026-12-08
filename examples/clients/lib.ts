@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import tls from 'node:tls'
+import { parseEnv } from 'node:util'
 
 /** Settings of the clients example, read from its config so the scripts and the server never disagree. */
 export const repo = path.resolve(import.meta.dirname, '../..')
@@ -37,9 +38,34 @@ const ini = (file: string, section: string, key: string): string => {
 }
 const portOf = (address: string) => Number(address.slice(address.lastIndexOf(':') + 1))
 
-export const host = fs.readFileSync(path.join(exampleConfig, 'me'), 'utf8').trim()
-/** The Tailscale addresses every client-facing listener binds (http.ini, smtp.ini, imap.ini, ...). */
-export const tailnetIps = ini('http.ini', 'main', 'host')
+/**
+ * The placeholder name (`me`) and addresses (http.ini) in the tracked config. `writeConfig` replaces them in every file:
+ * listener sections and `me` are read raw, without `${env:…}` refs.
+ */
+const template = {
+  host: fs.readFileSync(path.join(exampleConfig, 'me'), 'utf8').trim(),
+  addrs: ini('http.ini', 'main', 'host'),
+}
+export const localEnvFile = path.join(import.meta.dirname, 'local.env')
+
+/** This Mac on the tailnet: its name and the addresses every client-facing listener binds (comma-separated). */
+export interface Tailnet {
+  readonly host: string
+  readonly addrs: string
+}
+
+/** HARAKA_CLIENTS_HOST and HARAKA_CLIENTS_ADDRS from the environment, else from the ignored `local.env`. */
+export function tailnet(env: NodeJS.ProcessEnv = process.env, file = localEnvFile): Tailnet {
+  const local = fs.existsSync(file) ? parseEnv(fs.readFileSync(file, 'utf8')) : {}
+  const host = env.HARAKA_CLIENTS_HOST ?? local.HARAKA_CLIENTS_HOST
+  const addrs = env.HARAKA_CLIENTS_ADDRS ?? local.HARAKA_CLIENTS_ADDRS
+  if (!host || !addrs)
+    throw new Error(
+      `set HARAKA_CLIENTS_HOST (this Mac's Tailscale name) and HARAKA_CLIENTS_ADDRS (its Tailscale addresses, ` +
+        `comma-separated) in the environment or in ${path.relative(process.cwd(), file)} (docs/guide/real-clients.md)`,
+    )
+  return { host, addrs }
+}
 export const ports = {
   https: Number(ini('http.ini', 'main', 'port')),
   imaps: portOf(ini('imap.ini', 'listener', 'imaps')),
@@ -55,7 +81,7 @@ export const ports = {
  * Where the scripts reach the server. `tailnet`: the Tailscale name and its real certificate. `local`: the same config
  * bound to loopback (`--local`) with a self-signed certificate for the name and `localhost`.
  */
-export interface Target {
+export interface Target extends Tailnet {
   readonly mode: 'tailnet' | 'local'
   /** The work directory: data, logs and certificates. */
   readonly work: string
@@ -69,18 +95,33 @@ export interface Target {
   readonly logFile: string
 }
 
-export function target(local: boolean): Target {
+export function target(
+  local: boolean,
+  mac: Tailnet = local ? { ...template, addrs: '127.0.0.1,::1' } : tailnet(),
+): Target {
   const work = path.join(repo, '.work', local ? 'clients-local' : 'clients')
-  const connect = local ? 'localhost' : host
+  const connect = local ? 'localhost' : mac.host
   return {
+    ...mac,
     mode: local ? 'local' : 'tailnet',
     work,
-    configDir: local ? path.join(work, 'config') : exampleConfig,
+    configDir: path.join(work, 'config'),
     connect,
     base: `https://${connect}:${ports.https}`,
-    certFile: path.join(work, 'tls', `${host}.crt`),
-    keyFile: path.join(work, 'tls', `${host}.key`),
+    certFile: path.join(work, 'tls', `${mac.host}.crt`),
+    keyFile: path.join(work, 'tls', `${mac.host}.key`),
     logFile: path.join(work, 'haraka.log'),
+  }
+}
+
+/** The example config with the target's name and addresses (and, for `local`, its work directory). */
+export function writeConfig(t: Target): void {
+  fs.mkdirSync(t.configDir, { recursive: true })
+  for (const file of fs.readdirSync(exampleConfig)) {
+    let text = fs.readFileSync(path.join(exampleConfig, file), 'utf8')
+    text = text.replaceAll(template.addrs, t.addrs).replaceAll(template.host, t.host)
+    if (t.mode === 'local') text = text.replaceAll('.work/clients/', '.work/clients-local/')
+    fs.writeFileSync(path.join(t.configDir, file), text)
   }
 }
 
@@ -102,9 +143,11 @@ export class LineClient {
   #buf = ''
   #lines: string[] = []
   #wake: (() => void) | null = null
+  readonly #servername: string
 
-  private constructor(socket: net.Socket | tls.TLSSocket) {
+  private constructor(socket: net.Socket | tls.TLSSocket, servername: string) {
     this.#socket = socket
+    this.#servername = servername
     this.#attach(socket)
   }
 
@@ -125,12 +168,12 @@ export class LineClient {
 
   static async open(t: Target, port: number, secure: boolean): Promise<LineClient> {
     const socket = secure
-      ? tls.connect({ host: t.connect, port, servername: host })
+      ? tls.connect({ host: t.connect, port, servername: t.host })
       : net.connect({ host: t.connect, port })
     await new Promise((resolve, reject) =>
       socket.once(secure ? 'secureConnect' : 'connect', resolve).once('error', reject),
     )
-    return new LineClient(socket)
+    return new LineClient(socket, t.host)
   }
 
   /** Lines up to and including the first that matches `until` (10 s at most). */
@@ -162,7 +205,7 @@ export class LineClient {
   }
 
   async starttls(): Promise<void> {
-    const secure = tls.connect({ socket: this.#socket as net.Socket, servername: host })
+    const secure = tls.connect({ socket: this.#socket as net.Socket, servername: this.#servername })
     await new Promise((resolve, reject) => secure.once('secureConnect', resolve).once('error', reject))
     this.#socket = secure
     this.#attach(secure)
