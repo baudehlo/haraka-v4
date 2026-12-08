@@ -44,7 +44,6 @@ import {
   outbound as legacyOutbound,
   registry as legacyRegistry,
   renameV3Plugins,
-  stopLegacyConfigWatchers,
 } from '@haraka/legacy'
 import { createFsQueueStore, queueStoreRef } from '@haraka/queue'
 import {
@@ -221,10 +220,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
       : { kind: 'directory', dir: configDir, watch: (options.config as { watch?: boolean }).watch ?? false },
     bootLog,
   )
-  teardown.push(async () => {
-    await loader.close()
-    if (configDir !== null) stopLegacyConfigWatchers(configDir)
-  })
+  teardown.push(() => loader.close())
   const logCfg = (await loader.load('log.ini', logSchema)).current().value.main
   const sinks = options.log?.sinks ?? [sinkFor(logCfg.format, (l) => process.stdout.write(`${l}\n`), logCfg.timestamps)]
   const level = options.log?.level ?? logCfg.level

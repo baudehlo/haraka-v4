@@ -4,7 +4,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, afterEach, before, describe, it } from 'node:test'
 
-import { stopLegacyConfigWatchers } from '../src/config-memo.ts'
 import { Plugin } from '../src/plugin.ts'
 
 // Outside any node_modules tree: the plugin finds no haraka-* of its own, so it gets @haraka/legacy's.
@@ -36,10 +35,7 @@ before(() => {
   )
 })
 
-after(() => {
-  stopLegacyConfigWatchers(tmp)
-  fs.rmSync(tmp, { recursive: true, force: true })
-})
+after(() => fs.rmSync(tmp, { recursive: true, force: true }))
 
 afterEach(() => {
   delete process.env.HARAKA_TEST_ROOT

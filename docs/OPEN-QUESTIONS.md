@@ -32,14 +32,15 @@ new), and a date when `latest` moves from v3 to v4. Prereleases go to `next` unt
 - Publishing: npm trusted publishing must be set up for workflows in that repo.
 - Decides: Matt, with Matt Simerson.
 
-### @haraka/config 2.1.1, then delete `config-memo.ts`
+### An install's own `haraka-config` 1.x
 
-`@haraka/legacy` keeps `src/config-memo.ts` (memoised `config.get()`, a CPU fix for v3 plugins and haraka-results) and
-`stopLegacyConfigWatchers` (the config watcher's debounce timer is not unref'd) as workarounds for the npm config
-loader. Once the 2.1.1 release carries both fixes, delete them. Its path-escape checks (`config.get('../../x')`) must
-move upstream with that release or stay here, with their test in `test/security/guards.test.ts`.
+`projectConfig` gives v3 plugins the install's own `haraka-config` (1.x, e.g. hoisted from a plugin's dependencies)
+before `@haraka/config` 2.2. 1.x re-stats a missing file on every `get()`, so `@haraka/legacy` keeps
+`src/config-memo.ts` for that copy only (the bench's v4 instances use bench/v3's 1.8.0: without the memo, +50-75% CPU
+per message). Using `@haraka/config` for every install would delete the memo, at the cost of v3's read-at-once for a
+file created at run time.
 
-- Decides: Matt (release timing).
+- Decides: Matt.
 
 ### v4 built-ins that duplicate haraka org repos
 

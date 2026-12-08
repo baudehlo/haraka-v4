@@ -6,7 +6,6 @@ import { after, afterEach, before, describe, it } from 'node:test'
 
 import * as constants from '@haraka/constants'
 
-import { stopLegacyConfigWatchers } from '../src/config-memo.ts'
 import { Plugin, loadAndCompile, newGlobals, registry } from '../src/plugin.ts'
 import { logger } from '../src/logger.ts'
 import * as outbound from '../src/outbound.ts'
@@ -62,10 +61,7 @@ console.log('plain says hi')
   write('core/plugins/package_dir/main.js', 'exports.from_dir = true')
 })
 
-after(() => {
-  stopLegacyConfigWatchers(tmp)
-  fs.rmSync(tmp, { recursive: true, force: true })
-})
+after(() => fs.rmSync(tmp, { recursive: true, force: true }))
 
 afterEach(() => {
   delete process.env.HARAKA_TEST_ROOT

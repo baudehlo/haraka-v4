@@ -131,9 +131,14 @@ describe('bundled v3 plugins, unchanged, through createServer', () => {
       assert.equal(last(no), '550 5.7.1 I cannot deliver mail for <user@elsewhere.test>')
       const local = await session(s.port, { ehlo: 'relay.test', from: 'me@test.com', to: ['far@elsewhere.test'] })
       assert.match(local[2] as string, /^250 /)
+      // read as missing above: @haraka/config sees the new file when its watcher reloads it (5 s debounce)
       fs.writeFileSync(path.join(cfg(), 'host_list.anti_spoof'), 'true\n')
-      const spoof = await session(s.port, { from: 'ceo@test.com' })
-      assert.equal(spoof[1], "550 5.7.1 Mail from domain 'test.com' is not allowed from your host")
+      const refused = "550 5.7.1 Mail from domain 'test.com' is not allowed from your host"
+      await waitFor(
+        async () => (await session(s.port, { from: 'ceo@test.com' }))[1] === refused,
+        'the anti_spoof reload',
+        { timeoutMs: 15_000, intervalMs: 250 },
+      )
     } finally {
       fs.rmSync(path.join(cfg(), 'host_list.anti_spoof'), { force: true })
       await s.stop()

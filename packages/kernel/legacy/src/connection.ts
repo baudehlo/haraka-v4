@@ -15,10 +15,6 @@ import { v3Module } from './v3-modules.ts'
 
 const states = constants.connection.state
 
-const here = createRequire(import.meta.url)
-// haraka-results reads results.ini through its own haraka-config on every `new ResultStore()` (each transaction)
-memoizeConfigReads(createRequire(here.resolve('@haraka/results'))('@haraka/config'))
-
 type Client = Record<string, any>
 type Server = Record<string, any>
 type Cfg = Record<string, any>
@@ -361,7 +357,7 @@ export function projectConfig(root = process.cwd()) {
   try {
     config = createRequire(`${root}/package.json`)('haraka-config')
   } catch {
-    config = v3Module('haraka-config')
+    return v3Module('haraka-config')
   }
   memoizeConfigReads(config)
   return config
