@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(webmail): S/MIME sign, verify, encrypt, decrypt
+- feat(webmail): [smime] enabled and trust roots
+- feat(webmail): S/MIME trusts the system CA store too
 - fix(retention): skip a scheduled run once stop() began
 - feat: run queue store=sqlite without the suite
 - refactor: move BlobStore to @haraka/core/blob
