@@ -293,14 +293,14 @@ key = ${file:/etc/haraka/tls/key.pem}
 
 ## Performance against v3, KumoMTA and Stalwart
 
-Same EC2 pair, load generator and messages. v4 and KumoMTA fsync before each `250`; v3 and Stalwart don't.
+Same EC2 pair, load generator and messages. "No fsync": the server answers `250` before the message is on disk.
 
-| Workload                               | Haraka v3 | v4 (durable) | v4 (no fsync) | KumoMTA |  Stalwart |
-| -------------------------------------- | --------: | -----------: | ------------: | ------: | --------: |
-| SMTP in → relay, 2 KB, delivered msg/s |     3,107 |        2,612 |     **8,471** |   1,210 |     6,265 |
-| The same with STARTTLS, msg/s          |     1,921 |        2,174 |         3,093 |   1,297 | **3,775** |
-| Outbound drain, 20k × 4 KB, msg/s      |     4,287 |        8,786 |    **14,771** |    323¹ |     5,353 |
-| Peak memory, relay (MB)                |     2,930 |        1,323 |         1,750 | **123** |       717 |
+| Workload                               | Haraka v3 (no fsync) | v4 (durable) | v4 (no fsync) | KumoMTA (durable) | Stalwart (no fsync) |
+| -------------------------------------- | -------------------: | -----------: | ------------: | ----------------: | ------------------: |
+| SMTP in → relay, 2 KB, delivered msg/s |                3,107 |        2,612 |     **8,471** |             1,210 |               6,265 |
+| The same with STARTTLS, msg/s          |                1,921 |        2,174 |         3,093 |             1,297 |           **3,775** |
+| Outbound drain, 20k × 4 KB, msg/s      |                4,287 |        8,786 |    **14,771** |              323¹ |               5,353 |
+| Peak memory, relay (MB)                |                2,930 |        1,323 |         1,750 |           **123** |                 717 |
 
 <p class="muted">Medians. ¹ KumoMTA's drain ranged 320–7,527 msg/s across runs. Full method, Postfix and Dovecot rows,
 and min–max ranges in docs/BENCHMARKS.md.</p>
@@ -311,7 +311,7 @@ and min–max ranges in docs/BENCHMARKS.md.</p>
 
 ![w:1120](images/bench-relay.png)
 
-<p class="muted">2 KB messages, 50 sessions, 100 messages per session. Hatched bars: no fsync before the <code>250</code>.</p>
+<p class="muted">2 KB messages, 50 sessions, 100 messages per session. Hatched bars do not fsync before the <code>250</code>: Haraka v4 with fsync off, Haraka v3 and Stalwart.</p>
 
 ---
 
@@ -319,7 +319,7 @@ and min–max ranges in docs/BENCHMARKS.md.</p>
 
 ![w:1120](images/bench-drain.png)
 
-<p class="muted">4 KB messages to one sink. Hatched bars: no fsync before the <code>250</code>.</p>
+<p class="muted">4 KB messages to one sink. Hatched bars do not fsync before the <code>250</code>: Haraka v4 with fsync off, Haraka v3 and Stalwart.</p>
 
 ---
 
