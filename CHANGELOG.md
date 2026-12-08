@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(haraka): run pre_send_trans_email on DSNs
+- fix(cli): -c sets HARAKA for every command
 - fix(haraka): name haraka-suite for suite plugins
 - fix(haraka): name haraka-suite for suite commands
 - docs: run the haraka bin, not src/cli.ts
