@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- test: fix two CI timing races
 - feat(queue-sqlite): QueueStore on node:sqlite
 - feat(haraka): queue.ini store = sqlite
 - feat(queue): export makeAddress
