@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(outbound): traffic shaping by MX site and pool
+- feat(outbound): automated backoff with TTL overrides
+- feat(haraka): haraka shaping import kumo
+- fix(outbound): keep a 421 reply to MAIL or RCPT
 - feat(lists): mailing lists service
 - feat(deliver): hand mailing lists their mail
 - feat(mailauth): reseal changed copies; DMARC lookup
