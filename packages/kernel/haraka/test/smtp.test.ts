@@ -96,6 +96,23 @@ describe('SMTP inbound through the real server', () => {
     await c.closed
   })
 
+  it('MAIL FROM needs a domain; RCPT TO:<postmaster> does not (RFC 5321 §4.1.2, §4.1.1.3; v3 #3711)', async () => {
+    const c = await Client.connect(s.port)
+    await c.read()
+    await c.send('EHLO client.test')
+    for (const sender of ['<postmaster>', '<Postmaster>', 'postmaster']) {
+      assert.match(
+        await c.send(`MAIL FROM:${sender}`),
+        /^501 5\.1\.7 Invalid MAIL FROM address .*: a domain is required$/,
+        sender,
+      )
+    }
+    assert.match(await c.send('MAIL FROM:<>'), /^250 /)
+    // parsed and handed to the rcpt hooks, which here accept no recipient without a domain
+    assert.equal(await c.send('RCPT TO:<postmaster>'), '550 5.7.1 I cannot deliver mail for <postmaster>')
+    c.close()
+  })
+
   it('Received: an IPv6 client as an address literal, the envelope sender in a comment (RFC 5321 §4.4)', async () => {
     const c = s.server.inject('mx', { ip: '::1', port: 1 })
     await c.read()

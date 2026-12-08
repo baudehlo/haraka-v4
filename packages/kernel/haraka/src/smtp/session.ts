@@ -506,6 +506,11 @@ export class SessionDriver implements CompatHost {
     } catch (err) {
       return this.#submit(r(501, '5.1.7', `Invalid MAIL FROM address <${raw}>: ${(err as Error).message}`))
     }
+    // the parser takes a bare <postmaster>, which RFC 5321 §4.1.1.3 allows only in RCPT TO; a reverse-path (§4.1.2)
+    // is <> or has a domain
+    if (!from.isNull() && !from.host) {
+      return this.#submit(r(501, '5.1.7', `Invalid MAIL FROM address <${raw}>: a domain is required`))
+    }
     const refused = await this.#checkSender((sub, signal) => checkMailFrom(sub, raw, signal))
     if (refused !== null) return this.#submit(refused)
     const txn = s.begin()
