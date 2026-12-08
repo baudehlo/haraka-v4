@@ -127,5 +127,5 @@ runs against every driver.
 - `AccountStore.myRights` (system opens) returns the owner's rights; protocols get checked rights from the
   sharing views.
 - QRESYNC `seqMatch` is ignored.
-- Mail tombstones are never trimmed: nothing calls `trimTombstones` on a schedule yet.
-- Groupware: no automatic tombstone trimming; deleting a very large collection is one commit past the step budget.
+- Tombstones are trimmed only by `@haraka/retention`'s `[tombstones] max_age`; unset, nothing calls `trimTombstones`.
+- Groupware: deleting a very large collection is one commit past the step budget.

@@ -83,14 +83,6 @@ The `deliver_encrypt` transform hook is the place it would run.
 - Options: no; a plugin on `deliver_encrypt`; built in with key management in the webmail.
 - Decides: Matt.
 
-### Tombstone trimming
-
-Expunged mail and deleted calendar and contact objects leave tombstones that nothing trims, so stores grow and
-`/changes`, QRESYNC and DAV sync never need a full resync. Trimming needs a retention period.
-
-- Options: a scheduled trim with a retention setting (for example 30 days); a `haraka store` command only; keep all.
-- Decides: Matt.
-
 ## Behaviour to confirm
 
 ### Password change keeps app passwords

@@ -22,6 +22,8 @@ It extends `haraka` through its extension seam; `haraka` imports nothing from he
   `recipientCheckRef` and `directDeliverRef` to the SMTP session.
 - `createServer(options)`: `haraka`'s with the suite, plus the library-mode `store` option (injected drivers).
 - `rspamd_learn`: a move into `\Junk` learns spam, out of it (not to `\Trash`) ham (`@haraka/rspamd` `learn`).
+- Retention (`retention.ini [main] enabled`, `@haraka/retention`): the `store` service passes the legal hold to the
+  mail and groupware stores, mounts `/api/v1/retention` and, in the first process, schedules the retention job.
 
 ## Public API
 
@@ -34,6 +36,8 @@ haraka mcp [-c <dir>]           MCP operator tools over stdio (HARAKA_TOKEN, or 
 haraka auth -c <dir> <command>  users, domains, aliases, passwords (a bad command opens nothing)
 haraka blob verify|repair|rebuild <dir>
 haraka store verify [--repair] [account...] [-c <dir>]
+haraka store retention [--dry-run] [-c <dir>]   run the retention policies now
+haraka store export <login> [-c <dir>]          export a principal's mailbox to the archive store
 haraka quickstart <domain>      write a working suite install (@haraka/bundle)
 ```
 
@@ -52,11 +56,12 @@ Only `haraka` declares the `haraka` bin: a second package declaring it fails a g
 | `deliver.ini` | `[main] concurrency` (32), `direct_local` (false), `max_in_memory` (1MB: messages up to it are held in memory and stored in one RPC; larger ones are streamed from the queue file or spool, and Sieve reads them through that stream), `max_expansion` (10000), `[srs] secret`, `[vacation] unverified` (`inherit`\|`drop`\|`send`), optional `[listener:lmtp]` |
 | `arc.ini [seal]` | `enabled` (true), `domain` (unset: nothing is sealed), `authserv_id` (`config/me`), `timeout` (`20s`): the deliver service seals every alias, list and Sieve redirect copy with ARC as `domain`, signed with its first DKIM key (`@haraka/mailauth` `createArcSealer`; the `[main]`/`[skip]` keys are the `arc` check's) |
 | `dav.ini` | groupware limits and default collection names (see `@haraka/dav`) |
+| `retention.ini` | retention policies, legal holds, archiving, exports, tombstone trimming (see `@haraka/retention`); off by default |
 
 ## Depends on / used by
 
 - Depends on: `haraka` and every suite package (`auth`, `store`, `store-sqlite`, `store-postgres`, `blob-fs`,
-  `blob-pack`, `blob-s3`, `search-fts5`, `search-postgres`, `notify`, `groupware`, `deliver`, `sieve`, `imap`, `pop3`,
+  `blob-pack`, `blob-s3`, `search-fts5`, `search-postgres`, `notify`, `groupware`, `retention`, `deliver`, `sieve`, `imap`, `pop3`,
   `jmap`, `dav`, `managesieve`, `webmail`, `admin-ui`, `autoconfig`, `onboard`, `mcp`, `otel`, `bundle`).
 - Used by: installs of the full server, the tests of the suite packages.
 
