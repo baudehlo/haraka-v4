@@ -4,7 +4,7 @@ import type { Cancellable, DnsResolver, Logger } from '@haraka/core'
 import { type Infer, schema } from '@haraka/config/schema'
 import { deliveryLogContext } from '@haraka/queue'
 import type { QueueItem } from '@haraka/queue'
-import { authenticate, type ARCResult, type AuthenticateResult, type SPFResult } from 'mailauth'
+import { authenticate, type ARCResult, type AuthenticateResult, type SPFResult, sealMessage } from 'mailauth'
 import { mailauthResolver } from './resolver.ts'
 
 /** `arc.ini [seal]`: what this server forwards gets an ARC set (RFC 8617). */
@@ -45,6 +45,11 @@ export interface ArcSealerOptions {
 export interface ArcSealInput {
   readonly item: QueueItem
   readonly body: ReadableStream<Uint8Array>
+  /**
+   * The message as it arrived, when `body` was changed since (a mailing list's Subject prefix and From rewrite): the
+   * checks run on this one, so the ARC-Authentication-Results record what arrived, and the seal covers `body`.
+   */
+  readonly received?: ReadableStream<Uint8Array>
   readonly signal?: Cancellable
 }
 
@@ -106,7 +111,7 @@ function summary(result: AuthenticateResult): string {
 export function createArcSealer(o: ArcSealerOptions): ArcSealer {
   const domain = o.domain.toLowerCase()
   const timeoutMs = o.timeoutMs ?? DEFAULT_SEAL_TIMEOUT_MS
-  return async ({ item, body, signal }) => {
+  return async ({ item, body, received, signal }) => {
     const log = o.log.child({ ...deliveryLogContext(item), origin: 'arc' })
     let key: ArcKey | undefined
     try {
@@ -119,31 +124,45 @@ export function createArcSealer(o: ArcSealerOptions): ArcSealer {
       log.warn(`not sealed: no DKIM key for ${domain}`)
       return null
     }
-    const verify = authenticate(Readable.fromWeb(body as never), {
+    const sealWith = { signingDomain: domain, selector: key.selector, privateKey: pemOf(key.privateKey) }
+    const options = {
       ip: item.origin.remoteIp ?? undefined,
       sender: item.mailFrom.address,
       mta: o.me,
       resolver: mailauthResolver(o.dns, signal),
-      seal: { signingDomain: domain, selector: key.selector, privateKey: pemOf(key.privateKey) },
       // BIMI fetches logos over HTTPS and is no part of an ARC set
       disableBimi: true,
-    })
+    }
+    const verify = async (): Promise<{ result: AuthenticateResult; headers: string }> => {
+      if (!received) {
+        const result = await authenticate(Readable.fromWeb(body as never), { ...options, seal: sealWith })
+        return { result, headers: result.headers }
+      }
+      const result = await authenticate(Readable.fromWeb(received as never), options)
+      const set = await sealMessage(Readable.fromWeb(body as never), {
+        ...sealWith,
+        authResults: arcOf(result).authResults as string,
+        cv: arcOf(result).status.result,
+      })
+      return { result, headers: set.toString() }
+    }
     let timer: NodeJS.Timeout | undefined
     let result: AuthenticateResult
+    let headers: string
     try {
-      result = await Promise.race([
-        verify,
+      ;({ result, headers } = await Promise.race([
+        verify(),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs)
         }),
-      ])
+      ]))
     } catch (err) {
       log.warn('not sealed', err as Error)
       return null
     } finally {
       clearTimeout(timer)
     }
-    const fields = headerFields(result.headers)
+    const fields = headerFields(headers)
     const arc = ARC_HEADERS.map((name) => fields.find((f) => f.name.toLowerCase() === name.toLowerCase()))
     if (arc.some((f) => f === undefined)) {
       log.info(`not sealed: ${noSet(result)}`)

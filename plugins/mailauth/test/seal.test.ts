@@ -122,6 +122,22 @@ describe('createArcSealer (the port of haraka-plugin-arc)', () => {
     assert.equal((tampered.arc || undefined)?.status.result, 'fail')
   })
 
+  it('with the message as received, records its checks and seals the changed message (a mailing list)', async () => {
+    const { seal } = hop('forward.test')
+    const raw = authorMessage()
+    const changed = raw
+      .replace('Subject: Invoice', 'Subject: [team] Invoice')
+      .replace('From: Boss <boss@author.test>', 'From: Boss via Team <team@forward.test>')
+    const block = await seal({ item: forwarded('boss@author.test'), body: body(changed), received: body(raw) })
+    assert.match(block as string, /^ARC-Seal: i=1; a=rsa-sha256; t=\d+; cv=none; d=forward\.test; s=arc;/)
+    const { arc } = await verifyArc(`${block}${changed}`)
+    assert.ok(arc)
+    assert.equal(arc.status.result, 'pass')
+    const seen = arc.authenticationResults
+    assert.equal(seen?.dkim[0]?.result, 'pass')
+    assert.equal(seen?.dmarc.result, 'pass')
+  })
+
   it('a second hop seals over the existing set: i=2 cv=pass', async () => {
     const first = hop('forward.test')
     const sealed = `${(await first.seal({ item: forwarded('boss@author.test'), body: body(authorMessage()) })) as string}${authorMessage()}`

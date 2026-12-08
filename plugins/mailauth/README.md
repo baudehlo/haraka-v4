@@ -38,7 +38,10 @@ service.
 - `verifySpf`, `verifyDkim`, `verifyArc`, `verifyDmarc`, `verificationsOf` (results shared per transaction so DMARC
   reuses SPF and DKIM), `mailauthResolver(dns, signal)`.
 - Sealing: `createArcSealer({ domain, keys, dns, me, log, timeoutMs? })` → `ArcSealer`, a function of the forwarded
-  queue item and its outgoing body that returns the ARC header block or null.
+  queue item and its outgoing body that returns the ARC header block or null. With `received` (the message as it
+  arrived) the checks run on that one and the seal covers the changed `body` (mailing lists).
+- `dmarcPolicy(domain, dns)` → `none` | `quarantine` | `reject` | null: the DMARC policy for a From domain
+  (`sp` for a subdomain under its Organizational Domain's record); a DNS failure throws.
 - Config shapes: `authConfigShape`, `authResultsConfigShape`, `junkConfigShape`, `arcSealShape` (`arcSealConfig`).
 
 ## Configuration
