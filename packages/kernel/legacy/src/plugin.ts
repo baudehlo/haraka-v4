@@ -75,7 +75,7 @@ const projectRoot = () => process.env.HARAKA_TEST_ROOT ?? process.env.HARAKA ?? 
  */
 function v3Timeout(name: string, fallback?: number): number {
   const root = projectRoot()
-  const config = projectConfig(root).module_config(root)
+  const config = projectConfig().module_config(root)
   for (const file of fallback === undefined ? [`${name}.timeout`, 'plugin_timeout'] : [`${name}.timeout`]) {
     const t = Number.parseFloat(config.get(file, { no_watch: true }))
     if (!Number.isNaN(t)) return t
@@ -172,7 +172,7 @@ export class Plugin {
   }
 
   _get_config() {
-    const config = projectConfig(projectRoot())
+    const config = projectConfig()
     if (this.hasPackageJson)
       return config.module_config(path.dirname(this.plugin_path as string), process.env.HARAKA || projectRoot())
     if (process.env.HARAKA) return config.module_config(projectRoot(), process.env.HARAKA)
@@ -225,6 +225,8 @@ export class Plugin {
     const fromPlugin = createRequire(this.plugin_path as string)
     return (module: string) => {
       if (module === './config') return this.config
+      // also over an install's own copy: projectConfig() explains why
+      if (module === 'haraka-config') return projectConfig()
       // v3 bundled plugins reach core modules by relative path; v4 has the outbound shim in their place
       if (module === '../outbound' || module === './outbound') return outbound
       if (!module.startsWith('.')) return requireBare(fromPlugin, module)

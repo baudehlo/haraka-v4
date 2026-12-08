@@ -72,9 +72,10 @@ only dotted-quad IPv4 and ports up to 65535, and `get_mx` fails on a temporary A
 no MX. Still different: `utils.to_object` throws a `TypeError` (was a string), `HostPool#probe_dead_host` returns a
 promise, DSN objects refuse reply codes over three digits, `results.push()` onto a non-list value appends to it, and
 `this.config` refuses an ES-module `.js` config file. No plugin in Haraka core or its npm plugin list calls these;
-open an issue if yours needs v3's behaviour back. npm plugins keep the library versions they depend on. Without a
-`haraka-config` of the install's own, `this.config` reads a file created after a lookup found it missing once the
-watcher reloads it, about 5 s later (v3: on the next `get()`).
+open an issue if yours needs v3's behaviour back. npm plugins keep the library versions they depend on. `this.config`
+and a plain plugin's `require('haraka-config')` are `@haraka/config` 2, also when the install has its own
+`haraka-config` 1.x: a file created after a lookup found it missing is read once the watcher reloads it, about 5 s
+later (v3: on the next `get()`).
 
 **Stricter SMTP**:
 

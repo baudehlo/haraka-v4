@@ -18,7 +18,7 @@ it('a process exits once its work is done while a changed v3 config waits to rel
     import fs from 'node:fs'
     import { projectConfig } from ${JSON.stringify(connection)}
     const root = ${JSON.stringify(root)}
-    projectConfig(root).module_config(root).get('x.ini', () => {})
+    projectConfig().module_config(root).get('x.ini', () => {})
     fs.writeFileSync(root + '/config/x.ini', '[main]\\nv=2\\n')
     await new Promise((r) => setTimeout(r, 500))
     console.log('done')
