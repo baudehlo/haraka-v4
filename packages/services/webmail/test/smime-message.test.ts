@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
-import { binary, bytesOf, parseEntity, readable } from '../src/smime/mime.ts'
+import { binary, bytesOf, parseEntity, readable, toBase64 } from '../src/smime/mime.ts'
 import { open, seal } from '../src/smime/message.ts'
 import { readP12 } from '../src/smime/p12.ts'
 import { makeCa, makeUser, type TestCa, type TestUser } from './support/pki.ts'
@@ -195,6 +195,23 @@ test('PKCS#12 from openssl: key and certificate paired; a wrong password and leg
   ])
   assert.equal(p12.ok, true, p12.err)
   const pair = await readP12(p12.out, 's3cret')
+  const plainKey = openssl([
+    'pkcs12',
+    '-export',
+    '-keypbe',
+    'NONE',
+    '-certpbe',
+    'NONE',
+    '-inkey',
+    file('alice.key'),
+    '-in',
+    file('alice.pem'),
+    '-passout',
+    'pass:s3cret',
+  ])
+  assert.equal((await readP12(plainKey.out, 's3cret')).chain.length, 0)
+  const certsOnly = openssl(['pkcs12', '-export', '-nokeys', '-in', file('alice.pem'), '-passout', 'pass:s3cret'])
+  await assert.rejects(readP12(certsOnly.out, 's3cret'), /no private key/)
   assert.equal(pair.cert.subject.typesAndValues[0]?.value.valueBlock.value, 'alice')
   assert.equal(pair.chain.length, 1)
   await assert.rejects(readP12(p12.out, 'nope'), /Wrong password/)
@@ -258,7 +275,28 @@ test('openssl: subjectKeyIdentifier recipients, ECDH (refused) and AES-GCM (refu
   assert.match(c.error ?? '', /AES-GCM/)
 })
 
+test('openssl: no certificates or no signed attributes; a detached signature as opaque content', async () => {
+  writeFileSync(file('plain.eml'), 'Content-Type: text/plain\r\n\r\nTerse\r\n')
+  const base = ['smime', '-sign', '-in', file('plain.eml'), '-signer', file('bob.pem'), '-inkey', file('bob.key')]
+  const headers = 'From: bob@example.test\r\nSubject: s\r\n'
+  const nocerts = openssl([...base, '-nocerts'])
+  const a = await bobOpens(bytesOf(headers + binary(nocerts.out)), ['bob@example.test'])
+  assert.deepEqual(
+    [a.signatures[0]?.status, a.signatures[0]?.reason],
+    ['invalid', 'The signer’s certificate is not in the message'],
+  )
+  const noattr = openssl([...base, '-noattr', '-certfile', file('inter.pem')])
+  const b = await bobOpens(bytesOf(headers + binary(noattr.out)), ['bob@example.test'])
+  assert.deepEqual([b.signatures[0]?.status, b.signatures[0]?.signedAt], ['valid', null])
+  const der = openssl([...base, '-outform', 'DER'])
+  const p7m = `${headers}Content-Type: application/pkcs7-mime; smime-type=signed-data\r\nContent-Transfer-Encoding: base64\r\n\r\n${toBase64(der.out)}\r\n`
+  const c = await bobOpens(bytesOf(p7m), ['bob@example.test'])
+  assert.equal(c.error, 'The signed message carries no content')
+})
+
 test('malformed layers are reported, not thrown', async () => {
+  const noBoundary = bytesOf('Content-Type: multipart/signed; protocol="application/pkcs7-signature"\r\n\r\nx\r\n')
+  assert.match((await bobOpens(noBoundary)).error ?? '', /malformed/)
   const signedNoSig = bytesOf(
     'Content-Type: multipart/signed; protocol="application/pkcs7-signature"; boundary=b\r\n\r\n--b\r\n\r\nx\r\n--b--\r\n',
   )

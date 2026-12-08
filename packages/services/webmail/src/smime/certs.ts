@@ -34,11 +34,20 @@ export interface CertInfo {
   readonly canEncrypt: boolean
 }
 
+const BEGIN = '-----BEGIN CERTIFICATE-----'
+const END = '-----END CERTIFICATE-----'
+
 /** The certificates in a file: PEM blocks (one or more), else one DER certificate. */
 export function readCertificates(input: Uint8Array): Uint8Array[] {
   const text = binary(input)
-  const pem = [...text.matchAll(/-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/g)]
-  if (pem.length > 0) return pem.map((m) => fromBase64(m[1] as string))
+  const pem: Uint8Array[] = []
+  for (let at = text.indexOf(BEGIN); at >= 0; at = text.indexOf(BEGIN, at)) {
+    const end = text.indexOf(END, at)
+    if (end < 0) break
+    pem.push(fromBase64(text.slice(at + BEGIN.length, end)))
+    at = end + END.length
+  }
+  if (pem.length > 0) return pem
   parseCertificate(input)
   return [input]
 }

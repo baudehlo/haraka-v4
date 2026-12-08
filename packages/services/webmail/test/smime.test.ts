@@ -75,6 +75,15 @@ describe('S/MIME between two accounts', () => {
     return g.list[0] as Email
   }
 
+  test('S/MIME messages are recognised by their parts', () => {
+    const email = (attachments: { type: string; name: string | null }[]) =>
+      ({ attachments: attachments.map((a) => ({ ...a, partId: '1', blobId: 'b', size: 1 })) }) as unknown as Email
+    assert.equal(SmimeModel.isSmime(email([{ type: 'application/x-pkcs7-signature', name: null }])), true)
+    assert.equal(SmimeModel.isSmime(email([{ type: 'application/octet-stream', name: 'smime.p7m' }])), true)
+    assert.equal(SmimeModel.isSmime(email([{ type: 'application/pdf', name: null }])), false)
+    assert.equal(SmimeModel.isSmime({} as Email), false)
+  })
+
   test('importing a .p12 stores the certificate and leaves its key unlocked', async () => {
     for (const p of [alice, bob]) {
       const info = await p.smime.importP12(p12(p.user, [inter], 'p12-pass'), 'p12-pass', 'local passphrase')
@@ -197,6 +206,19 @@ describe('S/MIME between two accounts', () => {
     assert.ok(res.created?.c, JSON.stringify(res))
     const found = await alice.smime.recipients(['carol@cal.test'])
     assert.deepEqual(found.missing, [])
+    // only data: URIs are read; the browser fetches nothing for a key
+    const dave = await alice.client.call<{ created?: Record<string, { id: Id }> }>('ContactCard/set', {
+      create: {
+        a: { addressBookIds: { [books.list[0]?.id as Id]: true }, emails: { e: { address: 'dave@cal.test' } } },
+        b: {
+          addressBookIds: { [books.list[0]?.id as Id]: true },
+          emails: { e: { address: 'dave@cal.test' } },
+          cryptoKeys: { k: { uri: 'https://keys.example/dave.cer' } },
+        },
+      },
+    })
+    assert.equal(Object.keys(dave.created ?? {}).length, 2)
+    assert.deepEqual((await alice.smime.recipients(['dave@cal.test'])).missing, ['dave@cal.test'])
   })
 
   test('trusting and forgetting certificates', async () => {

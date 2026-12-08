@@ -4,7 +4,7 @@ import { certInfo, readCertificates, verifyChain } from '../src/smime/certs.ts'
 import { generateKeyPairSync } from 'node:crypto'
 import * as asn1js from 'asn1js'
 import * as pkijs from 'pkijs'
-import { cmsType, decrypt, encrypt, importPrivateKey, sign, verify } from '../src/smime/cms.ts'
+import { cmsType, decrypt, encrypt, importPrivateKey, keyMatches, sign, verify } from '../src/smime/cms.ts'
 import { bytesOf } from '../src/smime/mime.ts'
 import { rsaDecrypt, rsaEncrypt, rsaPrivateKey, rsaPublicKey } from '../src/smime/rsa.ts'
 import { DAY, makeCa, makeUser, type TestCa, type TestUser } from './support/pki.ts'
@@ -117,6 +117,7 @@ test('certificates read from PEM bundles and DER; info for people', async () => 
   const one = readCertificates(both[0] as Uint8Array)
   assert.equal(one.length, 1)
   assert.throws(() => readCertificates(bytesOf('hello')), /not a certificate/)
+  assert.throws(() => readCertificates(bytesOf('-----BEGIN CERTIFICATE-----\nAAAA')), /not a certificate/)
   const info = await certInfo(alice.cert)
   assert.equal(info.name, 'alice')
   assert.equal(info.issuer, 'Test S/MIME Intermediate')
@@ -153,4 +154,19 @@ test('content that does not decrypt under the right key is a decrypt error', asy
     new pkijs.ContentInfo({ contentType: '1.2.840.113549.1.7.3', content: env.toSchema() }).toSchema().toBER(false),
   )
   await assert.rejects(decrypt(broken, [{ cert: bob.cert, key: bob.key }]), /cannot be decrypted with your key/)
+})
+
+test('keys and certificates of different types do not match; RSA operations refuse other keys', async () => {
+  const ec = await makeUser(inter, 'ec2@example.test', { ec: true })
+  assert.equal(keyMatches(alice.key, ec.cert), false)
+  assert.equal(keyMatches(ec.key, alice.cert), false)
+  assert.equal(keyMatches(ec.key, ec.cert), true)
+  assert.equal(keyMatches(alice.key, bob.cert), false)
+  assert.throws(() => rsaPublicKey(ec.cert), /not hold an RSA key/)
+  assert.throws(() => rsaPrivateKey(ec.key.info), /not an RSA key/)
+})
+
+test('EnvelopedData is not a signature', async () => {
+  const v = await verify(await encrypt(content, [bob.cert]), content, { anchors: [], at: now(), from: [] })
+  assert.deepEqual([v.status, v.reason], ['invalid', 'The signature cannot be read'])
 })

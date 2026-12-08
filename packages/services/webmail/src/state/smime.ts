@@ -79,7 +79,9 @@ export interface SmimeOptions {
 
 const lib = (): Promise<typeof Lib> => import('../smime/index.ts')
 
-const PKCS7 = /^application\/(x-)?pkcs7-(mime|signature)$/
+/** An S/MIME signature or envelope part, by its type or, for senders that label it octet-stream, by its name. */
+export const isSmimePart = (type: string, name: string | null): boolean =>
+  /^application\/(x-)?pkcs7-(mime|signature)$/.test(type) || /\.p7[ms]$/i.test(name ?? '')
 
 /**
  * S/MIME for the webmail (RFC 8551): the user's certificates and keys, the certificates of others, and opening and
@@ -215,7 +217,7 @@ export class SmimeModel {
 
   /** Whether the message is S/MIME, from the parts the server reports: worth fetching its raw bytes. */
   static isSmime(email: Email): boolean {
-    return (email.attachments ?? []).some((a) => PKCS7.test(a.type) || /\.p7[ms]$/i.test(a.name ?? ''))
+    return (email.attachments ?? []).some((a) => isSmimePart(a.type, a.name))
   }
 
   /** The S/MIME result for a message once `open` has finished, for rendering and replying. */

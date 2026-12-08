@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { formatSize, fullDate } from '../src/format.ts'
 import type { Email } from '../src/jmap/types.ts'
 import { parseEntity, type Part, readable } from '../src/smime/mime.ts'
-import { type CertView, LockedError, type SmimeModel, type SmimeState } from '../src/state/smime.ts'
+import { type CertView, isSmimePart, LockedError, SmimeModel, type SmimeState } from '../src/state/smime.ts'
 import { Store } from '../src/state/store.ts'
 import { errorText } from '../src/state/mail.ts'
 import { Dialog } from './dialogs.tsx'
@@ -100,16 +100,12 @@ const STATUS: Readonly<Record<Signature['status'], [tone: string, text: string]>
   invalid: ['bad', 'Bad signature'],
 }
 
-/** S/MIME parts the banner stands for, hidden from the attachment list. */
-export const isSmimePart = (type: string, name: string | null): boolean =>
-  /^application\/(x-)?pkcs7-(mime|signature)$/.test(type) || /^smime\.p7[ms]$/i.test(name ?? '')
-
 /** The S/MIME result of a message, opened on first show; null while opening, when not S/MIME, or S/MIME is off. */
 export function useSmime(email: Email): Opened | null {
   const { smime, model } = useApp()
   const version = useStore(smime?.store ?? OFF, (s) => s.version)
   const [failed, setFailed] = useState<{ email: Email; error: string } | null>(null)
-  const isSmime = smime !== null && smimeEmail(email)
+  const isSmime = smime !== null && SmimeModel.isSmime(email)
   useEffect(() => {
     if (isSmime) smime.open(email, model.client).catch((err) => setFailed({ email, error: errorText(err) }))
   }, [email, isSmime, smime, model, version])
@@ -122,15 +118,11 @@ export function useSmime(email: Email): Opened | null {
 /** The store `useStore` watches when S/MIME is off: hooks cannot be called conditionally. */
 const OFF = new Store<SmimeState>({ loaded: false, identities: [], unlocked: false, certs: [], version: 0 })
 
-function smimeEmail(email: Email): boolean {
-  return (email.attachments ?? []).some((a) => isSmimePart(a.type, a.name))
-}
-
 /** What S/MIME says about the message: signer and verdict, encryption, a locked key, a failure. */
 export function SmimeBanner({ email, result }: { email: Email; result: Opened | null }): JSX.Element | null {
   const { smime } = useApp()
   const [details, setDetails] = useState(false)
-  if (smime === null || !smimeEmail(email)) return null
+  if (smime === null || !SmimeModel.isSmime(email)) return null
   if (result === null)
     return (
       <div class="smime-banner" role="status">

@@ -164,7 +164,7 @@ export async function verify(der: Uint8Array, detached: Uint8Array | null, opts:
   } catch (err) {
     const e = err as pkijs.SignedDataVerifyError
     signerCert = e.signerCertificate ?? null
-    if (e.code === 3) reason = 'The signer’s certificate is not in the message'
+    if (e.code === 2 || e.code === 3) reason = 'The signer’s certificate is not in the message'
     else if (e.code === 7) reason = 'The signature uses an unsupported algorithm'
   }
   if (signerCert === null) return failed(reason, content, signedAt)

@@ -44,6 +44,9 @@ test('parameters: quoted, RFC 2231 continuations and charsets', () => {
   assert.equal(d.params.get('filename'), '€uro.txt')
   assert.equal(parseParams("x; name*=iso-8859-1'en'caf%E9").params.get('name'), 'café')
   assert.equal(parseParams('text/plain').params.size, 0)
+  assert.equal(parseParams('x; name*0=plain; name*1*=%41').params.get('name'), 'plainA')
+  assert.equal(parseParams("x; name*=''%41").params.get('name'), 'A')
+  assert.equal(parseParams('x; name*1=b').params.get('name'), 'b')
 })
 
 test('multipart parts are the bytes between delimiters; the CRLF before a delimiter is the delimiter’s', () => {
@@ -51,6 +54,7 @@ test('multipart parts are the bytes between delimiters; the CRLF before a delimi
   assert.deepEqual(parts(body, 'b').map(binary), ['A: 1\r\n\r\none', '\r\ntwo'])
   assert.deepEqual(parts(bytesOf('x--b in a line\r\n--b\r\nz\r\n--b--'), 'b').map(binary), ['z'])
   assert.deepEqual(parts(bytesOf('--b'), 'b'), [])
+  assert.deepEqual(parts(bytesOf('--b\none\n--b\ntwo'), 'b').map(binary), ['one'])
 })
 
 test('bodies decode from base64 and quoted-printable; text by charset, unknown charsets as UTF-8', () => {
