@@ -4,6 +4,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat: give each recipient a lane at RCPT
+- feat: split the queue step by recipient lane
+- feat: resolve lane hops via owner get_mx
+- feat: map v3 queue.wants/discard onto lanes
+- feat: smtp_forward and lmtp own lanes
 - feat(auth): impersonation via PLAIN authzid
 - docs(guide): migrate mailboxes with imapsync
 - docs: keep only guides, references, plans
