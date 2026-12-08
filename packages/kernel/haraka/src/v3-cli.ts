@@ -101,7 +101,6 @@ export async function order(dir: string, io: V3Io): Promise<number> {
   const raw = (await loader.raw('plugins', 'binary')) as Buffer | null | undefined
   await loader.close()
   const root = rootOf(dir)
-  process.env.HARAKA ??= root
   const builtins = await builtinPlugins(dir)
   const real = fs.realpathSync(root)
   const file = renameV3Plugins(parsePluginsFile(raw ? raw.toString('utf8') : ''), (t) => io.err(`${t}\n`))

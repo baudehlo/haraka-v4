@@ -246,6 +246,8 @@ export async function main(
     io.out(`${usage(extensions)}\n`)
     return 0
   }
+  // v3 bin/haraka: the install root is HARAKA for every command; v3 plugins and the legacy loader read it
+  process.env.HARAKA = path.basename(dir) === 'config' ? path.dirname(dir) : dir
   const [cmd, sub, arg] = positionals
   if (values.list) return v3.list(dir, io)
   if (values.order) return v3.order(dir, io)
