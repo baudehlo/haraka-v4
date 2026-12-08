@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
+import { Address } from '@haraka/email-address'
 import { createServer, definePlugin } from 'haraka'
 import { Lanes, scopeHooks, withExclusiveShare } from '../src/lanes.ts'
 import { memoryQueue, recordSink, type Started, start } from './support.ts'
 
+const addr = (a: string) => new Address(`<${a}>`) as never
 const domainOf = (a: string) => a.slice(a.indexOf('@') + 1)
 
 /** What each queue hook was handed. */
@@ -43,6 +45,8 @@ const namer = definePlugin({
     rcpt(_ctx, rcpt) {
       if (rcpt.address.user === 'drop') return { action: 'accept', lane: 'discard' }
       if (rcpt.address.user === 'odd') return { action: 'accept', lane: 'nobody' }
+      if (rcpt.address.user === 'team')
+        return { action: 'accept', targets: [addr('u@vault.test'), addr('me@example.com')] }
       return undefined
     },
   },
@@ -104,6 +108,15 @@ describe('recipient lanes (native plugins)', () => {
   it('defers a recipient named into a lane no plugin owns', async () => {
     const out = await send(['odd@example.com', 'me@example.com'])
     assert.match(out[0] as string, /^450 4\.3\.0 Local error with this recipient, try later/)
+  })
+
+  it("an accept's targets are each checked by the rcpt hooks and put in their own lanes", async () => {
+    const out = await send(['team@example.com'])
+    assert.match(out[0] as string, /^250 .*<team@example\.com>/)
+    assert.deepEqual(queued(), [
+      { rcpts: ['u@vault.test'], class: 'remote', lane: 'vault', laneKey: 'shard-1' },
+      { rcpts: ['me@example.com'], class: 'local', lane: undefined, laneKey: undefined },
+    ])
   })
 
   it('an exclusive lane takes the whole message in the session', async () => {

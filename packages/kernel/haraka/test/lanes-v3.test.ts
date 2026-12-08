@@ -58,7 +58,7 @@ exports.hook_queue = function (next, connection) {
 exports.register = function () { this.register_lane() }
 exports.hook_rcpt = function (next, connection, [r]) {
   if (r.host !== 'example.com') return next()
-  next(OK, r.user.startsWith('k') ? { key: r.user } : undefined)
+  next(OK, r.user.startsWith('k') ? { key: r.user.replace(/-.*/, '') } : undefined)
 }
 exports.hook_get_mx = record('dovecot', 'get_mx', [OK, 'lmtp.local'])
 `,
@@ -211,6 +211,22 @@ describe('recipient lanes from v3 plugins (haraka/Haraka#3709)', () => {
         ['a@example.com', 'dovecot'],
       ])
     })
+
+    it('puts each alias target in the lane of the plugin that accepts it', async () => {
+      assert.deepEqual(codes(await send(['pair@example.com'])), ['250', '354', '250'])
+      assert.deepEqual(lanesOf(), [
+        ['a@example.com', 'dovecot'],
+        ['c@example.com', 'dovecot'],
+      ])
+    })
+
+    it('accepts alias targets in an exclusive lane and another lane', async () => {
+      assert.deepEqual(codes(await send(['tap@example.com'])), ['250', '354', '250'])
+      assert.deepEqual(lanesOf(), [
+        ['a@example.com', 'dovecot'],
+        ['b@fwd.test', 'fwd'],
+      ])
+    })
   })
 
   describe('the queue step', () => {
@@ -342,9 +358,9 @@ describe('recipient lanes from v3 plugins (haraka/Haraka#3709)', () => {
     })
 
     it('asks the owner once per lane, key and domain', async () => {
-      assert.equal(codes(await send(['k1@example.com', 'k1@example.com', 'k2@example.com'])).at(-1), '250')
+      assert.equal(codes(await send(['k1-a@example.com', 'k1-b@example.com', 'k2@example.com'])).at(-1), '250')
       assert.deepEqual(lanes().seen, [
-        'dovecot:get_mx dovecot/k1 k1@example.com,k1@example.com',
+        'dovecot:get_mx dovecot/k1 k1-a@example.com,k1-b@example.com',
         'dovecot:get_mx dovecot/k2 k2@example.com',
       ])
     })

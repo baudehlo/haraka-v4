@@ -526,6 +526,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
           bannerUuidChars: connectionCfg.uuid.banner_chars,
           heloText: connectionCfg.message.helo,
           closeText: connectionCfg.message.close,
+          rcptTargets: connectionCfg.max.rcpt_targets,
           senderCheck: l.sender_check ?? l.auth === 'required',
         },
         extensions,

@@ -1,5 +1,5 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: v3 compat objects are untyped
-import { type Decision, discard, type RecordedDecision, reject, tempfail } from '@haraka/core'
+import { type Address, type Decision, discard, type RecordedDecision, reject, tempfail } from '@haraka/core'
 import {
   type AddressShape,
   bounceParams,
@@ -64,6 +64,17 @@ const seconds = (msg: unknown): number | undefined => {
 
 const lastRcpt = (txn: any) => txn.rcpt_to[txn.rcpt_to.length - 1]
 
+/**
+ * `next(OK, [Address, ...])` (connection.js as_targets): the targets, which the session checks. An array without an
+ * address is reply text; an empty array expands to nothing.
+ */
+function asTargets(msg: unknown): readonly Address[] | undefined {
+  if (!Array.isArray(msg)) return
+  const isAddress = (a: any) => typeof a?.original === 'string' && typeof a.host === 'string'
+  if (msg.length > 0 && !msg.some(isAddress)) return
+  return msg
+}
+
 /** `next(OK, { lane, key })` (lanes.mjs choice_in): a plain object with either key. */
 function laneChoice(msg: unknown): { lane?: string; key?: string } | undefined {
   if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) return
@@ -113,14 +124,17 @@ export function v3Hooks(verdicts: WeakMap<object, LegacyResult>): Readonly<Recor
         toShape(lastRcpt(c.transaction), shape),
         v3Params((args[0] as { params: Record<string, string | true> }).params),
       ]),
-      // connection.js rcpt_respond: OK may name the recipient's lane and key, and is then no reply text
+      // connection.js rcpt_respond: OK may give the recipient's targets, or name its lane and key; neither is reply text
       answer: (r) => {
-        const choice = r.retval === ok ? laneChoice(r.msg) : undefined
-        if (choice === undefined) return legacyDecision('rcpt', r)
-        return { action: 'accept', ...choice }
+        if (r.retval !== ok) return legacyDecision('rcpt', r)
+        const targets = asTargets(r.msg)
+        if (targets !== undefined) return { action: 'accept', targets }
+        const choice = laneChoice(r.msg)
+        return choice === undefined ? legacyDecision('rcpt', r) : { action: 'accept', ...choice }
       },
     },
-    rcpt_ok: conn((_args, c, shape) => toShape(lastRcpt(c.transaction), shape)),
+    // the recipient the client sent, which an expansion replaced in rcpt_to by its targets
+    rcpt_ok: conn((args, _c, shape) => toShape((args[0] as { address: unknown }).address, shape)),
     data: conn(),
     data_post: conn(),
     max_data_exceeded: conn(),

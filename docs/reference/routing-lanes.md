@@ -39,7 +39,9 @@ A plugin named `discard` or `outbound` can't own a lane: the server does not boo
 
 When a plugin answers `OK` on its `rcpt` hook, Haraka tags the recipient with that plugin's lane: `rcpt.lane` and
 `rcpt.lane_key` on the v3 `Address`, `lane` and `laneKey` on the native `Recipient`. A plugin with no lane, such as
-`rcpt_to.in_host_list`, accepts without setting one.
+`rcpt_to.in_host_list`, accepts without setting one. An alias's targets (`next(OK, [Address, ...])`, natively
+`{ action: 'accept', targets }`) are each checked by the `rcpt` hooks, so each gets the lane of the plugin that accepts
+it; `connection.ini [max] rcpt_targets` (5) bounds how many one recipient may expand to.
 
 When it answers `OK`, a plugin may:
 

@@ -126,34 +126,46 @@ export function withExclusiveShare<T>(txn: object, lane: string, fn: () => Promi
   return fn().finally(() => exclusiveShare.delete(txn))
 }
 
+/** The plugins that expanded an alias target to itself: they don't check it again (haraka/Haraka#3710). */
+const skippedRcpt = new WeakMap<object, ReadonlySet<string>>()
+
+export function withSkipped<T>(txn: object, skip: ReadonlySet<string> | undefined, fn: () => Promise<T>): Promise<T> {
+  if (skip === undefined) return fn()
+  skippedRcpt.set(txn, skip)
+  return fn().finally(() => skippedRcpt.delete(txn))
+}
+
 type Hook = (ctx: { readonly delivery?: DeliveryAttempt; readonly txn?: object | null }, ...args: unknown[]) => unknown
 
 /**
- * Scopes plugin hooks to lanes, as v3 core selects the plugins it runs. `get_mx` for a laned queue item runs only its
+ * Selects the plugins a hook runs, as v3 core's `run_hooks` select does. `get_mx` for a laned queue item runs only its
  * owner's hook: any other plugin's answer would send the mail where the owner never chose. A recipient without a lane
  * or in the `outbound` lane is routed by plugins that own no lane. A lane owner's `queue` and `queue_outbound` run
- * only for its own exclusive share. The binding stays the loader's object (its prototype), which swaps in each
- * reloaded config.
+ * only for its own exclusive share, and `rcpt` skips the plugins `withSkipped` names. The binding stays the loader's
+ * object (its prototype), which swaps in each reloaded config.
  */
 export function scopeHooks(plugins: readonly KernelPlugin[], lanes: Lanes): KernelPlugin[] {
   return plugins.map((plugin) => {
     const def = plugin.definition
     const hooks = def.kind === 'plugin' ? (def.hooks as Record<string, Hook | undefined> | undefined) : undefined
+    if (hooks === undefined) return plugin
     const owner = lanes.owns(def.name)
-    if (hooks === undefined || (hooks.get_mx === undefined && !owner)) return plugin
-    const scoped: Record<string, Hook | undefined> = { ...hooks }
-    const getMx = hooks.get_mx
-    if (getMx !== undefined)
-      scoped.get_mx = (ctx, ...args) => {
+    const runs: Record<string, (ctx: Parameters<Hook>[0]) => boolean> = {
+      get_mx: (ctx) => {
         const lane = ctx.delivery?.item.destination.lane
-        const mine = routedByDns(lane) ? !owner : lane === def.name
-        return mine ? getMx(ctx, ...args) : undefined
-      }
-    for (const hook of ['queue', 'queue_outbound']) {
+        return routedByDns(lane) ? !owner : lane === def.name
+      },
+      rcpt: (ctx) => !(ctx.txn && skippedRcpt.get(ctx.txn)?.has(def.name)),
+      ...(owner && {
+        queue: (ctx) => !!ctx.txn && exclusiveShare.get(ctx.txn) === def.name,
+        queue_outbound: (ctx) => !!ctx.txn && exclusiveShare.get(ctx.txn) === def.name,
+      }),
+    }
+    if (!Object.keys(runs).some((hook) => hooks[hook] !== undefined)) return plugin
+    const scoped: Record<string, Hook | undefined> = { ...hooks }
+    for (const [hook, when] of Object.entries(runs)) {
       const fn = hooks[hook]
-      if (owner && fn !== undefined)
-        scoped[hook] = (ctx, ...args) =>
-          ctx.txn && exclusiveShare.get(ctx.txn) === def.name ? fn(ctx, ...args) : undefined
+      if (fn !== undefined) scoped[hook] = (ctx, ...args) => (when(ctx) ? fn(ctx, ...args) : undefined)
     }
     return Object.create(plugin, { definition: { value: { ...def, hooks: scoped } } })
   })

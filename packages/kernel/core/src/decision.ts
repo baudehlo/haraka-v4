@@ -1,3 +1,4 @@
+import type { Address } from './envelope.ts'
 import type { PluginName } from './ids.ts'
 import type { HookKind } from './hooks.ts'
 import type { ScopeRef } from './scope.ts'
@@ -35,6 +36,11 @@ export interface Accept {
   readonly lane?: string
   /** `rcpt` only: a token the lane's owner reads in `get_mx` (a route name), never a host or a credential. */
   readonly key?: string
+  /**
+   * `rcpt` only: accepts the recipient as these addresses (an alias, a tap), each checked by the `rcpt` hooks as if the
+   * client had sent it. The client gets 250 only if every target is accepted.
+   */
+  readonly targets?: readonly Address[]
 }
 
 export interface Reject {

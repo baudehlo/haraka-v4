@@ -18,7 +18,7 @@ import type {
   Services,
   TlsInfo,
 } from '@haraka/core'
-import { type Kernel, tempfail } from '@haraka/core'
+import { type Kernel, reject, tempfail } from '@haraka/core'
 import { inAddressList } from '@haraka/core/public-net'
 import { SpoolPause } from '@haraka/core/spool'
 import type { SaslExchange, SaslService } from '@haraka/sasl'
@@ -58,7 +58,9 @@ import {
   laneShares,
   type Share,
   withExclusiveShare,
+  withSkipped,
 } from '../lanes.ts'
+import { Expansion, sameMailbox, type Target } from './expansion.ts'
 import { jsonNotes, tryDirectLocal } from '../queue-default.ts'
 import { recordSenderAuth, refusalDecision } from './backscatter.ts'
 import { mapReply } from './replies.ts'
@@ -104,6 +106,8 @@ export interface SmtpSettings {
   /** v3 `message.helo` and `message.close`: the EHLO/HELO and QUIT texts. */
   readonly heloText: string
   readonly closeText: string
+  /** connection.ini `max.rcpt_targets`: the most targets one recipient may expand to, nested aliases counted. */
+  readonly rcptTargets: number
   /** Authenticated sessions send only as their own addresses and those they hold a send right for. */
   readonly senderCheck: boolean
 }
@@ -548,28 +552,83 @@ export class SessionDriver implements CompatHost {
       return this.#submit(r(501, '5.1.3', `Invalid RCPT TO address <${raw}>: ${(err as Error).message}`))
     }
     const list = txn.legacy.rcpt_to as Address[]
-    txn.meta.set(rcpt, { params, status: 'pending', scopeDomain: null })
-    list.push(rcpt)
-    const recipient = txn.recipientOf(rcpt) as Parameters<Kernel<HarakaHooks>['decide']>[2]
-    const out = await this.#rt.kernel.decide('rcpt', txn, recipient as never)
-    const { decision, decidedBy } = out.decision === undefined ? await this.#defaultRcpt(txn, rcpt) : out
-    if (decision?.action === 'accept' && (decidedBy?.plugin !== 'core' || !(decision as { text?: unknown }).text)) {
-      const acceptedBy = decidedBy?.plugin === 'core' ? undefined : decidedBy?.plugin
-      const unavailable = assignLane(this.#rt.rules.lanes, rcpt, acceptedBy, decision, (msg) => this.#log.warn(msg))
-      if (unavailable !== undefined) {
-        this.#log.notice(`recipient ${rcpt.format()} deferred: ${unavailable}`)
-        // the lane names a plugin, which the client has no business seeing
-        const deferral = tempfail(450, '4.3.0', 'Local error with this recipient, try later')
-        const m = this.#answer('rcpt', deferral, decidedBy, rcpt)
-        return this.#rcptDone(txn, rcpt, m.reply as Reply)
+    const start = list.length
+    let expansion: Expansion | null = null
+    let target: Target = { address: rcpt }
+    for (;;) {
+      txn.meta.set(target.address, { params, status: 'pending', scopeDomain: null })
+      list.push(target.address)
+      const out = await withSkipped(txn, target.skip, async () =>
+        this.#rt.kernel.decide('rcpt', txn, txn.recipientOf(target.address) as never),
+      )
+      const { decision, decidedBy } = out.decision === undefined ? await this.#defaultRcpt(txn, target.address) : out
+      const accepted =
+        decision?.action === 'accept' && (decidedBy?.plugin !== 'core' || !(decision as { text?: unknown }).text)
+      if (accepted && decision.targets !== undefined) {
+        list.pop()
+        expansion ??= new Expansion(list, this.#rt.settings.rcptTargets)
+        const refused = expansion.expand(target, decision.targets, decidedBy?.plugin ?? 'core')
+        if (refused !== undefined) {
+          const deferral = tempfail(451, '4.3.0', `Local error with ${rcpt.format()}, try later`)
+          return this.#rcptRefused(txn, rcpt, start, deferral, decidedBy, refused)
+        }
+      } else if (accepted) {
+        const acceptedBy = decidedBy?.plugin === 'core' ? undefined : decidedBy?.plugin
+        const unavailable = assignLane(this.#rt.rules.lanes, target.address, acceptedBy, decision, (msg) =>
+          this.#log.warn(msg),
+        )
+        if (unavailable !== undefined) {
+          // the lane names a plugin, which the client has no business seeing
+          const deferral = tempfail(450, '4.3.0', 'Local error with this recipient, try later')
+          const of = expansion === null ? undefined : target.address
+          return this.#rcptRefused(txn, rcpt, start, deferral, decidedBy, unavailable, of)
+        }
+        this.#record('rcpt', decision, decidedBy, null)
+        if (expansion === null) return this.#rcptAccepted(txn, rcpt, start)
+      } else if (expansion === null) {
+        const m = this.#answer('rcpt', decision, decidedBy, rcpt)
+        return this.#rcptDone(txn, rcpt, start, m.reply as Reply)
+      } else {
+        return this.#rcptRefused(txn, rcpt, start, decision, decidedBy, 'refused', target.address)
       }
-      this.#record('rcpt', decision, decidedBy, null)
-      const ok = await this.#rt.kernel.decide('rcpt_ok', txn, recipient as never)
-      const m = this.#answer('rcpt_ok', ok.decision, ok.decidedBy, rcpt)
-      return this.#rcptDone(txn, rcpt, m.reply as Reply)
+      const next = expansion.next()
+      if (next === undefined) {
+        if (list.length > start || expansion.covered) return this.#rcptAccepted(txn, rcpt, start)
+        const none = reject(550, '5.1.1', `I cannot deliver mail for ${rcpt.format()}`)
+        return this.#rcptRefused(txn, rcpt, start, none, decidedBy, 'expands to no targets')
+      }
+      target = next
     }
-    const m = this.#answer('rcpt', decision, decidedBy, rcpt)
-    this.#rcptDone(txn, rcpt, m.reply as Reply)
+  }
+
+  async #rcptAccepted(txn: SmtpTransaction, rcpt: Address, start: number): Promise<void> {
+    const ok = await this.#rt.kernel.decide('rcpt_ok', txn, txn.recipientOf(rcpt) as never)
+    const m = this.#answer('rcpt_ok', ok.decision, ok.decidedBy, rcpt)
+    this.#rcptDone(txn, rcpt, start, m.reply as Reply)
+  }
+
+  /**
+   * Refuses the client's recipient for `reason`. A target's refusal is answered with the reply's code, but the text
+   * names the recipient the client sent: an alias's targets are none of the client's business.
+   */
+  #rcptRefused(
+    txn: SmtpTransaction,
+    rcpt: Address,
+    start: number,
+    decision: Decision | undefined,
+    decidedBy: DecidedBy | null,
+    reason: string,
+    target?: Address,
+  ): void {
+    this.#log.notice(`recipient ${rcpt.format()} ${target ? `target ${target.format()} ` : ''}${reason}`)
+    const m = mapReply('rcpt', decision, this.#vars(rcpt))
+    const base = m.reply as Reply
+    const reply =
+      target === undefined || decision === undefined ? base : { ...base, lines: [`recipient ${rcpt.format()} denied`] }
+    this.#record('rcpt', decision, decidedBy, reply)
+    if (m.effects.includes('errors++')) this.session.state.errors++
+    this.#submit(reply, m.close ? 'close' : undefined)
+    this.#rcptDone(txn, rcpt, start, reply)
   }
 
   /** Built-in relay rules (07 §4.1): relaying sessions may send anywhere; others only to our domains and users. */
@@ -700,19 +759,23 @@ export class SessionDriver implements CompatHost {
     return true
   }
 
-  #rcptDone(txn: SmtpTransaction, rcpt: Address, reply: Reply): void {
+  /** Counts the reply; on a refusal, removes what this RCPT added to `rcpt_to` (the recipient, or its targets). */
+  #rcptDone(txn: SmtpTransaction, rcpt: Address, start: number, reply: Reply): void {
     const s = this.session
     const ok = reply.code < 300
     const action = ok ? 'accept' : reply.code < 500 ? 'tempfail' : 'reject'
     s.state.rcptCount[action]++
     txn.legacy.rcpt_count[action]++
-    const m = txn.meta.get(rcpt) as RecipientMeta
-    m.status = ok ? 'accepted' : action === 'tempfail' ? 'tempfailed' : 'rejected'
-    if (!ok) {
-      const list = txn.legacy.rcpt_to as Address[]
-      const i = list.lastIndexOf(rcpt)
-      if (i >= 0) list.splice(i, 1)
+    const status = ok ? 'accepted' : action === 'tempfail' ? 'tempfailed' : 'rejected'
+    const list = txn.legacy.rcpt_to as Address[]
+    for (const a of [rcpt, ...list.slice(start)]) {
+      const m = txn.meta.get(a)
+      if (m !== undefined) m.status = status
     }
+    if (!ok) list.splice(start)
+    // a recipient the message already has is accepted, not added twice
+    else if (list.length === start + 1 && list.slice(0, start).some((a) => sameMailbox(a, list[start] as Address)))
+      list.pop()
   }
 
   async #dataCommand(): Promise<void> {
