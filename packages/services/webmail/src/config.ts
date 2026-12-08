@@ -23,6 +23,10 @@ export const webmailConfigShape = {
     /** Extra `connect-src` origins (a JMAP server on another origin). */
     connect: 'list=',
   },
+  smime: {
+    /** S/MIME in the app: certificates in Settings, signed and encrypted mail read and sent. */
+    enabled: 'bool=false',
+  },
 } as const satisfies Shape
 
 export type WebmailConfig = Infer<typeof webmailConfigShape>
@@ -35,6 +39,7 @@ export function runtimeConfig(c: WebmailConfig): RuntimeConfig {
     auth: c.main.auth,
     undoSendMs: c.main.undo_send,
     adminUrl: c.main.admin_url,
+    smime: c.smime.enabled,
   }
 }
 

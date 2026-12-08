@@ -89,6 +89,7 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
 | `[main] admin_url` | `/admin/` (empty = no "Admin panel" link) |
 | `[main] assets` | empty = this package's `ui-dist` |
 | `[csp] connect` | extra `connect-src` origins |
+| `[smime] enabled` | `false`; `true` turns on S/MIME (see below) and serves `smime-roots.pem` |
 
 ## Standards
 

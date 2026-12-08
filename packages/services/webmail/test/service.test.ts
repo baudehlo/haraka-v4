@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { request as httpRequest } from 'node:http'
+import { getCACertificates } from 'node:tls'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
@@ -133,10 +134,26 @@ describe('webmail service', () => {
       auth: 'cookie',
       undoSendMs: 5000,
       adminUrl: '/admin/',
+      smime: false,
     })
     await writeFile(path.join(confDir, 'webmail.ini'), `[main]\nassets=${missing}\ntitle=Renamed\n`)
     await config.reload('webmail.ini')
     assert.equal(((await (await get('/webmail/config.json')).json()) as { title: string }).title, 'Renamed')
+  })
+
+  test('the S/MIME trust roots are served only when [smime] is enabled', async () => {
+    const off = await service(built)
+    await off.svc.start?.()
+    assert.equal((await off.get('/webmail/smime-roots.pem')).status, 404)
+    const on = await service(built, {}, '[smime]\nenabled=true\n')
+    await on.svc.start?.()
+    assert.equal(((await (await on.get('/webmail/config.json')).json()) as { smime: boolean }).smime, true)
+    const roots = await on.get('/webmail/smime-roots.pem')
+    assert.equal(roots.status, 200)
+    assert.equal(roots.headers.get('cache-control'), 'no-cache')
+    const pem = await roots.text()
+    assert.equal(pem.match(/-----BEGIN CERTIFICATE-----/g)?.length, getCACertificates('default').length)
+    assert.ok(getCACertificates('default').length > 100)
   })
 
   test('builds the app at start when asked, and reports a failed build', async () => {
@@ -327,6 +344,7 @@ test('config helpers', () => {
       assets: '',
     },
     csp: { connect: [] as string[] },
+    smime: { enabled: true },
   }
   assert.deepEqual(runtimeConfig(c), {
     title: 'T',
@@ -335,6 +353,7 @@ test('config helpers', () => {
     auth: 'basic',
     undoSendMs: 0,
     adminUrl: '',
+    smime: true,
   })
   assert.match(appCsp(c), /connect-src 'self';/)
   assert.ok('main' in webmailConfigShape)
