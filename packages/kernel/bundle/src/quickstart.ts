@@ -75,6 +75,8 @@ const SERVICES = [
   'smtp',
   '@haraka/managesieve',
   'deliver',
+  // mailing lists: a list principal is one only once it has list settings (admin UI, Lists)
+  'lists',
   'outbound',
   '@haraka/imap',
   '@haraka/pop3',

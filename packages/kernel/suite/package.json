@@ -30,6 +30,7 @@
     "@haraka/groupware": "*",
     "@haraka/imap": "*",
     "@haraka/jmap": "*",
+    "@haraka/lists": "*",
     "@haraka/managesieve": "*",
     "@haraka/mcp": "*",
     "@haraka/message-index": "*",
