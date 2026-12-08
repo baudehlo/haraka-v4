@@ -24,18 +24,34 @@ export function choosePool(
   )
 }
 
-/** A source's warm-up caps today, or null once its schedule is over. Day 1 is the start date; before it, day 1. */
+export interface WarmupStage {
+  /** Day 1 is the start date; before it, day 1. */
+  readonly day: number
+  /** The schedule's last day; after it the source has no warm-up caps. */
+  readonly lastDay: number
+  readonly perHour: number | null
+  readonly perDay: number | null
+}
+
+/** Where a source is in its warm-up schedule today, or null once the schedule is over. */
+export function warmupStage(source: EgressSource, now: number): WarmupStage | null {
+  const w = source.warmup
+  if (!w || w.steps.length === 0) return null
+  const day = Math.max(1, Math.floor((now - w.start) / DAY) + 1)
+  const lastDay = (w.steps.at(-1) as WarmupStep).day
+  if (day > lastDay) return null
+  let step = w.steps[0] as WarmupStep
+  for (const s of w.steps) if (s.day <= day) step = s
+  return { day, lastDay, perHour: step.perHour, perDay: step.perDay }
+}
+
+/** A source's warm-up caps today, or null once its schedule is over. */
 export function warmupCaps(
   source: EgressSource,
   now: number,
 ): { perHour: number | null; perDay: number | null } | null {
-  const w = source.warmup
-  if (!w || w.steps.length === 0) return null
-  const day = Math.max(1, Math.floor((now - w.start) / DAY) + 1)
-  if (day > (w.steps.at(-1) as WarmupStep).day) return null
-  let step = w.steps[0] as WarmupStep
-  for (const s of w.steps) if (s.day <= day) step = s
-  return { perHour: step.perHour, perDay: step.perDay }
+  const s = warmupStage(source, now)
+  return s && { perHour: s.perHour, perDay: s.perDay }
 }
 
 /** Messages a source sent this UTC hour and day. */

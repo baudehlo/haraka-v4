@@ -141,7 +141,7 @@ export interface OperatorAuth {
     request: Request,
     client: HttpClient,
   ): Promise<
-    | { readonly ok: true; readonly principal: { readonly roles?: readonly string[] } }
+    | { readonly ok: true; readonly principal: { readonly name?: string; readonly roles?: readonly string[] } }
     | { readonly ok: false; readonly response: Response }
   >
 }

@@ -29,7 +29,7 @@ const item = (o: { tenant?: string } = {}) =>
 const site: Site = { id: 'mx:mx.test', policy: null }
 
 /** A backend whose override list the test sets. */
-function manual(): ShapingBackend & { set(o: readonly ShapingOverride[]): void; reports: unknown[] } {
+function manual(): ShapingBackend & { publish(o: readonly ShapingOverride[]): void; reports: unknown[] } {
   let live: readonly ShapingOverride[] = []
   const subs = new Set<(o: readonly ShapingOverride[]) => void>()
   const reports: unknown[] = []
@@ -41,9 +41,17 @@ function manual(): ShapingBackend & { set(o: readonly ShapingOverride[]): void; 
       subs.add(fn)
       return () => subs.delete(fn)
     },
-    set(o) {
+    publish(o) {
       live = o
       for (const fn of subs) fn(o)
+    },
+    async set(o) {
+      this.publish([...live.filter((x) => x.id !== o.id), o])
+    },
+    async clear(id) {
+      const had = live.some((x) => x.id === id)
+      this.publish(live.filter((x) => x.id !== id))
+      return had
     },
     close() {},
   }
@@ -174,15 +182,15 @@ describe('TrafficShaper', () => {
     const backend = manual()
     const { metrics, values } = recorder()
     const s = shaper({ default: { max_connections: 4 }, ...two }, { backend, metrics })
-    backend.set([override({ action: 'suspend' })])
+    backend.publish([override({ action: 'suspend' })])
     assert.equal(s.room(site).n, 4, 'a is suspended at this site; b has 4')
     assert.equal(reserved(s.reserve(site, item(), 'default')).source.name, 'b')
-    backend.set([override({ action: 'suspend_source', site: null, source: 'b' })])
+    backend.publish([override({ action: 'suspend_source', site: null, source: 'b' })])
     assert.equal(reserved(s.reserve(site, item(), 'default')).source.name, 'a')
-    backend.set([override({ action: 'suspend_site', source: null })])
+    backend.publish([override({ action: 'suspend_site', source: null })])
     assert.deepEqual(s.reserve(site, item(), 'default'), { waitMs: 1_000_000, reason: 'suspended' })
     assert.deepEqual(s.room({ id: 'other', policy: null }).n, 8)
-    backend.set([
+    backend.publish([
       override({ action: 'throttle', set: { maxConnections: 1 } }),
       override({ action: 'throttle', set: { maxConnections: 2, maxMessageRate: { count: 1, perMs: 1000 } } }),
       override({ action: 'throttle', source: 'b', expiresAt: 0, set: { maxConnections: 1 } }),
@@ -341,7 +349,7 @@ describe('TrafficShaper', () => {
       },
       { backend },
     )
-    backend.set([override({ action: 'throttle', set: { maxMessageRate: { count: 1, perMs: 60_000 } } })])
+    backend.publish([override({ action: 'throttle', set: { maxMessageRate: { count: 1, perMs: 60_000 } } })])
     const i = item()
     reserved(s.reserve(site, i, 'default'))
     const snap = s.snapshot()
@@ -352,10 +360,13 @@ describe('TrafficShaper', () => {
         ehlo: null,
         enabled: true,
         blocked: null,
-        warmup: { perHour: null, perDay: 9 },
+        quarantined: null,
+        warmup: { day: 1, lastDay: 1, perHour: null, perDay: 9 },
         sent: { hour: 1, day: 1 },
+        allowance: { hour: null, day: 8 },
       },
     ])
+    assert.equal(snap.workers, 1)
     assert.deepEqual(snap.pools, { default: [{ source: 'a', weight: 1 }] })
     assert.deepEqual(snap.sites, [
       {
@@ -369,6 +380,35 @@ describe('TrafficShaper', () => {
     assert.equal(s.reservation(i)?.pool, 'default')
     assert.equal(s.pool(i, null), 'default')
     assert.equal(s.shaping.sources.size, 1)
+    s.close()
+  })
+
+  it('shows why a source is quarantined, the latest-ending quarantine first', () => {
+    const backend = manual()
+    const s = shaper({ sources: { a: {}, b: {} } }, { backend })
+    backend.publish([
+      override({ id: 'q1', action: 'suspend_source', site: null, reason: 'Spamhaus SBL', expiresAt: 500 }),
+      override({ id: 'q2', rule: 'admin', action: 'suspend_source', site: null, reason: 'listed', expiresAt: 900 }),
+      override({ id: 'q3', action: 'suspend_source', site: null, source: 'b', expiresAt: 0 }),
+    ])
+    const [a, b] = s.snapshot().sources
+    assert.deepEqual(a?.quarantined, { id: 'q2', rule: 'admin', reason: 'listed', until: 900 })
+    assert.equal(a?.blocked, 'suspended')
+    assert.equal(b?.quarantined, null, 'an ended quarantine is not shown')
+    s.close()
+  })
+
+  it('knows the site of a resolved destination without a lookup', async () => {
+    const s = new TrafficShaper({
+      dns: zoneResolver({ 'g.test': { MX: [{ exchange: 'mx.g.test', priority: 10 }] } }),
+      shaping: compileShaping([]),
+      backend: manual(),
+      log,
+    })
+    const d = { class: 'remote', domain: 'g.test', transport: 'smtp', relay: null }
+    assert.equal(s.siteOf(d), null)
+    await s.sites.resolve(d)
+    assert.equal(s.siteOf(d), 'mx:mx.g.test')
     s.close()
   })
 })

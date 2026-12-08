@@ -1,6 +1,6 @@
 import type { Cancellable, Counter, DnsResolver, Gauge, Logger, Metrics, Reply } from '@haraka/core'
-import type { QueueItem } from '@haraka/queue'
-import { choosePool, SendCounter, WeightedRotation, warmupCaps } from './egress.ts'
+import type { Destination, QueueItem } from '@haraka/queue'
+import { choosePool, SendCounter, WeightedRotation, warmupCaps, warmupStage } from './egress.ts'
 import { formatRate, type Rate, slower, TokenBucket } from './rate.ts'
 import {
   type EgressSource,
@@ -442,6 +442,11 @@ export class TrafficShaper implements EgressShaping {
     for (const site of [...this.#waiters.keys()]) this.#wake(site, true)
   }
 
+  /** The site of a destination when it is resolved already, without a lookup. */
+  siteOf(d: Destination): string | null {
+    return this.sites.peek(d)?.id ?? null
+  }
+
   /** What the admin API shows: sources, pools, busy sites and live overrides. */
   snapshot() {
     const now = this.#now()
@@ -453,16 +458,31 @@ export class TrafficShaper implements EgressShaping {
       sites.set(site, list)
     }
     const domains = this.sites.domains()
+    const live = this.#overrides.filter((o) => o.expiresAt > now)
     return {
-      sources: [...this.#shaping.sources.values()].map((s) => ({
-        name: s.name,
-        address: s.address,
-        ehlo: s.ehlo,
-        enabled: s.enabled,
-        blocked: this.#blocked(s, '', now)?.reason ?? null,
-        warmup: warmupCaps(s, now),
-        sent: { hour: this.#sent.get(s.name)?.hourCount ?? 0, day: this.#sent.get(s.name)?.dayCount ?? 0 },
-      })),
+      workers: this.#workers,
+      sources: [...this.#shaping.sources.values()].map((s) => {
+        const sent = { hour: this.#sent.get(s.name)?.hourCount ?? 0, day: this.#sent.get(s.name)?.dayCount ?? 0 }
+        const stage = warmupStage(s, now)
+        const left = (cap: number | null, n: number) => (cap === null ? null : Math.max(0, cap - n))
+        const quarantine = live
+          .filter((o) => o.action === 'suspend_source' && o.source === s.name)
+          .toSorted((a, b) => b.expiresAt - a.expiresAt)[0]
+        return {
+          name: s.name,
+          address: s.address,
+          ehlo: s.ehlo,
+          enabled: s.enabled,
+          blocked: this.#blocked(s, '', now)?.reason ?? null,
+          quarantined: quarantine
+            ? { id: quarantine.id, rule: quarantine.rule, reason: quarantine.reason, until: quarantine.expiresAt }
+            : null,
+          warmup: stage,
+          // counted by this process: with several workers each sends its own share
+          sent,
+          allowance: stage && { hour: left(stage.perHour, sent.hour), day: left(stage.perDay, sent.day) },
+        }
+      }),
       pools: Object.fromEntries(this.#shaping.pools),
       sites: [...sites].map(([site, paths]) => ({
         site,
@@ -473,7 +493,7 @@ export class TrafficShaper implements EgressShaping {
           limits: shown(this.limits({ id: site, policy: this.sites.policyOf(site) }, p.source)),
         })),
       })),
-      overrides: this.#overrides.filter((o) => o.expiresAt > now).map((o) => ({ ...o, set: shown(o.set) })),
+      overrides: live.map((o) => ({ ...o, set: shown(o.set) })),
     }
   }
 

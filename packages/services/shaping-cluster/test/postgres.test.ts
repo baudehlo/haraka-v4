@@ -93,6 +93,25 @@ test('a repeat escalates; an ended override is dropped, and forgotten after one 
     off()
   }))
 
+const manualOf = async () => {
+  const { manualOverride, parseOverrideRequest } = await import('@haraka/outbound')
+  return manualOverride(
+    parseOverrideRequest({ action: 'suspend_source', source: 'ip1', reason: 'SBL', duration: '1h' }),
+    Date.now(),
+  )
+}
+
+test("an operator's override reaches every host, and clearing it ends it everywhere", async () =>
+  withBackends(2, async ([a, b], { clock }) => {
+    const o = { ...(await manualOf()), createdAt: clock.t, expiresAt: clock.t + 3_600_000 }
+    await a?.set(o)
+    assert.deepEqual(a?.overrides(), [o], 'the host that made it shows it at once')
+    await waitFor(() => (b?.overrides().length ? true : undefined), 'host b holds it')
+    assert.equal(await b?.clear(o.id), true)
+    assert.equal(await b?.clear(o.id), false)
+    await waitFor(() => (a?.overrides().length === 0 ? true : undefined), 'host a lets it go')
+  }))
+
 test('matches outside the window do not count', async () =>
   withBackends(1, async ([a], { clock }) => {
     const b = a as PostgresShapingBackend
@@ -132,6 +151,15 @@ test('an unreachable database: ready rejects, reports are logged and dropped, no
   b.report(event())
   await waitFor(() => (lines.some((l) => l.startsWith('warn shaping database')) ? true : undefined), 'the warning')
   assert.deepEqual(b.overrides(), [])
+  const o = { ...(await manualOf()), id: 'x' }
+  lines.length = 0
+  await assert.rejects(b.set(o))
+  await assert.rejects(b.clear('x'))
+  assert.equal(
+    lines.filter((l) => l.startsWith('warn shaping database')).length,
+    2,
+    'an operator change that failed is logged',
+  )
   b.close()
   b.close()
   b.report(event())

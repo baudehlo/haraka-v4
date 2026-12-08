@@ -13,7 +13,7 @@ describe('shaping backoff across supervised workers', () => {
     if (dir) await fs.rm(dir, { recursive: true, force: true })
   })
 
-  it("applies one worker's trigger in every worker, including one that starts later", async () => {
+  it("applies one worker's trigger and operator change in every worker, including one that starts later", async () => {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-shaping-sup-'))
     const worker = path.join(dir, 'worker.mjs')
     const outbound = new URL('../../../services/outbound/src/tsa.ts', import.meta.url).href
@@ -37,6 +37,10 @@ describe('shaping backoff across supervised workers', () => {
         if (n === '1')
           backend.report({ rule: 'site:g/0', action: 'suspend_site', source: 'a', site: 'g', threshold: 1,
             windowMs: 60000, durationMs: 600000, set: {}, text: '421 4.7.28 slow down' })
+        // an operator's quarantine through worker 1's admin API
+        if (n === '1')
+          void backend.set({ id: 'admin:suspend_source|a|*', rule: 'admin', action: 'suspend_source', source: 'a',
+            site: null, set: {}, reason: 'listed', createdAt: Date.now(), expiresAt: Date.now() + 600000, triggers: 1 })
       })
       process.on('SIGTERM', () => {
         backend.close()
@@ -52,17 +56,14 @@ describe('shaping backoff across supervised workers', () => {
     const read = async (n: number) => {
       const text = await fs.readFile(path.join(dir, `w${n}.json`), 'utf8').catch(() => '')
       const v = text ? (JSON.parse(text) as { workers: string; o: { site: string }[] }) : null
-      return v && v.o.length > 0 ? v : undefined
+      return v && v.o.length === 2 ? v : undefined
     }
     try {
       await waitFor(() => lines.filter((l) => /worker \d ready/.test(l)).length === 2, 'two ready workers')
       s.reload()
-      const w2 = await waitFor(() => read(2), 'worker 2 holds the override')
+      const w2 = await waitFor(() => read(2), "worker 2 holds the trigger's and the operator's overrides")
       assert.equal(w2.workers, '2')
-      assert.deepEqual(
-        w2.o.map((o) => o.site),
-        ['g'],
-      )
+      assert.deepEqual(w2.o.map((o) => o.site).toSorted(), ['g', null])
       await fs.rm(path.join(dir, 'w1.json'), { force: true })
       await s.restart()
       await waitFor(() => read(1), 'a restarted worker is brought up to date')

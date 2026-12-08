@@ -81,6 +81,8 @@ The shared HTTP(S) listener (admin API, JMAP, webmail, autoconfig, DAV): one eve
 | --- | --- | --- | --- |
 | `haraka_http_requests_total` | counter | `mount`, `method`, `status` | `mount` is the matched mount's prefix (empty: no mount, a 400 or 404); `status` is the response status or `aborted` (the client left first). |
 | `haraka_http_request_duration_seconds` | histogram | `mount` | Request time, the mount's work included. |
+| `haraka_admin_actions_total` | counter | `action` | Operator changes through the admin API core (`shaping.override`, `shaping.clear`, `source.quarantine`, `source.restore`, `queue.suspend`, `queue.resume`, `queue.retry`, `queue.rebind`, `queue.bounce`); each also writes an `[admin]` audit line. |
+| `haraka_admin_action_items_total` | counter | `action` | Items those changes matched: queue items, overrides or sources. |
 
 ## DNS
 

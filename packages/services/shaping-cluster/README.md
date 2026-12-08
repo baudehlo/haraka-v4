@@ -14,6 +14,8 @@ host of the cluster. The server uses it when `outbound.ini [shaping] backend = p
   the last is live doubles its duration, up to 8 times), under a row lock so two hosts firing together count once.
 - Overrides are read every `pollMs` (1 s): the table holds a handful of rows. No `LISTEN`/`NOTIFY`, which serialises
   notifying commits and is missing from YugabyteDB.
+- An operator's override (the admin API) is written as a row and read back at once; ending one deletes its row. A
+  failed write is logged and refused to the operator.
 - A host that cannot reach the database keeps its last overrides until they end, logs and drops its reports, and
   creates the tables once the database answers.
 

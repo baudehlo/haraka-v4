@@ -197,6 +197,41 @@ export class PostgresShapingBackend implements ShapingBackend {
     return this.#live.filter((o) => o.expiresAt > now)
   }
 
+  async set(o: ShapingOverride): Promise<void> {
+    await this.#logged(async () => {
+      await this.#tables()
+      await this.#pool.query(
+        `INSERT INTO overrides (id, data, expires_at) VALUES ($1, $2, $3)
+         ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, expires_at = EXCLUDED.expires_at`,
+        [o.id, JSON.stringify(o), o.expiresAt],
+      )
+      await this.#refresh()
+    })
+  }
+
+  async clear(id: string): Promise<boolean> {
+    return this.#logged(async () => {
+      await this.#tables()
+      await this.#pool.query('DELETE FROM hits WHERE key = $1', [id])
+      const { rows } = await this.#pool.query<{ expires_at: number }>(
+        'DELETE FROM overrides WHERE id = $1 RETURNING expires_at',
+        [id],
+      )
+      await this.#refresh()
+      return (rows[0]?.expires_at ?? 0) > this.#now()
+    })
+  }
+
+  /** An operator's change: the caller hears of a failure, and so does the log (the supervisor's caller does not). */
+  async #logged<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn()
+    } catch (err) {
+      this.#log.warn(`shaping database: ${(err as Error).message}`)
+      throw err
+    }
+  }
+
   subscribe(fn: (o: readonly ShapingOverride[]) => void): () => void {
     this.#subs.add(fn)
     return () => this.#subs.delete(fn)

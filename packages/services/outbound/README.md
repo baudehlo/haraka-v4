@@ -56,8 +56,9 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 - Service: `outboundService(options?)` → `ServiceFactory` (options `transports`, `dialer`, `stsFetch`, `ca`,
   `hostname`, `configDir` for dkim_sign.ini `keys_dir`, `beforeQueue` for generated mail). Needs `queueStoreRef` and `dnsServiceRef`; uses `kvServiceRef`, `clockServiceRef`,
   `metricsServiceRef`, `directoryServiceRef` and `dkimKeyStoreRef` when present; `shaping` gives a supervised worker
-  its `ShapingBackend` (`ipcShapingBackend`) and the worker count. Provides `tlsReportsServiceRef` and
-  `dsnReporterRef` (DSNs for the delivery step's final outcomes). `main.me` defaults to the server's name (config/me).
+  its `ShapingBackend` (`ipcShapingBackend`) and the worker count. Provides `tlsReportsServiceRef`,
+  `dsnReporterRef` (DSNs for the delivery step's final outcomes) and `egressAdminRef` (`EgressAdmin`: the shaping view,
+  operator overrides and source quarantine, for the admin API). `main.me` defaults to the server's name (config/me).
 - `dkimSignPlugin(options?)`, `dkimKeyStoreRef`, `dkimSignConfigShape`, `fileKeyStore`, `memoryKeyStore`,
   `signMessage`, `signHeaders`, `BodyHasher`.
 - `queueDsn`, `notifies`, `dsnReporter`, `dsnReporterRef`, `DsnReporter`.
@@ -66,7 +67,7 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
   classifier, `outboundHookTable`, `deliveryContext`.
 - Traffic shaping: `TrafficShaper`, `SiteResolver`, `compileShaping`, `validateLayer`, `mergeLayers`,
   `MemoryShapingCoordinator`, `ShapingBackend`, `ipcShapingBackend`, `shapingHub`, `overrideId`, `fireOverride`,
-  `forgotten` (the coordinator's rules, for cluster backends), `TokenBucket`, `parseRate`.
+  `forgotten` (the coordinator's rules, for cluster backends), `parseOverrideRequest`, `manualOverride`, `egressAdmin`, `TokenBucket`, `parseRate`.
 - `outboundConfigShape`, `toSettings`, `hostPort`.
 
 ## Configuration
@@ -170,8 +171,21 @@ pool_selection:
 ```
 
 `replace_base: true` on a site or domain entry drops the earlier layers' entry; `sources` and `pools` entries replace
-earlier ones by name. `GET /api/v1/outbound/shaping` (operator) shows the sources, pools, busy sites with their
-limits, and the live overrides, as one worker sees them. Metrics: `outbound_shaping_delayed_total{reason}`,
+earlier ones by name.
+
+Operators (the admin API core, `haraka`):
+
+- `GET /api/v1/outbound/shaping` shows the sources (warm-up day and caps, sent and left today, quarantine), pools,
+  busy sites with their limits, and the live overrides, as one worker sees them. Sent counts are that worker's: under
+  `nodes = N` each worker counts its own.
+- `GET`/`POST /api/v1/outbound/shaping/overrides`, `DELETE .../overrides/:id`: list, add or end an override. A request
+  is `{ action, source, site, duration, reason, ...limits }` (limits as in a rules file); it gets `rule: admin`, lasts
+  at most 30 days, and replaces the operator's last override of the same action and scope. At most 1000 operator
+  overrides are live at once. Any override can be ended, an automated one included.
+- `POST`/`DELETE /api/v1/outbound/sources/:name/quarantine`: take a source out of every pool (`suspend_source`,
+  `{ reason, duration }`, default 30 days) or end every quarantine of it. Traffic moves to the pool's other members.
+
+Overrides go through the coordinator, so they reach every worker and, with `backend = postgres`, every host. Metrics: `outbound_shaping_delayed_total{reason}`,
 `outbound_shaping_matches_total{action}`, `outbound_shaping_overrides{action}`, `outbound_egress_attempts_total{source}`.
 
 ## Standards

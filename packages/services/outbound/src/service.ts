@@ -17,12 +17,13 @@ import type { HarakaService, ServiceContext, ServiceFactory } from 'haraka'
 import { outboundConfigSchema, type ServiceSettings, toSettings, v3TlsIniSchema } from './config.ts'
 import type { Dialer } from './dial.ts'
 import { stubResolver } from './dns/client.ts'
+import { egressAdmin, egressAdminRef } from './egress-admin.ts'
 import { type DkimKeyStore, dkimKeyStoreRef, dkimSignConfigShape, fileKeyStore } from './dkim/plugin.ts'
 import { type DkimKey, signMessage } from './dkim/sign.ts'
 import { dsnReporter, dsnReporterRef, type GeneratedMessage, type PrepareGenerated } from './dsn-queue.ts'
 import { httpsStsFetch, kvStsCache, memoryStsCache, type StsFetch, StsResolver } from './mta-sts.ts'
 import { ConnectionPool } from './pool.ts'
-import { OutboundRunner } from './runner.ts'
+import { OutboundRunner, viaRelay } from './runner.ts'
 import { compileShaping, ShapingError, type ShapingLayer, validateLayer } from './shaping.ts'
 import { TrafficShaper } from './traffic.ts'
 import { MemoryShapingCoordinator, type ShapingBackend } from './tsa.ts'
@@ -278,17 +279,6 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
     }
     return {
       name: 'outbound',
-      http: [
-        {
-          prefix: '/api/v1/outbound/shaping',
-          auth: 'operator',
-          async handle(request) {
-            if (request.method !== 'GET') return new Response('method not allowed\n', { status: 405 })
-            const s = shaping()
-            return Response.json(s ? { enabled: true, ...s.snapshot() } : { enabled: false })
-          },
-        },
-      ],
       provides: [
         { ref: tlsReportsServiceRef, impl: reports },
         {
@@ -300,6 +290,15 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
             localDomain,
             prepare,
             ...(clock && { now: () => clock.now() }),
+          }),
+        },
+        {
+          ref: egressAdminRef,
+          impl: egressAdmin({
+            shaper: shaping,
+            backend,
+            relay: (d) => viaRelay(d, settings),
+            now: clock ? () => clock.now() : Date.now,
           }),
         },
       ],

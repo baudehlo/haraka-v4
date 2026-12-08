@@ -63,7 +63,10 @@ host_list`; authenticated sessions relay. Without the suite, local mail goes to 
 - The shared HTTP(S) listener: WHATWG Request/Response, longest-prefix mounts, WebSocket upgrades, the operator token
   for `operator` mounts.
 - Admin API core under `/api/v1`: `livez`, `readyz`, `metrics` (Prometheus; with `nodes` > 0 the supervisor aggregates snapshots across all ready workers over IPC so scrapes see server-wide totals even under SO_REUSEPORT; every metric is listed in docs/METRICS.md), `explain/:id`, `queue`, `queue/stats`,
-  `queue/:id` (get, delete), `queue/retry`, `queue/suspend`; more routes through `adminRoutesExtensionPoint`.
+  `queue/:id` (get, delete), `queue/retry`, `queue/suspend`, `outbound/shaping` (and its `overrides`),
+  `outbound/sources/:name/quarantine` (`@haraka/outbound` README); more routes through `adminRoutesExtensionPoint`.
+  Each change is audited: an `[admin]` log line `admin <who> <action> <what> -> <items>` (`who`: `token` or the
+  operator's sign-in) and `admin_actions_total{action}`.
 - Supervisor for `nodes` > 0: SO_REUSEPORT workers on Linux, cluster round-robin elsewhere, restart with backoff,
   SIGTERM drain, SIGHUP reload (held for a starting worker until it reports ready), SIGUSR2 rolling restart. Every TCP
   listener (the protocol listeners and the shared HTTP listener) binds through `@haraka/wire` `listenTcp`, so each
