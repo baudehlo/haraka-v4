@@ -386,6 +386,33 @@ test('ids: the transaction id when it is file-name safe, else a fresh uuid', () 
     assert.match(unsafe[0]?.id as string, /^[0-9A-F-]{36}\.1$/)
   }))
 
+test('lanes: one item per lane and key in a domain; the lane survives a reopen and keys the lease', () =>
+  withDir(async ({ open }) => {
+    const store = await open({ fsync: false })
+    const laned = (a: string, lane?: string, laneKey?: string) => ({
+      address: a,
+      destination: { ...remote('x.example'), ...(lane && { lane }), ...(laneKey && { laneKey }) },
+    })
+    const items = await store.enqueue(
+      request({ rcpts: [laned('a@x.example'), laned('b@x.example', 'lmtp'), laned('c@x.example', 'lmtp', 'k2')] }),
+    )
+    assert.deepEqual(
+      items.map((i) => [i.destination.lane, i.destination.laneKey, i.rcpts.map((r) => r.address.address)]),
+      [
+        [undefined, undefined, ['a@x.example']],
+        ['lmtp', undefined, ['b@x.example']],
+        ['lmtp', 'k2', ['c@x.example']],
+      ],
+    )
+    await store.close()
+    const again = await open({ fsync: false })
+    const leased = await again.lease({ ...remote('x.example'), lane: 'lmtp', laneKey: 'k2' }, 10, 60_000)
+    assert.deepEqual(
+      leased.map((l) => l.item.rcpts[0]?.address.address),
+      ['c@x.example'],
+    )
+  }))
+
 test('large headers and bodies round-trip', () =>
   withDir(async ({ open }) => {
     const store = await open()
