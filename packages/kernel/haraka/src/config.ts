@@ -218,8 +218,11 @@ export const httpSchema = schema(httpShape)
 /** `queue.ini`: the queue store (00 §3.2.7). The file queue reads a v3 queue directory in place. */
 export const queueShape = {
   main: {
-    /** `fs`: one file per item in `dir`. `sqlite`: `@haraka/queue-sqlite` in `[sqlite] dir`. */
-    store: 'enum:fs|sqlite=fs',
+    /**
+     * `fs`: one file per item in `dir`. `sqlite`: `@haraka/queue-sqlite` in `[sqlite] dir`. `postgres`:
+     * `@haraka/queue-postgres` at `[postgres] url`, which several hosts can share.
+     */
+    store: 'enum:fs|sqlite|postgres=fs',
     /** The file queue's directory, relative to the install root. Daemon default `queue` (v3's place); library mode: no queue unless set. */
     dir: 'string?',
     /** Off only for benchmarks and tests: an acknowledged message may be lost on power failure. */
@@ -228,6 +231,15 @@ export const queueShape = {
   sqlite: {
     /** `queue.sqlite` and the bodies, relative to the install root (the working directory in library mode). */
     dir: 'string=queue-sqlite',
+  },
+  postgres: {
+    /** `postgres://user:pass@host:port/db`; required with `store = postgres`. */
+    url: 'secret?',
+    schema: 'string=haraka_queue',
+    /** The bodies (`bodies/`), relative to the install root. Hosts sharing a queue must share this directory. */
+    dir: 'string=queue-postgres',
+    /** Connections per process. */
+    pool: 'int=10',
   },
 } as const
 export const queueSchema = schema(queueShape)

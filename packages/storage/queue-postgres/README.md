@@ -37,8 +37,8 @@ processes and hosts are found by:
 change feed on `items` sees in `dest_id`), its `destKey`, or `'*'` for everything due. A wrong or late hint costs a
 query; missing hints cost only latency.
 
-A plugin gets the store from the service registry (`queueStoreRef` from `@haraka/queue`) and checks for `hint`. Under a
-supervisor (`smtp.ini nodes > 0`) each worker has its own store: `hintQueue(store, target)` sends the hint to the
+A plugin gets the store from the service registry (`queueStoreRef` from `@haraka/queue`). Under a
+supervisor (`smtp.ini nodes > 0`) each worker has its own store: `hintQueue(store, target)` (`@haraka/queue`) sends the hint to the
 supervisor, which passes it to every worker (the IPC message is `QUEUE_HINT`); in a single process it calls
 `store.hint` directly. One worker (say `server.worker === 1`) should run the feed, so the install reads it once.
 
@@ -87,8 +87,8 @@ sync (NTP), and keep the lease time (outbound `lease`) well above the skew.
 - `createPostgresQueueStore(options)` → `PostgresQueueStore` (a `QueueStore`, with `opened` and `hint`); options
   `url`, `pool` (`pg.Pool` settings such as `max`), `schema`, `dir`, `blobs`, `clock`, `log`, `fsync` (default true),
   `onAttemptEnd`.
-- `hintQueue(store, target)`, `QUEUE_HINT`; `destKey(destination)`, `migrateQueueSchema(client, schema)`, `MIGRATIONS`,
-  `SCHEMA_VERSION`.
+- `destKey(destination)`, `migrateQueueSchema(client, schema)`, `MIGRATIONS`, `SCHEMA_VERSION`.
+- `hintQueue` and `QUEUE_HINT` are `@haraka/queue`'s.
 
 ## Configuration
 
