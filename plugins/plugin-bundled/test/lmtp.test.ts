@@ -144,7 +144,7 @@ describe('queue/lmtp', () => {
       }
     ).value
     const ask = (lane: string | undefined, domain: string) =>
-      (lmtpPlugin.hooks?.get_mx as (ctx: unknown, d: string) => unknown)(
+      (lmtpPlugin.hooks as unknown as { get_mx: (ctx: unknown, d: string) => unknown }).get_mx(
         { config, delivery: { item: { destination: lane === undefined ? {} : { lane } } } },
         domain,
       )
