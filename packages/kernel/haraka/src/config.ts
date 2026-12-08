@@ -236,13 +236,32 @@ export const queueShape = {
     /** `postgres://user:pass@host:port/db`; required with `store = postgres`. */
     url: 'secret?',
     schema: 'string=haraka_queue',
-    /** The bodies (`bodies/`), relative to the install root. Hosts sharing a queue must share this directory. */
-    dir: 'string=queue-postgres',
     /** Connections per process. */
     pool: 'int=10',
+    /** Several hosts lease from this queue; its `[bodies]` must then be S3 or a directory every host mounts. */
+    shared: 'bool=false',
+  },
+  /** Where `store = postgres` keeps the message bodies. */
+  bodies: {
+    /** `fs`: `@haraka/blob-fs` in `dir`. `s3`: `@haraka/blob-s3`, any S3-compatible endpoint. */
+    store: 'enum:fs|s3=fs',
+    /** `bodies/` goes here, relative to the install root. */
+    dir: 'string=queue-postgres',
+    /** `dir` is a filesystem every host mounts (NFS, EFS), so a shared queue may keep its bodies there. */
+    shared: 'bool=false',
+    endpoint: 'string?',
+    bucket: 'string?',
+    region: 'string=us-east-1',
+    /** Key prefix in the bucket. */
+    prefix: 'string=',
+    access_key_id: 'string?',
+    secret_access_key: 'secret?',
+    /** `<endpoint>/<bucket>/<key>` URLs, which most S3-compatible servers other than AWS need. */
+    path_style: 'bool=false',
   },
 } as const
 export const queueSchema = schema(queueShape)
+export type QueueConfig = Infer<typeof queueShape>
 
 export const logShape = {
   main: {

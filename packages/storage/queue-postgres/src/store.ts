@@ -40,11 +40,15 @@ export interface PostgresQueueStoreOptions {
   readonly schema?: string
   /** Holds the bodies in `bodies/` (@haraka/blob-fs) unless `blobs` is given. */
   readonly dir?: string
-  /**
-   * Where bodies go; the store owns it and closes it. Never a blob store shared with the mail store (see the sweep).
-   * Hosts that share one queue must share it too (blob-s3, or one filesystem every host mounts).
-   */
+  /** Where bodies go; the store owns it and closes it. Never a blob store shared with the mail store (see the sweep). */
   readonly blobs?: BlobStore
+  /**
+   * Several hosts lease from this queue. Each must read every body, so the bodies must be shared too
+   * (`sharedBodies`); a queue without them refuses to open.
+   */
+  readonly shared?: boolean
+  /** The bodies are readable by every host: `blobs` is S3 (`@haraka/blob-s3`), or `dir` is a mount every host shares. */
+  readonly sharedBodies?: boolean
   readonly clock?: Clock
   /** Lines about one item carry its `queue_id`; others carry the scope of the logger passed in (`worker:3`). */
   readonly log?: Logger
@@ -317,6 +321,13 @@ export class PostgresQueueStore implements QueueStore {
   constructor(options: PostgresQueueStoreOptions) {
     this.schema = options.schema ?? 'haraka_queue'
     if (!SAFE_NAME.test(this.schema)) throw queueError('QUEUE_IO', `queue schema name ${this.schema} is not [a-z_0-9]`)
+    // a body only one host can read strands its item when another host leases it: that host can never deliver it
+    if (options.shared && !options.sharedBodies)
+      throw queueError(
+        'QUEUE_IO',
+        'a queue several hosts share needs bodies every host can read: S3 (queue.ini [bodies] store = s3, any ' +
+          'S3-compatible endpoint), or a directory every host mounts, such as NFS or EFS ([bodies] shared = true)',
+      )
     this.#clock = options.clock ?? systemClock
     this.#log = (options.log ?? createLogger({ sinks: [] }, { scope: 'boot' })).child({ origin: 'queue' })
     this.#fsync = options.fsync ?? true

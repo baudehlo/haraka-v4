@@ -331,6 +331,9 @@ test('open: a newer schema is refused, a bad URL is QUEUE_IO, bodies need a plac
     await assert.rejects(bad.get('x' as QueueId), { code: 'QUEUE_IO' })
     await bad.close()
     assert.throws(() => createPostgresQueueStore({ url: ref.url, schema: 'Bad-Name', dir: ref.dir }), /schema name/)
+    assert.throws(() => createPostgresQueueStore({ url: ref.url, schema: ref.schema, dir: ref.dir, shared: true }), {
+      message: /bodies every host can read: S3 .*\[bodies\] store = s3.* every host mounts.*\[bodies\] shared = true/,
+    })
   }))
 
 test('stores opening a new schema together migrate it once; a store closed while opening stays closed', async () =>

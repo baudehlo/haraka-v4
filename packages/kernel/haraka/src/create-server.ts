@@ -7,6 +7,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { directoryServiceRef, saslServiceRef } from '@haraka/sasl'
 import { type ConfigLoader, createConfigLoader, schema } from '@haraka/config/schema'
+import type { BlobStore } from '@haraka/core/blob'
 import {
   type AnyPluginDefinition,
   type CertStore,
@@ -67,6 +68,7 @@ import {
   connectionSchema,
   httpSchema,
   logSchema,
+  type QueueConfig,
   queueSchema,
   readListeners,
   workerCount,
@@ -159,6 +161,25 @@ async function warnLeftInFileQueue(store: string, dir: string, log: Logger): Pro
     `queue.ini store = ${store}: the file queue ${dir} is not empty (${files.length} entries) and its mail is not ` +
       'delivered; run with store = fs until it is empty to send it',
   )
+}
+
+/** queue.ini `[bodies] store = s3`: the bodies of the Postgres queue in a bucket every host reads. */
+async function s3Bodies(c: QueueConfig['bodies']): Promise<BlobStore> {
+  if (!c.endpoint || !c.bucket || !c.access_key_id || !c.secret_access_key)
+    throw new HarakaError(
+      'CONFIG_INVALID',
+      'queue.ini [bodies] store = s3 needs endpoint, bucket, access_key_id and secret_access_key',
+    )
+  const { createS3BlobStore } = await import('@haraka/blob-s3')
+  return createS3BlobStore({
+    endpoint: c.endpoint,
+    bucket: c.bucket,
+    region: c.region,
+    prefix: c.prefix,
+    accessKeyId: c.access_key_id,
+    secretAccessKey: c.secret_access_key,
+    forcePathStyle: c.path_style,
+  })
 }
 
 /**
@@ -265,11 +286,15 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
       const pgCfg = queueCfg.postgres
       if (!pgCfg.url) throw new HarakaError('CONFIG_INVALID', 'queue.ini store = postgres needs [postgres] url')
       const { createPostgresQueueStore } = await import('@haraka/queue-postgres')
+      const bodies = queueCfg.bodies
       queue = createPostgresQueueStore({
         url: pgCfg.url,
         schema: pgCfg.schema,
-        dir: path.resolve(base, pgCfg.dir),
         pool: { max: pgCfg.pool },
+        shared: pgCfg.shared,
+        ...(bodies.store === 's3'
+          ? { blobs: await s3Bodies(bodies), sharedBodies: true }
+          : { dir: path.resolve(base, bodies.dir), sharedBodies: bodies.shared }),
         log,
         fsync: main.fsync,
       })

@@ -7,8 +7,8 @@ keeps moving. The server uses it when `queue.ini [main] store = postgres`; the f
 ## What it does
 
 - The database holds only the queue entries: envelope, per-recipient state and last reply, destination, next attempt
-  time, lease. The bodies go to `@haraka/blob-fs` in `<dir>/bodies`, or to any `BlobStore` passed as `blobs`. Hosts
-  that share a queue must share the bodies too: `@haraka/blob-s3`, or one filesystem every host mounts.
+  time, lease. The bodies go to `@haraka/blob-fs` in `<dir>/bodies`, or to any `BlobStore` passed as `blobs`
+  (`@haraka/blob-s3` for a shared queue, below).
 - A claim is one statement: it locks the destination's first ready items with `FOR UPDATE SKIP LOCKED` in lease order
   (priority, then age) and inserts their `leases` rows. Every process of every host leases from every destination
   without partitioning and without waiting on another's claim. Writers run Read Committed and lock an item row before
@@ -72,6 +72,11 @@ crash kits against the `yugabytedb/yugabyte` image.
 
 ## Clusters and failover
 
+A queue that several hosts share (`[postgres] shared = true`, store option `shared`) needs bodies every host can read:
+`[bodies] store = s3` (any S3-compatible endpoint), or `[bodies] shared = true` for a `dir` every host mounts (NFS,
+EFS). With local bodies it refuses to start and names both: another host could lease an item whose body it cannot
+read. One host, with any number of processes, keeps its bodies in a local directory.
+
 A queue entry is acknowledged (the client gets its 250) once its commit returns. With asynchronous replication, a
 failover loses every commit the new primary had not received: accepted mail disappears, and mail already delivered
 can be delivered again because its completion is lost. To lose nothing, run synchronous replication that never falls
@@ -85,8 +90,8 @@ sync (NTP), and keep the lease time (outbound `lease`) well above the skew.
 ## Public API
 
 - `createPostgresQueueStore(options)` → `PostgresQueueStore` (a `QueueStore`, with `opened` and `hint`); options
-  `url`, `pool` (`pg.Pool` settings such as `max`), `schema`, `dir`, `blobs`, `clock`, `log`, `fsync` (default true),
-  `onAttemptEnd`.
+  `url`, `pool` (`pg.Pool` settings such as `max`), `schema`, `dir`, `blobs`, `shared`, `sharedBodies`, `clock`, `log`,
+  `fsync` (default true), `onAttemptEnd`.
 - `destKey(destination)`, `migrateQueueSchema(client, schema)`, `MIGRATIONS`, `SCHEMA_VERSION`.
 - `hintQueue` and `QUEUE_HINT` are `@haraka/queue`'s.
 
@@ -100,8 +105,12 @@ sync (NTP), and keep the lease time (outbound `lease`) well above the skew.
 | `[main] fsync` | `true` | `false`: `synchronous_commit = off` and no body fsync |
 | `[postgres] url` | (required) | `postgres://user:pass@host:port/db` |
 | `[postgres] schema` | `haraka_queue` | the schema of the tables |
-| `[postgres] dir` | `queue-postgres` | the directory of `bodies/`, relative to the install root |
 | `[postgres] pool` | `10` | connections per process |
+| `[postgres] shared` | `false` | several hosts lease from this queue (below) |
+| `[bodies] store` | `fs` | `fs`: `@haraka/blob-fs` in `dir`; `s3`: `@haraka/blob-s3` |
+| `[bodies] dir` | `queue-postgres` | the directory of `bodies/`, relative to the install root |
+| `[bodies] shared` | `false` | `dir` is a filesystem every host mounts (NFS, EFS) |
+| `[bodies] endpoint`, `bucket`, `region`, `prefix`, `access_key_id`, `secret_access_key`, `path_style` | | the S3 bucket (`path_style = true` for most servers other than AWS) |
 
 The role needs `CREATE` on the database for the first open (it creates the schema), then only DML on the schema.
 
@@ -112,7 +121,7 @@ None of its own; the delivery semantics are `@haraka/queue`'s.
 ## Depends on / used by
 
 - Depends on: `@haraka/core` (the `BlobStore` type), `@haraka/queue`, `@haraka/blob-fs`, `pg`.
-- Used by: `haraka` (`queue.ini [main] store = postgres`).
+- Used by: `haraka` (`queue.ini [main] store = postgres`, with `@haraka/blob-s3` for `[bodies] store = s3`).
 
 ## Tests
 
@@ -124,7 +133,8 @@ node bench/queue/million.ts --store postgres     # 1M deferred items: RSS and ca
 ```
 
 The queue conformance kit (`conformance/server/queue/`) runs against it in process, with a peer store, and across
-three host processes; the crash test kill -9s a host under load and then checks the ledger, the body references and
+three host processes; `shared.test.ts` has two host processes share a queue with its bodies in S3 (adobe/s3mock); the
+crash test kill -9s a host under load and then checks the ledger, the body references and
 the blobs.
 
 ## Limits and gaps

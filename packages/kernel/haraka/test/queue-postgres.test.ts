@@ -3,17 +3,23 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
+import { createS3BlobStore } from '@haraka/blob-s3'
 import { hintQueue, type QueueStore, queueStoreRef } from '@haraka/queue'
 import { waitFor } from '@haraka/testing'
 import { createServer as createMta, definePlugin } from 'haraka'
 import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
 import { dropSchema, freshSchema, lazyPostgres } from '../../../../conformance/store/postgres.ts'
+import { type S3Mock, startS3Mock } from '../../../storage/blob-s3/test/s3mock.ts'
 import { Client, recordSink } from './support.ts'
 
 type Mta = Awaited<ReturnType<typeof createMta>>
 
 const db = lazyPostgres()
-after(() => db.stop())
+let s3: Promise<S3Mock> | undefined
+after(async () => {
+  await db.stop()
+  await (await s3)?.stop()
+})
 
 const relayAll = definePlugin({ name: 'relay_all', hooks: { connect: (ctx) => void ctx.session.setRelaying(true) } })
 
@@ -64,6 +70,68 @@ describe('queue.ini store = postgres', () => {
     )
   })
 
+  it('a shared queue refuses bodies only one host can read, naming both fixes; S3 needs its keys', async () => {
+    const url = await db.url()
+    const schema = freshSchema()
+    try {
+      const shared = (bodies: Record<string, unknown>) =>
+        createMta({
+          config: {
+            http: { main: { enabled: false } },
+            queue: { main: { store: 'postgres' }, postgres: { url, schema, shared: true }, bodies },
+          },
+          log: { sinks: [recordSink()] },
+        })
+      await assert.rejects(
+        shared({ dir: os.tmpdir() }),
+        /S3 \(queue.ini \[bodies\] store = s3.*\[bodies\] shared = true/,
+      )
+      await assert.rejects(shared({ store: 's3', endpoint: 'http://127.0.0.1:1' }), {
+        code: 'CONFIG_INVALID',
+        message: /needs endpoint, bucket, access_key_id and secret_access_key/,
+      })
+    } finally {
+      await dropSchema(url, schema)
+    }
+  })
+
+  it('a shared queue with S3 bodies: one install delivers what another accepted', async () => {
+    s3 ??= startS3Mock('haraka-v4-qpg-mta-s3mock')
+    const { endpoint } = await s3
+    const bucket = `qpg-mta-${process.pid}`
+    await createS3BlobStore({
+      endpoint,
+      bucket,
+      accessKeyId: 't',
+      secretAccessKey: 't',
+      forcePathStyle: true,
+    }).client.createBucket()
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-queue-pg-s3-'))
+    const url = await db.url()
+    const schema = freshSchema()
+    const queue =
+      `[main]\nstore=postgres\n[postgres]\nurl=${url}\nschema=${schema}\nshared=true\n` +
+      `[bodies]\nstore=s3\nendpoint=${endpoint}\nbucket=${bucket}\naccess_key_id=t\nsecret_access_key=t\npath_style=true\n`
+    let sink: Sink | undefined
+    const servers: Mta[] = []
+    try {
+      sink = await startSink({})
+      const sender = await mta(path.join(dir, 'a'), queue, { outbound: { sink, poll: '200ms' } })
+      servers.push(sender)
+      await sender.listen()
+      const acceptor = await mta(path.join(dir, 'b'), queue, {})
+      servers.push(acceptor)
+      await send(acceptor, 'bodies in s3')
+      const msg = await waitFor(() => sink?.messages[0], 'the relayed message')
+      assert.match(msg.body.toString(), /^Subject: bodies in s3\r\n/m)
+    } finally {
+      for (const s of servers) await s.close()
+      await sink?.close()
+      await dropSchema(url, schema)
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   for (const hinted of [true, false]) {
     it(
       hinted
@@ -73,7 +141,7 @@ describe('queue.ini store = postgres', () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-queue-pg-mta-'))
         const url = await db.url()
         const schema = freshSchema()
-        const queue = `[main]\nstore=postgres\n[postgres]\nurl=${url}\nschema=${schema}\ndir=${path.join(dir, 'bodies')}\n`
+        const queue = `[main]\nstore=postgres\n[postgres]\nurl=${url}\nschema=${schema}\n[bodies]\ndir=${path.join(dir, 'bodies')}\n`
         let store: QueueStore | undefined
         const hintSource = definePlugin({
           name: 'hint_source',
