@@ -4,6 +4,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(queue): hint() and hintQueue for shared stores
+- feat: @haraka/queue-postgres queue store
+- feat(haraka): queue.ini store = postgres
+- feat: shared queue needs S3 or shared bodies
+- feat: @haraka/shaping-cluster Postgres backend
+- ci: manual YugabyteDB queue workflow
+- refactor(blob-s3): need no suite package
+- bench(queue): million-item bench on Postgres
 - feat(core): EventSink and DeliveryEvent types
 - feat(queue): publish haraka:queue:queued
 - feat(outbound): publish recipient outcomes and DSNs
