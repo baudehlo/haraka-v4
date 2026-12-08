@@ -23,7 +23,7 @@ const TYPE = 'PushSubscription'
 export const DEFAULT_MAX_PUSH_SUBSCRIPTIONS = 20
 
 export interface WebPushOptions {
-  /** Pushes every account of the user's session, following its access (the server's channels do the same, SH17). */
+  /** Pushes every account of the user's session, following its access (the server's channels do the same). */
   readonly subscribe: (user: JmapPrincipal, send: (changed: Changed) => void) => Promise<() => void>
   readonly log: Logger
   readonly vapid?: VapidKeys & { readonly subject: string }

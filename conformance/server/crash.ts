@@ -121,7 +121,7 @@ export function writeCrashInstance(dir: string, port: number, httpPort: number):
   const files: Record<string, string> = {
     plugins: 'crash_native\ncrash_legacy\n',
     'smtp.ini': `[main]\nplugin_timeout=1s\nhost_list=example.com\n[listener:mx]\nhost=127.0.0.1\nport=${port}\ntls=none\n`,
-    // no config/services: a v3-style install, whose admin API is off unless enabled (N30); the liveness probe uses it
+    // no config/services: a v3-style install, whose admin API is off unless enabled; the liveness probe uses it
     'http.ini': `[main]\nenabled=true\nhost=127.0.0.1\nport=${httpPort}\n`,
     'log.ini': '[main]\nlevel=notice\n',
     me: 'crash.test\n',

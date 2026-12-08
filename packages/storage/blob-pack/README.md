@@ -1,7 +1,7 @@
 # @haraka/blob-pack
 
 A `BlobStore` driver for `@haraka/store` that appends blobs to shared segment files with one fsync per batch, indexed
-in SQLite (decision B5). When `store.ini` sets `driver = sqlite`, `blob = pack` and `[processes] count > 0`, each store process `i` owns an
+in SQLite. When `store.ini` sets `driver = sqlite`, `blob = pack` and `[processes] count > 0`, each store process `i` owns an
 exclusive shard at `<pack.dir>/shard-<i>/` (`exclusive: true`): single writer, zero cross-process SQLite locking, and
 local segment fsyncs inside that store process's commit rounds. Deduplication is per store shard rather than global
 across shards; cross-account operations copy blobs to the destination shard on append. With `[processes] count = 0` or
@@ -77,6 +77,3 @@ and a compacting sweeper sharing one directory (`conformance/blob/`).
 - Power loss is not testable on macOS; recovery is tested by editing the index.
 - Cross-process races (sweep against a dedup touch, two compactions of one segment) are exercised only by the crash
   kit.
-
-Details: [docs/s-blobpack/STATUS.md](../../../docs/s-blobpack/STATUS.md), [docs/s-blobpack/DECISIONS.md](../../../docs/s-blobpack/DECISIONS.md),
-[docs/s-packperf/STATUS.md](../../../docs/s-packperf/STATUS.md).

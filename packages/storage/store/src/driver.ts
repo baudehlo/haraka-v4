@@ -73,7 +73,7 @@ export interface MailStoreDriver {
 }
 
 /**
- * `perUser`: the account opened for a principal other than its owner (docs/s0-share/DESIGN.md §4). Then \Seen (in
+ * `perUser`: the account opened for a principal other than its owner (docs/reference/sharing.md §4). Then \Seen (in
  * flags, STORE, APPEND, COPY, status counts, `firstUnseen`, search and the change log), mailbox subscriptions and
  * `/private` metadata entries are that principal's own; each per-user change takes a MODSEQ of the account like any
  * other. Absent: the owner's, which are the plain columns.

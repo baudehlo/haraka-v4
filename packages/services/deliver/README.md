@@ -15,7 +15,7 @@ the server process and, when configured, an LMTP listener for an external MTA.
   keep), then the `deliver_sieve` transform. Actions keep, fileinto (`:create`, `:specialuse`, flags), discard,
   redirect (through the `forward` seam), reject/ereject (550 5.7.1), and editheader edits. With the `shared` option,
   fileinto `Other Users/<owner>/<folder>` or `Shared Folders/<account>/<folder>` (the IMAP namespaces) posts into that
-  account through the script owner's `MailView` and needs `p` there (SH36); without it, or when the target is full or
+  account through the script owner's `MailView` and needs `p` there; without it, or when the target is full or
   missing, the message is kept. Such names never create a mailbox.
 - Classify: the `deliver_classify` hook decides (Inbox, Junk or another mailbox, reject, tempfail, discard); without a
   decision a spam verdict in the notes (`spam`, SpamAssassin, Rspamd) files the copy in Junk (`\Junk`, else `Junk`,
@@ -42,7 +42,7 @@ the server process and, when configured, an LMTP listener for an external MTA.
   RFC 5429 §2.1.1); the session hands over its body as `open()` (in memory or spooled), which the check reads once
   for the index and once for the script, never buffering a copy. An address reaching several accounts is refused only
   when all refuse; forwards, unknown branches and `deliver_resolve` plugins (they need a queue item) mean no refusal.
-- Unverified senders (docs/x-backscatter): `senderAuth`, `senderVerified` and `mayReply` decide from the queue item's
+- Unverified senders: `senderAuth`, `senderVerified` and `mayReply` decide from the queue item's
   `sender_auth` note; with `unverified = drop` (the option, default) the Sieve run gets `autoReply: false`, so no
   vacation response goes to an unverified sender.
 - LMTP-in (`createLmtpHandler`): an RFC 2033 listener straight into the delivery step, one reply per recipient,
@@ -60,7 +60,7 @@ the server process and, when configured, an LMTP listener for an external MTA.
   signal })`); options include `directory`, `store`, `log`, `kernel`, `sieve`, `forward`, `junk`, `shared`,
   `unverified` (`() => 'drop' | 'send'`, default `drop`), `maxInMemory` (bytes, default 1 MiB) and `spoolDir`.
 - It provides `@haraka/queue`'s `recipientCheckRef` and `directDeliverRef` and reads a message from its
-  `MessageSource` and `PendingMessage`: the SMTP session's side of local delivery lives in the MTA (decision N46).
+  `MessageSource` and `PendingMessage`: the SMTP session's side of local delivery lives in the MTA.
 - `SieveInput.body()` and `ForwardRequest.body()` may return a promise: a large message is opened from its source.
 - `junkClassify` (`junk_classify` plugin, `deliver_classify`): a message `@haraka/queue`'s `junkNote` marks goes to
   the note's mailbox.
@@ -117,5 +117,3 @@ node --test 'packages/services/deliver/test/**/*.test.ts'
 - The check before acceptance skips `deliver_resolve`, `deliver_sieve` and `deliver_classify` plugins: delivery may
   still refuse what the check accepted (its DSN then follows the backscatter rule).
 - LMTP-out has no TLS and no connection reuse; LMTP-in has no STARTTLS or AUTH (run it on a private socket).
-
-Details: [docs/s-server/deliver.md](../../../docs/s-server/deliver.md), [docs/s-sieve/STATUS.md](../../../docs/s-sieve/STATUS.md).

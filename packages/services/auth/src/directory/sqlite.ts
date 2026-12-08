@@ -26,7 +26,7 @@ const check = (signal: Cancellable) => {
 
 /**
  * node:sqlite in this process. Directory statements are indexed point reads of a few rows (tens of µs), so they run
- * here instead of in a store process (docs/s-auth/DECISIONS.md D3). One connection; transactions are serialised.
+ * here instead of in a store process. One connection; transactions are serialised.
  */
 export function openSqliteDb(path: string): SqlDb {
   const db = new DatabaseSync(path)
@@ -60,7 +60,7 @@ export function openSqliteDb(path: string): SqlDb {
   }
   // Delivery reads the same rows again and again (domain, principal, emails, memberships: ~30 reads per message), so
   // SELECTs are answered from memory until the file changes: `data_version` moves when another connection (another
-  // worker, the CLI) commits, and this connection's own statements clear the cache (docs/p-perf/DECISIONS.md P27).
+  // worker, the CLI) commits, and this connection's own statements clear the cache.
   const dataVersion = db.prepare('PRAGMA data_version')
   const reads = new Map<string, readonly SqlRow[]>()
   let readsAt: unknown = null

@@ -1,7 +1,7 @@
 # @haraka/sasl
 
 The SASL engine every protocol authenticates through, split from `@haraka/auth` so `haraka` (the MTA) carries it
-without the directory, web sessions or their dependencies (decision N46). `@haraka/auth` re-exports all of it.
+without the directory, web sessions or their dependencies. `@haraka/auth` re-exports all of it.
 
 ## What it does
 

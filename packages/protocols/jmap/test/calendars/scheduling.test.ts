@@ -6,8 +6,8 @@ import { ALICE, type Harness, harness, type Json, only } from '../support.ts'
 const A = ALICE.accountId
 const USING = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:calendars']
 
-/** draft-35 §5.9 sendSchedulingMessages through the D6 scheduling service (here a recorder). */
-describe('JMAP Calendars scheduling (D6)', () => {
+/** draft-35 §5.9 sendSchedulingMessages through the scheduling service (here a recorder). */
+describe('JMAP Calendars scheduling', () => {
   let h: Harness
   const sent: { before: JCal | null; after: JCal | null; who: string }[] = []
   const one = async (name: string, args: Json) =>

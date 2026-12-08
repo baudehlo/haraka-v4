@@ -13,7 +13,7 @@ import {
   saveCertificate,
 } from './store.ts'
 
-/** docs/s-admin/api.md */
+/** docs/reference/onboard-api.md */
 export interface Certificate {
   names: string[]
   notAfter: string
@@ -21,7 +21,7 @@ export interface Certificate {
   source: 'acme' | 'file'
 }
 
-/** docs/s-admin/api.md */
+/** docs/reference/onboard-api.md */
 export interface AcmeOrder {
   id: string
   names: string[]

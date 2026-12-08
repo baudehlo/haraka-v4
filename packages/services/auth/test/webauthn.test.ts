@@ -359,7 +359,7 @@ describe('passkey endpoints', () => {
     assert.equal(bad.status, 400)
     assert.ok((await f.dir.credentials(f.alice.id)).some((c) => c.kind === 'webauthn' && c.label === 'laptop'))
 
-    // FINDINGS.md A8: options never depend on a username (no account or passkey oracle)
+    // Options never depend on a username (no account or passkey oracle)
     const lo = await json(await post('/webauthn/login/options', { username: 'alice' }))
     assert.deepEqual(lo.allowCredentials, [])
     const assertion = k.assert(lo.challenge as string, ORIGIN, 'mail.example.com')

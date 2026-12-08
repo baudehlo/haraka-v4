@@ -104,7 +104,7 @@ async function put(blobs: BlobStore, bytes: Buffer) {
   return w.commit()
 }
 
-/** B5: new-message throughput of the blob drivers, alone and on the full delivery path. */
+/** New-message throughput of the blob drivers, alone and on the full delivery path. */
 export async function runPackBench(o: PackBenchOptions): Promise<PackBenchRow[]> {
   const rows: PackBenchRow[] = []
   let run = 0

@@ -52,7 +52,7 @@ export interface StoreServiceOptions {
   readonly maxMessageSize?: number
   /**
    * The account's limits (the directory's quota, 07 §4.3), enforced on every write that adds messages, whoever makes
-   * it: delivery, IMAP, JMAP, a sharee (charged to the owner, SH10). Null or a null field is unlimited.
+   * it: delivery, IMAP, JMAP, a sharee (charged to the owner). Null or a null field is unlimited.
    */
   readonly quota?: (account: AccountId, signal?: Cancellable) => Promise<QuotaLimits | null>
   readonly defaultMailboxes?: readonly { readonly name: string; readonly specialUse: readonly SpecialUse[] }[]
@@ -129,7 +129,7 @@ export function sectionRange(index: MessageIndex, section: string): { start: num
  * THREADID (RFC 8474) and JMAP threadId without a lookup: messages that name the same conversation root share a
  * thread. The root is the first References id, else In-Reply-To, else the message's own Message-ID; the account is
  * hashed in so ids do not correlate across accounts. Null (a new thread) for a message without any id. Known limit
- * (decision N5): a reply whose References omit the root, or a parent stored after a child that names a different
+ *: a reply whose References omit the root, or a parent stored after a child that names a different
  * root, starts a separate thread; a Message-ID index in the drivers is the later fix.
  */
 export function threadIdFor(account: AccountId, thread: ThreadKeys): ThreadId | null {

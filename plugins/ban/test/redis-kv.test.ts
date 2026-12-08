@@ -28,7 +28,7 @@ async function ready(): Promise<void> {
 
 before(async () => {
   for (let attempt = 0; stop === undefined; attempt++) {
-    // An OS-chosen port, published explicitly so it survives the restart test's `docker stop`/`start` (N8).
+    // An OS-chosen port, published explicitly so it survives the restart test's `docker stop`/`start`.
     port = await unusedPort()
     const args = ['-p', `127.0.0.1:${port}:6379`, 'valkey/valkey:latest', 'valkey-server', '--requirepass', PASSWORD]
     try {

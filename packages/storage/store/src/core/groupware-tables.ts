@@ -11,7 +11,7 @@ import type {
 } from '@haraka/groupware'
 
 /**
- * The groupware half of a store driver (09 §4, WP-D0): rows only, the semantics (preconditions, UID rule, tokens,
+ * The groupware half of a store driver (09 §4): rows only, the semantics (preconditions, UID rule, tokens,
  * tombstones) live in `GroupwareEngine` over them, as `Tables` does for mail. The memory and SQLite drivers implement
  * `GroupwareTables`; Postgres, whose storage is async, implements `AsyncGroupwareTables`, and the same engine runs over
  * both.

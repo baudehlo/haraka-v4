@@ -5,7 +5,7 @@ import { messageIndexer } from '@haraka/message-index'
 import { createMemoryBlobStore, createMemoryDriver, ThreadAssigner, threadIdFor, uidSet } from '@haraka/store'
 import { ALICE, boxId, collect, input, message, ORIGIN, service } from '../../../../conformance/store/kit.ts'
 
-describe('thread assignment at append (decision N5)', () => {
+describe('thread assignment at append', () => {
   async function setup() {
     const svc = service({ driver: createMemoryDriver(), blobs: createMemoryBlobStore() }, { indexer: messageIndexer })
     const open = async (account: AccountId) => {

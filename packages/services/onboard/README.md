@@ -129,5 +129,4 @@ Cloudflare clients against local fakes of their APIs (`conformance/admin/dns/`),
 - ACME: HTTP-01 only (no DNS-01 or wildcards), no EAB, revocation, key rollover or ARI; failed orders are not kept;
   the cert store matches exact names only.
 
-Details: [docs/s-admin/STATUS.md](../../../docs/s-admin/STATUS.md), [docs/s-admin/DECISIONS.md](../../../docs/s-admin/DECISIONS.md),
-[docs/s-admin/api.md](../../../docs/s-admin/api.md), [docs/s-admin/acme/STATUS.md](../../../docs/s-admin/acme/STATUS.md).
+Details: [docs/reference/onboard-api.md](../../../docs/reference/onboard-api.md).

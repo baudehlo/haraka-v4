@@ -28,7 +28,7 @@ import type { CopyResult } from '../driver.ts'
 import type { AclEntry, MailboxInfo, UidSet } from '../model.ts'
 
 /**
- * # Sharing: the single access-check layer (docs/s0-share/DESIGN.md §3)
+ * # Sharing: the single access-check layer (docs/reference/sharing.md §3)
  *
  * Every protocol (IMAP, POP3, JMAP, MCP through JMAP, DAV, Sieve, submission) opens accounts, its own included,
  * through `SharingService`. The views it returns have the `AccountStore` / `GroupwareStore` API and enforce the
@@ -62,13 +62,13 @@ export interface SharingPrincipal {
   readonly roles?: readonly ('operator' | 'tenant-admin')[]
 }
 
-/** The directory as sharing reads it; `@haraka/auth` provides one over its `DirectoryBackend` (WP-S1). */
+/** The directory as sharing reads it; `@haraka/auth` provides one over its `DirectoryBackend`. */
 export interface PrincipalResolver {
   principal(id: PrincipalId, signal?: Cancellable): Promise<SharingPrincipal | null>
   byAccount(account: AccountId, signal?: Cancellable): Promise<SharingPrincipal | null>
   /** A login, an address, or `$name` for a group: IMAP SETACL identifiers and DAV `mailto:` hrefs. */
   lookup(name: string, signal?: Cancellable): Promise<SharingPrincipal | null>
-  /** Every group `id` is in, transitively, nested at most 8 deep (s-auth D9). */
+  /** Every group `id` is in, transitively, nested at most 8 deep. */
   groupsOf(id: PrincipalId, signal?: Cancellable): Promise<readonly PrincipalId[]>
   /** Principals of one tenant: JMAP Principal/query, the share dialogs. */
   search(
@@ -157,7 +157,7 @@ export interface MailView extends AccountStore {
    */
   find(name: string, signal?: Cancellable): Promise<VisibleMailbox | null>
   /**
-   * Sieve `fileinto` and delivery into another's mailbox (SH36): the mailbox named `name` when the actor holds `p`
+   * Sieve `fileinto` and delivery into another's mailbox: the mailbox named `name` when the actor holds `p`
    * on it, which alone does not make it listed or known; else null. Then `append` with origin `deliver` needs `p`.
    */
   postTarget(name: string, signal?: Cancellable): Promise<MailboxId | null>
@@ -312,7 +312,7 @@ export interface SharingService {
   /** Removes a deleted principal's entries from every ACL and template that names it, and its index rows. */
   forgetPrincipal(principal: PrincipalId, signal?: Cancellable): Promise<void>
   /**
-   * `haraka store verify` (SH15): the share index of these accounts against their ACLs and templates, which are the
+   * `haraka store verify`: the share index of these accounts against their ACLs and templates, which are the
    * truth. A crash between an ACL commit and its index write leaves a difference; `repair` rewrites those rows.
    */
   verifyIndex(accounts: readonly AccountId[], repair: boolean, signal?: Cancellable): Promise<IndexReport>

@@ -30,10 +30,10 @@ import { granteeOfJmapId, jmapPrincipalId, type SessionAccount } from './sharing
 /** A JMAP rights object (`myRights`, a `shareWith` value): property → held. */
 export type RightsObject = Record<string, boolean>
 
-/** `myRights` of an object from its RFC 4314 letters (SH1). */
+/** `myRights` of an object from its RFC 4314 letters. */
 export const myRightsOf = (kind: ShareKind, rights: Rights): RightsObject => toJmapRights(kind, rights)
 
-/** `shareWith` from an ACL; null when the actor may not read it (SH42: holders of `a` only). */
+/** `shareWith` from an ACL; null when the actor may not read it (holders of `a` only). */
 export function shareWithOf(kind: ShareKind, acl: readonly AclEntry[] | null): Record<string, RightsObject> | null {
   if (acl === null) return null
   const out: Record<string, RightsObject> = {}
@@ -61,7 +61,7 @@ function rightsObject(kind: ShareKind, v: unknown): RightsObject {
 
 /**
  * The ACL entries a new `shareWith` map writes over the current one: only grantees whose rights object changed, so
- * an untouched entry keeps letters JMAP cannot show (a calendar template's `k`). `owner` may not appear (SH4).
+ * an untouched entry keeps letters JMAP cannot show (a calendar template's `k`). `owner` may not appear.
  */
 export function shareWithChanges(
   kind: ShareKind,
@@ -140,7 +140,7 @@ export interface SharingContext {
 export const rightsOn = (c: Collection) =>
   'myRights' in c ? (c as VisibleCollection).myRights : SUPPORTED_RIGHTS[c.kind]
 
-/** Writes `shareWith` changes through the view's grant rules (SH4, SH6, `max_grants`). */
+/** Writes `shareWith` changes through the view's grant rules (`max_grants`). */
 export async function writeCollectionShares(
   store: GroupwareStore,
   collection: CollectionId,

@@ -62,7 +62,7 @@ export interface Peer {
 export async function startPeer(script: string, config: unknown): Promise<Peer> {
   const child = spawn(process.execPath, [fixture(script), JSON.stringify(config)], {
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    // the hub is killed -9 in the IPC test (decision N7)
+    // the hub is killed -9 in the IPC test
     env: withoutCoverage(process.env),
   })
   const got: WireBeacon[] = []

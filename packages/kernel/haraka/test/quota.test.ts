@@ -7,7 +7,7 @@ import { type MailServer, startMailServer } from './sharing-mail.ts'
 const ORIGIN = { protocol: 'imap', session: null } as const
 const overQuota = (err: unknown) => err instanceof StoreError && err.code === 'STORE_OVER_QUOTA'
 
-/** The directory quota holds for every write path of the composed store, not only SMTP delivery (SH10). */
+/** The directory quota holds for every write path of the composed store, not only SMTP delivery. */
 describe('account quota in the composed store', () => {
   let s: MailServer
   before(async () => {

@@ -72,7 +72,7 @@ export interface SmtpSettings {
   /** v3 `message.helo` and `message.close`: the EHLO/HELO and QUIT texts. */
   readonly heloText: string
   readonly closeText: string
-  /** SH35: authenticated sessions send only as their own addresses and those they hold a send right for. */
+  /** Authenticated sessions send only as their own addresses and those they hold a send right for. */
   readonly senderCheck: boolean
 }
 
@@ -600,7 +600,7 @@ export class SessionDriver implements CompatHost {
     return { decision: { action: 'accept' }, decidedBy: by('default') }
   }
 
-  /** What the delivery step would certainly refuse (docs/x-backscatter D2); a failing check refuses nothing. */
+  /** What the delivery step would certainly refuse; a failing check refuses nothing. */
   async #refusal(
     rcpt: Address,
     message: PendingMessage | (() => Promise<PendingMessage>) | null,
@@ -631,7 +631,7 @@ export class SessionDriver implements CompatHost {
   /**
    * End of DATA for one local recipient on an unauthenticated session: refused now when delivery would refuse it
    * (quota with the message size, the recipient's Sieve reject/ereject, RFC 5429 §2.1.1), so no bounce follows.
-   * Transactions with more recipients are accepted and refusals at delivery go through the DSN rule (D3).
+   * Transactions with more recipients are accepted and refusals at delivery go through the DSN rule.
    */
   async #refusedAtData(txn: SmtpTransaction): Promise<boolean> {
     const accepted = txn.rcpts.filter((r) => r.status === 'accepted')
@@ -647,7 +647,7 @@ export class SessionDriver implements CompatHost {
     if ((await this.#rt.rules.domain(String(rcpt.address.host).toLowerCase(), this.#conn.signal)) !== 'local')
       return false
     const body = txn.body as MessageBody
-    // the check reads the message through the body's stream (in memory or spooled), never a buffered copy (ST8)
+    // the check reads the message through the body's stream (in memory or spooled), never a buffered copy
     const loadMessage = async (): Promise<PendingMessage> => ({
       mailFrom: txn.mailFrom as Address,
       notes: jsonNotes(txn.notes.legacy),

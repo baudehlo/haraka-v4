@@ -66,7 +66,7 @@ import {
 const PER_USER = ['keywords', 'color', 'freeBusyStatus', 'useDefaultAlerts', 'alerts'] as const
 
 /**
- * A sharee's view of an event (SH21): its own keywords, colour and free/busy status where it set them, else the
+ * A sharee's view of an event: its own keywords, colour and free/busy status where it set them, else the
  * owner's; its own alerts only (the owner's alarms are not the sharee's).
  */
 export function withPerUser(e: EventJson, mine: PerUserEvent | undefined): EventJson {
@@ -373,7 +373,7 @@ export function eventMethods(
     return e
   }
 
-  /** draft-35 §5.10: one calendar per event (`maxCalendarsPerEvent` 1, d0-dav D16). */
+  /** draft-35 §5.10: one calendar per event (`maxCalendarsPerEvent` 1). */
   const calendarArg = (v: unknown, calendars: ReadonlyMap<string, Collection>, ctx: MethodContext): Collection => {
     if (!isObject(v) || !Object.values(v).every((x) => x === true)) throw invalidProperties(['calendarIds'])
     const ids = Object.keys(v).map((id) => ctx.resolveId(id))
@@ -432,14 +432,14 @@ export function eventMethods(
     const stamp = toUtcDate(now)
     const result = new SetResult()
     /**
-     * Who a change schedules as (SH33): the user in its own account and for events it organizes; in another's
+     * Who a change schedules as: the user in its own account and for events it organizes; in another's
      * calendar the owner, with the user as SENT-BY.
      */
     const asOf = (e: EventJson) =>
       account.isOwn || isOrigin(e, mine)
         ? { principal: ctx.principal, mine, sentBy: null }
         : { principal: account.owner, mine: owners, sentBy: ctx.principal }
-    // iTIP goes out through the scheduling service (D6); without one, invitations cannot be sent (draft-35 §5.9)
+    // iTIP goes out through the scheduling service; without one, invitations cannot be sent (draft-35 §5.9)
     const scheduling = async (e: EventJson) => {
       const as = asOf(e)
       if (!schedule || !others(e, as.mine)) return false
@@ -472,7 +472,7 @@ export function eventMethods(
         fill('version', '2.0')
         fill('uid', randomUUID())
         fill('created', stamp)
-        // in another's calendar the owner organizes what its delegate creates (SH33)
+        // in another's calendar the owner organizes what its delegate creates
         const organizer = myAddresses(account.isOwn ? ctx.principal : account.owner)[0]
         if (isObject(e.participants) && Object.keys(e.participants).length && organizer)
           fill('organizerCalendarAddress', organizer)
@@ -786,7 +786,7 @@ export function eventMethods(
     }
   }
 
-  /** As s-jmap J14: every event changed since the old state is removed, then added back where it now sits. */
+  /** As Email/queryChanges: every event changed since the old state is removed, then added back where it now sits. */
   async function queryChanges(args: Args, ctx: MethodContext) {
     const since = str(args, 'sinceQueryState')
     if (parseGwState(since) === null || optBool(args, 'expandRecurrences', false))
@@ -815,7 +815,7 @@ export function eventMethods(
     await resolve(ctx, fromId).catch((err) => {
       throw err instanceof MethodError && err.type === 'accountNotFound' ? new MethodError('fromAccountNotFound') : err
     })
-    // with one account per user (s-jmap J1) a second account is never reachable here
+    // with one account per user a second account is never reachable here
     throw new MethodError('accountNotFound')
   }
 

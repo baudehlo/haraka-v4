@@ -53,7 +53,7 @@ that support it ask you to confirm the recipients and subject before each send.
 
 Messages from other people can contain text written to trick an assistant. Haraka marks message, event and contact
 content as untrusted in every answer, and no single tool both reads mail and sends it. Still, grant only what you need.
-What these defaults do and do not prevent: [docs/x-mcp/THREATS.md](../x-mcp/THREATS.md).
+What these defaults do and do not prevent: [MCP threat model](../reference/mcp-threat-model.md).
 
 ## Disconnect an assistant
 

@@ -38,7 +38,7 @@ function setError(res: SetResponse<unknown>): JmapError | null {
 }
 
 /**
- * "All contacts": the user's own books. The read-only ones (the company directory, SH34) are browsed on their own;
+ * "All contacts": the user's own books. The read-only ones (the company directory) are browsed on their own;
  * where every book is read-only (another's account) all of them.
  */
 function allBooks(books: readonly AddressBook[]): Record<string, unknown>[] {
@@ -49,7 +49,7 @@ function allBooks(books: readonly AddressBook[]): Record<string, unknown>[] {
 
 /**
  * The contacts view model over JMAP Contacts (RFC 9610): address books, the card list (ContactCard/query, so the
- * server searches), and card changes. One card is in one address book (D7 J7-3).
+ * server searches), and card changes. One card is in one address book.
  */
 export class ContactsModel {
   readonly store: Store<ContactsState>
@@ -231,7 +231,7 @@ export class ContactsModel {
     await this.#setBooks({ update: { [id]: { name } } })
   }
 
-  /** Deletes an address book with its cards; the default book cannot go (J7-7). */
+  /** Deletes an address book with its cards; the default book cannot go. */
   async destroyBook(id: Id): Promise<void> {
     await this.#setBooks({ destroy: [id], onDestroyRemoveContents: true })
     if (this.state.bookId === id) this.store.set({ bookId: null })

@@ -41,7 +41,7 @@ server process.
   `FREEBUSY_MAX_INSTANCES` (10,000), the cap of the sharing view's free-busy.
 - Errors: `GroupwareError` (`GW_*` codes), `UidConflictError`; ids helpers; JSCalendar and JSContact types,
   `isExclusion`.
-- `GW_NO_PERMISSION`: a sharee lacks the right on a collection it knows (docs/s0-share/DESIGN.md §3).
+- `GW_NO_PERMISSION`: a sharee lacks the right on a collection it knows (docs/reference/sharing.md §3).
 
 ## Configuration
 
@@ -79,6 +79,3 @@ dependencies); the RFC examples are in `test/fixtures/rfc-corpus.json`.
   answered by expansion (free-busy past `FREEBUSY_MAX_INSTANCES` instances in the range counts the event busy for all
   of it).
 - No JMAP Tasks, RFC 9670 sharing or RFC 8607 managed attachments.
-
-Details: [docs/d0-dav/README.md](../../../docs/d0-dav/README.md), [docs/d0-dav/DECISIONS.md](../../../docs/d0-dav/DECISIONS.md),
-[docs/d1-codec/STATUS.md](../../../docs/d1-codec/STATUS.md), [docs/d1-codec/DECISIONS.md](../../../docs/d1-codec/DECISIONS.md).

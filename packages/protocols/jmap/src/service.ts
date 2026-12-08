@@ -62,12 +62,12 @@ export interface JmapServiceOptions {
   /** Extra authenticators tried before the directory (s-auth's request verifier, test tokens). */
   readonly authenticators?: readonly Authenticator[]
   readonly route?: SubmissionRoute
-  /** Recurrence expansion for JMAP Calendars; default D2's `recurrenceExpander`. */
+  /** Recurrence expansion for JMAP Calendars; default the `recurrenceExpander`. */
   readonly expander?: RecurrenceExpander
 }
 
 /**
- * The JMAP service (N3): HTTP mounts for the session, API, upload, download and EventSource on the shared
+ * The JMAP service: HTTP mounts for the session, API, upload, download and EventSource on the shared
  * listener. RFC 8887 WebSocket needs the listener's `upgrade` event; the server is returned as `jmap` for that.
  */
 export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFactory {
@@ -81,7 +81,7 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
       ...(web ? [webAuthenticator(web)] : directory ? [directoryAuthenticator(directory, log)] : []),
     )
     const sharing = ctx.services.find(sharingServiceRef)
-    // store.ini [sharing] (SH43): the Everyone principal's mayShareWith and the directory book (SH34)
+    // store.ini [sharing]: the Everyone principal's mayShareWith and the directory book
     const store = await ctx.config.load('store.ini', schema({ sharing: storeConfigShape.sharing }))
     const clock = ctx.services.find(clockServiceRef)
     const now = clock ? () => clock.now() : Date.now
@@ -116,7 +116,7 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
       queue: () => ctx.services.find(queueStoreRef),
       ...(ctx.services.find(sieveScriptStoreRef) ? { sieveScripts: ctx.services.get(sieveScriptStoreRef) } : {}),
       ...(ctx.services.find(groupwareServiceRef) ? { groupware: ctx.services.get(groupwareServiceRef) } : {}),
-      // D6: the scheduling service (`@haraka/dav`) may be composed after JMAP, so it is looked up per change
+      // the scheduling service (`@haraka/dav`) may be composed after JMAP, so it is looked up per change
       schedule: async (principal, before, after, signal, sentBy) => {
         const scheduler = ctx.services.find(imipServiceRef) as Scheduler | undefined
         if (!scheduler?.message) return

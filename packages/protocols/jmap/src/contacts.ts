@@ -91,7 +91,7 @@ function book(o: Readonly<Record<string, unknown>>): {
   }
 }
 
-/** RFC 9610 §2: `myRights` from the RFC 4314 letters (SH1); `shareWith` for holders of `a` only (SH42). */
+/** RFC 9610 §2: `myRights` from the RFC 4314 letters; `shareWith` for holders of `a` only. */
 function bookOf(c: Collection): Record<string, unknown> {
   return {
     id: c.id,
@@ -111,7 +111,7 @@ const CARD_KINDS = ['individual', 'group', 'org', 'location', 'device', 'applica
 const isStringMap = (v: unknown, value: (x: unknown) => boolean) => isObject(v) && Object.values(v).every(value)
 
 /**
- * A JSContact Card for storage: `@type` Card, `version` 2.0 (RFC 9982; 1.0 is accepted, d0-dav D15), a `uid` (a
+ * A JSContact Card for storage: `@type` Card, `version` 2.0 (RFC 9982; 1.0 is accepted), a `uid` (a
  * `urn:uuid:` one when absent), `created` kept, `updated` set to now. Structure is checked for the properties JMAP
  * filters and sorts on.
  */
@@ -328,7 +328,7 @@ async function byUid(store: GroupwareStore, uid: string, signal?: Cancellable): 
 const AUTOSAVED = 'autosaved'
 
 /**
- * Fastmail-style "Autosaved" address book (s-jmap J30): recipients the user sends to become cards there unless some
+ * Fastmail-style "Autosaved" address book: recipients the user sends to become cards there unless some
  * card already has the address, so compose autocomplete finds them. The book is created on first use, not default.
  */
 export async function autosaveRecipients(
@@ -373,7 +373,7 @@ export async function autosaveRecipients(
 }
 
 /**
- * d0-dav D29: the metadata-backed AddressBooks and ContactCards of s-jmap J28 move into the groupware store, origin
+ * The metadata-backed AddressBooks and ContactCards of earlier versions move into the groupware store, origin
  * `import`. The old default book's settings go to the store's default address book; other books become collections
  * named `jmap-<old id>`, each card `<old id>.vcf` in its first book. Writes overwrite, and the metadata is removed
  * last, so a run cut short repeats cleanly.
@@ -503,7 +503,7 @@ export function contactMethods(resolve: AccountResolver, gw: Groupware): [string
             ctx.signal,
           )
           await writeCollectionShares(store, c.id, shares, origin, ctx.signal)
-          // a delegate holding only the template's `k` keeps no per-user state on what it created (SH11)
+          // a delegate holding only the template's `k` keeps no per-user state on what it created
           if (isView(store) && !store.isOwner && !rightsOn(c).includes('l')) return c
           return refetch(
             v.isSubscribed ? c : await store.updateCollection(c.id, { isSubscribed: false }, origin, ctx.signal),
@@ -770,7 +770,7 @@ export function contactMethods(resolve: AccountResolver, gw: Groupware): [string
     }
   }
 
-  /** As s-jmap J14: everything changed since the old state is removed, then added back where it now sits. */
+  /** As Email/queryChanges: everything changed since the old state is removed, then added back where it now sits. */
   async function queryChanges(args: Args, ctx: MethodContext) {
     const { account, store } = await open(args, ctx)
     const since = str(args, 'sinceQueryState')
@@ -799,7 +799,7 @@ export function contactMethods(resolve: AccountResolver, gw: Groupware): [string
     await resolve(ctx, fromId).catch((err) => {
       throw err instanceof MethodError && err.type === 'accountNotFound' ? new MethodError('fromAccountNotFound') : err
     })
-    // with one account per user (s-jmap J1) a second account is never reachable here
+    // with one account per user a second account is never reachable here
     throw new MethodError('accountNotFound')
   }
 

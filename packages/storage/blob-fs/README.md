@@ -65,7 +65,4 @@ node packages/storage/blob-fs/test/fixtures/throughput.ts /tmp 3
 
 - One file fsync per new blob caps throughput at a few hundred new blobs per second; `@haraka/blob-pack` is the
   batched alternative.
-- Power loss is not tested (kill -9 only). On macOS, libuv's fsync is `F_FULLFSYNC`
-  ([docs/s-blobpack/STATUS.md](../../../docs/s-blobpack/STATUS.md)).
-
-Details: [docs/t2-store/wp5d.md](../../../docs/t2-store/wp5d.md).
+- Power loss is not tested (kill -9 only). On macOS, libuv's fsync is `F_FULLFSYNC`.

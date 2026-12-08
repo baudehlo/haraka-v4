@@ -214,7 +214,7 @@ describe('fts5 process shutdown', () => {
   })
 })
 
-describe('fts5 hostile query hardening (R2-1)', () => {
+describe('fts5 hostile query hardening', () => {
   it('does not narrow NUL-containing or overly long terms, and handles empty term lists safely', async () => {
     const idx = createFts5SearchIndex({ dir: dir() })
     try {

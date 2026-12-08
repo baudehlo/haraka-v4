@@ -166,7 +166,7 @@ describe('calendars and contacts from a bare address', () => {
     const books = await (await davClient(caldav, ADMIN, 'carddav')).fetchAddressBooks()
     assert.deepEqual(
       books.map((b) => b.displayName),
-      // store.ini [sharing] directory_book is on by default (SH34)
+      // store.ini [sharing] directory_book is on by default
       ['Contacts', 'Directory'],
     )
   })
@@ -210,7 +210,7 @@ describe('calendars and contacts from a bare address', () => {
     const books = await (await davClient(url, viaApp, 'carddav')).fetchAddressBooks()
     assert.deepEqual(
       books.map((b) => b.displayName),
-      // store.ini [sharing] directory_book is on by default (SH34)
+      // store.ini [sharing] directory_book is on by default
       ['Contacts', 'Directory'],
     )
     const adminBooks = await (await davClient(url, ADMIN, 'carddav')).fetchAddressBooks()

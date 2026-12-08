@@ -61,7 +61,7 @@ export async function outboxPost(req: DavRequest, path: DavPath, signal: Cancell
       responses.push(x(CAL('response'), {}, recipient, x(CAL('request-status'), {}, '3.7;Invalid calendar user')))
       continue
     }
-    // another user's busy time is what its view lets the user read (`0`, SH13); none at all is no authority
+    // another user's busy time is what its view lets the user read (`0`); none at all is no authority
     const store = await req.store(account).catch(() => null)
     if (store === null) {
       responses.push(x(CAL('response'), {}, recipient, x(CAL('request-status'), {}, '3.8;No authority')))

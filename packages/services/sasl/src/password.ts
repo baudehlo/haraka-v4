@@ -15,7 +15,7 @@ export interface ScryptParams {
   readonly p: number
 }
 
-/** 2^15 × r=8 is 32 MiB and ~50 ms per hash: a login-heavy mail server's budget (docs/s-auth/DECISIONS.md D4). */
+/** 2^15 × r=8 is 32 MiB and ~50 ms per hash: a login-heavy mail server's budget. */
 export const DEFAULT_SCRYPT: ScryptParams = { ln: 15, r: 8, p: 1 }
 
 const KEY_LENGTH = 32

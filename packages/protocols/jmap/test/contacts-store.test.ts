@@ -20,7 +20,7 @@ const meta = (type: string, o: Record<string, unknown>) => ({
   value: new Uint8Array(Buffer.from(JSON.stringify({ createdAt: 1, updatedAt: 1, at: Date.now(), ...o }))),
 })
 
-/** What s-jmap J28 wrote: a default book, another book, a card in it and a tombstone. */
+/** What the metadata-backed contacts of earlier versions wrote: a default book, another book, a card in it and a tombstone. */
 const legacy = [
   meta('addressbook', { id: 'bold', name: 'Personal', description: 'mine', sortOrder: 0, isDefault: true }),
   meta('addressbook', {
@@ -53,7 +53,7 @@ describe('JMAP Contacts on the groupware store', () => {
   })
   after(() => h.close())
 
-  it('moves metadata cards into the store on first open (d0-dav D29), and only once', async () => {
+  it('moves metadata cards into the store on first open, and only once', async () => {
     const store = await h.account()
     await store.setMetadata(null, legacy)
     const books = only(await call([['AddressBook/get', { accountId: A }, 'b']])).list as Json[]

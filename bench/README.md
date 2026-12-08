@@ -1,8 +1,8 @@
 # bench/
 
 Benchmarks for Haraka v4 against the pinned Haraka v3.4.2 (`bench/v3/package.json`), and v4's own budgets
-(research 05 §8.3, 08 §10 M4). Results go to `bench/results/<timestamp>/` (git-ignored); reviewed numbers are copied
-to `docs/<agent>/`.
+(research 05 §8.3, 08 §10 M4). Results go to `bench/results/<timestamp>/` (git-ignored); the current numbers are in
+[docs/BENCHMARKS.md](../docs/BENCHMARKS.md).
 
 ## Set up
 

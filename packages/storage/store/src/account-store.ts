@@ -183,7 +183,7 @@ export interface AccountStore {
 
 /** Opens accounts and runs store maintenance. One per process; with `store-sqlite` it is a client of the store processes. */
 export interface StoreService {
-  /** `opts.perUser`: the account as a sharee sees its own per-user state (docs/s0-share/DESIGN.md §4). */
+  /** `opts.perUser`: the account as a sharee sees its own per-user state (docs/reference/sharing.md §4). */
   open(account: AccountId, signal?: Cancellable, opts?: AccountOpenOptions): Promise<AccountStore>
   ensureAccount(account: AccountId, signal?: Cancellable): Promise<void>
   deleteAccount(account: AccountId, signal?: Cancellable): Promise<void>

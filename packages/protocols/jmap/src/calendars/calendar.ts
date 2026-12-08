@@ -47,7 +47,7 @@ export const CALENDAR_PROPERTIES = [
   'myRights',
 ]
 
-/** draft-35 §4: `myRights` from the RFC 4314 letters (SH1); `shareWith` for holders of `a` only (SH42). */
+/** draft-35 §4: `myRights` from the RFC 4314 letters; `shareWith` for holders of `a` only. */
 export function calendarOf(c: Collection): Record<string, unknown> {
   return {
     id: c.id,
@@ -174,7 +174,7 @@ export function calendarMethodsOf(resolve: AccountResolver, gw: Groupware): [str
             ctx.signal,
           )
           await writeCollectionShares(store, c.id, shares, origin, ctx.signal)
-          // a delegate holding only the template's `k` keeps no per-user state on what it created (SH11)
+          // a delegate holding only the template's `k` keeps no per-user state on what it created
           if (isView(store) && !store.isOwner && !rightsOn(c).includes('l')) return c
           const updated = await store.updateCollection(c.id, rest, origin, ctx.signal)
           return isView(store) ? store.collection(c.id, ctx.signal) : updated

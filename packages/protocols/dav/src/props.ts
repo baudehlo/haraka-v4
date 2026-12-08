@@ -74,7 +74,7 @@ const principalHref = (req: DavRequest) => davHref({ type: 'principal', account:
 const RESOURCE_TYPES: Readonly<Record<DavResourceType, readonly string[]>> = {
   root: [D('collection')],
   'principal-collection': [D('collection')],
-  // CalendarServer clients read principals as collections holding the proxy groups (SH32)
+  // CalendarServer clients read principals as collections holding the proxy groups
   principal: [D('collection'), D('principal')],
   'calendar-proxy': [D('collection'), D('principal')],
   'calendar-home': [D('collection')],
@@ -210,7 +210,7 @@ export const LIVE_PROPERTIES: LiveProperty[] = [
     name: D('group-member-set'),
     applies: is('calendar-proxy', 'principal'),
     value: (r, req) => (r.type === 'principal' ? [] : proxyMembers(r, req)),
-    // PROPPATCH of a proxy group's members is the handler's (SH32): it changes account shares, not the collection
+    // PROPPATCH of a proxy group's members is the handler's: it changes account shares, not the collection
     patch: () => ({}),
   },
   {

@@ -21,7 +21,7 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
 - SORT and THREAD (ORDEREDSUBJECT, REFERENCES).
 - IMAP4rev1 `\Recent`: `claimRecent` raises a mailbox's mark for every process and node that opens the account
   (driver contract 11; not durable in the engine, a column in store-postgres).
-- Thread IDs: hash of account and conversation root, set at store time (decision N5), with `ThreadAssigner` joining
+- Thread IDs: hash of account and conversation root, set at store time, with `ThreadAssigner` joining
   replies to a recently stored parent.
 - `StoreEngine`: the 08 §6.1 semantics (UID/MODSEQ rules, tombstones, quota counters) once, over synchronous tables;
   in-memory and SQLite drivers implement the tables.
@@ -29,7 +29,7 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
 - Driver-neutral `backupAccount`/`restoreAccount` (`AccountDump`; restored mailboxes get new UIDVALIDITYs).
 - Sharing: `createSharingService` checks every call of a `MailView`/`GroupwareView` against the owner's ACLs (the
   owner's own account too), applies account templates, writes ShareEvents and the share index, and keeps a sharee's
-  \Seen, subscriptions, `/private` metadata and calendar properties its own (docs/s0-share/DESIGN.md, WP-S1).
+  \Seen, subscriptions, `/private` metadata and calendar properties its own (docs/reference/sharing.md).
 - Groupware: `GroupwareEngine` and `createGroupwareService` (collections, byte-exact objects, ETags, Schedule-Tag,
   the UID rule, limits, quota, sync tokens, tombstones, index-only queries) over a `GroupwareDriver`.
 
@@ -50,7 +50,7 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
 - Types: `AccountStore`, `StoreService`, `MailStoreDriver`, `AccountDriver`, `BlobStore`, `SearchIndex`,
   `Notifier`, `MailboxSet`, `ChangeBeacon`, `Change`, `ChangesResult`, `StoreHooks`.
 - `storeConfigShape`, `StoreConfig`.
-- Sharing (docs/s0-share/DESIGN.md §3): `sharingServiceRef` (`store.sharing`), `SharingService`, `MailView`,
+- Sharing (docs/reference/sharing.md §3): `sharingServiceRef` (`store.sharing`), `SharingService`, `MailView`,
   `GroupwareView`, `Actor`, `AccountShare`, `ShareEvent`, `PrincipalResolver`, `AccountSharingDriver`,
   `ShareIndexDriver`. `createSharingService({ store, groupware, driver, principals, notifier, config })` implements
   it; `groupwareSharingDriver({ groupware, index, defaults })` keeps the sharing rows in any groupware driver;
@@ -58,7 +58,7 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
   matrix: `ENFORCEMENT_MATRIX`, `expandMatrix`, `matrixMarkdown`. `GroupwareView.freeBusy` reads the index inside an
   object's index window and expands its recurrence outside it (`expander`, D2's by default), at most
   `FREEBUSY_MAX_INSTANCES` instances per event; past that the event is busy for the whole range.
-- Submission (SH12, SH35): `checkSubmission(sharing, actor, emails, { mailFrom, from, sender })` (SMTP submission and
+- Submission: `checkSubmission(sharing, actor, emails, { mailFrom, from, sender })` (SMTP submission and
   JMAP EmailSubmission), `submissionRight`, `ownsAddress`, `primaryAddress`.
 
 ## Configuration
@@ -83,7 +83,7 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
 | `[sharing] max_grants` | `100` (entries per ACL) |
 | `[sharing] users_may_share_with_anyone` | `false` |
 | `[sharing] freebusy` | `tenant` (new accounts: `anyone` reads free/busy) or `none` |
-| `[sharing] directory_book` | `true` (the company address book, S4) |
+| `[sharing] directory_book` | `true` (the company address book) |
 
 The server's `store` service selects drivers by these names (built-in ones and those registered through
 `storeDriversExtensionPoint`); see `haraka`.
@@ -118,10 +118,7 @@ runs against every driver.
   (the directory's STORAGE and MESSAGE limits) is enforced on append, copy and replace (`STORE_OVER_QUOTA`), for every
   caller; JMAP uploads not yet in a message are not counted.
 - `AccountStore.myRights` (system opens) returns the owner's rights; protocols get checked rights from the
-  sharing views. Postgres ignores `perUser` until WP-S1 milestone 2.
+  sharing views.
 - QRESYNC `seqMatch` is ignored.
 - Mail tombstones are never trimmed: nothing calls `trimTombstones` on a schedule yet.
 - Groupware: no automatic tombstone trimming; deleting a very large collection is one commit past the step budget.
-
-Details: [docs/s1-store/STATUS.md](../../../docs/s1-store/STATUS.md), [docs/t2-store/STATUS.md](../../../docs/t2-store/STATUS.md), [docs/d3-gwstore/STATUS.md](../../../docs/d3-gwstore/STATUS.md),
-[docs/d3-gwstore/DECISIONS.md](../../../docs/d3-gwstore/DECISIONS.md).

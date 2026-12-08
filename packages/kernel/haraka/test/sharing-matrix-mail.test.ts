@@ -10,7 +10,7 @@ import type { Who } from '../../../protocols/imap/test/support/sharing.ts'
 import { type MailServer, startMailServer } from './sharing-mail.ts'
 
 /**
- * The SMTP and Sieve rows of the enforcement matrix (docs/s0-share/DESIGN.md §6), every case of `expandMatrix`, end to
+ * The SMTP and Sieve rows of the enforcement matrix (docs/reference/sharing.md §6), every case of `expandMatrix`, end to
  * end through createServer (store + smtp + deliver): grants through the sharing service, the actor's submission or
  * Sieve script over SMTP, the outcome read back from the store.
  */

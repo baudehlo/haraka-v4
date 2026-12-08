@@ -17,7 +17,7 @@ import { appCsp, runtimeConfig, webmailConfigShape } from '../src/config.ts'
 import { DEFAULT_ASSETS, webmailService } from '../src/index.ts'
 import { asset, assetName, pickEncoding } from '../src/static.ts'
 
-/** Config directories made by `service()`, removed after the suite (N11). */
+/** Config directories made by `service()`, removed after the suite. */
 const confDirs: string[] = []
 after(async () => {
   for (const d of confDirs) await rm(d, { recursive: true, force: true })

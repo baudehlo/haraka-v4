@@ -1,7 +1,7 @@
 import net from 'node:net'
 import { docker } from '../lib/docker.ts'
 
-/** A port nothing listens on right now, chosen by the OS (decision N8: tests never bind fixed ports). */
+/** A port nothing listens on right now, chosen by the OS (tests never bind fixed ports). */
 export async function unusedPort(): Promise<number> {
   const server = net.createServer()
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))

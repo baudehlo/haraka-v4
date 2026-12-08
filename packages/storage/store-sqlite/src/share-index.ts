@@ -36,7 +36,7 @@ const toEntry = (r: Row): ShareIndexEntry => ({
 
 /**
  * The share index of a SQLite installation: `sharing.sqlite` beside the account files, shared by every process
- * (WAL, a busy timeout). Discovery only (SH15): `haraka store verify` rebuilds it from the accounts.
+ * (WAL, a busy timeout). Discovery only: `haraka store verify` rebuilds it from the accounts.
  */
 export function createSqliteShareIndex(file: string): ShareIndexDriver {
   fs.mkdirSync(path.dirname(file), { recursive: true })

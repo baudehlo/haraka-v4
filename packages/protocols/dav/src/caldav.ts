@@ -322,7 +322,7 @@ function* freeBusyPeriods(ical: JCalComponent): Generator<[BusyType, number, num
 const stamp = (t: number) => `${new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z')}`
 
 /**
- * RFC 4791 §7.10 free-busy-query: one VFREEBUSY over the busy instances (FBTYPE per instance from the index, D27) in
+ * RFC 4791 §7.10 free-busy-query: one VFREEBUSY over the busy instances (FBTYPE per instance from the index) in
  * the range, merged per type and clipped to it.
  */
 export async function freeBusyQuery(req: DavRequest, r: Resource, body: XmlElement): Promise<Response> {
@@ -336,7 +336,7 @@ export async function freeBusyQuery(req: DavRequest, r: Resource, body: XmlEleme
   const calendars = (await scopeCollections(req, r, scope)).filter(
     (c) => scope.collection !== null || c.includeInAvailability !== 'none',
   )
-  // free/busy without `r` (SH13): the view's busy time, which reveals no event
+  // free/busy without `r`: the view's busy time, which reveals no event
   const busy =
     r.rights !== null && !r.rights.includes('r')
       ? viewBusy(await store.freeBusy(range, req.signal))

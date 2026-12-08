@@ -44,9 +44,9 @@ const SEARCH_PAGE = 500
 
 const isTarget = (p: SharingPrincipal) => p.kind === 'individual' || p.kind === 'group'
 
-/** RFC 9670 Principal/get, /changes, /query, /queryChanges, /set (forbidden, SH26), and Principal/getAvailability. */
+/** RFC 9670 Principal/get, /changes, /query, /queryChanges, /set (forbidden), and Principal/getAvailability. */
 export function principalMethods(shared: SharingContext, calendars: Groupware | null): [string, MethodSpec][] {
-  /** A principal of the user's tenant, or null: another tenant's answers as a missing one (SH5, invariant 2). */
+  /** A principal of the user's tenant, or null: another tenant's answers as a missing one (invariant 2). */
   async function find(ctx: MethodContext, id: string): Promise<SharingPrincipal | 'anyone' | null> {
     const grantee = granteeOfJmapId(id)
     if (grantee === 'anyone') return 'anyone'
@@ -223,8 +223,8 @@ export function principalMethods(shared: SharingContext, calendars: Groupware | 
   }
 
   /**
-   * Busy time of the principal's calendars whose free/busy the user may read (`0`, by default everyone in the tenant,
-   * SH13) and that count for availability. Event details are not shown (`event` is null).
+   * Busy time of the principal's calendars whose free/busy the user may read (`0`, by default everyone in the tenant)
+   * and that count for availability. Event details are not shown (`event` is null).
    */
   async function getAvailability(args: Args, ctx: MethodContext) {
     const account = await shared.own(ctx, str(args, 'accountId'))
@@ -235,7 +235,7 @@ export function principalMethods(shared: SharingContext, calendars: Groupware | 
     if (end - start > MAX_AVAILABILITY_DAYS * 86_400_000)
       throw new MethodError('invalidArguments', `at most ${MAX_AVAILABILITY_DAYS} days`)
     optStrList(args, 'eventProperties')
-    // an unknown principal, another tenant's, or one without calendars is busy never (SH5: no existence leak)
+    // an unknown principal, another tenant's, or one without calendars is busy never (no existence leak)
     const p = await find(ctx, str(args, 'id'))
     const actor = await shared.actor(ctx)
     const view =

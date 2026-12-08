@@ -210,7 +210,7 @@ describe('sharing against the suite server', () => {
     assert.deepEqual([d?.rights, d?.send], [{ mailbox: 'lrs', calendar: 'lrswite012' }, 'on-behalf'])
     await a.setDelegation(bob?.id as string, { mailbox: 'lrs', calendar: 'lrswite012', addressbook: 'lr' }, 'on-behalf')
     assert.equal((await a.delegations()).find((x) => x.principalId === bob?.id)?.rights.addressbook, 'lr')
-    // bob's contacts: "All contacts" leaves out the read-only directory (SH34); alice's books are all read-only to him
+    // bob's contacts: "All contacts" leaves out the read-only directory; alice's books are all read-only to him
     const bobContacts = new ContactsModel(client(BOB))
     await bobContacts.start()
     const directory = bobContacts.state.books.find((x) => x.myRights?.mayWrite === false)

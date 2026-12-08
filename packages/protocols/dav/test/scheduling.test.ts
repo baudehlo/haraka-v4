@@ -503,7 +503,7 @@ describe('the scheduler (iTIP and iMIP)', () => {
   })
 })
 
-describe('scheduling as a delegate (SH33)', () => {
+describe('scheduling as a delegate', () => {
   const delegate = async (f: ReturnType<typeof schedulingFixture>, calendar: string | null) => {
     const sharing = f.world.sharing
     const alice = await sharing.actor('p-alice' as PrincipalId)

@@ -60,7 +60,7 @@ export const VCARD4_DEFAULT_TYPES: ReadonlyMap<string, string> = new Map([
 
 /**
  * vCard 3.0 (RFC 2426 §3) defaults where they differ from 4.0, plus the 3.0-only properties. Binary media
- * (ENCODING=b) are read as `data:` URIs, GEO as a `geo:` URI and REV/BDAY into the 4.0 types (D13).
+ * (ENCODING=b) are read as `data:` URIs, GEO as a `geo:` URI and REV/BDAY into the 4.0 types.
  */
 export const VCARD3_DEFAULT_TYPES: ReadonlyMap<string, string> = new Map([
   ...VCARD4_DEFAULT_TYPES,

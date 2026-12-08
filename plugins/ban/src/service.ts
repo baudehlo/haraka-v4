@@ -59,7 +59,7 @@ export interface BanService {
   unban(ipOrCidr: string): Promise<boolean>
   /** Lifts an account lock and forgets its failures. False when the account was not locked. */
   unlock(username: string): Promise<boolean>
-  /** Active bans, from a best-effort index (see docs/s-auth/ban.md). */
+  /** Active bans, from a best-effort index. */
   list(): Promise<BanEntry[]>
 }
 

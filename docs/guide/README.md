@@ -1,8 +1,7 @@
 # Haraka v4 user guide
 
 Haraka v4 is one server for a mail domain: SMTP in and out, IMAP, POP3, JMAP, ManageSieve, a webmail at `/webmail`
-and an admin UI at `/admin`. The key design decisions, and how to change each one, are in
-[docs/decisions](../decisions/README.md).
+and an admin UI at `/admin`.
 
 ## Install
 
@@ -267,7 +266,7 @@ are all local is delivered straight to the mail store at end of DATA instead of 
 backlog, and enforces quota and Sieve refusals synchronously. Transient store errors, deferrals, mixed local/remote
 messages, and `NOTIFY=SUCCESS` fall back automatically to the queue so no message is lost or double-delivered.
 It uses less CPU and memory per message. With `fsync` on, each session waits for its own synced commit, so on Linux
-it accepts fewer messages per second than the queue path (docs/p-perf/COMPARISON.md); with `fsync = false` it is faster.
+it accepts fewer messages per second than the queue path ([benchmarks](../BENCHMARKS.md)); with `fsync = false` it is faster.
 
 ## Backups
 
@@ -340,11 +339,11 @@ The full upgrade guide is [packages/kernel/haraka/v3-to-v4.md](../../packages/ke
 - v3 plugins run unchanged through the legacy layer: list them in `config/plugins` as before.
 - A plugin that throws or rejects now gives a temporary failure (`451`/`421`), so mail is retried, not lost. Set
   `on_error = continue` for a plugin to keep v3's behaviour.
-- Stricter SMTP (decisions B1–B4): commands sent before the end-of-DATA reply get `503`; a bare LF line ending gets
+- Stricter SMTP: commands sent before the end-of-DATA reply get `503`; a bare LF line ending gets
   `500`; a second `MAIL` in a transaction gets `503`; unknown MAIL/RCPT parameters get `555`.
 - Config: one `.ini` per service (`smtp.ini`, `imap.ini`, `jmap.ini`, `auth.ini`, `store.ini`, `outbound.ini`, …),
   checked against a schema at start. `haraka config check -c <dir>` reports errors. Any key can be overridden with
   `HARAKA_<FILE>__<SECTION>__<KEY>`. Services start in the order of `config/services`.
 - The v3 queue directory is read and delivered in place.
 
-Every decision listed here, with the reason and how to change it, is in [docs/decisions](../decisions/README.md).
+Open questions about v4 are in [OPEN-QUESTIONS.md](../OPEN-QUESTIONS.md).

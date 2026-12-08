@@ -212,7 +212,7 @@ export class ComposeController {
 
   /**
    * Seconds to hold the submission on the server (RFC 8621 §7 `maxDelayedSend`, RFC 4865 HOLDFOR), or 0 when the
-   * server cannot hold mail and the undo window stays in the client (DECISIONS.md D8).
+   * server cannot hold mail and the undo window stays in the client.
    */
   #serverHold(): number {
     const max = maxDelayedSend(this.#model)
@@ -371,7 +371,7 @@ export class ComposeController {
 
 /**
  * Mail from another account's address is submitted in the user's own account with one of its own identities: the
- * server checks the From address against the send right (SH12) and adds Sender for on-behalf.
+ * server checks the From address against the send right and adds Sender for on-behalf.
  */
 export function submissionIdentity(identity: Identity, all: readonly Identity[]): Id {
   if (identity.accountId === undefined) return identity.id

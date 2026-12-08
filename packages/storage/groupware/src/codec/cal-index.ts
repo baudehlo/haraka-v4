@@ -135,14 +135,14 @@ function rdateSpans(
 }
 
 export interface IndexSeams {
-  /** D2's expander; without it a recurring event indexes its first instance, RDATEs and overrides only. */
+  /** The recurrence expander; without it a recurring event indexes its first instance, RDATEs and overrides only. */
   readonly expander?: RecurrenceExpander
   /** The JSCalendar form of the VEVENTs, when the caller already has it. */
   readonly events?: readonly JSCalendarEvent[]
 }
 
 /**
- * The derived index of one calendar object resource (09 §4, D12): times as UTC ms (floating and DATE values read as
+ * The derived index of one calendar object resource (09 §4): times as UTC ms (floating and DATE values read as
  * UTC), instances and alarms inside `opts.window`.
  */
 export function calendarIndex(ical: JCal, opts: IndexOptions, seams: IndexSeams = {}): CalendarIndex {

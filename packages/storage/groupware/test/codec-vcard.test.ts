@@ -156,7 +156,7 @@ describe('vCard parse and serialise (RFC 6350, RFC 2426, RFC 7095)', () => {
     ])
   })
 
-  it('maps vCard 3.0 to 4.0 types and back (D13)', () => {
+  it('maps vCard 3.0 to 4.0 types and back', () => {
     const doc = parseVCard(
       vcard(
         '3.0',

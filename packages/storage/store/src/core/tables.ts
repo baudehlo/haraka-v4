@@ -44,7 +44,7 @@ export interface MessageRow {
   readonly index?: MessageIndex
 }
 
-/** A sharee's own \Seen on one message (docs/s0-share/DESIGN.md §4); no row means unseen. */
+/** A sharee's own \Seen on one message (docs/reference/sharing.md §4); no row means unseen. */
 export interface UserSeenRow {
   readonly uid: Uid
   readonly seen: boolean
@@ -111,7 +111,7 @@ export interface Tables {
   metadata(mailbox: MailboxId | null): { readonly name: string; readonly value: Uint8Array }[]
   setMetadata(mailbox: MailboxId | null, name: string, value: Uint8Array | null): void
   /**
-   * Per-user state of principals other than the owner (docs/s0-share/DESIGN.md §4, SH19): \Seen, subscriptions and
+   * Per-user state of principals other than the owner (docs/reference/sharing.md §4): \Seen, subscriptions and
    * `/private` metadata. The owner's are the plain columns above.
    */
   userSeen(principal: PrincipalId, mailbox: MailboxId, uids: readonly Uid[]): UserSeenRow[]

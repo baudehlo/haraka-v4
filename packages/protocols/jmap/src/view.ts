@@ -80,7 +80,7 @@ export class AccountView {
   #syncing: Promise<void> | null = null
   #built = false
   #builtAt = 0n
-  /** The last change that made a mailbox's emails readable or unreadable (an ACL change, SH16). */
+  /** The last change that made a mailbox's emails readable or unreadable (an ACL change). */
   #accessChangedAt = 0n
 
   constructor(store: AccountStore) {

@@ -66,7 +66,7 @@ const num = (v: unknown): number | null => (v === null || v === undefined ? null
 const str = (v: unknown) => v as string
 const b64 = (u: Uint8Array) => Buffer.from(u).toString('base64')
 
-/** Logins and addresses compare case-insensitively; they are stored lower-cased (docs/s-auth/DECISIONS.md D7). */
+/** Logins and addresses compare case-insensitively; they are stored lower-cased. */
 export const normalizeLogin = (login: string) => login.trim().toLowerCase()
 
 export function normalizeAddress(address: string): string {

@@ -138,7 +138,7 @@ function values(name: string, type: string, raw: string): JCalValue[] | null {
 const mediaType = (top: string, t: string): string => (t.includes('/') ? t.toLowerCase() : `${top}/${t.toLowerCase()}`)
 
 /**
- * vCard 3.0 forms mapped to vCard 4.0 (D13): TYPE=pref → PREF=1, ENCODING=b media → `data:` URIs, GEO `lat;lon` → a
+ * vCard 3.0 forms mapped to vCard 4.0: TYPE=pref → PREF=1, ENCODING=b media → `data:` URIs, GEO `lat;lon` → a
  * `geo:` URI, Apple's X-APPLE-OMIT-YEAR birthdays → truncated dates, X-ADDRESSBOOKSERVER-KIND/MEMBER → KIND/MEMBER.
  */
 function from3(prop: [string, Record<string, string | string[]>, string, ...JCalValue[]]): JCardProperty {

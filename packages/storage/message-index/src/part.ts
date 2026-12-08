@@ -34,7 +34,7 @@ export function dispositionOf(fields: readonly HeaderField[]) {
   return parsed.type ? parsed : null
 }
 
-/** Freezes a parser node into the WP0 `MimePart`. */
+/** Freezes a parser node into the `MimePart`. */
 export function toMimePart(node: Node): MimePart {
   const [type, subtype] = node.mediaType.split('/') as [string, string]
   const disposition = dispositionOf(node.mimeFields)

@@ -37,7 +37,7 @@ const recurring = (o: { master?: string[]; override?: string[]; transp?: string 
     '',
   ].join('\r\n')
 
-describe('per-user calendar data (SH21)', () => {
+describe('per-user calendar data', () => {
   it('reads a recurring event per user: alarms of the master and of an override, TRANSP of the user', () => {
     const owner = parse(recurring({ master: alarm('owner') }))
     const mine = parse(recurring({ master: alarm('mine'), override: alarm('once'), transp: 'TRANSPARENT' }))

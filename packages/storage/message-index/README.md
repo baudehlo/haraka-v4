@@ -63,5 +63,4 @@ On the 100% coverage list. `dovecot.test.ts` checks recorded Dovecot FETCH outpu
 - Every leaf is decoded during indexing to get the JMAP `size`.
 - `casemap` uses JavaScript upper-casing plus the titlecase digraphs; it is not generated from UnicodeData.txt.
 
-Details: [docs/t2-imap/message-index.md](../../../docs/t2-imap/message-index.md),
-[docs/t2-imap/index-diff.md](../../../docs/t2-imap/index-diff.md).
+Details: [conformance/imap/index-diff/README.md](../../../conformance/imap/index-diff/README.md).

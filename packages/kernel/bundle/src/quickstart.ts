@@ -42,7 +42,7 @@ export interface QuickstartOptions {
   /** Public addresses for SPF, A/AAAA and the PTR check. */
   readonly ipv4?: readonly string[]
   readonly ipv6?: readonly string[]
-  /** Blob store: `pack` (segment files, B5) or `fs` (one file per blob). Default `pack`. */
+  /** Blob store: `pack` (segment files) or `fs` (one file per blob). Default `pack`. */
   readonly blob?: 'pack' | 'fs'
   /** Write over an existing install. */
   readonly force?: boolean
@@ -215,7 +215,7 @@ export function quickstartFiles(o: Required<Pick<QuickstartOptions, 'domain' | '
   const url = `https://${o.host}${publicPort(ports.http, 443)}`
   const files: Record<string, string> = {
     'config/me': `${o.host}\n`,
-    'config/services': `# Services in start order (docs/s-server/DECISIONS.md S1). Written by haraka quickstart.\n${SERVICES.join('\n')}\n`,
+    'config/services': `# Services in start order. Written by haraka quickstart.\n${SERVICES.join('\n')}\n`,
     'config/plugins': [
       '# Mail authentication (@haraka/mailauth): SPF at MAIL, DKIM/ARC/DMARC after DATA, Authentication-Results, Junk.',
       'spf',

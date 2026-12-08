@@ -71,7 +71,7 @@ const streamOf = (bytes: Uint8Array) =>
  * Queues one RFC 3464 report of `action` for `subjects` to the item's envelope sender, with its RET and ENVID. A null
  * sender never gets one (RFC 5321 §6.1). The report has a null sender, so it cannot bounce in turn.
  *
- * Every DSN this server makes passes here, so the backscatter rule (docs/x-backscatter/DECISIONS.md) lives here too:
+ * Every DSN this server makes passes here, so the backscatter rule lives here too:
  * an unverified sender never gets a success report, gets failure and delay reports only with `[dsn] unverified =
  * send`, and then only the headers.
  */

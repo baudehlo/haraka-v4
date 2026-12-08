@@ -172,7 +172,7 @@ function ownerAlive(owner: string): boolean {
 }
 
 /**
- * Content-addressed blobs appended to shared segment files (decided B5), indexed in SQLite (`<dir>/index.sqlite`).
+ * Content-addressed blobs appended to shared segment files, indexed in SQLite (`<dir>/index.sqlite`).
  * Commits are grouped: records queued while one batch is written and fsynced go out together in the next, so
  * concurrent deliveries share one fsync (F_FULLFSYNC on macOS: libuv's `fsync`). A commit resolves only after its
  * batch is fsynced and indexed. Several processes may open one directory; each appends to its own active segment.

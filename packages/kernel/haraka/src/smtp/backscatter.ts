@@ -7,9 +7,9 @@ const asList = (v: unknown): string[] =>
   (Array.isArray(v) ? v : v === undefined ? [] : [v]).filter((x): x is string => typeof x === 'string')
 
 /**
- * The envelope sender verdict (docs/x-backscatter/DECISIONS.md D1) from the session and the `spf` and `dkim` check
+ * The envelope sender verdict from the session and the `spf` and `dkim` check
  * findings, written to the transaction notes so it travels in the queue item. For an unverified sender the envelope
- * loses what would send it mail later (D4): `NOTIFY=SUCCESS` is removed and `RET=FULL` becomes `HDRS`, also for the
+ * loses what would send it mail later: `NOTIFY=SUCCESS` is removed and `RET=FULL` becomes `HDRS`, also for the
  * next hop.
  */
 export function recordSenderAuth(session: SmtpSession, txn: SmtpTransaction): SenderAuth {

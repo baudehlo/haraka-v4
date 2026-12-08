@@ -47,7 +47,7 @@ const SHAREE_DEFAULTS: PerUserCollection = {
 
 const PER_USER = new Set<string>(PER_USER_COLLECTION_FIELDS)
 
-/** Rights that let an actor address one collection: the known ones, and `1` for RSVP (S1-27). */
+/** Rights that let an actor address one collection: the known ones, and `1` for RSVP. */
 const REACHES = `${KNOWN_RIGHTS}1`
 
 /** Rights that open another's groupware: known ones, free/busy (`0`) and RSVP as the owner (`1`). */
@@ -142,7 +142,7 @@ export function onlyReplies(before: ParsedObject, next: ParsedObject, addresses:
   return isDeepStrictEqual(events(before), events(next)) && isDeepStrictEqual(index(before), index(next))
 }
 
-/** One account's calendars and address books through the actor's rights (docs/s0-share/DESIGN.md §1, §3). */
+/** One account's calendars and address books through the actor's rights (docs/reference/sharing.md §1, §3). */
 export function groupwareView(
   core: SharingCore,
   ctx: Ctx,
@@ -251,7 +251,7 @@ export function groupwareView(
     async collection(id, signal) {
       const c = await inner.collection(id, signal)
       const rights = await rightsOf(c, signal)
-      // `1` alone: the delegate answers invitations in it (S1-27), so it may address it; nothing is listed or read
+      // `1` alone: the delegate answers invitations in it, so it may address it; nothing is listed or read
       if (!hasAnyRight(rights, REACHES)) throw refuse.hidden(`collection ${id}`)
       return visible(c, rights, await mine(signal), signal)
     },
@@ -364,7 +364,7 @@ export function groupwareView(
       return {
         ...r,
         objects: r.objects.filter((o) => ok.has(o.collection)),
-        // SH17: a collection the actor no longer knows reads as removed
+        // a collection the actor no longer knows reads as removed
         collections: r.collections.map((c) => (known.has(c.id) || c.removed ? c : { ...c, removed: true })),
       }
     },

@@ -33,7 +33,7 @@ const since = async (store: AccountStore, modseq: bigint): Promise<readonly Chan
 }
 
 /**
- * `MailStoreDriver.open(account, signal, { perUser })` (docs/s0-share/DESIGN.md §4, SH19): a sharee's own \Seen,
+ * `MailStoreDriver.open(account, signal, { perUser })` (docs/reference/sharing.md §4): a sharee's own \Seen,
  * subscriptions and /private metadata, each change on the account's MODSEQ and change log. Every driver passes it.
  */
 export function perUserTests(h: StoreHarness): void {

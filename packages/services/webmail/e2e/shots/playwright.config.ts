@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test'
 
-/** Screenshots of the app against the real suite for review (`npm run shots`); written to docs/u-webmail/shots/. */
+/** Screenshots of the app against the real suite for review (`npm run shots`); written to test-results/shots/. */
 export default defineConfig({
   testDir: '.',
   testMatch: '*.shots.ts',

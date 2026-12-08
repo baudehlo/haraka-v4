@@ -11,7 +11,7 @@ import { Client } from '../../haraka/test/support.ts'
 
 /**
  * The bundled v3.4.2 plugins (packages/kernel/legacy/plugins, unmodified) through the real server: an install root outside
- * the repo, config/plugins naming them as v3 did, SMTP over TCP. Each case is a row of docs/x-parity/parity.md.
+ * the repo, config/plugins naming them as v3 did, SMTP over TCP. Each case is a row of docs/reference/v3-plugin-parity.md.
  */
 
 const HELPERS: Record<string, string> = {

@@ -111,7 +111,7 @@ export interface ImapSettings {
   readonly sieveUrl: string | null
   /** Pages of messages a FETCH or SEARCH result is sent in (08 §7 "one page" per turn). */
   readonly pageSize: number
-  /** RFC 2342 prefixes of other users' and shared accounts (`imap.ini [namespace]`, SH22). */
+  /** RFC 2342 prefixes of other users' and shared accounts (`imap.ini [namespace]`). */
   readonly namespaces: SharedNamespaces
 }
 
@@ -158,7 +158,7 @@ export class ImapShared {
 
 export interface SessionDeps {
   readonly store: StoreService
-  /** Every account, the own one too, opens through it (docs/s0-share/DESIGN.md SH14). */
+  /** Every account, the own one too, opens through it (docs/reference/sharing.md). */
   readonly sharing: SharingService
   readonly sasl: SaslService
   readonly settings: ImapSettings
@@ -687,7 +687,7 @@ export class ImapSession {
     try {
       reply = (await this.#commandHook(cmd)) ?? (await this.#dispatch(cmd))
     } catch (err) {
-      // SH16, RFC 4314 §5.1.1: the selected mailbox no longer known (access revoked) is a refusal, not a disappearance
+      // RFC 4314 §5.1.1: the selected mailbox no longer known (access revoked) is a refusal, not a disappearance
       const revoked = this.#state === 'selected' && SELECTED_STATE.has(cmd.name) && hidden(err)
       reply = {
         responses: [
@@ -1182,7 +1182,7 @@ export class ImapSession {
   // mailboxes (RFC 9051 §6.3)
 
   /**
-   * A mailbox by wire name, in whichever account holds it. Unknown and missing are one answer (SH5): an owner the
+   * A mailbox by wire name, in whichever account holds it. Unknown and missing are one answer: an owner the
    * actor sees nothing of, a namespace placeholder and a mailbox without a known right all say it does not exist.
    */
   async #find(name: MailboxName | string, missing: ResponseCode['code'] = 'NONEXISTENT'): Promise<Found> {
@@ -1309,7 +1309,7 @@ export class ImapSession {
     return { uidValidity: q.uidValidity, modseq: q.modseq, ...known }
   }
 
-  /** Where CREATE and RENAME put a new name: never a namespace prefix or an owner's root (SH22). */
+  /** Where CREATE and RENAME put a new name: never a namespace prefix or an owner's root. */
   async #newPlace(wire: string): Promise<Place> {
     const place = await this.#acc.resolve(wire.replace(/(?<!\/)\/+$/, ''))
     if (place === 'root') no('Cannot create a mailbox at a namespace root', 'CANNOT')
@@ -1356,7 +1356,7 @@ export class ImapSession {
     return { responses: [tagged(cmd.tag, 'OK', 'Rename completed')] }
   }
 
-  /** Subscriptions are the actor's own in every account (RFC 8621 §2, SH19); UNSUBSCRIBE needs no right. */
+  /** Subscriptions are the actor's own in every account (RFC 8621 §2); UNSUBSCRIBE needs no right. */
   async #subscribe(cmd: Cmd<'SUBSCRIBE' | 'UNSUBSCRIBE'>): Promise<Reply> {
     const on = cmd.name === 'SUBSCRIBE'
     if (on) {
@@ -1859,7 +1859,7 @@ export class ImapSession {
             break
           case 'mailbox-delete':
             // in another's account this is also a revoked `l` (the view cannot tell them apart): the session stays
-            // selected and its commands answer NO [NOPERM] (SH16); the own mailbox gone ends the session
+            // selected and its commands answer NO [NOPERM]; the own mailbox gone ends the session
             if (this.#sel?.store === this.#st) view.deleted = true
             break
           case 'mailbox-rename':
@@ -2393,7 +2393,7 @@ export class ImapSession {
     const move = cmd.name === 'MOVE'
     const source = this.#vs
     const set = sortedUidSet(uids)
-    // SH18: across accounts the target account copies the blobs; a move expunges here after the target commits
+    // across accounts the target account copies the blobs; a move expunges here after the target commits
     const r =
       to.view === source
         ? await source.copy(view.mailbox.id, set, to.mb.id, move, this.#origin(), this.#conn.signal)
@@ -2679,7 +2679,7 @@ export class ImapSession {
   }
 
   /**
-   * RFC 9208 over the account holding the mailbox: a shared mailbox reports its owner's quota and limits (SH10), its
+   * RFC 9208 over the account holding the mailbox: a shared mailbox reports its owner's quota and limits, its
    * root named by the owner's prefix (`Other Users/alice`). GETQUOTAROOT needs `r` (DESIGN §6 imap.quotaroot).
    */
   async #quota(cmd: Cmd<'GETQUOTA' | 'GETQUOTAROOT' | 'SETQUOTA'>): Promise<Reply> {
@@ -2747,7 +2747,7 @@ export class ImapSession {
   }
 
   /**
-   * RFC 4314 through the view (SH2, SH4): identifiers are logins, `$group` and `anyone` on the wire and principal ids
+   * RFC 4314 through the view: identifiers are logins, `$group` and `anyone` on the wire and principal ids
    * in the store. GETACL, LISTRIGHTS, SETACL and DELETEACL need `a`, checked by `getAcl` before the identifier is
    * looked at, so an unknown mailbox and an unknown identifier never answer differently for the wrong reason.
    */
@@ -2766,7 +2766,7 @@ export class ImapSession {
     }
     const acl = await view.getAcl(mb.id, signal)
     if (cmd.name === 'GETACL') {
-      // the owner holds every right and is never stored in the ACL (SH4); clients expect to see it
+      // the owner holds every right and is never stored in the ACL; clients expect to see it
       const entries = [{ identifier: view.owner.name, rights: all }]
       for (const e of acl) {
         const identifier = await sharing.granteeName(e.identifier as Grantee, signal)

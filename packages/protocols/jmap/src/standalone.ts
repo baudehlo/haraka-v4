@@ -71,7 +71,7 @@ export interface StandaloneSharing extends UsersDirectory {
 /**
  * A `SharingService` for a mail-only JMAP server built without the store service's one (the JMAP-TestSuite server,
  * embedders of `createJmapServer`): its directory is the users the authenticator returned (`usersDirectory`) and its
- * sharing rows live in memory. Every account is still opened through the sharing views (SH14).
+ * sharing rows live in memory. Every account is still opened through the sharing views.
  */
 export function standaloneSharing(store: StoreService): StandaloneSharing {
   const directory = usersDirectory()

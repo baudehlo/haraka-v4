@@ -5,7 +5,7 @@ import type { AccountId, MailboxId, PrincipalId } from '@haraka/core'
 import { waitFor } from '@haraka/testing'
 import { appendVia, MESSAGE, type SharingServer, startSharingServer } from '../../imap/test/support/sharing.ts'
 
-/** docs/s0-share/DESIGN.md §6 invariant 5 (SH23): POP3 is the actor's own INBOX, whatever is shared with it. */
+/** docs/reference/sharing.md §6 invariant 5: POP3 is the actor's own INBOX, whatever is shared with it. */
 describe('POP3 and sharing', () => {
   let s: SharingServer
   before(async () => {

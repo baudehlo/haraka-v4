@@ -162,7 +162,7 @@ function target(v: View, store: AccountStore, mb: MailboxInfo, acl: readonly Acl
   }
 }
 
-/** SH45 and SH11: new mailboxes copy their parent's ACL and every account template, parents (shorter names) first. */
+/** New mailboxes copy their parent's ACL and every account template, parents (shorter names) first. */
 async function inherit(v: View, before: readonly MailboxInfo[], signal?: Cancellable) {
   const owner = await v.system()
   try {
@@ -186,7 +186,7 @@ async function inherit(v: View, before: readonly MailboxInfo[], signal?: Cancell
   }
 }
 
-/** SH17: change-log entries of mailboxes the actor cannot read are dropped; ACL changes become updates. */
+/** Change-log entries of mailboxes the actor cannot read are dropped; ACL changes become updates. */
 async function visibleChanges(v: View, changes: readonly Change[], signal?: Cancellable): Promise<Change[]> {
   const map = await rightsMap(v, signal)
   const out: Change[] = []
@@ -254,7 +254,7 @@ const methods: Methods & ThisType<MailView & Viewed> = {
   async openPart(range, signal) {
     const v = this[STATE]
     if (v.isOwner) return v.inner.openPart(range, signal)
-    // J15: a blob is readable through a readable mailbox that holds it
+    // a blob is readable through a readable mailbox that holds it
     const via = v.readBlobs.get(range.blob)
     if (via === undefined || !(await rightsOf(v, via, signal)).includes('r')) {
       v.readBlobs.delete(range.blob)
@@ -463,7 +463,7 @@ const methods: Methods & ThisType<MailView & Viewed> = {
     if (v.isOwner) return v.inner.watch(set, listener, signal)
     const deliver = async (beacon: ChangeBeacon) => {
       if (beacon.mailbox === null) return listener(beacon)
-      // SH17: message changes need `r`, mailbox changes `l`; others are dropped
+      // message changes need `r`, mailbox changes `l`; others are dropped
       const needed = beacon.types.some((t) => MESSAGE_CHANGES.has(t)) ? 'r' : 'l'
       await rightsOf(v, beacon.mailbox).then(
         (rights) => {
@@ -528,7 +528,7 @@ const methods: Methods & ThisType<MailView & Viewed> = {
 }
 
 /**
- * One account's mail through the actor's rights (docs/s0-share/DESIGN.md §3); the owner's view checks nothing. Every
+ * One account's mail through the actor's rights (docs/reference/sharing.md §3); the owner's view checks nothing. Every
  * IMAP, POP3 and JMAP session holds one, so the methods are shared through the prototype: per-view closures cost
  * about 3 KB per idle session.
  */

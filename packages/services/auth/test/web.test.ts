@@ -290,7 +290,7 @@ describe('bearer tokens and Basic', () => {
     assert.equal(again.ok, true)
     assert.equal((await web.verifyRequest(req('GET', '/', { headers: basic('alice', 'nope') }), info)).ok, false)
     assert.equal((await web.verifyRequest(req('GET', '/', { headers: basic('', 'x') }), info)).ok, false)
-    // FINDINGS.md A4: a password needs TLS and a known peer (auto-ban counts by IP), so an unknown peer is refused too
+    // A password needs TLS and a known peer (auto-ban counts by IP), so an unknown peer is refused too
     for (const peer of [
       { ip: info.ip, secure: false },
       { ip: info.ip },

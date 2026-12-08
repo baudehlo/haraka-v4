@@ -52,7 +52,7 @@ export interface SieveRunnerOptions {
   readonly vacation?: Partial<PeriodLimits>
   /** RFC 7352 tracking period. Default 7 days, at most 30 days. */
   readonly duplicate?: Partial<PeriodLimits>
-  /** `mailboxexists` on other accounts' mailboxes (RFC 5490 §3.1): true where the script owner may post (SH36). */
+  /** `mailboxexists` on other accounts' mailboxes (RFC 5490 §3.1): true where the script owner may post. */
   readonly shared?: SharedFolders
   /** RFC 6609 `:global` scripts by name. */
   readonly globalScript?: (name: string, signal?: Cancellable) => Promise<string | null>

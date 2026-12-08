@@ -14,7 +14,7 @@ export interface ParsedLine {
   scope?: string
 }
 
-/** WP0's ProcessScope (core/log.ts): the markers for lines outside any session, 00 §3.2.14 item 7 */
+/** ProcessScope (core/log.ts): the markers for lines outside any session, 00 §3.2.14 item 7 */
 export const defaultScopes = /^(boot|config|shutdown|supervisor|admin|worker:\d+|store:\d+)$/
 
 // v3 text format, optionally behind a timestamp: [LEVEL] [<conn uuid>.<txn n>] [origin] message

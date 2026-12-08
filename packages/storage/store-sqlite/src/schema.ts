@@ -128,8 +128,8 @@ CREATE INDEX message_status ON message (mailbox, seen, deleted, size, uid);
 `
 
 /**
- * The groupware tables (WP-D3) live in the account's file, so a groupware write commits in the same group as mail
- * and `deleteAccount` removes both. `gw_object` keeps the bytes exactly (D24) beside the parsed form; the index
+ * The groupware tables live in the account's file, so a groupware write commits in the same group as mail
+ * and `deleteAccount` removes both. `gw_object` keeps the bytes exactly beside the parsed form; the index
  * columns and `gw_instance` let a query step skip what cannot match.
  */
 export const V2_TO_V3 = `
@@ -193,7 +193,7 @@ CREATE INDEX gw_change_collection ON gw_change (collection, token);
 `
 
 /**
- * Sharing (docs/s0-share/DESIGN.md §3–§4): a sharee's own \Seen, subscriptions and `/private` metadata, and the
+ * Sharing (docs/reference/sharing.md §3–§4): a sharee's own \Seen, subscriptions and `/private` metadata, and the
  * account's sharing rows (templates, settings, collection ACLs, per-user calendar data, share events) as keyed JSON.
  */
 export const V3_TO_V4 = `

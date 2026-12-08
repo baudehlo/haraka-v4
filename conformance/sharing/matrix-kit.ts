@@ -220,7 +220,7 @@ const template =
     return hasAnyRight(rights, ACCOUNT_OPENS) ? 'refused' : 'hidden'
   }
 
-/** The store-level operation of each matrix row, as the protocol would make it. Rows without one run in S2–S4. */
+/** The store-level operation of each matrix row, as the protocol would make it. Rows without one run only in the protocol suites. */
 export const STORE_OPS: Readonly<Record<string, Op>> = {
   'imap.list': async (x) => ((await listed(x)) ? 'allowed' : 'denied'),
   'imap.lsub': async (x) => {
@@ -590,7 +590,7 @@ export const STORE_OPS: Readonly<Record<string, Op>> = {
     return undefined
   },
   'dav.share': async (x) => {
-    // the read preset is `lrs0`; a granter without `s` may hand out only what it holds (SH4)
+    // the read preset is `lrs0`; a granter without `s` may hand out only what it holds
     await (await x.gw()).setAcl(x.collection, { identifier: COLLEAGUE, rights: 'lr' }, GW_ORIGIN)
     return undefined
   },
@@ -749,7 +749,7 @@ export async function runCase(w: World, c: MatrixCase, op: Op): Promise<Outcome>
   }
 }
 
-/** Every store-level case of `ENFORCEMENT_MATRIX` (docs/s0-share/DESIGN.md §6) against one driver. */
+/** Every store-level case of `ENFORCEMENT_MATRIX` (docs/reference/sharing.md §6) against one driver. */
 export function matrixTests(h: SharingHarness): void {
   describe(`${h.name}: enforcement matrix, store level`, () => {
     let w: World

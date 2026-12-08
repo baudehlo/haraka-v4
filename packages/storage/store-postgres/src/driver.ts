@@ -193,7 +193,7 @@ function gaps(present: readonly number[], uidNext: number, within?: UidSet): Uid
 export interface PostgresDriver extends MailStoreDriver {
   /** Calendars and contacts in the same schema and pool. */
   readonly groupware: GroupwareDriver
-  /** The installation's share index (docs/s0-share/DESIGN.md §3), in the same schema and pool. */
+  /** The installation's share index (docs/reference/sharing.md §3), in the same schema and pool. */
   readonly shareIndex: ShareIndexDriver
 }
 

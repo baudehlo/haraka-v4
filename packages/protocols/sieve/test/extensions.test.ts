@@ -407,7 +407,7 @@ describe('RFC 6009 §4: redirect-dsn (:notify and :ret)', () => {
     assert.equal(q[0]?.item.mailParams.RET, 'FULL')
     assert.equal(q[0]?.item.dsn.ret, 'FULL')
 
-    // Unverified sender: MUST strip SUCCESS from NOTIFY and downgrade RET=FULL -> HDRS (backscatter D4/D6)
+    // Unverified sender: MUST strip SUCCESS from NOTIFY and downgrade RET=FULL -> HDRS (the backscatter rule)
     const s2 = setupDelivery()
     await s2.activate(
       [

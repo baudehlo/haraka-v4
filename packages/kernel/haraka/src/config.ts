@@ -5,7 +5,7 @@ import path from 'node:path'
 import { type ConfigLoader, type Infer, preprocess, schema, v3True } from '@haraka/config/schema'
 import { HarakaError, type ListenerName, type LogFormat, type LogLevel } from '@haraka/core'
 
-/** The directory the server reads config from: `<root>/config`, or the root itself (s-server S20); library mode: `./config`. */
+/** The directory the server reads config from: `<root>/config`, or the root itself; library mode: `./config`. */
 export function configDirOf(root: string | null): string {
   if (root === null) return path.resolve('config')
   const sub = path.join(root, 'config')
@@ -146,13 +146,13 @@ export const listenerShape = {
   /** `required`: submission (RFC 6409): MAIL needs AUTH or a plugin's relay grant; `none` hides AUTH. */
   auth: 'enum:none|optional|required=optional',
   /**
-   * SH35: authenticated sessions may use as MAIL FROM, From and Sender only their own addresses and those of accounts
+   * Authenticated sessions may use as MAIL FROM, From and Sender only their own addresses and those of accounts
    * they hold a send right for (550 5.7.1). Unset: on when `auth = required` (submission).
    */
   sender_check: 'bool?',
   proxy: 'bool=false',
   proxy_trusted: 'list=',
-  /** Open connections on this listener; 0 no cap (sec-input SI-4). */
+  /** Open connections on this listener; 0 no cap. */
   max_connections: 'int=2000',
   /** Open connections from one address, IPv6 by /64; 0 no cap. */
   max_connections_per_ip: 'int=100',
@@ -188,7 +188,7 @@ export const httpShape = {
     tls: 'bool=false',
     /** One info line per request (method, path, status, time, Basic user, client address) under the connection id. */
     access_log: 'bool=false',
-    /** Open connections; 0 no cap (sec-input SI-4). */
+    /** Open connections; 0 no cap. */
     max_connections: 'int=2000',
     /** Open connections from one address, IPv6 by /64; browsers open several, NAT puts many users behind one. */
     max_connections_per_ip: 'int=500',

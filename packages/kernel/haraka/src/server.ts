@@ -45,7 +45,7 @@ export interface CreateServerOptions {
   readonly env?: boolean
   readonly log?: { readonly sinks: readonly LogSink[]; readonly level?: LogLevel }
   readonly queue?: QueueStore
-  /** Packages that add services, hooks and plugins (haraka-suite); its own `createServer` passes it (N46). */
+  /** Packages that add services, hooks and plugins (haraka-suite); its own `createServer` passes it. */
   readonly extensions?: readonly HarakaExtension[]
   /** Library mode always runs in-process; `nodes` is a daemon setting. */
   readonly signal?: Cancellable

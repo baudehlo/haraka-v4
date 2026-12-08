@@ -184,7 +184,7 @@ export async function loadClientSettings(ctx: Pick<ServiceContext, 'config' | 'm
 }
 
 /**
- * Client autoconfiguration on the shared HTTP listener, all `auth: none` (docs/s-admin/DECISIONS.md). The Apple profile
+ * Client autoconfiguration on the shared HTTP listener, all `auth: none`. The Apple profile
  * is signed with the certificate the server presents for `autoconfig.ini [main] host`: ACME's when it has one, else
  * tls.ini's, as every TLS listener.
  */

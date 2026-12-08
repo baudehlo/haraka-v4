@@ -11,7 +11,7 @@ the directory interface live in `@haraka/sasl`, which this package re-exports.
   OAUTHBEARER, XOAUTH2, CRAM-MD5 (off unless `cram_md5`), EXTERNAL (verified TLS client certificates only).
 - One `Authenticator` for every protocol: ban throttle, disabled principals, app-password scopes, the TOTP rule
   (accounts with TOTP use app passwords for IMAP/SMTP/POP3), authzid (same principal only), failure sinks. A login,
-  password or authzid with a control character (RFC 4013 §2.3: C0, DEL, C1) fails as `malformed` with every
+  password or authzid with a control character (RFC 4013 §2.3: C0, DEL) fails as `malformed` with every
   mechanism and protocol, counted against the IP.
   Plaintext mechanisms need TLS unless `plaintext_without_tls`.
 - Passwords: scrypt PHC strings (`$scrypt$ln=15,r=8,p=1$…`), OpaqueString normalisation, rehash on new parameters;
@@ -19,9 +19,9 @@ the directory interface live in `@haraka/sasl`, which this package re-exports.
 - Directory: principals (individual, group, list, shared, resource), domains (local, relay, alias, catch-all),
   aliases, RFC 5233 subaddressing, tenants, quotas, roles, app passwords, TOTP secrets (sealed with AES-256-GCM when
   `secret_key` is set), SCRAM keys. SQLite and Postgres share one SQL schema and implementation.
-- Sharing (docs/s0-share/DESIGN.md §2): `directoryPrincipals(directory)` is the `PrincipalResolver` the store's
+- Sharing (docs/reference/sharing.md §2): `directoryPrincipals(directory)` is the `PrincipalResolver` the store's
   `SharingService` reads (ids, accounts, logins, addresses and aliases, `$group`, transitive groups 8 deep, a
-  tenant's principals); shared principals (support@) never authenticate, with any mechanism (SH9). Admin API
+  tenant's principals); shared principals (support@) never authenticate, with any mechanism. Admin API
   `/api/v1/accounts/:account/shares[/:grantee]` and `/sharing-settings` manage account shares (owners, admins).
 - Read-only LDAP directory (users, groups, addresses), routable beside the internal directory by domain
   (`routedDirectory`).
@@ -140,5 +140,4 @@ on SQLite and Postgres; `server.test.ts` composes the real server.
 - `auth.ini` changes need a restart.
 - Web login over plain HTTP is not refused (Basic is, except from a loopback peer).
 
-Details: [docs/s-auth/STATUS.md](../../../docs/s-auth/STATUS.md), [docs/s-auth/DECISIONS.md](../../../docs/s-auth/DECISIONS.md),
-[docs/s-auth/api.md](../../../docs/s-auth/api.md), [docs/s-auth/ldap.md](../../../docs/s-auth/ldap.md).
+Details: [docs/reference/auth-api.md](../../../docs/reference/auth-api.md).

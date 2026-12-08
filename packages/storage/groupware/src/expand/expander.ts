@@ -120,7 +120,7 @@ function rulesOf(event: JSCalendarEvent, zone: Zone): Rule[] {
 }
 
 /**
- * Recurrence expansion of a JSCalendar Event (D2, research 09 §5): RRULE through our own engine, RDATEs and overrides
+ * Recurrence expansion of a JSCalendar Event (research 09 §5): RRULE through our own engine, RDATEs and overrides
  * from `recurrenceOverrides`, EXDATEs as `excluded`, RECURRENCE-ID;RANGE=THISANDFUTURE overrides applied to the later
  * instances, wall times through `opts.timeZones`, then the event's own VTIMEZONE for a TZID no IANA zone names.
  * Lazy: instances are computed as the caller iterates.

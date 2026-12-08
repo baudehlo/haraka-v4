@@ -72,4 +72,4 @@ The tests run each port through `createServer` over TCP against real downstream 
 - STATUS `POOL LIST` answers `{}`; pool gauges are on `/api/v1/metrics`.
 - The other v3 bundled plugins run unchanged through `@haraka/legacy`.
 
-Details: [docs/x-parity/STATUS.md](../../docs/x-parity/STATUS.md), [docs/x-parity/parity.md](../../docs/x-parity/parity.md).
+Details: [docs/reference/v3-plugin-parity.md](../../docs/reference/v3-plugin-parity.md).

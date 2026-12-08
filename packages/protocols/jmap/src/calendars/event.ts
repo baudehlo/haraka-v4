@@ -139,7 +139,7 @@ const limitError = (err: unknown) =>
 
 /**
  * The occurrences of an event overlapping `range` (UTC ms), ascending; floating times are read in `floating`. A
- * recurring event needs the expander (D2); past `limit` instances, or without one, `cannotCalculateOccurrences`.
+ * recurring event needs the expander; past `limit` instances, or without one, `cannotCalculateOccurrences`.
  */
 export function occurrences(
   event: EventJson,

@@ -18,7 +18,7 @@ import {
 import type { GroupwareView, PerUserEvent } from '@haraka/store'
 
 /**
- * Per-user calendar data over CalDAV (docs/s0-share/DESIGN.md §4, SH21). A sharee reads the owner's stored iCalendar
+ * Per-user calendar data over CalDAV (docs/reference/sharing.md §4). A sharee reads the owner's stored iCalendar
  * with the owner's VALARMs replaced by its own alerts and TRANSP from its own freeBusyStatus; a PUT that changes only
  * those parts is the sharee's per-user row, anything else is the event's.
  */
@@ -189,7 +189,7 @@ function overlaid<T extends StoredObject>(o: T, row: PerUserEvent | undefined, p
   return out
 }
 
-/** A sharee's view whose calendar objects carry the sharee's per-user data (SH21); the owner's view as it is. */
+/** A sharee's view whose calendar objects carry the sharee's per-user data; the owner's view as it is. */
 export function perUserOverlay(view: GroupwareView, parser: GroupwareParser = groupwareParser): GroupwareView {
   if (view.isOwner) return view
   const overlay = async <T extends StoredObject>(page: readonly T[]): Promise<T[]> => {

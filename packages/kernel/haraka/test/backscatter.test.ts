@@ -19,7 +19,7 @@ import { Client, type Started, start } from './support.ts'
 const SRS_SECRET = 'backscatter-srs'
 
 /**
- * O1 (docs/sec-web/FINDINGS.md, docs/x-backscatter): mail from a forged, unverified sender never makes this server
+ * Mail from a forged, unverified sender never makes this server
  * send mail to that sender after the 250. Senders: `forged.test` fails SPF for the client 1.1.1.10 (XCLIENT: SPF skips
  * the loopback peer and net-utils counts the TEST-NETs as private), `good.test` passes.
  */
@@ -267,7 +267,7 @@ describe('backscatter: deliver.ini [vacation] unverified', () => {
   })
 })
 
-describe('end of DATA: the refusal check reads the body through its stream (docs/stream ST8)', () => {
+describe('end of DATA: the refusal check reads the body through its stream', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-refusal-stream-'))
   after(() => fs.rmSync(tmp, { recursive: true, force: true }))
   const body = `${'a'.repeat(98)}\r\n`.repeat(3000)

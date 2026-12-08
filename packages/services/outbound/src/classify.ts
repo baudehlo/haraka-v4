@@ -62,7 +62,7 @@ export interface RetryPlan {
 
 /**
  * The next attempt after attempt `attempt` (1-based) failed with `cls`. The schedule gives one delay per attempt; past
- * its end, or past `maxAgeMs` since queueing, the message bounces (WP0 `OutboundOptions.retrySchedule`). Delays get
+ * its end, or past `maxAgeMs` since queueing, the message bounces (`OutboundOptions.retrySchedule`). Delays get
  * ±10% jitter so a destination's deferred items do not all retry at once.
  */
 export function planRetry(opts: {

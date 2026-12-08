@@ -20,7 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(smtp_forward): route tls applies to outbound
 - fix(examples): --local issues a local CA and leaf
 - fix(examples): verify profile with -purpose any
-- refactor: use @haraka/config/schema (N44)
+- refactor: use @haraka/config/schema
 - fix(haraka): config check knows built-in plugins
 - feat(examples): tailnet name and IPs from env
 - fix(legacy): Q-encode non-ASCII added headers
@@ -267,7 +267,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(wire): clear TLS timer on early peer close
 - fix(legacy): run plugin shutdown, stop watchers
 - fix(external): abort mtahooks ready() on stop
-- fix(ci): remove --test-force-exit (retire N9)
+- fix(ci): remove --test-force-exit
 
 - fix(outbound): preserve LMTP replies on drop
 - fix(smtp): cap reply bytes and pending cmds
@@ -510,7 +510,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(core): export the rights model as @haraka/core/rights
 - fix(store): admins create a missing account they manage
 - fix(store): operators resolve grantees of any tenant
-- feat(haraka): submission sender check (SH35)
+- feat(haraka): submission sender check
 - feat(store): checkSubmission, one send-as rule
 - feat(deliver): Sieve fileinto into shared mailboxes
 - feat(webmail): sharing: shared folders, Share dialog, delegation

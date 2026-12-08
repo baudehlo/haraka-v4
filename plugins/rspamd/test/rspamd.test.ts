@@ -244,7 +244,7 @@ describe('rspamd learning from Junk moves (message_moved)', () => {
   })
 })
 
-describe('rspamd hardening (R2-5)', () => {
+describe('rspamd hardening', () => {
   it('bounds response body size so a runaway Rspamd response cannot OOM the worker', async () => {
     const server = http.createServer((req, res) => {
       req.resume()

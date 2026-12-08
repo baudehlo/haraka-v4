@@ -51,7 +51,7 @@ interface Listener {
 
 /**
  * Fans store beacons out to push channels (EventSource, WebSocket, Web Push). One store watch per (user, account) with
- * listeners: a user watches another's account through its own view, which drops what it may not see (SH17). Each
+ * listeners: a user watches another's account through its own view, which drops what it may not see. Each
  * beacon syncs the view and sends each listener the types whose state differs from what it last saw.
  */
 export class PushHub {

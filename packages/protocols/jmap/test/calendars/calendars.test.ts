@@ -62,7 +62,7 @@ describe('JMAP Calendars (draft-ietf-jmap-calendars-35)', () => {
     const def = got.list[0]
     assert.equal(def.isDefault, true)
     assert.equal(def.myRights.mayWriteAll, true)
-    // SH13: free/busy for everyone in the tenant, the default template
+    // free/busy for everyone in the tenant, the default template
     assert.deepEqual(Object.keys(def.shareWith), ['anyone'])
     assert.equal(def.shareWith.anyone.mayReadFreeBusy, true)
     assert.equal(def.shareWith.anyone.mayReadItems, false)
@@ -619,7 +619,7 @@ describe('JMAP Calendars (draft-ietf-jmap-calendars-35)', () => {
     assert.equal((await ids('2025-03-05T10:00:00', '2025-03-05T10:30:00')).length, 1)
   })
 
-  it('writes an added instance as RDATE and an override as RECURRENCE-ID (d1-codec C16)', async () => {
+  it('writes an added instance as RDATE and an override as RECURRENCE-ID', async () => {
     const r = await one('CalendarEvent/set', {
       create: {
         wk: {
@@ -688,7 +688,7 @@ describe('JMAP Calendars (draft-ietf-jmap-calendars-35)', () => {
         },
       },
     })
-    // the index refuses more instances than it holds (D2): the rule is the invalid property
+    // the index refuses more instances than it holds: the rule is the invalid property
     assert.deepEqual(r.notCreated.forever.properties, ['recurrenceRule'])
     const [e] = await call([
       [

@@ -60,6 +60,3 @@ against the store without an index.
 - No ranking (`ranking: false`) and no semantic search.
 - With `smtp.ini nodes > 0` and `notifier = in-process`, the supervisor runs the sharded FTS5 indexer pool for all
   workers; workers fork a lazy reader process only when they answer a search query.
-
-Details: [docs/s-search/STATUS.md](../../../docs/s-search/STATUS.md), [docs/s-search/DECISIONS.md](../../../docs/s-search/DECISIONS.md)
-(defaults: decision N14 in [docs/decisions/README.md](../../../docs/decisions/README.md)).

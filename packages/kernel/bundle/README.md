@@ -28,7 +28,7 @@ dispatches `haraka quickstart` to it.
     write to, or a failing build, prints the command to run as the owner, and the two apps answer 503 until then.
   - Calendars and contacts: `@haraka/dav` at `/dav/`, `autoconfig.ini [dav] url` when the HTTPS port is not 443; the
     output lists the CalDAV and CardDAV URL and the Apple profile link. Each account's default calendar and address
-    book are created by the groupware store on first use (docs/d0-dav D22).
+    book are created by the groupware store on first use.
 - `docker/Dockerfile`: `node:26-slim`, non-root, read-only root filesystem; the build stage compiles all workspace
   packages to `dist/*.js`, builds the webmail and admin-ui bundles, rewrites workspace `exports`/`bin` to `dist/*.js`,
   and strips `src/` (`tools/dist-stage.ts`) so the runtime image executes compiled JS with no runtime TypeScript
@@ -89,5 +89,4 @@ itself is manual.
 - The certificate is self-signed until `onboard.ini [acme] enabled = true` or a real certificate is installed.
 - The DNS records must be published by hand.
 
-Details: [docs/s-admin/STATUS.md](../../../docs/s-admin/STATUS.md), [docs/s-admin/DECISIONS.md](../../../docs/s-admin/DECISIONS.md),
-[docs/guide/README.md](../../../docs/guide/README.md).
+Details: [docs/guide/README.md](../../../docs/guide/README.md).

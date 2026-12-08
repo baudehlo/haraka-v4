@@ -113,7 +113,7 @@ test('an unreachable issuer is temporary; discovery is retried after a failure',
   assert.ok(jwksHits >= 1)
 })
 
-// FINDINGS.md A7: a token the IdP issued to another application must not open the mailbox
+// A token the IdP issued to another application must not open the mailbox
 test('an audience is required', async () => {
   for (const audience of [[], '', ['haraka', '']])
     assert.throws(() => createOidcVerifier({ issuer, audience }), { code: 'DIRECTORY_INVALID' })

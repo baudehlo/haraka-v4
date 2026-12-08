@@ -18,7 +18,7 @@ store it reads.
   `address-data` with vCard 3.0/4.0 conversion and property selection, GET content negotiation, `no-uid-conflict`.
 - CalDAV: calendar homes, calendar collections and the scheduling inbox/outbox paths; calendar objects through
   PUT/GET/DELETE and `sync-collection`.
-- Sharing (docs/s0-share/DESIGN.md §5.3): every account, the user's own included, is opened through the
+- Sharing (docs/reference/sharing.md §5.3): every account, the user's own included, is opened through the
   `SharingService` (`sharingServiceRef`) as a `GroupwareView`, so other users' homes answer with the user's rights and
   unknown objects are 404. Shared collections the user subscribed are mounted in its own home as
   `shared-<owner login>-<name>`. POST `DAV:share-resource` (draft-pot-webdav-resource-sharing-04) or Apple `CS:share`
@@ -48,7 +48,7 @@ store it reads.
 - `createDavHandler({ sharing, … })`: the handler over a `SharingService`; options `directory` (the directory book) and
   `directoryPrincipal` (grantee names).
 - `sharedPrivileges(resource, rights)`: a non-owner's DAV:current-user-privilege-set from its rights letters
-  (docs/s0-share/DESIGN.md §1).
+  (docs/reference/sharing.md §1).
 - Sharing helpers: `shareResource`, `perUserOverlay`, `directoryOverlay`, `mountName`, `proxyLevel`.
 
 ## Configuration
@@ -64,7 +64,7 @@ store it reads.
 | `[addressbook]` | `default_name` (`Contacts`) |
 | `[scheduling]` | `imip` (true), `inbound` (`updates`; `off`, `all`), `require_aligned` (true: the first Authentication-Results, read per RFC 8601 resinfo, has `dmarc=pass header.from=<From domain>` or `dkim=pass header.d=<From domain>`) |
 
-`store.ini [sharing] directory_book` (true) switches the directory address book (SH34); the other `[sharing]`
+`store.ini [sharing] directory_book` (true) switches the directory address book; the other `[sharing]`
 keys are the store's.
 
 ## Standards
@@ -100,7 +100,3 @@ differences are listed in `conformance/dav/expected.json`, Radicale differences 
 - expand-property only on principals and proxy groups.
 - Sharing: mount URL names are fixed; home-wide REPORTs skip mounts.
 - The codec accepts control characters and repeated UIDs that CalDAVTester expects refused.
-
-Details: [docs/s4-dav/STATUS.md](../../../docs/s4-dav/STATUS.md), [docs/s4-dav/DECISIONS.md](../../../docs/s4-dav/DECISIONS.md),
-[docs/d4-dav/STATUS.md](../../../docs/d4-dav/STATUS.md), [docs/d4-dav/DECISIONS.md](../../../docs/d4-dav/DECISIONS.md),
-[docs/d0-dav/README.md](../../../docs/d0-dav/README.md), [docs/d0-dav/DECISIONS.md](../../../docs/d0-dav/DECISIONS.md).

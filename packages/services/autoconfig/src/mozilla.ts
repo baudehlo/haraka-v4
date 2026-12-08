@@ -27,7 +27,7 @@ function davEntry(kind: 'addressBook' | 'calendar', type: string, url: string): 
 
 /**
  * Thunderbird's autoconfig file (the "config-v1.1.xml" format, wiki.mozilla.org/Thunderbird:Autoconfiguration).
- * Logins are the full address (s-auth D7). `<addressBook>` and `<calendar>` are siblings of `<emailProvider>`
+ * Logins are the full address. `<addressBook>` and `<calendar>` are siblings of `<emailProvider>`
  * (Thunderbird:Autoconfiguration:ConfigFileFormat).
  */
 export function mozillaConfig(s: ClientSettings, domain: string): string {

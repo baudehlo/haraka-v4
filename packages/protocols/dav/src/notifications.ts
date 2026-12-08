@@ -9,8 +9,8 @@ import { child, serializeXml, textOf, type XmlElement, x } from './xml.ts'
 
 /**
  * CalendarServer's notification collection (caldav-sharing), filled from the user's ShareEvents
- * (docs/s0-share/DESIGN.md §3, SH46): each share of a calendar or address book with the user, and each revocation, is
- * a `CS:invite-notification`. Sharing is instant (SH31), so a new share reads as accepted and a revocation as deleted.
+ * (docs/reference/sharing.md §3): each share of a calendar or address book with the user, and each revocation, is
+ * a `CS:invite-notification`. Sharing is instant, so a new share reads as accepted and a revocation as deleted.
  * DELETE dismisses one. `/dav/calendars/<account>/notification/` is reserved in the user's own calendar home.
  */
 

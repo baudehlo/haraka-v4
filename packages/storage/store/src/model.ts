@@ -171,7 +171,7 @@ export type { Rights }
 export interface AclEntry {
   /**
    * A `Grantee`: a PrincipalId (individual or group) or `anyone`. Protocol layers translate to and from names
-   * (`SharingService.resolveGrantee`/`granteeName`); there are no negative rights (docs/s0-share/DESIGN.md §1).
+   * (`SharingService.resolveGrantee`/`granteeName`); there are no negative rights (docs/reference/sharing.md §1).
    */
   readonly identifier: string
   readonly rights: Rights

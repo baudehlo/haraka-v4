@@ -20,7 +20,7 @@ import {
 } from './support/sharing.ts'
 
 /**
- * The IMAP rows of the enforcement matrix (docs/s0-share/DESIGN.md §6), every case of `expandMatrix`, end to end:
+ * The IMAP rows of the enforcement matrix (docs/reference/sharing.md §6), every case of `expandMatrix`, end to end:
  * a composed server (createServer: store + IMAP + directory), the owner's objects set up through the sharing service,
  * the actor's operation over an IMAP connection, effects read back from the store.
  */

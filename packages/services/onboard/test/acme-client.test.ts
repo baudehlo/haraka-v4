@@ -265,7 +265,7 @@ describe('AcmeClient against the RFC 8555 fake', () => {
     )
   })
 
-  it('rejects non-base64url ACME challenge tokens and oversized CA responses (R2-6)', async () => {
+  it('rejects non-base64url ACME challenge tokens and oversized CA responses', async () => {
     const badTokenFetch: typeof fetch = async (input, init) => {
       const res = await globalThis.fetch(input, init)
       if (!String(input).includes('/authz/')) return res

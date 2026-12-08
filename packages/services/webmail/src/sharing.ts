@@ -15,7 +15,7 @@ export interface ShareLevel {
 const level = (id: string, label: string, rights: Rights): ShareLevel => ({ id, label, rights })
 
 /**
- * What the Share dialog and the delegation settings offer, in plain words, weakest first (RFC 4314 presets, SH1). The
+ * What the Share dialog and the delegation settings offer, in plain words, weakest first (RFC 4314 presets). The
  * calendar's "respond to invitations" is read plus `1` (mayRSVP, jmap-calendars §4).
  */
 export const SHARE_LEVELS: Readonly<Record<ShareKind, readonly ShareLevel[]>> = {

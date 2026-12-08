@@ -2,10 +2,10 @@ import { hasAnyRight, KNOWN_RIGHTS, minusRights, normalizeRights, type Rights, t
 import type { SendRight } from '@haraka/core/submission'
 
 /**
- * # The sharing enforcement matrix (docs/s0-share/DESIGN.md §6)
+ * # The sharing enforcement matrix (docs/reference/sharing.md §6)
  *
  * The security test of the sharing build: one row per (rights × protocol path × operation). `expandMatrix` turns each
- * row into concrete cases; the conformance suite (`conformance/sharing/`, WP-S1..S4) runs every case against a real
+ * row into concrete cases; the conformance suite (`conformance/sharing/`) runs every case against a real
  * server and compares the outcome. A row's outcome strings are the exact wire result.
  *
  * For a row `r` on an object of `r.kind` owned by A, with actor B:
@@ -224,7 +224,7 @@ export function expandMatrix(rows: readonly MatrixRow[] = ENFORCEMENT_MATRIX): r
 
 const cell = (s: string) => s.replaceAll('|', '\\|')
 
-/** The matrix as the Markdown table in docs/s0-share/DESIGN.md §6. */
+/** The matrix as the Markdown table in docs/reference/sharing.md §6. */
 export function matrixMarkdown(rows: readonly MatrixRow[] = ENFORCEMENT_MATRIX): string {
   const lines = [
     '| id | object | operation | needs | setup | refused | hidden |',

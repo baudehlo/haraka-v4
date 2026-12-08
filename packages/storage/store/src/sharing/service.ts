@@ -39,7 +39,7 @@ export interface SharingServiceOptions {
   readonly config?: Partial<SharingConfig>
   readonly now?: () => number
   readonly newId?: () => string
-  /** Expands recurrences for free/busy beyond an object's index window; D2's `recurrenceExpander` by default. */
+  /** Expands recurrences for free/busy beyond an object's index window; the `recurrenceExpander` by default. */
   readonly expander?: RecurrenceExpander
 }
 
@@ -52,7 +52,7 @@ const noMailbox = (account: AccountId) => () =>
 const noCollection = (account: AccountId) => () =>
   new GroupwareError('GW_NO_COLLECTION', `account ${account} is not shared with you`)
 
-/** `SharingService` over the store, the groupware store, a sharing driver and the directory (DESIGN §3, WP-S1). */
+/** `SharingService` over the store, the groupware store, a sharing driver and the directory (DESIGN §3). */
 export function createSharingService(opts: SharingServiceOptions): SharingService {
   const config: SharingConfig = { ...DEFAULT_SHARING_CONFIG, ...opts.config }
   const { store, groupware, principals } = opts
@@ -151,7 +151,7 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
     const ctx = await core.context(actor, account, noMailbox(account), signal, (owner) => administers(actor, owner))
     if (!ctx.isOwner && !administers(actor, ctx.owner))
       throw new StoreError('STORE_NO_PERMISSION', `account ${account} is not yours`)
-    // an admin writes as the owner would, without data access of its own (SH4)
+    // an admin writes as the owner would, without data access of its own
     return { ...ctx, isOwner: true }
   }
 
@@ -178,7 +178,7 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
       const settings = await core.settings(account, signal)
       const inner = await store.open(account, signal, { perUser: actor.principal, seen: settings.seen })
       const { shares } = await (await core.sharing(account, signal)).shares(signal)
-      // the account opens for any known right, and for `p` alone (delivery, SH36)
+      // the account opens for any known right, and for `p` alone (delivery)
       let known = hasAnyRight(core.template('mailbox', shares, ctx), KNOWN_RIGHTS)
       for (const m of known ? [] : await inner.mailboxes(signal))
         known ||= hasAnyRight(core.rights('mailbox', await inner.getAcl(m.id, signal), ctx), `${KNOWN_RIGHTS}p`)

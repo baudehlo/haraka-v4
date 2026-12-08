@@ -59,7 +59,7 @@ describe('HTTP listener and the admin API core (/api/v1)', () => {
     assert.equal((await get('/api/v1/hello/%ZZ')).status, 404)
   })
 
-  it('operator routes need the admin token from every address, loopback included (sec-auth A6)', async () => {
+  it('operator routes need the admin token from every address, loopback included', async () => {
     const status = (headers: Record<string, string>) =>
       new Promise<number>((resolve, reject) => {
         const req = http.request({ host: '127.0.0.1', port: s.http, path: '/api/v1/queue/stats', headers }, (res) => {

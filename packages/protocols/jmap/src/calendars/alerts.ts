@@ -26,8 +26,8 @@ interface Due {
 
 /**
  * draft-35 §6.4 CalendarAlert push: fires each alert of the account's subscribed calendars when its trigger time
- * passes, from the index's alarm triggers (d0-dav D12); in another's account, the user's own alerts on its
- * subscribed, visible calendars (SH21). Drafts (§5 `isDraft`) and acknowledged alerts (§6.2) are
+ * passes, from the index's alarm triggers; in another's account, the user's own alerts on its
+ * subscribed, visible calendars. Drafts (§5 `isDraft`) and acknowledged alerts (§6.2) are
  * skipped. Each watch re-arms on the account's groupware beacons and at least hourly.
  */
 export class CalendarAlerts {
@@ -41,7 +41,7 @@ export class CalendarAlerts {
 
   async #due(account: JmapAccount, start: number, end: number): Promise<Due[]> {
     const store = await this.#gw.store(account)
-    // SH21: in another's account only the user's subscribed, visible calendars, and only its own alerts
+    // in another's account only the user's subscribed, visible calendars, and only its own alerts
     const calendars = (await store.collections('calendar')).filter(
       (c) => c.isSubscribed && c.role !== 'inbox' && (account.isOwn || c.isVisible),
     )

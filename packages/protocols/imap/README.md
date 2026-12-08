@@ -25,7 +25,7 @@ STARTTLS) and `imaps` (993, implicit TLS); sockets come from `@haraka/wire`.
   (UNCHANGEDSINCE) COPY MOVE SORT (SORT=DISPLAY, ESORT, CONTEXT=SORT) THREAD (ORDEREDSUBJECT, REFERENCES) GETQUOTA
   GETQUOTAROOT (limits from the directory) ACL commands GETMETADATA SETMETADATA REPLACE GETJMAPACCESS UIDBATCHES
   CANCELUPDATE, NOTIFY, MULTISEARCH, URLAUTH (off by default).
-- Sharing (docs/s0-share/DESIGN.md §5.1, WP-S2): every account, the own one too, opens through `SharingService`
+- Sharing (docs/reference/sharing.md §5.1): every account, the own one too, opens through `SharingService`
   (`sharingServiceRef`), which checks every right. Other users' mailboxes are `Other Users/<login>/...`, shared
   accounts' `Shared Folders/<name>/...` (NAMESPACE, LIST placeholders); SELECT/EXAMINE/STATUS/APPEND/COPY/MOVE across
   accounts (COPY/MOVE keep the blob); RFC 4314 ACL commands with logins, `$group` and `anyone` as identifiers;
@@ -61,7 +61,7 @@ STARTTLS) and `imaps` (993, implicit TLS); sockets come from `@haraka/wire`.
 - `imapConfigShape`, `ImapConfig`.
 - IMAP Sieve (`@haraka/imap/imapsieve`): `imapSieveRef`, `ImapSieveRunner`, `ImapSieveEvent`, `ImapSieveOutcome`,
   `ImapSieveCause`.
-- Shared namespaces (`namespace.ts`, docs/s0-share/DESIGN.md §5.1; used from WP-S2): `DEFAULT_NAMESPACES`,
+- Shared namespaces (`namespace.ts`, docs/reference/sharing.md §5.1): `DEFAULT_NAMESPACES`,
   `placeOf`, `nameOf`, `namespaceResponse`.
 
 ## Configuration
@@ -75,7 +75,7 @@ STARTTLS) and `imaps` (993, implicit TLS); sockets come from `@haraka/wire`.
 | `[namespace]` | `other` (`Other Users`), `shared` (`Shared Folders`): RFC 2342 prefixes of other users' and shared accounts |
 | `[limits]` | `max_line` (64KB), `max_non_sync_literal` (4096), `append_limit` (50MB), `max_literals` (64), `max_nesting` (32), `max_sequence_ranges` (10000), `max_search_keys` (1000), `sessions_per_account` (50), `sessions_per_ip` (20), `step_budget` (5ms), `stream_threshold` (256KB) |
 | `[timeouts]` | `pre_auth` (60s), `auth_idle` (30m, never below 30 minutes), `idle` (30m) |
-| `[extensions]` | `compress`, `condstore`, `qresync`, `sort`, `thread`, `acl`, `metadata`, `notify`, `catenate`, `multisearch`, `uidbatches` (all true); `urlauth` (false, decision N16), `uidonly` (false); `disabled` (list of capabilities to hide) |
+| `[extensions]` | `compress`, `condstore`, `qresync`, `sort`, `thread`, `acl`, `metadata`, `notify`, `catenate`, `multisearch`, `uidbatches` (all true); `urlauth` (false), `uidonly` (false); `disabled` (list of capabilities to hide) |
 
 ## Standards
 
@@ -119,7 +119,3 @@ the RFCs.
 - SETQUOTA answers NO; session caps are per process. The `\Recent` mark lives in the store (`claimRecent`), so it
   holds across workers and cluster nodes.
 - The real-client matrix (08 §8) is not run.
-
-Sharing: [docs/s2-imap/STATUS.md](../../../docs/s2-imap/STATUS.md), [docs/s2-imap/DECISIONS.md](../../../docs/s2-imap/DECISIONS.md).
-Details: [docs/s-imap/STATUS.md](../../../docs/s-imap/STATUS.md), [docs/s-imap/DECISIONS.md](../../../docs/s-imap/DECISIONS.md),
-[docs/s-imap/conformance.md](../../../docs/s-imap/conformance.md), [docs/t2-imap/imap-wire.md](../../../docs/t2-imap/imap-wire.md).

@@ -102,7 +102,7 @@ async function putCard(c: Ctx, collection: CollectionId, name: string, spec: Par
   return c.store.put(collection, name, v.bytes, v.parsed, vcard(o))
 }
 
-/** The groupware store contract (09 §4, docs/d0-dav/DECISIONS.md), scenario by scenario, through `GroupwareStore`. */
+/** The groupware store contract (09 §4), scenario by scenario, through `GroupwareStore`. */
 export function groupwareTests(h: GroupwareHarness): void {
   describe(`${h.name} groupware: accounts and collections`, () => {
     let c: Ctx
@@ -610,7 +610,7 @@ export function groupwareTests(h: GroupwareHarness): void {
       assert.ok(hit?.data && hit.parsed && hit.exact)
     })
 
-    it('answers time ranges exactly inside the window and as candidates where it cannot (D12)', async () => {
+    it('answers time ranges exactly inside the window and as candidates where it cannot', async () => {
       assert.deepEqual(await q({ kind: 'calendar', collections: null, timeRange: { start: at(2), end: at(3) } }), [
         'e1.ics',
         't1.ics?',

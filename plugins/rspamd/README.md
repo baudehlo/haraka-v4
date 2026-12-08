@@ -59,5 +59,3 @@ node conformance/mailauth/blackbox.ts   # real Rspamd, Redis and ClamAV containe
 ## Limits and gaps
 
 - Learning runs per moved message with no batching or retry; a failure is logged at warn.
-
-Details: [docs/s-outbound/STATUS.md](../../docs/s-outbound/STATUS.md) (Rspamd and ClamAV section).

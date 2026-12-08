@@ -14,7 +14,7 @@ import {
 } from '../src/index.ts'
 import { client, onboardConfig, zoneOf } from './support.ts'
 
-// The common traps, each explained in plain words with the exact value to set (item 5 of docs/w-dnshelp).
+// The common traps, each explained in plain words with the exact value to set.
 const IP = '3.136.110.224'
 const dkim: DkimKeyFile = {
   domain: 'example.com',

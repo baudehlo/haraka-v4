@@ -33,7 +33,7 @@ function stampAge(tt: string, now: number): number | null {
 }
 
 /**
- * The HMAC key: a sender that was not verified (docs/x-backscatter) gets addresses under a derived key, so a bounce to
+ * The HMAC key: a sender that was not verified gets addresses under a derived key, so a bounce to
  * one can be told apart and refused without keeping state. The address format stays the same.
  */
 const keyOf = (secret: string, verified: boolean) => (verified ? secret : `${secret}\0unverified`)

@@ -20,7 +20,7 @@ runner executes in the server process inside the local delivery step; ManageSiev
   `i;ascii-numeric`, `i;unicode-casemap`.
 - Limits on script bytes, nesting, tokens, steps, redirects, actions, include depth, variable/string length, and the
   bytes an edit adds (`maxEditedBytes`); `:regex` and `:matches` run on RE2 (`re2js`) in linear time.
-- Large messages (docs/stream ST10): the runner reads a message up to `maxInMemory` (1 MiB; the server passes
+- Large messages: the runner reads a message up to `maxInMemory` (1 MiB; the server passes
   `deliver.ini max_in_memory`) whole and a larger one through `SieveInput.body()`, keeping only its header block. A body
   value over `RunLimits.maxBodyValue` (1 MiB) is decoded in windows: `:contains` searches all of it; `:is`, `:matches`,
   `:regex`, `:value` and the HTML-to-text conversion see its first `maxBodyValue` characters. Edits come back as
@@ -29,13 +29,13 @@ runner executes in the server process inside the local delivery step; ManageSiev
   invalidated on `metadata` `ChangeBeacon`s; released by `close()`), vacation (RFC 5230 checks, `<>` sender,
   NOTIFY=NEVER, per handle and sender tracking), mailto and pluggable custom notifications (`notifyMethods`), duplicate
   tracking, the JMAP VacationResponse, a redirect loop guard, `redirect :list` (`listValues`), `redirect :notify`/`:ret`
-  (downgraded on unverified senders per backscatter D4/D6), mailbox/server metadata (`getMetadata`, hiding
+  (downgraded on unverified senders by the backscatter rule), mailbox/server metadata (`getMetadata`, hiding
   `/private/vendor/haraka/*` internal secrets); spam and virus scores from the check findings. With `shared`,
-  `mailboxexists` and `metadata` on another account's mailbox respect the script owner's ACLs (SH36, RFC 5490).
+  `mailboxexists` and `metadata` on another account's mailbox respect the script owner's ACLs (RFC 5490).
 - Forwarding: redirects and vacation replies go to the outbound queue (`local` class for our own domains, `remote`
   otherwise), with SRS0/SRS1 rewriting of the sender (`@haraka/queue`'s SRS) when an SRS secret is set. The
   sender of a message whose envelope sender was not verified gets an SRS address under a derived key (same format);
-  `srsLookup` tells it apart, so the SMTP session can refuse bounces to it (docs/x-backscatter D7). A `seal` option
+  `srsLookup` tells it apart, so the SMTP session can refuse bounces to it. A `seal` option
   (`ForwardSeal`, the server's ARC sealer from `@haraka/mailauth`) reads each forwarded body as it goes out and puts its
   header block on top; a sealer that fails leaves the forward as it was.
 - Before acceptance: the runner's `refusal(script, input)` reports the script's `reject`/`ereject` without side
@@ -101,5 +101,3 @@ that compile and run never throw and that the step budget holds; `delivery.test.
 - External list back ends (`extlists` `list`/`validList`/`listValues`) and non-`mailto` `enotify` transports
   (`notifyMethods`) are pluggable seams; only `mailto:` ships as a built-in notification transport.
 - RFC 6009 §5 (`redirect-deliverby`) is not implemented.
-
-Details: [docs/s-sieve/STATUS.md](../../../docs/s-sieve/STATUS.md), [docs/s-sieve/DECISIONS.md](../../../docs/s-sieve/DECISIONS.md).

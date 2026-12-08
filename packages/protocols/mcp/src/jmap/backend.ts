@@ -48,7 +48,7 @@ export interface Jmap {
   run(using: readonly string[], calls: readonly Call[]): Promise<Results>
 }
 
-/** The `account` argument of the user tools (SH28): an account from mail_list_accounts, the caller's own by default. */
+/** The `account` argument of the user tools: an account from mail_list_accounts, the caller's own by default. */
 export const ACCOUNT_ARG = {
   type: 'string',
   description: 'An account id from mail_list_accounts (a shared or delegated account); default your own',
@@ -57,7 +57,7 @@ export const ACCOUNT_ARG = {
 
 /**
  * The caller's JMAP session in one account: its own, or `account` (another's it may reach; JMAP's sharing views
- * decide what it sees there, SH14).
+ * decide what it sees there).
  */
 export function jmapFor(backend: JmapBackend, ctx: ToolContext, account?: unknown): Jmap {
   const p = ctx.caller.principal
@@ -98,7 +98,7 @@ export function setErrors(result: Record<string, unknown>): string | null {
   return parts.length ? parts.join('; ') : null
 }
 
-/** The tools with the `account` argument (SH28). */
+/** The tools with the `account` argument. */
 export const withAccount = (tools: readonly Tool[]): Tool[] =>
   tools.map((t) => ({
     ...t,

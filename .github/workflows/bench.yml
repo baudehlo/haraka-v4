@@ -1,5 +1,5 @@
 name: benchmarks
-# Manual: hosted runners are too noisy for a perf gate (N22). Reviewed numbers come from bench/ec2/.
+# Manual: hosted runners are too noisy for a perf gate. Reviewed numbers come from bench/ec2/.
 on:
   workflow_dispatch:
     inputs:

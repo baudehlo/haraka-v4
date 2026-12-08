@@ -156,7 +156,7 @@ foreverypart { if header :mime :type "Content-Type" "text" { extracttext :first 
     )
   })
 
-  it('a header block without a blank line in its first MiB ends at its last complete line there (stream ST5)', async () => {
+  it('a header block without a blank line in its first MiB ends at its last complete line there', async () => {
     const line = `X-Filler: ${'f'.repeat(68)}\r\n`
     const head = line.repeat(Math.ceil(MAX_HEADER_BYTES / line.length) + 1)
     const bytes = Buffer.from(`Subject: huge\r\n${head}\r\nbody text\r\n`)

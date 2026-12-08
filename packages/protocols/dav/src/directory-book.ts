@@ -13,7 +13,7 @@ import type { GroupwareView, SharingPrincipal, VisibleCollection } from '@haraka
 
 /**
  * The company directory as a read-only address book `directory` in every user's address book home
- * (docs/s0-share/DESIGN.md §5.3, SH34): the individual, shared and group principals of the user's tenant, groups as
+ * (docs/reference/sharing.md §5.3): the individual, shared and group principals of the user's tenant, groups as
  * `KIND:group` with their members. Built from the directory on each read; the sync token is a digest of the cards, so
  * a token that is not the current one asks for a full sync (RFC 6578 valid-sync-token).
  */

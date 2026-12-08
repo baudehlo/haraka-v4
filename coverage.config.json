@@ -1,5 +1,5 @@
 {
-  "$comment": "One file for the coverage gate (00 §3.2.13). docs/dev/coverage.md explains each key.",
+  "$comment": "One file for the coverage gate (00 §3.2.13). docs/dev/README.md (Coverage gate) explains each key.",
   "tests": ["packages/*/*/test/**/*.test.ts", "plugins/*/test/**/*.test.ts", "test/**/*.test.ts"],
   "include": [
     "packages/*/*/src/**/*.ts",

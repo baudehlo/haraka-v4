@@ -88,7 +88,7 @@ function queueOf(opts: QueueSendOptions): QueueStore {
  * Deliver's `forward` seam: Sieve redirects and directory forwards go to the outbound queue, with an SRS-rewritten
  * envelope sender when `srs` is set (RFC 5228 §4.2 leaves the sender to the implementation; SPF needs a rewrite).
  */
-/** Backscatter rule (D4/D6): an unverified sender must never get `NOTIFY=SUCCESS` or `RET=FULL`. */
+/** Backscatter rule: an unverified sender must never get `NOTIFY=SUCCESS` or `RET=FULL`. */
 function effectiveRedirectDsn(
   req: ForwardRequest,
   verified: boolean,
@@ -119,7 +119,7 @@ export function createQueueForward(
     const rewritten =
       opts.srs && sender && !(await opts.srs.local?.(domain)) ? srsForward(sender, opts.srs, verified) : sender
     const mark = req.reason === 'redirect' && req.account ? `${REDIRECT_HEADER}: ${req.account}\r\n` : ''
-    // a fresh reader on each call: a large message is re-read from its source (docs/stream ST7)
+    // a fresh reader on each call: a large message is re-read from its source
     const outgoing = async () => {
       const body = await req.body()
       return mark ? prefixed(mark, body) : body

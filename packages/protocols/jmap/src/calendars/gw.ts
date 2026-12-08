@@ -26,8 +26,8 @@ import type { JmapPrincipal } from '../protocol.ts'
 import { MethodError, SetError } from '../errors.ts'
 
 /**
- * JMAP state of the groupware types: the account's groupware token (d0-dav D3) with a `g` prefix, so a state from the
- * metadata-backed contacts before the D29 migration (a mail MODSEQ stamp) is never read as a token.
+ * JMAP state of the groupware types: the account's groupware token with a `g` prefix, so a state from the
+ * metadata-backed contacts before the contacts migration (a mail MODSEQ stamp) is never read as a token.
  */
 export const gwState = (token: SyncToken) => `g${token}`
 
@@ -36,8 +36,8 @@ export function parseGwState(state: string): SyncToken | null {
 }
 
 /**
- * Sends the iTIP messages a calendar change by `principal` implies (D6, RFC 6638 implicit scheduling); `sentBy` is the
- * delegate who made the change for `principal` (SH33: SENT-BY, the delegate as the message's sender).
+ * Sends the iTIP messages a calendar change by `principal` implies (RFC 6638 implicit scheduling); `sentBy` is the
+ * delegate who made the change for `principal` (SENT-BY, the delegate as the message's sender).
  */
 export type SchedulingSender = (
   principal: JmapPrincipal,
@@ -50,20 +50,20 @@ export type SchedulingSender = (
 export interface GroupwareOptions {
   readonly service: GroupwareService
   readonly parser: GroupwareParser
-  /** D2's expander: JMAP expandRecurrences and exact time-range checks of recurring events. */
+  /** The recurrence expander: JMAP expandRecurrences and exact time-range checks of recurring events. */
   readonly expander?: RecurrenceExpander
   readonly log: Logger
   /** JMAP Calendars is on (`jmap.ini [calendars] enabled`). */
   readonly calendars?: boolean
   /** `sendSchedulingMessages`; without it a change that would schedule fails with `noSupportedScheduleMethods`. */
   readonly schedule?: SchedulingSender
-  /** Runs once per account, before its first use (the D29 contacts migration). */
+  /** Runs once per account, before its first use (the contacts migration). */
   readonly onOpen?: (account: JmapAccount, store: GroupwareStore, signal?: Cancellable) => Promise<void>
-  /** Wraps the user's own groupware after `onOpen` (the company directory book, SH34). */
+  /** Wraps the user's own groupware after `onOpen` (the company directory book). */
   readonly overlay?: (account: JmapAccount, store: GroupwareStore) => GroupwareStore
 }
 
-/** The newest token per kind for push (d0-dav D3: one counter for both kinds). */
+/** The newest token per kind for push (one counter for both kinds). */
 export interface KindTokens {
   calendar: SyncToken
   addressbook: SyncToken
@@ -84,7 +84,7 @@ export class Groupware {
   readonly service: GroupwareService
   readonly parser: GroupwareParser
   readonly expander: RecurrenceExpander | undefined
-  /** iCalendar ⇄ JSCalendar, with the expander when there is one (it tells RDATEs from rule instances, d1-codec C16). */
+  /** iCalendar ⇄ JSCalendar, with the expander when there is one (it tells RDATEs from rule instances). */
   readonly codec: ICalendarCodec
   readonly log: Logger
   readonly calendars: boolean
@@ -113,7 +113,7 @@ export class Groupware {
     let o = this.#open.get(account)
     if (!o) {
       const store = (async () => {
-        // the server's accounts open the actor's GroupwareView (SH14); a bare account is its owner's own
+        // the server's accounts open the actor's GroupwareView; a bare account is its owner's own
         const s = await (account.access ? account.access.groupware(signal) : this.service.open(account.id, signal))
         if (!account.isOwn) return s
         await this.#onOpen?.(account, s, signal)
@@ -242,7 +242,7 @@ export interface GwChanges {
 const PAGE = 1000
 
 /**
- * RFC 8620 §5.2 /changes over the groupware log (d0-dav D25): `objects` of the kind, or its `collections`. A change
+ * RFC 8620 §5.2 /changes over the groupware log: `objects` of the kind, or its `collections`. A change
  * created after `since` is `created` (and dropped when also removed); otherwise `updated` or `destroyed`.
  */
 export async function gwChanges(

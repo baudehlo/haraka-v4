@@ -47,7 +47,7 @@ export function timeRange(el: XmlElement): { start: number; end: number } {
 }
 
 /**
- * Whether an object's instances overlap `[start, end)`, from its index (D12): the instance spans inside the index
+ * Whether an object's instances overlap `[start, end)`, from its index: the instance spans inside the index
  * window, the overall span of a non-recurring object outside it. Without the expander a recurring object is a candidate
  * from its first start to its UNTIL; with it, a recurring object the window does not cover is `unknown` and the caller
  * expands it.
@@ -63,7 +63,7 @@ export function indexOverlaps(
   const s = local(start)
   const e = local(end)
   if (index.start === null) return true
-  // without the expander a recurring object's index holds its first instance, RDATEs and overrides only (d1 C29)
+  // without the expander a recurring object's index holds its first instance, RDATEs and overrides only
   if (index.recurrence !== null && !expanded)
     return e > index.start && (index.recurrence.until === null || s < index.recurrence.until)
   if (s >= index.window.start && e <= index.window.end)

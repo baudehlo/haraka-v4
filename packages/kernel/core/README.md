@@ -58,14 +58,14 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
   `publicLookup`, `publicOnly`, `isPublicAddress` (IANA special-purpose blocks, embedded IPv4 included) and
   `addressList` (CIDRs an operator opens); refusals throw `NON_PUBLIC_ADDRESS`. The one CIDR list and IPv4-mapped
   helpers of v4: `addressList` → node:net `BlockList`, `inAddressList(list, ip)`, `unmapIpv4`.
-- The encrypted body spool (`@haraka/core/spool`, docs/stream ST1): `Spool` (a body on an unlinked file sealed with
+- The encrypted body spool (`@haraka/core/spool`): `Spool` (a body on an unlinked file sealed with
   AES-256-GCM per 64 KiB frame; `write`, `read`/`stream`, `end`, `close`, `backlog`, `drained`, `error`),
-  `SpoolPause` (stops a connection's reader while more than `SPOOL_WINDOW` bytes wait for the disk, ST3),
+  `SpoolPause` (stops a connection's reader while more than `SPOOL_WINDOW` bytes wait for the disk),
   `openSpoolBytes` (the `haraka_spool_bytes` gauge) and the `spoolFiles.open` seam. The SMTP session and LMTP-in
   spill to it; deliver copies a body it cannot re-read to it.
 - External plugin types: MTA Hooks request, response, registration and discovery objects, `MilterSpec`,
   `PolicyDelegationSpec`, `HARAKA_EXT` (`com.harakamail`).
-- Sharing rights (`rights.ts`, docs/s0-share/DESIGN.md §1): `Right`, `Rights`, `ShareKind`, `Grantee`,
+- Sharing rights (`rights.ts`, docs/reference/sharing.md §1): `Right`, `Rights`, `ShareKind`, `Grantee`,
   `SUPPORTED_RIGHTS`, `KNOWN_RIGHTS`, `PRESETS`, `parseRights`, `changeRights`, `normalizeRights`, `imapRights`,
   `effectiveRights`, `checkGrant`, `JMAP_RIGHTS`, `toJmapRights`, `fromJmapRights`. Also exported alone as
   `@haraka/core/rights` for browser bundles (the admin UI, the webmail): it imports no Node built-ins.
@@ -101,5 +101,3 @@ The kernel, hooks, decisions and error policy are on the 100% coverage list.
 - Observe hooks run in a microtask; the protocol calls `observe` after it writes the reply.
 - Core defines the service refs only. `haraka` provides DNS, metrics and the clock; KV, pub/sub and the rate limiter
   have no built-in implementation and must be injected (`createServer({ services })`).
-
-Design notes: [docs/wp0/README.md](../../../docs/wp0/README.md), [docs/t1-kernel/STATUS.md](../../../docs/t1-kernel/STATUS.md).

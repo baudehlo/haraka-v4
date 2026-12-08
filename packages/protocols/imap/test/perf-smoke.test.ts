@@ -6,7 +6,7 @@ import { it } from 'node:test'
 import { generateMessage, main, summarizeProfile } from '../../../../conformance/imap/perf.ts'
 import { forkedClient } from '../../../../conformance/imap/perf-client.ts'
 
-/** CI-sized runs of the 08 §10 M4 measurement; the bounds are generous, the 100k numbers are in docs/s-imap/perf.md. */
+/** CI-sized runs of the 08 §10 M4 measurement; the bounds are generous, the 100k numbers are in docs/BENCHMARKS.md. */
 it('measures SELECT, FETCH FLAGS, header SEARCH and session memory over store-sqlite + blob-fs', async () => {
   const messages = 1000
   const r = await main(['--messages', `${messages}`, '--repeat', '1', '--idle-sessions', '50', '--port', '0'])

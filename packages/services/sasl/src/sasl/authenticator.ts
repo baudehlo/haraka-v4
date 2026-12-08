@@ -240,7 +240,7 @@ export class Authenticator {
 
   /**
    * A login: found and an individual. Shared accounts (support@) never authenticate; members reach them with their own
-   * logins (SH9). Callers say `disabled` only after the credential checked out, so only its holder learns it.
+   * logins. Callers say `disabled` only after the credential checked out, so only its holder learns it.
    */
   async #principal(username: string, signal?: Cancellable): Promise<Principal | 'unknown-user'> {
     const principal = await this.directory.lookup(username, signal)

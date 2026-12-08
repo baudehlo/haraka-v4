@@ -8,7 +8,7 @@ import type { LogRecord, Server } from 'haraka'
 import { createServer } from 'haraka-suite'
 import { waitFor } from '@haraka/testing'
 
-// FINDINGS.md "Secrets in logs": every login path at the most verbose level (`protocol`), right and wrong secrets;
+// Every login path at the most verbose level (`protocol`), right and wrong secrets;
 // no log line may hold a password, an app password, a token or their base64 forms.
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-auth-secrets-'))
 const fixtures = path.join(import.meta.dirname, '..', '..', '..', '..', 'test', 'fixtures', 'tls')

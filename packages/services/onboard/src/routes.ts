@@ -102,7 +102,7 @@ async function optionalBody(request: Request): Promise<Record<string, unknown>> 
 const DNS_NAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
 
 /**
- * `/api/v1/onboard` (docs/s-admin/api.md): DNS records, the doctor, DKIM keys and ACME. Like s-auth's admin mounts it
+ * `/api/v1/onboard` (docs/reference/onboard-api.md): DNS records, the doctor, DKIM keys and ACME. Like s-auth's admin mounts it
  * is `auth: none` and verifies each request through s-auth's web sessions, CSRF included.
  */
 export function onboardMount(opts: OnboardRoutesOptions): HttpMount {

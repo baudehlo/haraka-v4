@@ -1,4 +1,4 @@
-// WP-D0 (calendars and contacts): the contract compiles against the RFC and draft examples, and refuses bad shapes.
+// Calendars and contacts: the contract compiles against the RFC and draft examples, and refuses bad shapes.
 import type { AccountId } from '@haraka/core'
 import { type DavPath, davHref, parseDavPath, wellKnownMounts } from '@haraka/dav'
 import {

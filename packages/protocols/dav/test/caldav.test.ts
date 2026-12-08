@@ -821,7 +821,7 @@ describe('calendar edges', () => {
   })
 })
 
-describe('recurrences with the expander (d2-recur)', () => {
+describe('recurrences with the expander', () => {
   const weekly = vevent('weekly', [
     'DTSTART;TZID=Europe/Berlin:20260302T090000',
     'DURATION:PT1H',

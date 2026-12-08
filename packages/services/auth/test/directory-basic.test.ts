@@ -3,7 +3,7 @@ import { after, before, test } from 'node:test'
 import { directoryBasic } from '@haraka/auth'
 import { type Fixture, fixture, testLog } from './support.ts'
 
-// FINDINGS.md A11: JMAP and DAV without the web verifier checked Basic against the directory directly, skipping the
+// JMAP and DAV without the web verifier checked Basic against the directory directly, skipping the
 // Authenticator's rules. `directoryBasic` is their one path.
 let f: Fixture
 before(async () => {

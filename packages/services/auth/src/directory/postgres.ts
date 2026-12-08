@@ -30,7 +30,7 @@ const ident = (name: string) => {
 /** A `pg.Pool` whose connections use `schema` as their search_path. */
 export async function openPostgresDb(options: PostgresDbOptions): Promise<SqlDb> {
   const schema = ident(options.schema ?? 'haraka_directory')
-  // pg loads only for a Postgres directory: every process imports @haraka/auth (docs/p-perf/DECISIONS.md P26)
+  // pg loads only for a Postgres directory: every process imports @haraka/auth
   const { default: pgLib } = await import('pg')
   const pool = new pgLib.Pool({
     connectionString: options.connectionString,

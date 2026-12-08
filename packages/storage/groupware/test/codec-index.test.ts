@@ -16,7 +16,7 @@ const opts = { window }
 const utc = (s: string) => Date.parse(s)
 const index = (b: Uint8Array) => icalendarCodec.index(icalendarCodec.parse(b), opts)
 const bare = createICalendarCodec({ expander: null })
-/** The index without D2's expander (C34). */
+/** The index without the recurrence expander. */
 const bareIndex = (b: Uint8Array) => bare.index(bare.parse(b), opts)
 
 const rejects = (f: () => unknown, code: string, reason?: string) =>
@@ -25,7 +25,7 @@ const rejects = (f: () => unknown, code: string, reason?: string) =>
     (e: unknown) => e instanceof GroupwareError && e.code === code && (reason === undefined || e.reason === reason),
   )
 
-/** A real expander for the seam: daily rules in UTC, enough to show how the index uses D2's expander. */
+/** A real expander for the seam: daily rules in UTC, enough to show how the index uses the recurrence expander. */
 const dailyExpander: RecurrenceExpander = {
   *expand(event: JSCalendarEvent, range, o): Iterable<ExpandedInstance> {
     const count = event.recurrenceRule?.count ?? o.limit
@@ -41,7 +41,7 @@ const dailyExpander: RecurrenceExpander = {
   },
 }
 
-describe('calendar index (09 §4, D12)', () => {
+describe('calendar index (09 §4)', () => {
   it('indexes a single event: times, people, text, status', () => {
     const ix = index(
       vevent(

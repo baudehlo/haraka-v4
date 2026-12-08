@@ -1,6 +1,6 @@
 {
-  "principal discovery": "Radicale's principal URL is the address book home (/user01/); ours is /dav/principals/<account>/ (d0-dav D6)",
-  "home discovery": "Radicale's principal URL is the address book home (/user01/); ours is /dav/principals/<account>/ (d0-dav D6)",
+  "principal discovery": "Radicale's principal URL is the address book home (/user01/); ours is /dav/principals/<account>/",
+  "home discovery": "Radicale's principal URL is the address book home (/user01/); ours is /dav/principals/<account>/",
   "MKCOL on an existing book": "ours 405 (RFC 4918 \u00a79.3.1); Radicale 403",
   "PUT duplicate UID": "ours 403 CARDDAV:no-uid-conflict (RFC 6352 \u00a76.3.2.1); Radicale 409",
   "GET If-None-Match current": "ours 304 for a matching If-None-Match on GET (RFC 9110 \u00a713.1.2); Radicale ignores it (200)",

@@ -71,5 +71,3 @@ node --test 'packages/storage/blob-s3/test/**/*.test.ts'   # starts and removes 
 - No multipart upload (one PUT, ≤ 5 GiB) and no retries on temporary errors (the caller retries).
 - s3mock checks no signatures: SigV4 is proven by the AWS vectors only, not against a real AWS endpoint.
 - One sweeper per bucket at a time.
-
-Details: [docs/t2-store/wp5d.md](../../../docs/t2-store/wp5d.md).

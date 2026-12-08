@@ -11,7 +11,7 @@ export const webmailConfigShape = {
     session_url: 'string=/.well-known/jmap',
     /** Where the sign-in endpoints live (`POST <auth_url>/login`, `GET <auth_url>/session`, `POST <auth_url>/logout`). */
     auth_url: 'string=/auth',
-    /** `cookie`: sign in through `auth_url`; `basic`: HTTP Basic straight to JMAP (DECISIONS.md D19). */
+    /** `cookie`: sign in through `auth_url`; `basic`: HTTP Basic straight to JMAP. */
     auth: 'enum:cookie|basic=cookie',
     undo_send: { type: 'duration', default: '10s', min: 0, max: 60_000 },
     /** The admin UI, linked from the account menu for operators and tenant admins; empty = no link. */

@@ -215,7 +215,7 @@ async function readFully(handle: FileHandle, buf: Buffer, position: number): Pro
 /**
  * The filesystem queue store (00 §3.2.7). One file per item; the file name holds its state, and every state change
  * claims the item by renaming the exact name it read, so several worker processes can share one directory. Reads a v3
- * queue directory in place (01 §10 C4). docs/s-server/queue.md has the format and the decisions.
+ * queue directory in place (01 §10 C4). The package README has the on-disk format.
  */
 export class FsQueueStore implements QueueStore {
   readonly name = 'fs'
@@ -786,7 +786,7 @@ export class FsQueueStore implements QueueStore {
     if (s.queued) return s.queued
     const start = (): Promise<void> => {
       const run = (async () => {
-        // A handle per sync: one kept open drained 13% slower with fsync on (ext4 on gp3, docs/p-perf/RESULTS.md)
+        // A handle per sync: one kept open drained 13% slower with fsync on (ext4 on gp3)
         const handle = await fsp.open(this.#dir, 'r')
         try {
           await handle.sync()

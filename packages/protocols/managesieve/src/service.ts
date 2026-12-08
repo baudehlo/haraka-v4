@@ -15,7 +15,7 @@ export const DEFAULT_LISTEN: ListenSpec = { host: '127.0.0.1', port: 4190, proto
 const LITERAL_SLACK = 1024
 
 /**
- * The ManageSieve service (RFC 5804, N3): one TCP mount, SASL through `saslServiceRef`, scripts through
+ * The ManageSieve service (RFC 5804): one TCP mount, SASL through `saslServiceRef`, scripts through
  * `sieveScriptStoreRef`, which it provides over the mail store when no other service has. Settings apply at start.
  */
 export const managesieveService: ServiceFactory = async (ctx): Promise<HarakaService> => {

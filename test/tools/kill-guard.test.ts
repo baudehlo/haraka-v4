@@ -39,7 +39,7 @@ describe('withoutCoverage', () => {
   })
 })
 
-describe('kill guard (decision N7)', () => {
+describe('kill guard', () => {
   let outer = ''
   before(() => {
     outer = installKillGuard(report)

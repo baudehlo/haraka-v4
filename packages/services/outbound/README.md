@@ -23,7 +23,7 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
   sender with a mailbox here) and DKIM-signed from the key store (`dkimKeyStoreRef`, e.g. the `@haraka/onboard/dkim`
   service, else the files in dkim_sign.ini `keys_dir`, as `dkim_sign` reads them; no key: unsigned), with the keys of `main.me`, else of its
   nearest parent domain with keys (relaxed DMARC alignment); TLS reports too. Before signing, the `beforeQueue` option
-  runs on each (haraka runs v3 plugins' `pre_send_trans_email` there, so haraka-plugin-dkim signs them as in v3, N48). The same builder reports the delivery
+  runs on each (haraka runs v3 plugins' `pre_send_trans_email` there, so haraka-plugin-dkim signs them as in v3). The same builder reports the delivery
   step's bounces and `delivered` notices (`dsnReporterRef`). Each failed or delayed recipient carries the reply that
   ended it, in the text and in `Diagnostic-Code`, local reasons included; `Remote-MTA` only for a peer's reply.
 - TLS policy, strictest wins: opportunistic (with cleartext fallback), verify, MTA-STS (discovery, HTTPS fetch,
@@ -77,13 +77,13 @@ v3's keys (top level or `[main]`) are read for the v4 key they map to when that 
 `concurrency_max`, `inet_prefer`, `connect_timeout`, `pool_timeout`, `temp_fail_intervals`, `maxTempFailures`
 (`outboundConfigSchema`; the table is in packages/kernel/haraka/v3-to-v4.md). v3 tls.ini `[outbound] force_tls_hosts`
 (else `[main]`'s) and `no_tls_hosts` fill both the domain and the host lists when those are unset, and its `key`, `cert`
-the client certificate (N42).
+the client certificate.
 
-Per MX address, strictest wins (`hostPolicy`, N41): a `verify_hosts` match raises the policy to at least `verify`; a
+Per MX address, strictest wins (`hostPolicy`): a `verify_hosts` match raises the policy to at least `verify`; a
 `no_tls_hosts` match, else a `get_mx` answer's `tls` (v3 `mx.tls`), replaces `[tls] mode` for that MX, but never a
 policy a domain list, MTA-STS, REQUIRETLS, DANE or a `tls_policy` plugin set.
 
-**Backscatter rule** ([docs/x-backscatter/DECISIONS.md](../../../docs/x-backscatter/DECISIONS.md)). `queueDsn` makes
+**Backscatter rule.** `queueDsn` makes
 every DSN, from this runner and from the delivery step's `DsnReporter`. When the queue item's envelope sender is not
 verified (received unauthenticated, no SPF pass, no aligned DKIM pass: the `sender_auth` note, `senderVerified` in
 `@haraka/deliver`), it sends no `delivered`/`relayed` report, sends `failed`/`delayed` reports only with
@@ -121,5 +121,3 @@ The tests deliver to a v4-engine SMTP sink over TCP (`conformance/outbound`), wi
 - After a mid-DATA failure the next MX is tried on the next attempt.
 - An expired lease from a crashed process becomes a deferral in the store; outbound fires no `deferred` hook for it.
 - DANE needs a DNSSEC-validating resolver on a trusted path (`dane_resolver`).
-
-Details: [docs/s-outbound/STATUS.md](../../../docs/s-outbound/STATUS.md), [docs/s-outbound/DECISIONS.md](../../../docs/s-outbound/DECISIONS.md).

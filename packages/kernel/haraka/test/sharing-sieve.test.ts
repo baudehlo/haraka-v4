@@ -7,8 +7,8 @@ import { type MailServer, startMailServer } from './sharing-mail.ts'
 
 const ORIGIN = { protocol: 'imap', session: null } as const
 
-/** SH36: Sieve fileinto into another account's mailbox needs `p`; otherwise the message is kept. */
-describe('Sieve fileinto into shared mailboxes (SH36)', () => {
+/** Sieve fileinto into another account's mailbox needs `p`; otherwise the message is kept. */
+describe('Sieve fileinto into shared mailboxes', () => {
   let s: MailServer
   let n = 0
   before(async () => {
@@ -102,7 +102,7 @@ describe('Sieve fileinto into shared mailboxes (SH36)', () => {
     await Promise.all([alice.close(), bob.close()])
   })
 
-  it("keeps the message when the other account is over quota (its owner's, SH10)", async () => {
+  it("keeps the message when the other account is over quota (its owner's)", async () => {
     const full = await s.own('full')
     const box = await full.createMailbox('Drop', {}, ORIGIN)
     await full.setAcl(box.id, { identifier: 'bob' as PrincipalId, rights: 'p' })
@@ -139,7 +139,7 @@ describe('Sieve fileinto into shared mailboxes (SH36)', () => {
     }
   })
 
-  it('mail to a shared account lands in its INBOX with one \\Seen for the team (SH20 shared mode)', async () => {
+  it('mail to a shared account lands in its INBOX with one \\Seen for the team (shared mode)', async () => {
     await s.sieve('bob', 'keep;')
     const subject = `support ${++n}`
     assert.match(

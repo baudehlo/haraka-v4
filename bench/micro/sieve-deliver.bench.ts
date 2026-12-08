@@ -7,7 +7,7 @@ import { memoryDirectory } from '../../packages/services/deliver/test/support/di
 import { logger, makeItem } from '../../packages/services/deliver/test/support/harness.ts'
 import { bench, group, report } from './harness.ts'
 
-// stream ST10: a delivery through a Sieve script below and above deliver.ini max_in_memory (1 MiB); the store keeps
+// A delivery through a Sieve script below and above deliver.ini max_in_memory (1 MiB); the store keeps
 // one blob per distinct message, so repeated deliveries do not grow it
 const store = createStoreService({
   driver: createMemoryDriver(),

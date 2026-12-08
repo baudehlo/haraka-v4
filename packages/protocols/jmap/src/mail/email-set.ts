@@ -357,7 +357,7 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
         const mailboxes = mailboxIdsArg(account, ctx, obj.mailboxIds)
         const flags = 'keywords' in obj ? keywordsArg(obj.keywords) : [...from.view.keywordsOf(source)]
         const receivedAt = receivedAtArg(obj.receivedAt, source.receivedAt)
-        // SH18: the same blob, read through the user's view of the source (so `r` there), appended through its view
+        // the same blob, read through the user's view of the source (so `r` there), appended through its view
         // of the target (`i`, and only the flags it may set); unlike `MailView.copyFrom`, receivedAt may change
         const blob = { id: source.blobId, size: source.size, created: false }
         const rec = await place(account, blob, mailboxes, flags, receivedAt, ctx)

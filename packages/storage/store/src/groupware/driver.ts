@@ -102,7 +102,7 @@ export interface GroupwareAccountDriver {
 export interface GroupwareDriver {
   readonly name: string
   /**
-   * Opens one account. With `defaults`, the first open creates its rows and default collections (D22); null opens
+   * Opens one account. With `defaults`, the first open creates its rows and default collections; null opens
    * without seeding (verify).
    */
   open(account: AccountId, defaults: GroupwareDefaults | null, signal?: Cancellable): Promise<GroupwareAccountDriver>

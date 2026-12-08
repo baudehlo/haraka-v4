@@ -11,7 +11,7 @@ import { definePlugin } from '../src/define.ts'
 import { Client, type Started, start } from './support.ts'
 
 /**
- * A trusted (relaying) client: its senders count as verified, so the backscatter rule (docs/x-backscatter) leaves the
+ * A trusted (relaying) client: its senders count as verified, so the backscatter rule leaves the
  * RFC 3461 reports alone and nothing is refused before the 250. backscatter.test.ts covers unverified senders.
  */
 const trusted = definePlugin({ name: 'trusted', hooks: { connect: (ctx) => void ctx.session.setRelaying(true) } })

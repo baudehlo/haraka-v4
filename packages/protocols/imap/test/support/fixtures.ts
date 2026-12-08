@@ -140,7 +140,7 @@ export async function startImap(
       { scope: 'boot' },
       'debug',
     )
-  // tests bind port 0 and read the port back (AGENTS.md N8)
+  // tests bind port 0 and read the port back (AGENTS.md)
   const running = await createWireDriver().listen(
     { options: driverOptions(0, opts.driver), handler, reusePort: false, backlog: 128 },
     logger,

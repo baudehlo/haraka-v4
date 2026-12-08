@@ -2,7 +2,7 @@
 const support = '../test/support/dev-server.ts'
 
 /**
- * Starts the webmail and the fake JMAP server on an OS-chosen port (decision N8: tests never bind a fixed port).
+ * Starts the webmail and the fake JMAP server on an OS-chosen port (tests never bind a fixed port).
  * Workers start after this and inherit the URL; the config reads it into `baseURL`.
  */
 export default async function globalSetup(): Promise<() => Promise<void>> {

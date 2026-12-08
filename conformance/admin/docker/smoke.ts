@@ -38,7 +38,7 @@ export interface SmokeStep {
 export const smokeSummary = (steps: readonly SmokeStep[]): string =>
   steps.map((s) => `${s.ok ? 'ok  ' : 'FAIL'} ${s.step}${s.detail ? `: ${s.detail}` : ''}`).join('\n')
 
-// Needs Docker and a built image; run by hand, the result is recorded in docs/s-admin/STATUS.md.
+// Needs Docker and a built image; run by hand.
 /* node:coverage disable */
 async function dialog(port: number, lines: readonly [string, RegExp][], greeting: RegExp): Promise<string> {
   const socket = tls.connect({ host: '127.0.0.1', port, rejectUnauthorized: false, servername: 'mail.example.test' })

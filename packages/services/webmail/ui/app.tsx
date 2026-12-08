@@ -211,7 +211,7 @@ export function App({
     }
   }, [model, calendar, contacts, sharing, scoped])
 
-  // Subscribing to a shared account brings it into the session, and with a send right its addresses (SH12, SH24).
+  // Subscribing to a shared account brings it into the session, and with a send right its addresses.
   useEffect(() => {
     let listed = ''
     return sharing.store.subscribe(() => {
@@ -455,7 +455,7 @@ interface Scoped {
 
 /**
  * Mail, calendar or contacts of another account: the same screens over that account's models, in a context whose
- * links stay in the account. Compose stays the user's own (replies go out from the user's account, SH12).
+ * links stay in the account. Compose stays the user's own (replies go out from the user's account).
  */
 function SharedScreen({
   route,

@@ -19,7 +19,7 @@ export interface SharedAccount {
   /** The owner's address (the session's account name). */
   readonly name: string
   readonly owner: Principal | null
-  /** Listed in the session: at least one object is subscribed (SH24). */
+  /** Listed in the session: at least one object is subscribed. */
   readonly inSession: boolean
   readonly mailboxes: readonly Mailbox[]
   readonly calendars: readonly Calendar[]
@@ -100,7 +100,7 @@ export class SharingModel {
     return this.state.accounts.find((a) => a.accountId === accountId)
   }
 
-  /** Reloads the session (it changes with access, SH24), the accessible accounts and the notifications. */
+  /** Reloads the session (it changes with access), the accessible accounts and the notifications. */
   async load(): Promise<void> {
     const session = await this.client.connect()
     if (!this.available) return
@@ -208,7 +208,7 @@ export class SharingModel {
     )
     await b.send()
     const me = this.currentUserPrincipalId
-    // `mayShareWith` false: not a target for this user (everyone, unless store.ini allows it; SH6)
+    // `mayShareWith` false: not a target for this user (everyone, unless store.ini allows it)
     return (await got.result).list
       .filter(
         (p) =>
@@ -235,7 +235,7 @@ export class SharingModel {
     return cap?.currentUserPrincipalId ?? null
   }
 
-  /** A folder's, calendar's or address book's `shareWith` (null when the user may not share it, SH42). */
+  /** A folder's, calendar's or address book's `shareWith` (null when the user may not share it). */
   async shareWith(kind: ShareKind, accountId: Id, id: Id): Promise<Readonly<Record<Id, JmapRightsObject>> | null> {
     const res = await this.client.call<GetResponse<{ id: Id; shareWith: Record<Id, JmapRightsObject> | null }>>(
       `${TYPE[kind]}/get`,

@@ -4,7 +4,7 @@ import { AdminApi, SessionStore, SqlKeyValueStore, WebAuth } from '@haraka/auth'
 import type { DomainName, TenantId } from '@haraka/core'
 import { authenticator, type Fixture, fixture } from './support.ts'
 
-// FINDINGS.md A1: a tenant admin's input must stay inside its tenant (addresses, login names, members), and no login
+// A tenant admin's input must stay inside its tenant (addresses, login names, members), and no login
 // may name two principals.
 let f: Fixture
 let api: AdminApi

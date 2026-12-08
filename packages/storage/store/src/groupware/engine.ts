@@ -45,12 +45,12 @@ export const DEFAULT_GROUPWARE_LIMITS: GroupwareLimits = {
   maxObjectsPerCollection: 100_000,
 }
 
-/** What one write may use: the limits, and the bytes the account's groupware data may occupy (null: no quota, D28). */
+/** What one write may use: the limits, and the bytes the account's groupware data may occupy (null: no quota). */
 export interface WriteLimits extends GroupwareLimits {
   readonly storage: number | null
 }
 
-/** The display names and zone of the collections the first `open` creates (D22). */
+/** The display names and zone of the collections the first `open` creates. */
 export interface GroupwareDefaults {
   readonly calendarName: string
   readonly addressBookName: string
@@ -82,7 +82,7 @@ const randomId = (kind: 'collection' | 'object' | 'schedule') =>
 
 const ALL_COMPONENTS: readonly CalendarComponent[] = ['VEVENT', 'VTODO', 'VJOURNAL', 'VFREEBUSY']
 const AVAILABILITY = ['all', 'attending', 'none'] as const
-/** RFC 6638 §2.1–2.2 (D7): the scheduling inbox and outbox URLs in a calendar home. */
+/** RFC 6638 §2.1–2.2: the scheduling inbox and outbox URLs in a calendar home. */
 const RESERVED = new Set(['inbox', 'outbox'])
 const CHUNK = 512
 const MAX = Number.MAX_SAFE_INTEGER
@@ -150,7 +150,7 @@ export function storedObject(row: ObjectRow, fields: ObjectFields): StoredObject
 const byOrder = (a: CollectionRow, b: CollectionRow) => a.sortOrder - b.sortOrder || (a.name < b.name ? -1 : 1)
 
 /**
- * The groupware store semantics (09 §4, D2–D28) as steps over `GroupwareTables`: one account, every write one atomic
+ * The groupware store semantics (09 §4) as steps over `GroupwareTables`: one account, every write one atomic
  * unit labelled with one freshly allocated token. Validation happens before the first write; the runner's atomic
  * unit undoes the rest if anything throws.
  */
@@ -228,7 +228,7 @@ export class GroupwareEngine {
     }
   }
 
-  /** D22: the first open creates the default calendar, address book and scheduling inbox, once. True if it did. */
+  /** The first open creates the default calendar, address book and scheduling inbox, once. True if it did. */
   *seed(defaults: GroupwareDefaults): Step<boolean> {
     const acc = yield* t.account()
     if (acc.seeded) return false
@@ -363,7 +363,7 @@ export class GroupwareEngine {
     return token
   }
 
-  /** RFC 6352 §6.3.2.1 per address book; RFC 6638 §3.2.4.1 / JMAP Calendars §1.4.1 per account, inbox aside (D11). */
+  /** RFC 6352 §6.3.2.1 per address book; RFC 6638 §3.2.4.1 / JMAP Calendars §1.4.1 per account, inbox aside. */
   *#checkUid(target: CollectionRow, uid: string, replaced: readonly ObjectId[]): Step<void> {
     if (target.role === 'inbox') return
     const scope =

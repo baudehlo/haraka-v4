@@ -98,7 +98,7 @@ Registered where the failure is handled, not through a channel.
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
 | `haraka_plugin_errors_total` | counter | `plugin`, `hook`, `failure` | A plugin that threw, rejected, timed out or returned something invalid (`throw`, `reject`, `timeout`, `invalid-return`); each costs the session a 451 unless `on_error=continue`. |
-| `haraka_unhandled_rejections_total` | counter | | Promises rejected with no handler: logged at crit, the process goes on (N15). |
+| `haraka_unhandled_rejections_total` | counter | | Promises rejected with no handler: logged at crit, the process goes on. |
 | `haraka_outbound_errors_total` | counter | `step` | Outbound scheduler failures (`fill`, `attempt`). |
 | `haraka_local_delivery_errors_total` | counter | `step` | Local delivery loop failures. |
 

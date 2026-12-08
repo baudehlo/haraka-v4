@@ -3,7 +3,7 @@ import { ALICE } from '../suite/global-setup.ts'
 
 test.describe.configure({ mode: 'serial' })
 
-const OUT = new URL('../../../../../docs/u-webmail/shots/', import.meta.url).pathname
+const OUT = new URL('../../test-results/shots/', import.meta.url).pathname
 const shot = (page: Page, name: string) => page.screenshot({ path: `${OUT}${name}.png` })
 
 async function login(page: Page, hash = ''): Promise<void> {

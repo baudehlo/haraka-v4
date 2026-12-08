@@ -14,7 +14,7 @@ import {
 
 /**
  * The sharing service of a setup without a directory (library mode, the conformance servers, tests): every principal
- * is the account of the same id and nothing is shared. Sessions still open their account through it (SH14).
+ * is the account of the same id and nothing is shared. Sessions still open their account through it.
  */
 export function soloSharing(store: StoreService): SharingService {
   const notifier = createInProcessNotifier()

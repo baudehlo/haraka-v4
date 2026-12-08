@@ -98,7 +98,7 @@ export async function deliverService(ctx: ServiceContext): Promise<HarakaService
   const spoolDir = path.resolve(ctx.root ?? process.cwd(), spoolSetting ?? os.tmpdir())
   const queue = ctx.services.find(queueStoreRef)
   const directory = ctx.services.get(directoryServiceRef)
-  // SH36: Sieve names other accounts' mailboxes with the IMAP namespace prefixes
+  // Sieve names other accounts' mailboxes with the IMAP namespace prefixes
   const ns = (((await ctx.config.raw('imap.ini', 'ini')) ?? {}) as { namespace?: Record<string, unknown> }).namespace
   const shared = sharedFolders({
     sharing: ctx.services.get(sharingServiceRef),
@@ -148,7 +148,7 @@ export async function deliverService(ctx: ServiceContext): Promise<HarakaService
   return {
     name: 'deliver',
     tcp,
-    // the SMTP session refuses at RCPT and end of DATA what delivery would refuse (docs/x-backscatter D2)
+    // the SMTP session refuses at RCPT and end of DATA what delivery would refuse
     provides: [
       { ref: recipientCheckRef, impl: deliver },
       {

@@ -376,7 +376,7 @@ describe('jmap service factory', () => {
     await store.close()
   })
 
-  it('rejects protocol-relative and foreign absolute request targets in standalone serveJmap (R2-7)', async () => {
+  it('rejects protocol-relative and foreign absolute request targets in standalone serveJmap', async () => {
     const net = await import('node:net')
     const { serveJmap, toRequest } = await import('../src/node.ts')
     const { createJmapServer } = await import('../src/server.ts')

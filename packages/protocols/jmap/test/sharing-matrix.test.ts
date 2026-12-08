@@ -6,7 +6,7 @@ import { JMAP_OPS } from './matrix/ops.ts'
 import { type MatrixWorld, matrixWorld } from './matrix/world.ts'
 
 /**
- * Every `jmap` row of ENFORCEMENT_MATRIX (docs/s0-share/DESIGN.md §6), each case of `expandMatrix`, over HTTP against
+ * Every `jmap` row of ENFORCEMENT_MATRIX (docs/reference/sharing.md §6), each case of `expandMatrix`, over HTTP against
  * the whole server (`createServer`: store, sharing, JMAP).
  */
 describe('sharing enforcement matrix: JMAP rows end to end', () => {

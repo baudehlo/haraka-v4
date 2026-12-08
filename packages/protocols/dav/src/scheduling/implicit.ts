@@ -10,7 +10,7 @@ import type { DavPrincipal } from '../resource.ts'
 import { calAddress, organizerOf, type SchedulingPlan, withSentBy } from './itip.ts'
 import type { Scheduler } from './scheduler.ts'
 
-/** Who a write schedules as: the calendar's owner, and the user acting for it when that is someone else (SH33). */
+/** Who a write schedules as: the calendar's owner, and the user acting for it when that is someone else. */
 export interface SchedulingAs {
   readonly principal: DavPrincipal
   readonly sentBy: DavPrincipal | null

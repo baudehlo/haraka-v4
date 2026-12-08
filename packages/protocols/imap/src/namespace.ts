@@ -1,7 +1,7 @@
 import type { NamespaceDesc } from './responses.ts'
 
 /**
- * RFC 2342 namespaces for sharing (docs/s0-share/DESIGN.md §5.1): the actor's own mailboxes at the root, other users'
+ * RFC 2342 namespaces for sharing (docs/reference/sharing.md §5.1): the actor's own mailboxes at the root, other users'
  * under `<other>/<owner login>/`, shared accounts' under `<shared>/<account name>/`. The prefixes come from
  * `imap.ini [namespace]`; a personal mailbox may not be created under either.
  */
