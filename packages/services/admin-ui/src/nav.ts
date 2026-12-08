@@ -28,6 +28,8 @@ const OPERATOR: readonly Section[] = [
   { view: 'aliases', label: 'Aliases' },
   { view: 'tenants', label: 'Tenants' },
   { view: 'queue', label: 'Queue' },
+  { view: 'egress', label: 'Egress IPs' },
+  { view: 'shaping', label: 'Shaping' },
   { view: 'bans', label: 'Bans' },
   { view: 'certificates', label: 'Certificates' },
   { view: 'retention', label: 'Retention' },

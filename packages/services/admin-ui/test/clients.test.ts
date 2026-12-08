@@ -15,6 +15,14 @@ import { parsePrometheus, summarize } from '../src/metrics.ts'
 import { addressText, itemState } from '../src/queue.ts'
 import { runSummary } from '../src/retention.ts'
 import { OPERATOR_REQUIRED } from '../src/server-api.ts'
+import {
+  allowanceText,
+  type EgressSource,
+  limitsText,
+  OutboundApi,
+  overrideFromForm,
+  warmupText,
+} from '../src/outbound.ts'
 import { importSummary, SuppressionApi } from '../src/suppression.ts'
 import { AdminSession } from '../src/session.ts'
 import { OnboardingWizard, reportCounts } from '../src/wizard.ts'
@@ -403,6 +411,59 @@ describe('suppression', () => {
       )
     assert.equal(await answering(404).list({ tenant: '' }), null)
     await assert.rejects(answering(500).list({ tenant: '' }), (e: ApiError) => e.status === 500)
+  })
+})
+
+describe('egress and shaping', () => {
+  test('sources, pools, warm-up; quarantine and restore; add and clear an override', async () => {
+    const s = await signedIn()
+    const v = await s.outbound.view()
+    assert.ok(v)
+    assert.deepEqual(
+      v.sources.map((x) => x.name),
+      ['ip1', 'ip2'],
+    )
+    assert.deepEqual(v.pools.bulk, [
+      { source: 'ip1', weight: 1 },
+      { source: 'ip2', weight: 3 },
+    ])
+    const ip2 = v.sources[1] as EgressSource
+    assert.match(warmupText(ip2.warmup), /^Day \d+ of 3650: 10000\/h, 100000\/day$/)
+    assert.match(allowanceText(ip2), /^\d+ left of 100000 today$/)
+    const q = await s.outbound.quarantine('ip1', { reason: 'SBL', duration: '1h' })
+    assert.equal(q.rule, 'admin')
+    assert.equal((await s.outbound.view())?.sources[0]?.quarantined?.reason, 'SBL')
+    assert.equal(await s.outbound.restore('ip1'), 1)
+    const o = await s.outbound.addOverride(
+      overrideFromForm({ action: 'throttle', source: 'ip2', site: 'google', maxConnections: '2', duration: '15m' }),
+    )
+    assert.deepEqual(
+      (await s.outbound.view())?.overrides.map((x) => [x.id, limitsText(x.set)]),
+      [[o.id, 'connections 2']],
+    )
+    await s.outbound.clearOverride(o.id)
+    assert.deepEqual((await s.outbound.view())?.overrides, [])
+    await assert.rejects(
+      s.outbound.addOverride({ action: 'suspend', source: 'nope', site: 'g', duration: '1h' }),
+      (e: ApiError) => e.status === 400 && /no source 'nope'/.test(e.detail ?? ''),
+    )
+    const name = unique('plain')
+    await s.directory.createPrincipal({ name, password: 'plain-password-1' })
+    const user = await signedIn(name, 'plain-password-1')
+    await assert.rejects(user.outbound.restore('ip1'), (e: ApiError) => e.status === 403)
+  })
+
+  test('off: the view is null; a 401 is an operator-required error', async () => {
+    const answering = (status: number, body: string) =>
+      new OutboundApi(
+        new ApiClient({
+          base: '/api/v1',
+          csrf: () => null,
+          fetch: async () => new Response(body, { status, headers: { 'content-type': 'application/json' } }),
+        }),
+      )
+    assert.equal(await answering(200, '{"enabled":false}').view(), null)
+    await assert.rejects(answering(401, '{"error":"x"}').view(), (e: ApiError) => e.type === OPERATOR_REQUIRED)
   })
 })
 

@@ -86,20 +86,23 @@ export interface Explanation {
  */
 export const OPERATOR_REQUIRED = 'operator-required'
 
+/** Runs a call to an operator route: its 401 becomes `operator-required`. */
+export async function operatorCall<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) throw new ApiError(401, OPERATOR_REQUIRED, err.detail)
+    throw err
+  }
+}
+
 export class ServerApi {
   readonly #api: ApiClient
   constructor(api: ApiClient) {
     this.#api = api
   }
 
-  async #call<T>(run: () => Promise<T>): Promise<T> {
-    try {
-      return await run()
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) throw new ApiError(401, OPERATOR_REQUIRED, err.detail)
-      throw err
-    }
-  }
+  #call = operatorCall
 
   /** 503 still carries the report (not ready); it is returned, not thrown. */
   readyz = (): Promise<HealthReport> =>

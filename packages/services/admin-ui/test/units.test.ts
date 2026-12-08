@@ -5,6 +5,7 @@ import { describeError, formatTime, relativeTime } from '../src/format.ts'
 import { parsePrometheus, summarize } from '../src/metrics.ts'
 import { accessOf, allowed, canManageDomains, home, sections } from '../src/nav.ts'
 import { type DkimKey, type DnsRecord, recordLabel, sortKeys, zoneFile, zoneValue } from '../src/onboard.ts'
+import { allowanceText, limitsText, overrideFromForm, overrideScope, warmupText } from '../src/outbound.ts'
 import { qrPath } from '../src/qr.ts'
 import {
   addressText,
@@ -288,6 +289,8 @@ test('role-based navigation', () => {
       'aliases',
       'tenants',
       'queue',
+      'egress',
+      'shaping',
       'bans',
       'certificates',
       'retention',
@@ -308,6 +311,8 @@ test('role-based navigation', () => {
   assert.equal(home(ta), 'domains')
   assert.equal(home(user), 'me')
   assert.equal(allowed('queue', ta), false)
+  assert.equal(allowed('egress', ta), false)
+  assert.equal(allowed('shaping', ta), false)
   assert.equal(allowed('accounts', ta), true)
   assert.equal(canManageDomains(op), true)
   assert.equal(canManageDomains(ta), false)
@@ -604,4 +609,69 @@ test('retention forms and text', async () => {
     )
   assert.equal(await answer(404).status(), null)
   await assert.rejects(answer(500).status(), (e: ApiError) => e.status === 500)
+})
+
+test('egress and shaping text', () => {
+  assert.equal(overrideScope({ source: 'ip1', site: 'google' }), 'ip1 → google')
+  assert.equal(overrideScope({ source: null, site: 'google' }), 'every source → google')
+  assert.equal(overrideScope({ source: 'ip1', site: null }), 'ip1 → every site')
+  assert.equal(limitsText({}), '—')
+  assert.equal(
+    limitsText({ maxConnections: 2, maxMessageRate: '10/min', other: 1 }),
+    'connections 2, message rate 10/min, other 1',
+  )
+  assert.equal(warmupText(null), 'Done')
+  assert.equal(warmupText({ day: 2, lastDay: 30, perHour: null, perDay: null }), 'Day 2 of 30: no cap')
+  assert.equal(warmupText({ day: 2, lastDay: 30, perHour: null, perDay: 500 }), 'Day 2 of 30: 500/day')
+  const sent = { hour: 0, day: 0 }
+  assert.equal(allowanceText({ warmup: null, allowance: null, sent }), 'No cap')
+  assert.equal(
+    allowanceText({ warmup: { day: 1, lastDay: 2, perHour: 5, perDay: null }, allowance: null, sent }),
+    'No cap',
+  )
+  assert.equal(
+    allowanceText({
+      warmup: { day: 1, lastDay: 2, perHour: null, perDay: 9 },
+      allowance: { hour: null, day: 4 },
+      sent,
+    }),
+    '4 left of 9 today',
+  )
+  assert.equal(
+    allowanceText({ warmup: { day: 1, lastDay: 2, perHour: null, perDay: 9 }, allowance: null, sent }),
+    '0 left of 9 today',
+  )
+})
+
+test('the add-override form keeps only what the action takes', () => {
+  const form = {
+    source: 'ip1',
+    site: ' google ',
+    maxConnections: '2',
+    maxMessageRate: '100/m',
+    maxConnectionRate: '',
+    reason: ' slow ',
+    duration: '',
+  }
+  assert.deepEqual(overrideFromForm({ ...form, action: 'throttle' }), {
+    action: 'throttle',
+    duration: '1h',
+    source: 'ip1',
+    site: 'google',
+    reason: 'slow',
+    max_connections: 2,
+    max_message_rate: '100/m',
+  })
+  assert.deepEqual(overrideFromForm({ ...form, action: 'suspend_site', duration: '1d' }), {
+    action: 'suspend_site',
+    duration: '1d',
+    site: 'google',
+    reason: 'slow',
+  })
+  assert.deepEqual(overrideFromForm({ action: 'suspend_source', source: 'ip1', site: 'x' }), {
+    action: 'suspend_source',
+    duration: '1h',
+    source: 'ip1',
+  })
+  assert.deepEqual(overrideFromForm({}), { action: 'throttle', duration: '1h' })
 })

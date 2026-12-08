@@ -5,6 +5,7 @@ import { describeError } from './format.ts'
 import { ListsApi } from './lists.ts'
 import { type Access, accessOf } from './nav.ts'
 import { OnboardApi } from './onboard.ts'
+import { OutboundApi } from './outbound.ts'
 import { RetentionApi } from './retention.ts'
 import type { RuntimeConfig } from './runtime-config.ts'
 import { ServerApi } from './server-api.ts'
@@ -38,6 +39,7 @@ export class AdminSession {
   readonly lists: ListsApi
   readonly retention: RetentionApi
   readonly suppression: SuppressionApi
+  readonly outbound: OutboundApi
   readonly store = new Store<SessionState>({
     status: 'loading',
     principal: null,
@@ -64,6 +66,7 @@ export class AdminSession {
     this.lists = new ListsApi(this.api)
     this.retention = new RetentionApi(this.api)
     this.suppression = new SuppressionApi(this.api)
+    this.outbound = new OutboundApi(this.api)
   }
 
   get state(): SessionState {

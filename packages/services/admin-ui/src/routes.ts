@@ -11,6 +11,8 @@ export type View =
   | 'certificates'
   | 'retention'
   | 'suppression'
+  | 'egress'
+  | 'shaping'
   | 'me'
 
 export interface Route {
@@ -35,6 +37,8 @@ const VIEWS: ReadonlySet<string> = new Set<View>([
   'certificates',
   'retention',
   'suppression',
+  'egress',
+  'shaping',
   'me',
 ])
 

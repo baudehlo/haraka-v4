@@ -12,6 +12,7 @@ import { Certificates } from './certificates.tsx'
 import { Dashboard } from './dashboard.tsx'
 import { DnsBanner } from './dns-banner.tsx'
 import { DomainDetail, Domains, DomainWizard } from './domains.tsx'
+import { Egress, Shaping } from './egress.tsx'
 import { GroupDetail, Groups } from './groups.tsx'
 import { type AppContext, Ctx, useStore } from './hooks.ts'
 import { Icon, type IconName } from './icons.tsx'
@@ -26,7 +27,11 @@ import { getTheme, nextTheme, setTheme, type Theme } from './theme.ts'
 const NAV_GROUPS: readonly { readonly id: string; readonly label: string; readonly views: readonly SectionView[] }[] = [
   { id: 'overview', label: 'Overview', views: ['dashboard'] },
   { id: 'directory', label: 'Directory', views: ['domains', 'accounts', 'groups', 'aliases', 'tenants'] },
-  { id: 'operations', label: 'Operations', views: ['queue', 'bans', 'certificates', 'retention', 'suppression'] },
+  {
+    id: 'operations',
+    label: 'Operations',
+    views: ['queue', 'egress', 'shaping', 'bans', 'certificates', 'retention', 'suppression'],
+  },
   { id: 'account', label: 'Account', views: ['me'] },
 ]
 
@@ -314,6 +319,10 @@ function View({ route }: { route: Route }): JSX.Element {
       return <Retention />
     case 'suppression':
       return <Suppression />
+    case 'egress':
+      return <Egress />
+    case 'shaping':
+      return <Shaping />
     case 'me':
       return <Me />
   }

@@ -13,6 +13,8 @@ test('operator sees every section', async ({ page }) => {
     'Aliases',
     'Tenants',
     'Queue',
+    'Egress IPs',
+    'Shaping',
     'Bans',
     'Certificates',
     'Retention',
@@ -47,7 +49,7 @@ test('a plain user gets self-service only', async ({ page }) => {
   await signIn(page, USER.username, USER.password)
   expect(await links(page)).toEqual(['My account'])
   await expect(page.getByRole('heading', { level: 1, name: 'My account' })).toBeVisible()
-  for (const view of ['dashboard', 'accounts', 'domains', 'bans']) {
+  for (const view of ['dashboard', 'accounts', 'domains', 'bans', 'egress', 'shaping']) {
     await page.goto(`/admin/#/${view}`)
     await expect(page.getByRole('heading', { level: 1, name: 'Not available' })).toBeVisible()
   }
