@@ -1,3 +1,4 @@
+export * from './config.ts'
 export * from './idempotency.ts'
 export * from './inject.ts'
 export * from './mime.ts'

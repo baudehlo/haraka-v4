@@ -49,7 +49,7 @@ export interface InjectSettings {
 export interface InjectorDeps {
   readonly settings: () => InjectSettings
   /** The configured tokens by secret hash; read per request, so a reload revokes a token at once. */
-  readonly tokens: () => ReadonlyMap<string, InjectToken>
+  readonly tokens: () => ReadonlyMap<string, InjectToken> | Promise<ReadonlyMap<string, InjectToken>>
   /** Shared by every worker: idempotency keys and rate counters. */
   readonly kv: KeyValueStore
   readonly queue: () => QueueStore | undefined
@@ -328,7 +328,7 @@ export function createInjector(deps: InjectorDeps) {
     async handle(request: Request, signal: Cancellable, client?: { readonly ip: string }): Promise<Response> {
       if (new URL(request.url).pathname.replace(/\/+$/, '') !== '/api/v1/inject') return problem(404, 'not found')
       if (request.method !== 'POST') return problem(405, 'method not allowed', { allow: 'POST' })
-      const token = tokenOf(deps.tokens(), request.headers.get('authorization'))
+      const token = tokenOf(await deps.tokens(), request.headers.get('authorization'))
       if (token === null) return problem(401, 'a valid injection token is required', { 'www-authenticate': 'Bearer' })
       const s = deps.settings()
       const text = await request.text()

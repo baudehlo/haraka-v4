@@ -7,7 +7,7 @@ It extends `haraka` through its extension seam; `haraka` imports nothing from he
 
 ## What it does
 
-- `suite` (`HarakaExtension`): the services `store`, `deliver`, `lists` and `bulk-events` and the `@haraka/dav` factory (with the recurrence
+- `suite` (`HarakaExtension`): the services `store`, `deliver`, `lists`, `bulk-events` and `bulk-inject` and the `@haraka/dav` factory (with the recurrence
   expander), the hook-table entries of IMAP, the store, local delivery and iMIP (`SuiteHooks`), the built-in plugins
   `junk_classify`, `imip` and `rspamd_learn`, the CLI commands below, and the shared store processes a supervisor
   (`smtp.ini nodes` > 0) starts before its workers. Each service and plugin loads its packages when the config names it.
@@ -25,6 +25,9 @@ It extends `haraka` through its extension seam; `haraka` imports nothing from he
 - The `bulk-events` service (`bulk-events.ini`, `@haraka/bulk-events`): delivery event export to a webhook, S3 or an
   NDJSON file. Each process records its events in `<[main] dir>/<worker>` and ships them, the first process also
   the logs of worker indexes no longer running; without a sink it records nothing.
+- The `bulk-inject` service (`bulk-inject.ini`, `@haraka/bulk-inject`): `POST /api/v1/inject` with tenant-scoped
+  tokens. Each recipient's copy is rendered, signed with the From domain's DKIM key and queued; the suppression list and
+  the directory are used when the install has them.
 - Retention (`retention.ini [main] enabled`, `@haraka/retention`): the `store` service passes the legal hold to the
   mail and groupware stores, mounts `/api/v1/retention` and, in the first process, schedules the retention job.
 
@@ -60,11 +63,12 @@ Only `haraka` declares the `haraka` bin: a second package declaring it fails a g
 | `arc.ini [seal]` | `enabled` (true), `domain` (unset: nothing is sealed), `authserv_id` (`config/me`), `timeout` (`20s`): the deliver service seals every alias, list and Sieve redirect copy with ARC as `domain`, signed with its first DKIM key (`@haraka/mailauth` `createArcSealer`; the `[main]`/`[skip]` keys are the `arc` check's) |
 | `dav.ini` | groupware limits and default collection names (see `@haraka/dav`) |
 | `bulk-events.ini` | delivery event export (see `@haraka/bulk-events`); off unless `bulk-events` is in config/services and a sink is set |
+| `bulk-inject.ini` | HTTP injection: limits, `[store]`, `[token:<name>]` sections (see `@haraka/bulk-inject`); off unless `bulk-inject` is in config/services |
 | `retention.ini` | retention policies, legal holds, archiving, exports, tombstone trimming (see `@haraka/retention`); off by default |
 
 ## Depends on / used by
 
-- Depends on: `haraka` and every suite package (`auth`, `bulk-events`, `store`, `store-sqlite`, `store-postgres`, `blob-pack`,
+- Depends on: `haraka` and every suite package (`auth`, `bulk-events`, `bulk-inject`, `store`, `store-sqlite`, `store-postgres`, `blob-pack`,
   `blob-s3`, `search-fts5`, `search-postgres`, `notify`, `groupware`, `retention`, `deliver`, `sieve`, `imap`, `pop3`,
   `jmap`, `dav`, `managesieve`, `webmail`, `admin-ui`, `autoconfig`, `onboard`, `mcp`, `otel`, `bundle`).
 - Used by: installs of the full server, the tests of the suite packages.
