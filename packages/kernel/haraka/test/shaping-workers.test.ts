@@ -28,7 +28,11 @@ describe('shaping backoff across supervised workers', () => {
       const n = process.env.HARAKA_WORKER
       const out = ${JSON.stringify(dir)} + '/w' + n + '.json'
       const backend = ipcShapingBackend()
-      backend.subscribe((o) => fs.writeFileSync(out, JSON.stringify({ workers: process.env.HARAKA_WORKERS, o })))
+      // write then rename: the test polls the file and must never read it half written
+      backend.subscribe((o) => {
+        fs.writeFileSync(out + '.tmp', JSON.stringify({ workers: process.env.HARAKA_WORKERS, o }))
+        fs.renameSync(out + '.tmp', out)
+      })
       process.on('SIGHUP', () => {
         if (n === '1')
           backend.report({ rule: 'site:g/0', action: 'suspend_site', source: 'a', site: 'g', threshold: 1,

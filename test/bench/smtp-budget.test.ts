@@ -14,7 +14,8 @@ describe('bench/smtp budget', () => {
   })
 
   it('measures CPU per iteration against a budget and reports', () => {
-    const fast = measure('noop', 3, () => {}, 1)
+    // a generous budget: a loaded CI runner can pause a few ms (GC, scheduling) even for a no-op
+    const fast = measure('noop', 3, () => {}, 1000)
     assert.equal(fast.ok, true)
     const slow = measure(
       'spin',
@@ -29,7 +30,7 @@ describe('bench/smtp budget', () => {
     assert.equal(slow.ok, false)
     assert.match(
       formatMeasurements([fast, slow, measure('plain', 1, () => {})]),
-      /budget 1 ms ok\n.*OVER\nplain\s+[\d.]+ µs CPU\n$/,
+      /budget 1000 ms ok\n.*OVER\nplain\s+[\d.]+ µs CPU\n$/,
     )
   })
 
