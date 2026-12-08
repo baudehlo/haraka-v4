@@ -5,7 +5,7 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { after, before, describe, it } from 'node:test'
 import { dnsServiceRef, type QueueId } from '@haraka/core'
-import { registry } from '@haraka/legacy'
+import { outbound, registry } from '@haraka/legacy'
 import { waitFor } from '@haraka/testing'
 import { definePlugin } from 'haraka'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
@@ -18,10 +18,17 @@ import { Client, recordSink } from './support.ts'
 
 /** One v3 plugin on every outbound hook, each answering the way hmail.js reads it. */
 const OUTBOUND_PLUGIN = `
+const addr = (a) => (typeof a.address === 'function' ? a.address() : a.address)
 exports.hook_pre_send_trans_email = function (next, connection) {
   const txn = connection.transaction
   txn.notes.route_port = server.notes.sink_port
   txn.add_header('X-Pre-Send', 'yes')
+  server.notes.pre_send = (server.notes.pre_send || []).concat({
+    subject: txn.header.get('Subject').trim(),
+    from: addr(txn.mail_from),
+    to: txn.rcpt_to.map(addr),
+    relaying: connection.relaying,
+  })
   next(DENY, 'v3 ignores this')
 }
 exports.hook_send_email = function (next, hmail) {
@@ -78,7 +85,7 @@ describe('v3 outbound hooks through the real server and outbound runner', () => 
     fs.writeFileSync(path.join(root, 'plugins', 'old_outbound.js'), OUTBOUND_PLUGIN)
     const config = {
       services: 'smtp\noutbound\n',
-      plugins: 'relay_all\nold_outbound\n',
+      plugins: 'relay_all\nold_outbound\nnative_pre\n',
       'smtp.ini': '[main]\nhost_list=local.test\n[listener:mx]\nhost=127.0.0.1\nport=0\ntls=none\n',
       'http.ini': '[main]\nenabled=false\n',
       'outbound.ini': '[main]\npoll=50ms\nlocal_mx_ok=true\n[tls]\nmode=none\n',
@@ -88,9 +95,19 @@ describe('v3 outbound hooks through the real server and outbound runner', () => 
     process.env.HARAKA_TEST_ROOT = root
     queue = memoryQueue()
     const relay = definePlugin({ name: 'relay_all', hooks: { connect: (ctx) => void ctx.session.setRelaying(true) } })
+    const nativePre = definePlugin({
+      name: 'native_pre',
+      hooks: {
+        pre_send_trans_email(ctx) {
+          ctx.headers.add('X-Native-Pre', ctx.session === null ? 'generated' : 'session')
+          // a generated message's envelope is fixed: this throws, and the crash is ignored as v3 ignored it
+          if (ctx.session === null) ctx.txn.envelope.addRecipient(ctx.txn.rcpts[0]?.address as never)
+        },
+      },
+    })
     server = await createServer({
       config: { dir: path.join(root, 'config') },
-      plugins: [relay],
+      plugins: [relay, nativePre],
       queue,
       services: [{ ref: dnsServiceRef, impl: zoneResolver({}) }],
       log: { sinks: [recordSink()] },
@@ -143,6 +160,29 @@ describe('v3 outbound hooks through the real server and outbound runner', () => 
     // hmail.js get_mx_respond: v3 logged the plugin's message and bounced with this text
     assert.match(text, /<who@denied\.test>: 550 No MX for denied\.test\r\n/)
     assert.match(text, /Status: 5\.1\.2\r\nDiagnostic-Code: smtp; 550 5\.1\.2 No MX for denied\.test\r\n/)
+  })
+
+  it('a DSN runs pre_send_trans_email on a v3 fake connection before it is queued', async () => {
+    await send(['who2@denied.test'], 'denied2')
+    const dsn = await waitFor(
+      () => sink.messages.find((m) => m.body.includes('Final-Recipient: rfc822; who2@denied.test')),
+      'the DSN',
+    )
+    const [head] = dsn.body.toString().split('\r\n\r\n')
+    assert.match(head as string, /^X-Pre-Send: yes\r\nX-Native-Pre: generated$/m)
+    assert.deepEqual(dsn.to, ['sender@src.test'])
+    const seen = (notes.pre_send as any[]).filter((p) => p.from === '').at(-1)
+    // v3 outbound.send_trans_email: a fake connection holding only the transaction, the DSN's own envelope
+    assert.deepEqual([seen.from, seen.to, seen.relaying], ['', ['sender@src.test'], undefined])
+  })
+
+  it('mail a v3 plugin sends with outbound.send_email runs pre_send_trans_email', async () => {
+    await new Promise((resolve) =>
+      outbound.send_email('a@src.test', 'b@far4.test', 'Subject: from a plugin\r\n\r\nbody\r\n', resolve),
+    )
+    const msg = await waitFor(() => sink.messages.find((m) => m.to.includes('b@far4.test')), 'the plugin mail')
+    assert.match(msg.body.toString(), /^X-Pre-Send: yes\r\n/m)
+    assert.ok((notes.pre_send as any[]).some((p) => p.subject === 'from a plugin' && p.from === 'a@src.test'))
   })
 
   it('relays a header that is not UTF-8 byte for byte, so a DKIM signature over it still verifies', async () => {

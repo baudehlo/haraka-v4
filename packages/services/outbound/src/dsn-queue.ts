@@ -1,4 +1,4 @@
-import type { EnhancedStatus, Logger, Reply } from '@haraka/core'
+import type { Address, EnhancedStatus, JsonValue, Logger, Reply } from '@haraka/core'
 import { createServiceRef } from '@haraka/core'
 import { senderVerified, type UnverifiedPolicy, unverifiedReason } from '@haraka/queue'
 import type { EnqueueRequest, QueueItem, QueueRecipient, QueueStore } from '@haraka/queue'
@@ -6,6 +6,17 @@ import { recipientDsn } from '@haraka/smtp'
 import { domainOf, envelopeAddress } from './address.ts'
 import { permanentStatus } from './classify.ts'
 import { buildDsn, type DsnAction, type DsnRecipient } from './dsn.ts'
+
+/** A message this server generated (a DSN, a TLS report) as it is about to be queued. */
+export interface GeneratedMessage {
+  readonly mailFrom: Address
+  readonly rcpts: readonly Address[]
+  readonly notes: Readonly<Record<string, JsonValue>>
+  readonly message: Uint8Array
+}
+
+/** Readies a generated message for the queue; may change its bytes and notes, never its envelope. */
+export type PrepareGenerated = (mail: GeneratedMessage) => Promise<GeneratedMessage>
 
 export interface DsnQueueOptions {
   readonly store: QueueStore
@@ -17,8 +28,8 @@ export interface DsnQueueOptions {
     readonly dsnUnverified?: UnverifiedPolicy
   }
   readonly log: Logger
-  /** Signs a DSN before it is queued (DKIM for `me`, so the report passes DMARC at the sender's provider). */
-  readonly signDsn?: (message: Uint8Array) => Promise<Uint8Array>
+  /** Runs `pre_send_trans_email` and DKIM-signs for `me` (so the report passes DMARC at the sender's provider). */
+  readonly prepare?: PrepareGenerated
   /** True for a domain with mailboxes here: a DSN to it goes to the delivery step (class `local`), not to an MX. */
   readonly localDomain?: (domain: string) => Promise<boolean>
 }
@@ -112,10 +123,12 @@ export async function queueDsn(
     now,
     maxFullBytes: s.dsnMaxFullBytes,
   })
+  const mail: GeneratedMessage = { mailFrom: envelopeAddress(''), rcpts: [item.mailFrom], notes: {}, message: bytes }
+  const ready = o.prepare ? await o.prepare(mail) : mail
   const req: EnqueueRequest = {
     traceId: item.traceId,
     tenant: item.tenant,
-    mailFrom: envelopeAddress(''),
+    mailFrom: mail.mailFrom,
     mailParams: {},
     rcpts: [
       {
@@ -126,11 +139,11 @@ export async function queueDsn(
           : { class: 'dsn', domain: domainOf(item.mailFrom), transport: 'smtp', relay: null },
       },
     ],
-    notes: {},
+    notes: ready.notes,
     origin: { session: null, txn: item.origin.txn, remoteIp: null, auth: null },
     dsn: {},
     priority: item.priority,
-    body: streamOf(o.signDsn ? await o.signDsn(bytes) : bytes),
+    body: streamOf(ready.message),
   }
   const queued = await o.store.enqueue(req)
   o.log

@@ -109,7 +109,8 @@ export function v3Hooks(verdicts: WeakMap<object, LegacyResult>): Readonly<Recor
     reset_transaction: conn(),
     disconnect: conn(),
     deny: conn((args) => denyParams(args[0] as RecordedDecision, verdicts)),
-    // v3 ran it on `{ transaction }` (outbound/index.js send_trans_email); the session's Connection carries the same
+    // v3 ran it on `{ transaction }` (outbound/index.js send_trans_email): a session's Connection carries the same, and
+    // generated mail gets that object (legacy/outbound.ts)
     pre_send_trans_email: conn(none),
     send_email: {
       on: 'hmail',

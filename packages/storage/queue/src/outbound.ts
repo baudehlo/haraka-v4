@@ -7,9 +7,11 @@ import type {
   Logger,
   ObserveSpec,
   ProvideSpec,
+  RemoteInfo,
   Reply,
+  Session,
   Transaction,
-  TransactionContext,
+  TransactionCtx,
   TransformSpec,
 } from '@haraka/core'
 import type { Destination, QueueItem, QueueRecipient } from './item.ts'
@@ -123,6 +125,17 @@ export interface OutboundOptions {
   readonly quarantineAfterCrashes: number
 }
 
+/**
+ * `pre_send_trans_email`'s context: a relayed SMTP transaction, or a message this server generated (a DSN, a TLS
+ * report, a v3 plugin's `outbound.send_email`), which has no session.
+ */
+export interface SendTransCtx<C> extends Omit<TransactionCtx<C>, 'session' | 'remote'> {
+  readonly session: Session | null
+  readonly remote: RemoteInfo | undefined
+}
+
+export interface SendTransContext extends ContextKind<SendTransCtx<unknown>, Transaction> {}
+
 /** The context of outbound hooks: one delivery attempt of one queue item. */
 export interface DeliveryContext extends ContextKind<DeliveryCtx<unknown>, DeliveryAttempt> {}
 
@@ -132,7 +145,7 @@ export interface DeliveryContext extends ContextKind<DeliveryCtx<unknown>, Deliv
  */
 export interface OutboundHooks {
   /** v3: runs on the transaction before `outbound.send_trans_email` splits it; may still edit it. */
-  pre_send_trans_email: LifecycleSpec<TransactionContext, [txn: Transaction]>
+  pre_send_trans_email: LifecycleSpec<SendTransContext, [txn: Transaction]>
   /** v3: `tempfail` with `retryAfter` = v3 DELAY (ends the attempt as `delayed`); `accept` = the plugin took the message. */
   send_email: DecideSpec<DeliveryContext, [], 'accept' | 'tempfail'>
   /** NEW: per-recipient routing before MX lookup (smarthost, LMTP, local class). */
