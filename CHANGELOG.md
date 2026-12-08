@@ -4,6 +4,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(core): EventSink and DeliveryEvent types
+- feat(queue): publish haraka:queue:queued
+- feat(outbound): publish recipient outcomes and DSNs
+- feat(bulk-events): export delivery events
+- bench(outbound): --events cost A/B
 - fix: DATA line limit 1000, stuffed dot free
 - fix: accept SMTP replies without text
 - fix(outbound): defer, not bounce, 552 to RCPT
