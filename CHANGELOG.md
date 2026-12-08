@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(auth): impersonation via PLAIN authzid
+- docs(guide): migrate mailboxes with imapsync
 - docs: keep only guides, references, plans
 - docs: add OPEN-QUESTIONS.md and BENCHMARKS.md
 - test: check docs paths and Markdown links
