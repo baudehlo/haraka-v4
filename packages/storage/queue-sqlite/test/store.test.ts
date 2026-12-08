@@ -1,0 +1,378 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { test } from 'node:test'
+import { createLogger, type QueueId } from '@haraka/core'
+import type { Destination, QueueItem } from '@haraka/queue'
+import { waitFor } from '@haraka/testing'
+import { delivered, EventLog, readBody, remote, request, testClock } from '../../../../conformance/server/queue/kit.ts'
+import { createSqliteQueueStore, destKey, SCHEMA_VERSION, type SqliteQueueStoreOptions } from '../src/index.ts'
+import { checkQueueDb } from './fixtures/check.ts'
+
+async function withDir(fn: (dir: string) => Promise<void>): Promise<void> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-queue-sqlite-'))
+  try {
+    await fn(dir)
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+}
+
+async function open(opts: SqliteQueueStoreOptions) {
+  const store = createSqliteQueueStore(opts)
+  await store.opened
+  return store
+}
+
+function sql(dir: string, statement: string, ...params: (string | number | null)[]): void {
+  const db = new DatabaseSync(path.join(dir, 'queue.sqlite'))
+  try {
+    db.exec('PRAGMA busy_timeout = 5000')
+    db.prepare(statement).run(...params)
+  } finally {
+    db.close()
+  }
+}
+
+test('destKey: a field beyond the four of today is part of the identity', () => {
+  const base = remote('x.example')
+  assert.equal(destKey(base), 'remote|x.example|smtp|')
+  assert.equal(destKey({ ...base, domain: 'X.Example', relay: { host: 'h', port: 25 } }), 'remote|x.example|smtp|h:25')
+  const laned = { ...base, lane: 'bulk', laneKey: 'k' } as Destination
+  assert.equal(destKey(laned), 'remote|x.example|smtp||[["lane","bulk"],["laneKey","k"]]')
+  assert.equal(destKey({ ...base, lane: undefined } as Destination), destKey(base))
+})
+
+test('a destination field beyond the four of today splits queues and is stored with the item', async () =>
+  withDir(async (dir) => {
+    const store = await open({ dir })
+    try {
+      const laned = { ...remote('x.example'), lane: 'bulk' } as Destination
+      const items = await store.enqueue(
+        request({ rcpts: ['a@x.example', { address: 'b@x.example', destination: laned }] }),
+      )
+      assert.equal(items.length, 2)
+      const ready = await store.ready()
+      assert.equal(ready.length, 2)
+      const [l] = await store.lease(laned, 10, 60_000)
+      assert.deepEqual(l?.item.destination, laned)
+      assert.equal(l?.item.rcpts[0]?.address.address, 'b@x.example')
+      assert.deepEqual((await store.get(l?.item.id as QueueId))?.destination, laned)
+      assert.equal((await store.lease(remote('x.example'), 10, 60_000)).length, 1)
+    } finally {
+      await store.close()
+    }
+  }))
+
+test('leases of a process that is gone are taken back at open, each ending as one deferred', async () =>
+  withDir(async (dir) => {
+    const log = new EventLog()
+    const first = await open({ dir })
+    const items = await first.enqueue(request({ rcpts: ['a@x.example', 'b@y.example', 'c@z.example'] }))
+    await first.lease(remote('x.example'), 1, 3_600_000)
+    await first.lease(remote('y.example'), 1, 3_600_000)
+    await first.lease(remote('z.example'), 1, 3_600_000)
+    await first.close()
+    const [x, y] = items as [QueueItem, QueueItem, QueueItem]
+    // a dead pid, and an earlier run of this pid; the third lease's holder is this process and stays
+    sql(dir, 'UPDATE items SET lease_holder = ? WHERE id = ?', '2147483646@1', x.id)
+    sql(dir, 'UPDATE items SET lease_holder = ? WHERE id = ?', `${process.pid}@1`, y.id)
+    const again = await open({ dir, onAttemptEnd: log.onAttemptEnd })
+    try {
+      assert.deepEqual(log.events.map((e) => [e.id, e.end.event, e.end.attempt]).sort(), [
+        [x.id, 'deferred', 1],
+        [y.id, 'deferred', 1],
+      ])
+      assert.equal((await again.lease(remote('x.example'), 1, 60_000)).length, 1)
+      assert.equal((await again.lease(remote('z.example'), 1, 60_000)).length, 0)
+    } finally {
+      await again.close()
+    }
+  }))
+
+test('a holder this process cannot signal (EPERM) is alive', async () =>
+  withDir(async (dir) => {
+    const first = await open({ dir })
+    const [item] = await first.enqueue(request({ rcpts: ['a@x.example'] }))
+    await first.lease(remote('x.example'), 1, 3_600_000)
+    await first.close()
+    // pid 1 exists and belongs to another user
+    sql(dir, 'UPDATE items SET lease_holder = ? WHERE id = ?', '1@1', (item as QueueItem).id)
+    const again = await open({ dir })
+    try {
+      assert.equal((await again.list({ state: 'leased' }, { limit: 10 })).items.length, 1)
+    } finally {
+      await again.close()
+    }
+  }))
+
+test('orphaned bodies are swept once per period, by one process', async () =>
+  withDir(async (dir) => {
+    const first = await open({ dir })
+    const [item] = await first.enqueue(request({ rcpts: ['a@x.example'], body: 'kept' }))
+    await first.close()
+    const orphan = path.join(dir, 'bodies', 'ab', `ab${'0'.repeat(62)}`)
+    await fs.mkdir(path.dirname(orphan), { recursive: true })
+    await fs.writeFile(orphan, 'orphan')
+    const old = new Date(Date.now() - 2 * 3_600_000)
+    await fs.utimes(orphan, old, old)
+    // a sweep ran recently: this open does not sweep
+    const second = await open({ dir })
+    await second.close()
+    assert.equal(await fs.stat(orphan).then(() => true), true)
+    sql(dir, `UPDATE meta SET value = 0 WHERE key = 'sweep'`)
+    const third = await open({ dir })
+    try {
+      await waitFor(async () => !(await fs.stat(orphan).catch(() => null)), 'the sweep')
+      assert.equal(await readBody(await third.body((item as QueueItem).id)), 'kept')
+    } finally {
+      await third.close()
+    }
+  }))
+
+test('a failed sweep is logged', async () =>
+  withDir(async (dir) => {
+    const lines: string[] = []
+    const store = await open({
+      dir,
+      blobs: { ...(await failingBlobs()), sweep: async () => Promise.reject(new Error('disk gone')) } as never,
+      log: logTo(lines),
+    })
+    await waitFor(() => lines.some((l) => l.includes('body sweep failed')), 'the sweep failure')
+    await store.close()
+  }))
+
+async function failingBlobs() {
+  const { createFsBlobStore } = await import('@haraka/blob-fs')
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-queue-sqlite-blobs-'))
+  const blobs = await createFsBlobStore({ dir })
+  return { ...blobs, close: async () => fs.rm(dir, { recursive: true, force: true }) }
+}
+
+const logTo = (lines: string[]) =>
+  createLogger(
+    { sinks: [{ format: 'json', write: (r) => void lines.push(`${r.level} ${r.msg}`) }], level: 'debug' },
+    { scope: 'boot' },
+  )
+
+test('a newer schema is refused', async () =>
+  withDir(async (dir) => {
+    const db = new DatabaseSync(path.join(dir, 'queue.sqlite'))
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`)
+    db.close()
+    const store = createSqliteQueueStore({ dir })
+    await assert.rejects(store.opened, { code: 'QUEUE_CORRUPT' })
+    await assert.rejects(store.stats(), { code: 'QUEUE_CORRUPT' })
+    await store.close()
+  }))
+
+test('a failed migration is rolled back', async () =>
+  withDir(async (dir) => {
+    const db = new DatabaseSync(path.join(dir, 'queue.sqlite'))
+    db.exec('CREATE TABLE dests (x)')
+    db.close()
+    const store = createSqliteQueueStore({ dir })
+    await assert.rejects(store.opened, { code: 'QUEUE_IO' })
+    await store.close()
+  }))
+
+test('body(): a missing blob is an I/O error; an ended item is not found', async () =>
+  withDir(async (dir) => {
+    const store = await open({ dir })
+    try {
+      const [a] = await store.enqueue(request({ rcpts: ['a@x.example'], body: '' }))
+      assert.equal(await readBody(await store.body((a as QueueItem).id)), '')
+      const [b] = await store.enqueue(request({ rcpts: ['b@x.example'] }))
+      sql(dir, 'UPDATE bodies SET id = id WHERE 0')
+      const blob = path.join(dir, 'bodies')
+      for (const shard of await fs.readdir(blob)) {
+        if (shard === 'tmp') continue
+        for (const f of await fs.readdir(path.join(blob, shard))) await fs.rm(path.join(blob, shard, f))
+      }
+      await assert.rejects(store.body((b as QueueItem).id), { code: 'QUEUE_IO' })
+      await assert.rejects(store.body('nope' as QueueId), { code: 'QUEUE_NOT_FOUND' })
+    } finally {
+      await store.close()
+    }
+  }))
+
+test('body(): an item that ends between the read and the open is not found', async () =>
+  withDir(async (dir) => {
+    const fsBlobs = await failingBlobs()
+    let gone: (() => Promise<void>) | undefined
+    const blobs = {
+      ...fsBlobs,
+      get: async (...args: Parameters<typeof fsBlobs.get>) => {
+        await gone?.()
+        return fsBlobs.get(...args)
+      },
+    }
+    const store = await open({ dir, blobs: blobs as never })
+    try {
+      const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+      const [l] = await store.lease(remote('x.example'), 1, 60_000)
+      gone = () => store.complete(l as never, (item as QueueItem).rcpts.map(delivered))
+      await assert.rejects(store.body((item as QueueItem).id), { code: 'QUEUE_NOT_FOUND' })
+    } finally {
+      await store.close()
+    }
+  }))
+
+test('the trigger-kept counters match the items after a mixed workload', async () =>
+  withDir(async (dir) => {
+    const clock = testClock()
+    const store = await open({ dir, clock })
+    try {
+      for (let i = 0; i < 30; i++)
+        await store.enqueue(request({ rcpts: [`r${i}@d${i % 3}.example`, `s${i}@e.example`] }))
+      for (const d of ['d0.example', 'd1.example', 'e.example']) {
+        for (const l of await store.lease(remote(d), 5, 60_000)) {
+          const r = l.item.rcpts
+          if (d === 'd0.example') await store.complete(l, r.map(delivered))
+          else if (d === 'd1.example') await store.defer(l, clock.now() + 1000, [])
+          else await store.release(l)
+        }
+      }
+      const listed = await store.list({ domain: 'd2.example' }, { limit: 2 })
+      await store.quarantine(listed.items[0]?.id as QueueId, 'test')
+      await store.remove(listed.items[1]?.id as QueueId)
+      clock.advance(1001)
+      await store.ready()
+      assert.deepEqual(await checkQueueDb(dir), [])
+      const stats = await store.stats()
+      assert.equal(stats.items, 54)
+      assert.deepEqual(stats.byClassState.map((r) => [r.state, r.count]).sort(), [
+        ['quarantined', 1],
+        ['ready', 53],
+      ])
+      // the same item counted per state through the list filters
+      assert.equal((await store.list({ state: 'ready' }, { limit: 100 })).items.length, 53)
+    } finally {
+      await store.close()
+    }
+  }))
+
+test('promotion and expiry of a backlog larger than one batch continue on the next tick', async () =>
+  withDir(async (dir) => {
+    const clock = testClock()
+    const log = new EventLog()
+    const store = await open({ dir, clock, fsync: false, onAttemptEnd: log.onAttemptEnd })
+    try {
+      const n = 5002
+      const rcpts = Array.from({ length: n }, (_, i) => `r@d${i}.example`)
+      await store.enqueue({ ...request({ rcpts }), holdUntil: clock.now() + 1000 })
+      clock.advance(1001)
+      const first = await store.ready()
+      assert.equal(first.filter((r) => r.count > 0).length, 5000)
+      await waitFor(async () => (await store.stats()).byClassState[0]?.count === n, 'the rest promoted')
+      for (let i = 0; i < n; i++) await store.lease(remote(`d${i}.example`), 1, 1)
+      clock.advance(2)
+      await waitFor(() => log.events.length === n, 'every expiry')
+      assert.deepEqual(await checkQueueDb(dir), [])
+    } finally {
+      await store.close()
+    }
+  }))
+
+test('listeners and onAttemptEnd that throw are logged; a suspended destination is not announced', async () =>
+  withDir(async (dir) => {
+    const lines: string[] = []
+    const store = await open({
+      dir,
+      log: logTo(lines),
+      onAttemptEnd: () => {
+        throw new Error('listener bug')
+      },
+    })
+    try {
+      store.onReady(() => {
+        throw new Error('ready bug')
+      })
+      const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+      const [l] = await store.lease(remote('x.example'), 1, 60_000)
+      await store.complete(l as never, (item as QueueItem).rcpts.map(delivered))
+      assert.ok(lines.some((x) => x.includes('onReady listener failed')))
+      assert.ok(lines.some((x) => x.includes('onAttemptEnd listener failed')))
+      const woke: string[] = []
+      store.onReady((d) => woke.push(d.domain))
+      await store.suspend({ class: 'remote', domain: 'y.example' }, null)
+      await store.enqueue(request({ rcpts: ['b@y.example'] }))
+      assert.deepEqual(woke, [])
+      assert.deepEqual(await store.lease(remote('nowhere.example'), 1, 60_000), [])
+      assert.deepEqual(await store.lease(remote('y.example'), 0, 60_000), [])
+    } finally {
+      await store.close()
+    }
+  }))
+
+test('an enqueue whose commit fails removes its body; calls after close fail', async () =>
+  withDir(async (dir) => {
+    const store = await open({ dir })
+    // a trigger that refuses items stands in for a full disk at commit
+    sql(dir, `CREATE TRIGGER refuse BEFORE INSERT ON items BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+    await assert.rejects(store.enqueue(request({ rcpts: ['a@x.example'] })), { code: 'QUEUE_IO' })
+    const shards = (await fs.readdir(path.join(dir, 'bodies'))).filter((s) => s !== 'tmp')
+    for (const s of shards) assert.deepEqual(await fs.readdir(path.join(dir, 'bodies', s)), [])
+    const ac = new AbortController()
+    let pulls = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        if (++pulls === 2) ac.abort(new Error('client gone'))
+        c.enqueue(new Uint8Array(10))
+      },
+    })
+    await assert.rejects(store.enqueue({ ...request({ rcpts: ['a@x.example'] }), body }, ac.signal), /client gone/)
+    await store.close()
+    await store.close()
+    await assert.rejects(store.stats(), { code: 'QUEUE_IO' })
+  }))
+
+test('a body stream that fails, and a body delete that fails, are reported', async () =>
+  withDir(async (dir) => {
+    const lines: string[] = []
+    const fsBlobs = await failingBlobs()
+    const blobs = { ...fsBlobs, delete: async () => Promise.reject(new Error('read-only')) }
+    const store = await open({ dir, blobs: blobs as never, log: logTo(lines) })
+    try {
+      const body = new ReadableStream<Uint8Array>({
+        pull(c) {
+          c.error(new Error('socket reset'))
+        },
+      })
+      await assert.rejects(store.enqueue({ ...request({ rcpts: ['a@x.example'] }), body }), {
+        code: 'QUEUE_IO',
+        message: /socket reset/,
+      })
+      const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+      assert.equal(await store.remove((item as QueueItem).id), true)
+      assert.ok(lines.some((l) => l.includes('cannot delete body')))
+    } finally {
+      await store.close()
+    }
+  }))
+
+test('a file broken under the store fails calls with QUEUE_IO, and the timer retries', async () =>
+  withDir(async (dir) => {
+    const lines: string[] = []
+    const clock = testClock()
+    const store = await open({ dir, clock, log: logTo(lines) })
+    try {
+      await store.enqueue({ ...request({ rcpts: ['a@x.example'] }), holdUntil: clock.now() + 30 })
+      sql(dir, 'ALTER TABLE suspended RENAME TO gone')
+      await assert.rejects(
+        store.get('x' as QueueId).then(() => store.lease(remote('x.example'), 1, 1000)),
+        {
+          code: 'QUEUE_IO',
+        },
+      )
+      await waitFor(() => lines.some((l) => l.includes('queue wake failed')), 'the failed wake')
+      sql(dir, 'ALTER TABLE gone RENAME TO suspended')
+      sql(dir, 'ALTER TABLE items RENAME TO gone')
+      await assert.rejects(store.get('x' as QueueId), { code: 'QUEUE_IO' })
+      sql(dir, 'ALTER TABLE gone RENAME TO items')
+    } finally {
+      await store.close()
+    }
+  }))
