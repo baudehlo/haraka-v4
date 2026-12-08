@@ -1,7 +1,7 @@
-import type { AccountId, Address, Cancellable, HookKernel, Logger } from '@haraka/core'
+import type { AccountId, Address, Cancellable, HookKernel, Logger, PrincipalId } from '@haraka/core'
 import type { AddressResolution, DirectoryBackend, Principal } from '@haraka/auth'
 import { splitDetail, toAddress } from './address.ts'
-import type { DeliverHooks, LocalDelivery, LocalRecipient, RecipientOutcome } from './index.ts'
+import type { DeliverHooks, LocalDelivery, LocalRecipient, MailingLists, RecipientOutcome } from './index.ts'
 import { deferred, fromRefusal, rejected, UNKNOWN_USER } from './replies.ts'
 
 /** Default cap on total visited addresses/principals per recipient expansion (blocks DAG & fan-out bombs). */
@@ -16,6 +16,17 @@ export interface ResolveOptions {
   readonly maxDepth: number
   /** Maximum total addresses/principals visited per recipient expansion (default 10000). */
   readonly maxExpanded?: number
+  /** Mailing lists take their own posts; without it every list expands to its members. */
+  readonly lists?: MailingLists
+}
+
+/** A recipient that is a mailing list (or one of its command addresses), handed whole to `MailingLists.receive`. */
+export interface ListRecipient {
+  readonly address: Address
+  readonly list: Principal
+  /** The subaddress (`subscribe`, `bounces-…`); null for a post to the list itself. */
+  readonly detail: string | null
+  readonly members: readonly string[]
 }
 
 /** Where one queue recipient ends up after alias, list and forward expansion. */
@@ -24,6 +35,7 @@ export interface Expansion {
   readonly locals: Map<AccountId, LocalRecipient>
   /** Addresses outside our local domains (alias targets, forwards). */
   readonly forwards: Set<string>
+  readonly lists: Map<PrincipalId, ListRecipient>
   /** Branches that failed; the recipient fails only when nothing else was reached. */
   readonly failures: RecipientOutcome[]
 }
@@ -51,13 +63,14 @@ export class Resolver {
   }
 
   async expand(rcpt: Address): Promise<Expansion> {
-    const out: Expansion = { locals: new Map(), forwards: new Set(), failures: [] }
+    const out: Expansion = { locals: new Map(), forwards: new Set(), lists: new Map(), failures: [] }
     const limit = this.#o.maxExpanded ?? DEFAULT_MAX_EXPANDED
     const state = { visited: new Set<string>(), exceeded: false, limit }
     await this.#address(rcpt.address, 0, state, out)
     if (state.exceeded) {
       out.locals.clear()
       out.forwards.clear()
+      out.lists.clear()
       out.failures.length = 0
       out.failures.push(rejected(550, '5.4.6', `<${rcpt.address}>: alias expansion limit (${limit}) exceeded`))
     }
@@ -100,6 +113,13 @@ export class Resolver {
         for (const t of resolution.targets) await this.#address(t, depth + 1, state, out)
         return
       case 'list':
+        if (await this.#o.lists?.has(resolution.list.id, this.#signal)) {
+          const own = resolution.list.emails.includes(key)
+          const detail = own ? null : (splitDetail(key, this.#o.detailSeparator)?.detail ?? null)
+          const { list, members } = resolution
+          out.lists.set(list.id, { address: toAddress(address), list, detail, members })
+          return
+        }
         for (const t of resolution.members) await this.#address(t, depth + 1, state, out)
         return
       case 'forward': {
