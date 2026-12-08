@@ -1,7 +1,10 @@
 import type { EnhancedStatus } from './decision.ts'
 
-/** What happened to one recipient of a queued message; `dsn`: a delivery status notification was queued for the sender. */
-export type DeliveryEventType = 'queued' | 'delivered' | 'deferred' | 'bounced' | 'expired' | 'dsn'
+/**
+ * What happened to one recipient of a queued message; `dsn`: a delivery status notification was queued for the sender;
+ * `fbl`: a mailbox provider's feedback-loop report (RFC 5965) says the recipient complained.
+ */
+export type DeliveryEventType = 'queued' | 'delivered' | 'deferred' | 'bounced' | 'expired' | 'dsn' | 'fbl'
 
 /**
  * One delivery event as exported (version 1; `@haraka/bulk-events` README documents each field). Fields are only ever
@@ -43,6 +46,14 @@ export interface DeliveryEvent {
   readonly nextAttempt?: string
   /** `dsn`: the notification's action and its own queue id. */
   readonly dsn?: { readonly action: 'failed' | 'delayed' | 'delivered' | 'relayed'; readonly queueId: string }
+  /** `fbl`: the report's fields. */
+  readonly fbl?: {
+    readonly feedbackType: string
+    readonly userAgent: string | null
+    readonly arrivalDate: string | null
+    readonly reportingMta: string | null
+    readonly sourceIp: string | null
+  }
 }
 
 /** A batch handed to a sink: the events, and the same events as NDJSON (one JSON object per line, each line ending in LF). */

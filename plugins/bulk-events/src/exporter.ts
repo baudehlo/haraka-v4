@@ -11,7 +11,8 @@ import {
 } from '@haraka/core'
 import type { DsnChannels, RecipientsEnded } from '@haraka/outbound'
 import type { QueueChannels } from '@haraka/queue'
-import { dsnEvents, type EndedType, endedEvents, queuedEvents } from './schema.ts'
+import type { FblChannels } from '@haraka/suppression'
+import { dsnEvents, type EndedType, endedEvents, fblEvents, queuedEvents } from './schema.ts'
 import { EventWal } from './wal.ts'
 
 export interface EventExporterOptions {
@@ -119,6 +120,11 @@ export async function startEventExporter(o: EventExporterOptions): Promise<Event
     subscriptions.push([
       'haraka:dsn:queued',
       (m) => record(() => dsnEvents(m as DsnChannels['haraka:dsn:queued'], now())),
+    ])
+  if (o.types.has('fbl'))
+    subscriptions.push([
+      'haraka:fbl:report',
+      (m) => record(() => fblEvents(m as FblChannels['haraka:fbl:report'], now())),
     ])
   for (const [name, fn] of subscriptions) diagnostics_channel.subscribe(name, fn)
 

@@ -9,7 +9,8 @@ config/services and bulk-events.ini sets a sink; an install without it runs exac
 
 - Subscribes to the `node:diagnostics_channel` channels core publishes: `haraka:queue:queued` (every queue store, once
   the items are durable), `haraka:delivery:delivered`, `:deferred`, `:bounced`, `:expired` (the outbound runner, once
-  the queue recorded the outcome) and `haraka:dsn:queued` (every DSN). Without this service nobody subscribes, and
+  the queue recorded the outcome), `haraka:dsn:queued` (every DSN) and `haraka:fbl:report` (every feedback-loop report
+  the `fbl` plugin of `@haraka/suppression` takes). Without this service nobody subscribes, and
   publishing builds nothing.
 - Appends each channel message's events to a write-ahead log in `<[main] dir>/<worker>` (one per process; the first
   process also ships the logs of worker indexes no longer running, after a change of `smtp.ini nodes`). Appending only queues the
@@ -38,8 +39,8 @@ One JSON object per recipient and event; `v` changes only when a field is rename
 | `v` | `1` | Schema version |
 | `id` | string | 32 hex characters; the same for every copy of one event (dedupe key) |
 | `time` | string | When the event was recorded, ISO 8601 UTC |
-| `type` | string | `queued`, `delivered`, `deferred`, `bounced` (refused, or dropped by a `deferred` hook), `expired` (out of queue lifetime, bounced with 5.4.7), `dsn` |
-| `queueId` | string | The queue item; one message to several domains has one item per domain |
+| `type` | string | `queued`, `delivered`, `deferred`, `bounced` (refused, or dropped by a `deferred` hook), `expired` (out of queue lifetime, bounced with 5.4.7), `dsn`, `fbl` (a recipient complained through a feedback loop) |
+| `queueId` | string | The queue item; one message to several domains has one item per domain. `fbl`: the transaction that sent the reported message (from this server's `Received` field), `""` when the report does not show it |
 | `messageId` | string \| null | The `Message-ID` field, unfolded, at most 998 characters |
 | `traceId` | string | The trace id the SMTP session started (logs, OpenTelemetry) |
 | `tenant` | string \| null | The item's tenant |
@@ -56,6 +57,7 @@ One JSON object per recipient and event; `v` changes only when a field is rename
 | `reply` | object \| null | `{ code, enhanced, text }`: the reply that decided the outcome (text at most 4096 characters); null for `queued` and `dsn` |
 | `nextAttempt` | string | `deferred` only: when the next attempt is due |
 | `dsn` | object | `dsn` only: `{ action, queueId }`, the notification's action (`failed`, `delayed`, `delivered`, `relayed`) and its own queue item |
+| `fbl` | object | `fbl` only: `{ feedbackType, userAgent, arrivalDate, reportingMta, sourceIp }` from the RFC 5965 report. `recipient` is `""` when the reporter redacted it, `sender` is the report's `Original-Mail-From` |
 
 ## Sinks
 
@@ -77,7 +79,7 @@ One JSON object per recipient and event; `v` changes only when a field is rename
 - `startEventExporter(options)` → `EventExporter` (`backlog(sink)`, `close(deadlineMs)`, `wal`).
 - `EventWal` (the log: `append`, `read`, `ack`, `backlog`, `wait`, `close`).
 - Sinks: `webhookSink`, `webhookSignature`, `s3Sink`, `fileSink`.
-- Events: `queuedEvents`, `endedEvents`, `dsnEvents`, `eventId`.
+- Events: `queuedEvents`, `endedEvents`, `dsnEvents`, `fblEvents`, `eventId`.
 - Config: `bulkEventsShape`, `bulkEventsSchema`, `sinksFromConfig`, `exporterSettings`, `EVENT_TYPES`.
 
 ## Configuration
@@ -86,7 +88,7 @@ One JSON object per recipient and event; `v` changes only when a field is rename
 
 | Section | Keys (defaults) |
 | --- | --- |
-| `[main]` | `types` (all six), `dir` (`queue/events`, relative to the install root), `max_bytes` (`1GiB`), `segment_bytes` (`16MiB`), `fsync` (true), `fsync_interval` (`100ms`), `batch_max` (500), `batch_bytes` (`1MiB`), `batch_wait` (`1s`), `retry_min` (`1s`), `retry_max` (`5m`), `modules` |
+| `[main]` | `types` (all seven), `dir` (`queue/events`, relative to the install root), `max_bytes` (`1GiB`), `segment_bytes` (`16MiB`), `fsync` (true), `fsync_interval` (`100ms`), `batch_max` (500), `batch_bytes` (`1MiB`), `batch_wait` (`1s`), `retry_min` (`1s`), `retry_max` (`5m`), `modules` |
 | `[webhook]` | `url` (unset: no webhook), `secret`, `timeout` (`30s`), `allow` (CIDRs) |
 | `[s3]` | `bucket` (unset: no S3), `endpoint`, `region` (`us-east-1`), `access_key_id`, `secret_access_key`, `session_token`, `prefix` (`events/`), `force_path_style` (false) |
 | `[file]` | `path` (unset: no file), `rotate_bytes` (`100MiB`) |
@@ -99,7 +101,7 @@ One JSON object per recipient and event; `v` changes only when a field is rename
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core` (`EventSink`, public-net), `@haraka/queue` and `@haraka/outbound` (channel types),
+- Depends on: `@haraka/core` (`EventSink`, public-net), `@haraka/queue`, `@haraka/outbound` and `@haraka/suppression` (channel types),
   `@haraka/blob-s3` (the S3 client), `@haraka/config`.
 - Used by: `haraka-suite` (`bulk-events` service).
 
@@ -115,5 +117,4 @@ repeats keeping their ids.
 
 ## Limits and gaps
 
-- RFC 5965 ARF feedback-loop parsing, `fbl` events and suppression lists are not built yet.
 - The file sink does not compress rotated files; S3 objects are not gzipped.

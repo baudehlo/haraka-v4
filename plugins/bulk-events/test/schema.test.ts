@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { QueueId } from '@haraka/core'
-import { dsnEvents, endedEvents, eventId, queuedEvents } from '../src/index.ts'
+import type { QueueId, SessionId, TenantId, TransactionId } from '@haraka/core'
+import { dsnEvents, endedEvents, eventId, fblEvents, queuedEvents } from '../src/index.ts'
 import { item } from './support/index.ts'
 
 const NOW = Date.UTC(2026, 11, 8, 12, 0, 0, 5)
@@ -144,4 +144,55 @@ test('dsn: one event per reported recipient, with the action and the DSN queue i
   )
   assert.equal(again[0]?.id, events[0]?.id)
   assert.equal(again[0]?.dsn?.queueId, '')
+})
+
+test('fbl: one event per complaining recipient, traced to the transaction that sent the reported message', () => {
+  const report = {
+    feedbackType: 'abuse',
+    userAgent: 'ReceiverMail-Feedback/2.0',
+    arrivalDate: 'Mon, 07 Dec 2026 10:00:01 +0000',
+    reportingMta: 'dns; mta1.receiver.example',
+    sourceIp: '198.51.100.25',
+    originalMailFrom: 'news@sender.example',
+    recipients: ['jane@receiver.example', 'joe@receiver.example'],
+    messageId: 'offer-42@sender.example',
+    txn: '6F0C2A3E-1B7D-4C55-9A10-2E8B3C4D5E6F.1',
+  }
+  const m = { report, tenant: 'acme' as TenantId, session: 'S' as SessionId, txn: 'S.1' as TransactionId }
+  const events = fblEvents(m, NOW)
+  assert.deepEqual(events[0], {
+    v: 1,
+    id: eventId('fbl', report.txn, 0, 'jane@receiver.example', 'S.1'),
+    time: new Date(NOW).toISOString(),
+    type: 'fbl',
+    queueId: report.txn,
+    messageId: 'offer-42@sender.example',
+    traceId: '6f0c2a3e1b7d4c559a102e8b3c4d5e6f',
+    tenant: 'acme',
+    sender: 'news@sender.example',
+    recipient: 'jane@receiver.example',
+    attempt: 0,
+    destination: { domain: 'receiver.example', class: 'remote', mx: null, ip: null, site: null },
+    source: null,
+    lane: null,
+    reply: null,
+    fbl: {
+      feedbackType: 'abuse',
+      userAgent: 'ReceiverMail-Feedback/2.0',
+      arrivalDate: 'Mon, 07 Dec 2026 10:00:01 +0000',
+      reportingMta: 'dns; mta1.receiver.example',
+      sourceIp: '198.51.100.25',
+    },
+  })
+  assert.equal(events[1]?.recipient, 'joe@receiver.example')
+  assert.notEqual(events[0]?.id, events[1]?.id)
+  // a redacted report with nothing of ours is still one event
+  const bare = fblEvents(
+    { ...m, tenant: null, report: { ...report, recipients: [], txn: null, originalMailFrom: null, messageId: null } },
+    NOW,
+  )
+  assert.deepEqual(
+    bare.map((e) => [e.recipient, e.queueId, e.traceId, e.sender, e.destination.domain, e.tenant]),
+    [['', '', '', '', '', null]],
+  )
 })

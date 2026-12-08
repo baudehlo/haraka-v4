@@ -12,7 +12,7 @@ import { fileSink } from './sinks/file.ts'
 import { s3Sink } from './sinks/s3.ts'
 import { webhookSink } from './sinks/webhook.ts'
 
-export const EVENT_TYPES = ['queued', 'delivered', 'deferred', 'bounced', 'expired', 'dsn'] as const
+export const EVENT_TYPES = ['queued', 'delivered', 'deferred', 'bounced', 'expired', 'dsn', 'fbl'] as const
 
 export const bulkEventsShape = {
   main: {
