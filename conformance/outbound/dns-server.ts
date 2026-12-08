@@ -32,7 +32,13 @@ export interface DnsServer {
  */
 export async function startDnsServer(
   zone: Readonly<Record<string, ServedName>>,
-  opts: { readonly truncateUdp?: boolean; readonly silent?: boolean; readonly wrongId?: boolean } = {},
+  opts: {
+    readonly truncateUdp?: boolean
+    readonly silent?: boolean
+    readonly wrongId?: boolean
+    /** Default 0: the OS picks one; read it back from `port`. */
+    readonly port?: number
+  } = {},
 ): Promise<DnsServer> {
   const queries: string[] = []
   const answer = (query: Buffer, overUdp: boolean): Buffer => {
@@ -67,7 +73,7 @@ export async function startDnsServer(
     }
     return encodeResponse({ ...base, flags: { rd: true, ra: true, ad: secure }, answers })
   }
-  const tcp = net.createServer((s) => {
+  const onTcp = (s: net.Socket) => {
     let buf = Buffer.alloc(0)
     s.on('data', (d: Buffer) => {
       buf = Buffer.concat([buf, d])
@@ -78,15 +84,44 @@ export async function startDnsServer(
       s.end(Buffer.concat([len, reply]))
     })
     s.on('error', () => undefined)
-  })
-  await new Promise<void>((resolve) => tcp.listen(0, '127.0.0.1', resolve))
-  const port = (tcp.address() as net.AddressInfo).port
+  }
+  const bound = (s: net.Server | dgram.Socket, start: (ready: () => void) => void) =>
+    new Promise<void>((resolve, reject) => {
+      s.once('error', reject)
+      start(() => {
+        s.off('error', reject)
+        resolve()
+      })
+    })
   // the same number for UDP: a client falls back from UDP to TCP on one server address
-  const udp = dgram.createSocket('udp4')
-  udp.on('message', (msg, rinfo) => {
-    if (!opts.silent) udp.send(answer(msg, true), rinfo.port, rinfo.address)
-  })
-  await new Promise<void>((resolve) => udp.bind(port, '127.0.0.1', resolve))
+  const open = async (want: number) => {
+    const tcp = net.createServer(onTcp)
+    await bound(tcp, (ready) => tcp.listen(want, '127.0.0.1', ready))
+    const port = (tcp.address() as net.AddressInfo).port
+    const udp = dgram.createSocket('udp4')
+    udp.on('message', (msg, rinfo) => {
+      if (!opts.silent) udp.send(answer(msg, true), rinfo.port, rinfo.address)
+    })
+    try {
+      await bound(udp, (ready) => udp.bind(port, '127.0.0.1', ready))
+    } catch (err) {
+      udp.close()
+      await new Promise((resolve) => tcp.close(resolve))
+      throw err
+    }
+    return { tcp, udp, port }
+  }
+  let server: Awaited<ReturnType<typeof open>> | undefined
+  while (!server) {
+    try {
+      server = await open(opts.port ?? 0)
+    } catch (err) {
+      // An OS-chosen TCP port's UDP twin can be held by another process (a resolver client's ephemeral port in a
+      // parallel test run): choose again.
+      if (opts.port || (err as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw err
+    }
+  }
+  const { tcp, udp, port } = server
   return {
     port,
     queries,
