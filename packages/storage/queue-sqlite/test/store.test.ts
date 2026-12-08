@@ -361,7 +361,8 @@ test('a file broken under the store fails calls with QUEUE_IO, and the timer ret
     try {
       sql(dir, 'ALTER TABLE suspended RENAME TO gone')
       // the enqueue of a held item does not read the suspensions; its wake does
-      await store.enqueue({ ...request({ rcpts: ['a@x.example'] }), holdUntil: clock.now() + 30 })
+      // far enough ahead that a slow enqueue (fsync under load) still finds it in the future
+      await store.enqueue({ ...request({ rcpts: ['a@x.example'] }), holdUntil: clock.now() + 1500 })
       await assert.rejects(
         store.get('x' as QueueId).then(() => store.lease(remote('x.example'), 1, 1000)),
         {
