@@ -1,0 +1,117 @@
+import { createHash } from 'node:crypto'
+import type { DeliveryEvent, DeliveryEventType, Reply } from '@haraka/core'
+import type { DsnChannels, OutboundChannels, RecipientsEnded } from '@haraka/outbound'
+import type { QueueChannels, QueueItem } from '@haraka/queue'
+
+/**
+ * The event id: a hash of what makes the event this event (type, queue id, attempt, recipient, and a DSN's action), so
+ * a repeat of it (a batch sent again after a crash, or an outcome published again after a re-attempt) has the same id
+ * and a consumer can drop it.
+ */
+export function eventId(
+  type: DeliveryEventType,
+  queueId: string,
+  attempt: number,
+  recipient: string,
+  extra = '',
+): string {
+  return createHash('sha256')
+    .update(`${type}\n${queueId}\n${attempt}\n${recipient}\n${extra}`)
+    .digest('hex')
+    .slice(0, 32)
+}
+
+const iso = (ms: number) => new Date(ms).toISOString()
+
+/** Reply text kept per event: a remote server's reply is unbounded, an event line is not. */
+const REPLY_TEXT_MAX = 4096
+
+const replyOf = (r: Reply): DeliveryEvent['reply'] => ({
+  code: r.code,
+  enhanced: r.enhanced ?? null,
+  text: r.lines.join(' ').slice(0, REPLY_TEXT_MAX),
+})
+
+function base(item: QueueItem, messageId: string | null, now: number) {
+  return {
+    v: 1 as const,
+    time: iso(now),
+    queueId: item.id,
+    messageId,
+    traceId: item.traceId,
+    tenant: item.tenant,
+    sender: item.mailFrom.address,
+    lane: item.destination.lane ?? null,
+  }
+}
+
+const destination = (item: QueueItem, mx: string | null, ip: string | null, site: string | null) => ({
+  domain: item.destination.domain,
+  class: item.destination.class,
+  mx,
+  ip,
+  site,
+})
+
+/**
+ * `haraka:queue:queued` as events, one per recipient. Items for the delivery step (class `local`) are left out: their
+ * outcomes are not exported, so neither is their arrival.
+ */
+export function queuedEvents(m: QueueChannels['haraka:queue:queued'], now: number): DeliveryEvent[] {
+  const out: DeliveryEvent[] = []
+  for (const item of m.items) {
+    if (item.destination.class === 'local') continue
+    for (const r of item.rcpts) {
+      const recipient = r.address.address
+      out.push({
+        ...base(item, m.messageId, now),
+        id: eventId('queued', item.id, 0, recipient),
+        type: 'queued',
+        recipient,
+        attempt: 0,
+        destination: destination(item, null, null, null),
+        source: null,
+        reply: null,
+      })
+    }
+  }
+  return out
+}
+
+export type EndedType = 'delivered' | 'deferred' | 'bounced' | 'expired'
+
+/** One `haraka:delivery:<type>` message as events, one per recipient. */
+export function endedEvents(
+  type: EndedType,
+  m: RecipientsEnded & Partial<Pick<OutboundChannels['haraka:delivery:deferred'], 'nextAttemptAt'>>,
+  now: number,
+): DeliveryEvent[] {
+  return m.recipients.map((r) => ({
+    ...base(m.item, m.messageId, now),
+    id: eventId(type, m.item.id, m.attempt, r.address),
+    type,
+    recipient: r.address,
+    attempt: m.attempt,
+    destination: destination(m.item, r.host, r.host === null ? null : m.ip, m.site),
+    source: m.source,
+    reply: replyOf(r.reply),
+    ...(m.nextAttemptAt === undefined ? {} : { nextAttempt: iso(m.nextAttemptAt) }),
+  }))
+}
+
+/** `haraka:dsn:queued` as events, one per recipient the notification reports on. */
+export function dsnEvents(m: DsnChannels['haraka:dsn:queued'], now: number): DeliveryEvent[] {
+  const dsnId = m.queued[0]?.id ?? ''
+  return m.recipients.map((recipient) => ({
+    ...base(m.item, m.messageId, now),
+    // one notification per action and recipient, whichever attempt sent it
+    id: eventId('dsn', m.item.id, 0, recipient, m.action),
+    type: 'dsn',
+    recipient,
+    attempt: m.item.attempts + 1,
+    destination: destination(m.item, null, null, null),
+    source: null,
+    reply: null,
+    dsn: { action: m.action, queueId: dsnId },
+  }))
+}

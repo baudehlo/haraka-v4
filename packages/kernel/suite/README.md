@@ -7,7 +7,7 @@ It extends `haraka` through its extension seam; `haraka` imports nothing from he
 
 ## What it does
 
-- `suite` (`HarakaExtension`): the services `store` and `deliver` and the `@haraka/dav` factory (with the recurrence
+- `suite` (`HarakaExtension`): the services `store`, `deliver`, `lists` and `bulk-events` and the `@haraka/dav` factory (with the recurrence
   expander), the hook-table entries of IMAP, the store, local delivery and iMIP (`SuiteHooks`), the built-in plugins
   `junk_classify`, `imip` and `rspamd_learn`, the CLI commands below, and the shared store processes a supervisor
   (`smtp.ini nodes` > 0) starts before its workers. Each service and plugin loads its packages when the config names it.
@@ -22,6 +22,9 @@ It extends `haraka` through its extension seam; `haraka` imports nothing from he
   `recipientCheckRef` and `directDeliverRef` to the SMTP session.
 - `createServer(options)`: `haraka`'s with the suite, plus the library-mode `store` option (injected drivers).
 - `rspamd_learn`: a move into `\Junk` learns spam, out of it (not to `\Trash`) ham (`@haraka/rspamd` `learn`).
+- The `bulk-events` service (`bulk-events.ini`, `@haraka/bulk-events`): delivery event export to a webhook, S3 or an
+  NDJSON file. Each process records its events in `<[main] dir>/<worker>` and ships them; without a sink it records
+  nothing.
 - Retention (`retention.ini [main] enabled`, `@haraka/retention`): the `store` service passes the legal hold to the
   mail and groupware stores, mounts `/api/v1/retention` and, in the first process, schedules the retention job.
 
@@ -56,11 +59,12 @@ Only `haraka` declares the `haraka` bin: a second package declaring it fails a g
 | `deliver.ini` | `[main] concurrency` (32), `direct_local` (false), `max_in_memory` (1MB: messages up to it are held in memory and stored in one RPC; larger ones are streamed from the queue file or spool, and Sieve reads them through that stream), `max_expansion` (10000), `[srs] secret`, `[vacation] unverified` (`inherit`\|`drop`\|`send`), optional `[listener:lmtp]` |
 | `arc.ini [seal]` | `enabled` (true), `domain` (unset: nothing is sealed), `authserv_id` (`config/me`), `timeout` (`20s`): the deliver service seals every alias, list and Sieve redirect copy with ARC as `domain`, signed with its first DKIM key (`@haraka/mailauth` `createArcSealer`; the `[main]`/`[skip]` keys are the `arc` check's) |
 | `dav.ini` | groupware limits and default collection names (see `@haraka/dav`) |
+| `bulk-events.ini` | delivery event export (see `@haraka/bulk-events`); off unless `bulk-events` is in config/services and a sink is set |
 | `retention.ini` | retention policies, legal holds, archiving, exports, tombstone trimming (see `@haraka/retention`); off by default |
 
 ## Depends on / used by
 
-- Depends on: `haraka` and every suite package (`auth`, `store`, `store-sqlite`, `store-postgres`, `blob-pack`,
+- Depends on: `haraka` and every suite package (`auth`, `bulk-events`, `store`, `store-sqlite`, `store-postgres`, `blob-pack`,
   `blob-s3`, `search-fts5`, `search-postgres`, `notify`, `groupware`, `retention`, `deliver`, `sieve`, `imap`, `pop3`,
   `jmap`, `dav`, `managesieve`, `webmail`, `admin-ui`, `autoconfig`, `onboard`, `mcp`, `otel`, `bundle`).
 - Used by: installs of the full server, the tests of the suite packages.
