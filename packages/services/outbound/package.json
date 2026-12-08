@@ -12,12 +12,12 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@haraka/auth": "*",
     "@haraka/config": "^2.1.0",
     "@haraka/core": "*",
     "@haraka/deliver": "*",
     "@haraka/email-address": "^3.1.7",
     "@haraka/queue": "*",
+    "@haraka/sasl": "*",
     "@haraka/smtp": "*",
     "@haraka/utils": "3.0.1",
     "@haraka/wire": "*",

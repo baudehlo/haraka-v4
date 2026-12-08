@@ -10,7 +10,7 @@ import type {
   PrincipalRole,
   Quota,
   StoredCredential,
-} from '../directory.ts'
+} from '@haraka/sasl'
 import { DirectoryError } from '../directory/errors.ts'
 import type { ClientInfo } from './http.ts'
 import { HttpError, json, noContent, problem, readBody } from './http.ts'

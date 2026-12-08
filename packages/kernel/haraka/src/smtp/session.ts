@@ -20,7 +20,7 @@ import type {
 import type { Kernel } from '@haraka/core'
 import { inAddressList } from '@haraka/core/public-net'
 import { SpoolPause } from '@haraka/core/spool'
-import type { SaslExchange, SaslService } from '@haraka/auth'
+import type { SaslExchange, SaslService } from '@haraka/sasl'
 import { banServiceRef } from '@haraka/ban'
 import { Address as EmailAddress } from '@haraka/email-address'
 import {

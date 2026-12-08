@@ -1,4 +1,4 @@
-import { directoryServiceRef } from '@haraka/auth'
+import { directoryServiceRef } from '@haraka/sasl'
 import type { AccountId, AuthIdentity, Cancellable, Reply, Services } from '@haraka/core'
 import { type Group, parseFrom, parseSender } from '@haraka/email-address'
 import { type Actor, checkSubmission, type SharingService, sharingServiceRef, submissionRight } from '@haraka/store'

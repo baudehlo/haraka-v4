@@ -5,7 +5,8 @@ import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { directoryServiceRef, saslServiceRef, webAuthServiceRef } from '@haraka/auth'
+import { webAuthServiceRef } from '@haraka/auth'
+import { directoryServiceRef, saslServiceRef } from '@haraka/sasl'
 import { type ConfigLoader, createConfigLoader, schema } from '@haraka/config/schema'
 import {
   type AnyPluginDefinition,
