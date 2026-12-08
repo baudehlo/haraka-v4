@@ -49,6 +49,6 @@ ok   runs as node with a read-only root: node; touch: cannot touch '/app/x': Rea
 ```sh
 npm ci
 node --test --test-concurrency=2 packages/services/autoconfig/test/*.test.ts packages/services/onboard/test/*.test.ts packages/kernel/bundle/test/*.test.ts
-node packages/kernel/bundle/src/cli.ts quickstart example.com --dir /tmp/hq --port-offset 30000   # then: node packages/kernel/haraka/src/cli.ts -c /tmp/hq
+node packages/kernel/bundle/src/cli.ts quickstart example.com --dir /tmp/hq --port-offset 30000   # then: npx haraka -c /tmp/hq
 docker build -f packages/kernel/bundle/docker/Dockerfile -t haraka:4 . && node conformance/admin/docker/smoke.ts haraka:4
 ```

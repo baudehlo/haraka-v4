@@ -13,8 +13,12 @@ Node 24.22 or later. From a checkout:
 ```sh
 npm ci
 npm run quickstart -- example.com --dir /srv/haraka
-node packages/kernel/suite/src/cli.ts -c /srv/haraka
+npx haraka -c /srv/haraka
 ```
+
+A systemd unit starts the same `haraka` bin: `ExecStart=/usr/bin/node <checkout>/node_modules/.bin/haraka -c
+/srv/haraka` with `WorkingDirectory=<checkout>`. `packages/kernel/haraka/src/cli.ts` is the mail server without the
+suite and refuses a suite install.
 
 Quickstart writes `config/`, `data/` and `queue/` under the install dir. It creates the first operator
 (`admin@<domain>`, password printed once), a `postmaster` alias, a DKIM key and a self-signed certificate. It prints
@@ -125,7 +129,7 @@ Sign in to `https://<host>/admin/` as the operator.
   Quickstart writes `arc.ini [seal] domain`; without it nothing is sealed. The envelope sender is rewritten (SRS) with
   `deliver.ini [srs] secret`.
 
-From the shell: `node packages/services/auth/src/cli.ts -c <dir> user add …`.
+From the shell: `npx haraka auth -c <dir> user add …`.
 
 ## Mail clients
 

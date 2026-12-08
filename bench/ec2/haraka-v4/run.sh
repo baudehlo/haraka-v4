@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Haraka v4 from this tree (packages/kernel/haraka/src/cli.ts), no filters. See ../COMPETITORS.md.
+# Haraka v4 from this tree (the haraka bin, packages/kernel/haraka/src/bin.ts), no filters. See ../COMPETITORS.md.
 # MODE=relay (default): SMTP in on $SMTP_PORT, FS queue (fsync on), outbound smarthost [relay] to $SINK_HOST:$SINK_PORT.
 # PREFILL=N (relay): the queue holds N messages of PREFILL_SIZE bytes before the start (bench/outbound/v4.ts's way); v4
 # has no hold that works with nodes > 0 (see COMPETITORS.md).
@@ -11,7 +11,7 @@
 # SEARCH=none (mailbox): no FTS5 index, a diagnostic for its cost. HARAKA_NODE_OPTIONS: NODE_OPTIONS for the server
 # (e.g. --max-semi-space-size=64, which also turns off the workers' own cap).
 # USE_DIST=1: stage compiled dist/*.js into DIST_DIR (default $REPO/.work/dist-tree) once via npm run build +
-# tools/dist-stage.ts and run packages/kernel/haraka/dist/cli.js without runtime TypeScript stripping (keeping $REPO
+# tools/dist-stage.ts and run packages/kernel/haraka/dist/bin.js without runtime TypeScript stripping (keeping $REPO
 # intact for bench/*.ts helpers). DIST_REBUILD=1 forces re-staging.
 source "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
 
@@ -21,10 +21,10 @@ NAME="$NAME_PREFIX-$SERVER"
 USE_DIST="${USE_DIST:-0}"
 DIST_DIR="${DIST_DIR:-$REPO/.work/dist-tree}"
 if [[ "$USE_DIST" == 1 ]]; then
-  CLI="$DIST_DIR/packages/kernel/haraka/dist/cli.js"
+  CLI="$DIST_DIR/packages/kernel/haraka/dist/bin.js"
   DIST_JSON=true
 else
-  CLI="$REPO/packages/kernel/haraka/src/cli.ts"
+  CLI="$REPO/packages/kernel/haraka/src/bin.ts"
   DIST_JSON=false
 fi
 MODE="${MODE:-relay}"

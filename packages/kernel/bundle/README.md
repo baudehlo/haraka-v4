@@ -73,7 +73,7 @@ None of its own; the records and settings it writes follow `@haraka/onboard` and
 
 ```sh
 node --test 'packages/kernel/bundle/test/**/*.test.ts'
-npm run quickstart -- example.com --dir /tmp/hq --port-offset 30000   # then: node packages/kernel/suite/src/cli.ts -c /tmp/hq
+npm run quickstart -- example.com --dir /tmp/hq --port-offset 30000   # then: npx haraka -c /tmp/hq
 docker build -f packages/kernel/bundle/docker/Dockerfile -t haraka:4 . && node conformance/admin/docker/smoke.ts haraka:4
 ```
 
