@@ -12,7 +12,7 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
   STARTTLS and re-EHLO, AUTH PLAIN/LOGIN, SIZE/8BITMIME/SMTPUTF8/DSN/REQUIRETLS only where offered, RFC 5321
   §4.5.3.2 timeouts.
 - Transport: tries every MX and address; connection failures move on, transaction replies are final; per-recipient
-  outcomes.
+  outcomes: any 2xx to RCPT accepts, and a 552 to RCPT defers (RFC 5321 §4.5.3.1.10: a recipient limit).
 - Pools: RSET on checkout, `max_messages` per connection, idle QUIT; reuse only when the TLS policy is still met.
 - Scheduler: per-destination leases, `max_connections`, `max_per_destination`, per-class limits (`dsn`, `report`);
   a throttle reply halves a destination's limit; wakes on `onReady` plus a poll; crash → defer → quarantine after N.

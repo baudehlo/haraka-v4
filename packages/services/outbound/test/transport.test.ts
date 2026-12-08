@@ -180,6 +180,53 @@ describe('SmtpTransport against a v4-engine peer', () => {
     )
   })
 
+  it('delivers to recipients accepted with 251 or 252 (RFC 5321 §4.2.1, v3 #3692)', async () => {
+    const s = await sink({
+      onRcpt: (to) =>
+        to.startsWith('fwd')
+          ? { code: 251, enhanced: '2.1.5', lines: ['will forward'] }
+          : to.startsWith('maybe')
+            ? { code: 252, enhanced: '2.1.5', lines: ['cannot verify'] }
+            : to.startsWith('bad')
+              ? { code: 550, enhanced: '5.1.1', lines: ['no such user'] }
+              : undefined,
+    })
+    const r = await send({ 'mx.example.test': s.port }, [mx('mx.example.test')], null, {
+      to: ['ok@example.test', 'fwd@example.test', 'maybe@example.test', 'bad@example.test'],
+    })
+    assert.deepEqual(outcomes(r), [
+      'ok@example.test:delivered:250',
+      'fwd@example.test:delivered:250',
+      'maybe@example.test:delivered:250',
+      'bad@example.test:bounced:550',
+    ])
+    const lmtp = await sink({
+      mode: 'lmtp',
+      onRcpt: (to) => (to.startsWith('fwd') ? { code: 251, enhanced: '2.1.5', lines: ['will forward'] } : undefined),
+      onLmtp: (_m, to) =>
+        to.startsWith('fwd') ? { code: 550, enhanced: '5.1.1', lines: ['no such user'] } : undefined,
+    })
+    const l = await send(
+      { 'mx.example.test': lmtp.port },
+      [mx('mx.example.test')],
+      null,
+      { to: ['fwd@example.test', 'ok@example.test'] },
+      { mode: 'lmtp' },
+    )
+    assert.deepEqual(outcomes(l), ['fwd@example.test:bounced:550', 'ok@example.test:delivered:250'])
+  })
+
+  it('defers a recipient refused with 552 (RFC 5321 §4.5.3.1.10, v3 #3698)', async () => {
+    const s = await sink({
+      onRcpt: (to) =>
+        to.startsWith('over') ? { code: 552, enhanced: '5.5.3', lines: ['too many recipients'] } : undefined,
+    })
+    const r = await send({ 'mx.example.test': s.port }, [mx('mx.example.test')], null, {
+      to: ['ok@example.test', 'over@example.test'],
+    })
+    assert.deepEqual(outcomes(r), ['ok@example.test:delivered:250', 'over@example.test:deferred:552'])
+  })
+
   it('keeps the reply of a peer that answers 421 to MAIL or RCPT and closes (RFC 5321 §3.8)', async () => {
     for (const pipelining of [true, false]) {
       const rcpt421 = await sink({

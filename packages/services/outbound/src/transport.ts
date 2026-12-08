@@ -420,8 +420,10 @@ export class SmtpTransport implements OutboundTransport {
     let lmtpIndex = 0
     rcpts.forEach((rcpt, i) => {
       let reply = ok(tx.mail) ? (tx.rcpts[i] as Reply) : tx.mail
+      // RFC 5321 §4.5.3.1.10: some servers refuse recipients past their per-message limit with 552, not 452
+      const overLimit = reply !== tx.mail && reply.code === 552
       if (ok(reply)) reply = (tx.lmtp ? tx.lmtp[lmtpIndex++] : tx.final) ?? reply
-      const outcome = ok(reply) ? 'delivered' : reply.code >= 500 ? 'bounced' : 'deferred'
+      const outcome = ok(reply) ? 'delivered' : reply.code >= 500 && !overLimit ? 'bounced' : 'deferred'
       results.push({ rcpt, outcome, reply, host: host.exchange })
     })
     const delivered = results.filter((r) => r.outcome === 'delivered').map((r) => r.rcpt)
