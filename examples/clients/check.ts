@@ -19,6 +19,7 @@ import {
   target,
   trustLocalCert,
   USERS,
+  verifyProfile,
 } from './lib.ts'
 
 /**
@@ -233,18 +234,7 @@ async function main(): Promise<void> {
     let text: string
     try {
       fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()))
-      // signed (CMS) with the TLS certificate, so openssl verifies it as the browser trusts the connection; a local
-      // run's certificate is its own CA
-      const verified = await run('openssl', [
-        'smime',
-        '-verify',
-        '-inform',
-        'DER',
-        '-in',
-        file,
-        ...(t.mode === 'local' ? ['-CAfile', t.certFile] : []),
-      ])
-      text = verified.stdout
+      text = await verifyProfile(t, file)
       if (process.platform === 'darwin') {
         fs.writeFileSync(file, text)
         await run('plutil', ['-lint', file])

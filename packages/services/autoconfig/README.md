@@ -80,6 +80,7 @@ node --test 'packages/services/autoconfig/test/**/*.test.ts'
 - "Verified" needs a certificate the device trusts: a self-signed tls.ini certificate signs the profile, but the device
   still shows it "Not Verified" until the certificate is trusted. Ed25519 keys do not sign (RSA and ECDSA P-256/P-384 do).
 - No iOS or macOS device installed a signed profile here: `openssl cms -verify` and macOS `security cms -D` accept it.
+  openssl needs `-purpose any` for an ACME or Tailscale certificate: its serverAuth-only EKU fails the S/MIME purpose.
 - Autodiscover (Outlook) carries no calendar or contacts settings; Outlook does not speak CalDAV/CardDAV.
 - Thunderbird finds calendars and address books by RFC 6764 as well; whether a given release reads `<addressBook>` /
   `<calendar>` from the file is not verified (docs/d9-autocfg/DECISIONS.md).

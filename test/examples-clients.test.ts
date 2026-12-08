@@ -5,7 +5,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
-import { repo, target, tailnet, writeConfig } from '../examples/clients/lib.ts'
+import { signedProfile } from '@haraka/autoconfig'
+import { extension, generateCertKey, OID, oid, sequence } from '@haraka/onboard'
+import { repo, target, tailnet, verifyProfile, writeConfig } from '../examples/clients/lib.ts'
+import { testChain } from '../packages/services/autoconfig/test/support/chain.ts'
 
 const run = promisify(execFile)
 const NET = { host: 'mac.example.ts.net', addrs: '100.64.7.8,fd7a:115c:a1e0::7:8' }
@@ -55,4 +58,19 @@ test('the generated local config binds loopback and its own work directory', (t)
   const read = (file: string) => fs.readFileSync(path.join(cfg.configDir, file), 'utf8')
   assert.match(read('smtp.ini'), /^host=127\.0\.0\.1,::1$/m)
   assert.match(read('queue.ini'), /^dir=\.\.\/\.\.\/\.work\/clients-local\/queue$/m)
+})
+
+test('verifyProfile: a profile signed by a TLS server certificate verifies to its root; another root fails', async (t) => {
+  const dir = tmp(t)
+  // Let's Encrypt and `tailscale cert` leaves carry serverAuth alone, as iOS accepts for a profile signer
+  const serverAuth = extension(OID.extKeyUsage, false, sequence(oid(OID.serverAuth)))
+  const chain = testChain(generateCertKey(), [serverAuth])
+  const profile = '<plist version="1.0"><dict/></plist>\n'
+  const file = path.join(dir, 'alice.mobileconfig')
+  fs.writeFileSync(file, signedProfile(profile, { key: chain.keyPem, cert: chain.chainPem, names: [], notAfter: 0 }))
+  const root = path.join(dir, 'root.pem')
+  fs.writeFileSync(root, chain.rootPem)
+  assert.equal(await verifyProfile({ mode: 'local', certFile: root }, file), profile)
+  fs.writeFileSync(root, testChain().rootPem)
+  await assert.rejects(verifyProfile({ mode: 'local', certFile: root }, file), /Verification failure/)
 })

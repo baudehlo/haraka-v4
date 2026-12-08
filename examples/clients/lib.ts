@@ -1,8 +1,9 @@
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import tls from 'node:tls'
-import { parseEnv } from 'node:util'
+import { parseEnv, promisify } from 'node:util'
 
 /** Settings of the clients example, read from its config so the scripts and the server never disagree. */
 export const repo = path.resolve(import.meta.dirname, '../..')
@@ -130,6 +131,17 @@ export function trustLocalCert(t: Target): void {
   if (t.mode === 'local') {
     tls.setDefaultCACertificates([...tls.getCACertificates('default'), fs.readFileSync(t.certFile, 'utf8')])
   }
+}
+
+/**
+ * The Apple profile at `file` once `openssl smime` verifies its signature and chain: to the system roots, or to a local
+ * run's certificate as its own CA. `-purpose any`: the signer is the TLS server certificate, whose extended key usage
+ * is serverAuth alone (Let's Encrypt, `tailscale cert`); iOS accepts that, openssl's default S/MIME purpose does not.
+ */
+export async function verifyProfile(t: Pick<Target, 'mode' | 'certFile'>, file: string): Promise<string> {
+  const args = ['smime', '-verify', '-purpose', 'any', '-inform', 'DER', '-in', file]
+  if (t.mode === 'local') args.push('-CAfile', t.certFile)
+  return (await promisify(execFile)('openssl', args)).stdout
 }
 
 export const basic = (l: Login) => `Basic ${Buffer.from(`${l.user}:${l.pass}`).toString('base64')}`

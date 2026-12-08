@@ -21,8 +21,11 @@ export interface TestChain {
 
 const DAY = 86_400_000
 
-/** `Test Root` → `Test Intermediate` → `mail.example.test`, the leaf over `leafKey` (ECDSA P-256 by default). */
-export function testChain(leafKey: KeyObject = generateCertKey()): TestChain {
+/**
+ * `Test Root` → `Test Intermediate` → `mail.example.test`, the leaf over `leafKey` (ECDSA P-256 by default) with
+ * `leafExtensions` beside its subjectAltName.
+ */
+export function testChain(leafKey: KeyObject = generateCertKey(), leafExtensions: Uint8Array[] = []): TestChain {
   const now = Date.now()
   const isCa = [extension(OID.basicConstraints, true, sequence(boolean(true)))]
   const rootKey = generateCertKey()
@@ -59,7 +62,7 @@ export function testChain(leafKey: KeyObject = generateCertKey()): TestChain {
       subjectKey: leafKey,
       notBefore: now - DAY,
       notAfter: now + DAY,
-      extensions: [subjectAltNameExtension(['mail.example.test'])],
+      extensions: [subjectAltNameExtension(['mail.example.test']), ...leafExtensions],
     }),
   )
   return { rootPem, chainPem: leafPem + interPem, keyPem: leafKey.export({ type: 'pkcs8', format: 'pem' }) as string }
