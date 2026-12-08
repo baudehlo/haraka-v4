@@ -140,7 +140,7 @@ copy.
 | `queue_ok_respond:1922` | `queue_ok` `observe` | Runs after the 250 is written |
 | `rset`, `quit`, `reset_transaction` | `lifecycle` hooks | Run every handler, awaited, no verdicts |
 | `cmd_internalcmd:1263` | removed | It ran any master method named over SMTP |
-| `respond:529` + `loop_respond:718` (LOOP after a connect refusal) | `#submit`, `#bannerReply` | v3 LOOP kept: 554 at connect answers every later command but QUIT; 421 closes |
+| `respond:529` + `loop_respond:718` (LOOP after a connect refusal) | `#submit`, `#bannerReply` | v3 LOOP kept: after a 554 at connect every later command but QUIT gets 503 (v3 3.5.2); 421 closes |
 
 ### Hook model
 
