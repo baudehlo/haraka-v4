@@ -95,6 +95,10 @@ describe('parseArf', () => {
       ['abuse', 'a=b', ['jane@x.example'], null],
     )
     assert.deepEqual(parseArf(report('a@x.example, b@x.example'))?.recipients, [])
+    const escaped = parseArf(report('"Doe, \\"J\\"" <Jane@x.example> (home \\) a@y.example)'))
+    assert.deepEqual(escaped?.recipients, ['jane@x.example'])
+    assert.deepEqual(parseArf(report('<jane@x.example'))?.recipients, [])
+    assert.deepEqual(parseArf(report('<jane@x.example> "unterminated\\'))?.recipients, ['jane@x.example'])
     assert.deepEqual(parseArf(report('undisclosed-recipients:;'))?.recipients, [])
   })
 
@@ -140,5 +144,7 @@ describe('addrSpec', () => {
     assert.equal(addrSpec('rfc822; a@x.example'), 'a@x.example')
     assert.equal(addrSpec('Jane <a@x.example>'), 'a@x.example')
     assert.equal(addrSpec('not an address'), null)
+    assert.equal(addrSpec('<a@x.example'), null)
+    assert.equal(addrSpec('a@b@x.example'), null)
   })
 })

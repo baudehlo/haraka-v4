@@ -103,7 +103,8 @@ export async function suppressionService(ctx: ServiceContext): Promise<HarakaSer
   const added = metrics.counter('suppression_added_total', 'Suppression list entries added', ['reason'])
   const hits = metrics.counter('suppression_hits_total', 'Recipients found on the suppression list', ['reason'])
   const secret = await store.meta('unsubscribe_secret', () => randomBytes(32).toString('base64url'))
-  const base = (cfg.unsubscribe.url ?? `https://${ctx.me}`).replace(/\/+$/, '')
+  let base = cfg.unsubscribe.url ?? `https://${ctx.me}`
+  while (base.endsWith('/')) base = base.slice(0, -1)
 
   const list: SuppressionList = {
     action: cfg.main.action as SuppressionList['action'],

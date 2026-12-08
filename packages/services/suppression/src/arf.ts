@@ -49,13 +49,45 @@ export function parsePart(text: string): Part {
   return { headers, body }
 }
 
+/**
+ * `s` without its quoted strings and, with `comments`, its RFC 5322 comments; `sep` splits the rest. A hand scanner:
+ * the text is a stranger's, and the regex forms of these rules backtrack polynomially.
+ */
+function scan(s: string, sep: string, comments: boolean): string[] {
+  const out: string[] = []
+  let cur = ''
+  let quoted = false
+  let depth = 0
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i] as string
+    if (c === '\\' && (quoted || depth > 0)) {
+      if (quoted) cur += s[i + 1] ?? ''
+      i++
+    } else if (quoted) {
+      if (c === '"') quoted = false
+      else cur += c
+    } else if (depth > 0) {
+      if (c === '(') depth++
+      else if (c === ')') depth--
+    } else if (c === '"') quoted = true
+    else if (c === '(' && comments) depth++
+    else if (c === sep) {
+      out.push(cur)
+      cur = ''
+    } else cur += c
+  }
+  out.push(cur)
+  return out
+}
+
 /** `type/subtype` lower-cased and the parameters (names lower-cased, quotes removed). */
 function contentType(p: Part): { type: string; params: Map<string, string> } {
-  const raw = first(p, 'content-type') ?? 'text/plain'
-  const [type = '', ...rest] = raw.split(';')
+  const [type = '', ...rest] = scan(first(p, 'content-type') ?? 'text/plain', ';', false)
   const params = new Map<string, string>()
-  for (const m of rest.join(';').matchAll(/([\w-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;\s]+))/g))
-    params.set((m[1] as string).toLowerCase(), m[2] ?? (m[3] as string))
+  for (const param of rest) {
+    const eq = param.indexOf('=')
+    if (eq > 0) params.set(param.slice(0, eq).trim().toLowerCase(), param.slice(eq + 1).trim())
+  }
   return { type: type.trim().toLowerCase(), params }
 }
 
@@ -105,20 +137,35 @@ function findReport(p: Part, depth: number): Part[] | null {
   return null
 }
 
+const NOT_IN_ADDRESS = /[\s<>,;:"()]/
+
+/** `a@b` with something on both sides of one `@`, else null. */
+function bareAddress(s: string): string | null {
+  const at = s.indexOf('@')
+  return at > 0 && at < s.length - 1 && s.indexOf('@', at + 1) === -1 && !NOT_IN_ADDRESS.test(s) ? s : null
+}
+
+/** The address of one mailbox: the part in angle brackets, else the whole. */
+function mailbox(s: string): string | null {
+  const open = s.indexOf('<')
+  const close = s.indexOf('>', open)
+  return bareAddress((open === -1 ? s : close === -1 ? '' : s.slice(open + 1, close)).trim())
+}
+
 /** An addr-spec from `<a@b>`, `rfc822; a@b` or a bare `a@b`; null without one. */
 export function addrSpec(value: string): string | null {
-  const v = value.replace(/^\s*rfc822\s*;/i, '').trim()
-  const m = /<([^<>\s]+@[^<>\s]+)>/.exec(v) ?? /^([^<>\s,;]+@[^<>\s,;]+)$/.exec(v)
-  return m ? (m[1] as string) : null
+  const v = value.trim()
+  return mailbox(v.toLowerCase().startsWith('rfc822') ? v.slice(v.indexOf(';') + 1) : v)
 }
 
 /** The one address a `To` field names; null for none, several, or a group. */
 function onlyAddress(field: string | null): string | null {
   if (field === null) return null
-  const unquoted = field.replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/\([^()]*\)/g, '')
   const found = new Set<string>()
-  for (const m of unquoted.matchAll(/<([^<>\s]+@[^<>\s]+)>|([^\s<>,;:"]+@[^\s<>,;:"]+)/g))
-    found.add((m[1] ?? (m[2] as string)).toLowerCase())
+  for (const part of scan(field, ',', true)) {
+    const a = mailbox(part)
+    if (a !== null) found.add(a.toLowerCase())
+  }
   return found.size === 1 ? ([...found][0] as string) : null
 }
 
