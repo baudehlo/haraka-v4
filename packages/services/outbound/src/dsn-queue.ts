@@ -1,6 +1,7 @@
+import diagnostics_channel from 'node:diagnostics_channel'
 import type { Address, EnhancedStatus, JsonValue, Logger, Reply } from '@haraka/core'
 import { createServiceRef } from '@haraka/core'
-import { senderVerified, type UnverifiedPolicy, unverifiedReason } from '@haraka/queue'
+import { messageIdOf, senderVerified, type UnverifiedPolicy, unverifiedReason } from '@haraka/queue'
 import type { EnqueueRequest, QueueItem, QueueRecipient, QueueStore } from '@haraka/queue'
 import { recipientDsn } from '@haraka/smtp'
 import { domainOf, envelopeAddress } from './address.ts'
@@ -33,6 +34,21 @@ export interface DsnQueueOptions {
   /** True for a domain with mailboxes here: a DSN to it goes to the delivery step (class `local`), not to an MX. */
   readonly localDomain?: (domain: string) => Promise<boolean>
 }
+
+/** `node:diagnostics_channel` messages of DSN generation (core `DiagnosticChannels` style). */
+export interface DsnChannels {
+  /** A DSN was queued for `item`'s sender about `recipients`. */
+  'haraka:dsn:queued': {
+    readonly item: QueueItem
+    readonly action: DsnAction
+    readonly recipients: readonly string[]
+    readonly messageId: string | null
+    /** The DSN's own queue items. */
+    readonly queued: readonly QueueItem[]
+  }
+}
+
+const dsnChannel = diagnostics_channel.channel('haraka:dsn:queued')
 
 /** One recipient a DSN reports on. */
 export interface DsnSubject {
@@ -149,6 +165,18 @@ export async function queueDsn(
   o.log
     .child({ queue_id: item.id, trace_id: item.traceId, origin: 'outbound' })
     .info(`${action} DSN for ${recipients.length} recipient(s) queued as ${queued.map((q) => q.id).join(',')}`)
+  if (dsnChannel.hasSubscribers)
+    dsnChannel.publish({
+      item,
+      action,
+      recipients: recipients.map((r) => r.address),
+      messageId: messageIdOf(
+        Buffer.from(original.subarray(0, 64 * 1024))
+          .toString('latin1')
+          .split(/\r?\n\r?\n/, 1)[0] as string,
+      ),
+      queued,
+    })
 }
 
 /**

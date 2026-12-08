@@ -26,6 +26,7 @@ import {
   type QueueState,
   type QueueStats,
   type QueueStore,
+  queuedEvents,
   type TrafficClass,
 } from '@haraka/queue'
 import type { BlobStore } from '@haraka/core/blob'
@@ -633,7 +634,8 @@ export class SqliteQueueStore implements QueueStore {
         await req.body.cancel()
         return []
       }
-      const body = await this.#writeBody(req.body, signal)
+      const queued = queuedEvents(req.body)
+      const body = await this.#writeBody(queued.body, signal)
       const now = this.#clock.now()
       // a held item (JMAP delayed send) is not leased before `holdUntil`; remove() before then cancels it
       const next = Math.max(now, req.holdUntil ?? now)
@@ -705,6 +707,7 @@ export class SqliteQueueStore implements QueueStore {
       }
       if (state === READY) this.#announce(destIds)
       else this.#armAt(next)
+      queued.publish(items)
       return items
     })
   }

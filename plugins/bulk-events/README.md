@@ -1,0 +1,119 @@
+# @haraka/bulk-events
+
+Delivery event export for bulk and transactional senders: every queued, delivered, deferred, bounced and expired
+recipient and every DSN becomes one versioned JSON event, written to a local durable log and shipped in batches to a
+webhook, S3 or an NDJSON file. Part of `haraka-suite` (the `bulk-events` service). Off unless `bulk-events` is in
+config/services and bulk-events.ini sets a sink; an install without it runs exactly as before.
+
+## What it does
+
+- Subscribes to the `node:diagnostics_channel` channels core publishes: `haraka:queue:queued` (every queue store, once
+  the items are durable), `haraka:delivery:delivered`, `:deferred`, `:bounced`, `:expired` (the outbound runner, once
+  the queue recorded the outcome) and `haraka:dsn:queued` (every DSN). Without this service nobody subscribes, and
+  publishing builds nothing.
+- Appends each channel message's events to a write-ahead log in `<[main] dir>/<worker>` (one per process; the first
+  process also ships the logs of worker indexes no longer running, after a change of `smtp.ini nodes`). Appending only queues the
+  lines; one write at a time takes everything queued, so delivery never waits on the disk and an event is in the file
+  within about one event-loop turn (a process crash in that window loses it, not the delivery). Fsyncs are batched every
+  `fsync_interval`, so a power loss loses at most that much more. The log is cut into `segment_bytes` files; a file
+  goes once every sink has passed it.
+- Ships each sink its events in order, one batch at a time (up to `batch_max` events or `batch_bytes`; the first
+  event waits up to `batch_wait` for company). A batch counts as sent only when the sink acknowledges it; a failure
+  retries the same batch with exponential backoff (`retry_min` doubling to `retry_max`, jittered). Each sink keeps its
+  own position, so a slow or down sink delays only itself.
+- Never makes delivery wait: a sink that is down builds a backlog in the log; past `max_bytes` new events are dropped
+  and counted. A failed write (disk full) drops its events, counted and logged at most once a minute.
+- **At least once.** A batch whose acknowledgement was lost (a crash between the sink's answer and the saved position,
+  a timeout after the receiver stored it) is sent again. Each event's `id` is a hash of what makes it that event, so a
+  repeat has the same `id`: consumers drop duplicates by `id`.
+- Events cover mail the outbound runner delivers. Items for the delivery step (class `local`) are left out. A
+  `send_email` DELAY or a traffic-shaping delay makes no attempt and no event.
+
+## Event schema (version 1)
+
+One JSON object per recipient and event; `v` changes only when a field is renamed or removed (fields may be added).
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `v` | `1` | Schema version |
+| `id` | string | 32 hex characters; the same for every copy of one event (dedupe key) |
+| `time` | string | When the event was recorded, ISO 8601 UTC |
+| `type` | string | `queued`, `delivered`, `deferred`, `bounced` (refused, or dropped by a `deferred` hook), `expired` (out of queue lifetime, bounced with 5.4.7), `dsn` |
+| `queueId` | string | The queue item; one message to several domains has one item per domain |
+| `messageId` | string \| null | The `Message-ID` field, unfolded, at most 998 characters |
+| `traceId` | string | The trace id the SMTP session started (logs, OpenTelemetry) |
+| `tenant` | string \| null | The item's tenant |
+| `sender` | string | Envelope sender; `""` for `<>` |
+| `recipient` | string | Envelope recipient |
+| `attempt` | number | The attempt that ended in this event, from 1; `0` for `queued` |
+| `destination.domain` | string | Recipient domain |
+| `destination.class` | string | Traffic class: `remote`, `dsn`, `report`, an operator's |
+| `destination.mx` | string \| null | The host that gave the reply; null when none was reached |
+| `destination.ip` | string \| null | Its address, when the attempt delivered to it |
+| `destination.site` | string \| null | The MX site traffic shaping grouped the domain into (`mx:…`, `site:google`); null without shaping |
+| `source` | string \| null | The egress source (a traffic-shaping `sources` entry); null without shaping |
+| `lane` | string \| null | The recipient lane |
+| `reply` | object \| null | `{ code, enhanced, text }`: the reply that decided the outcome (text at most 4096 characters); null for `queued` and `dsn` |
+| `nextAttempt` | string | `deferred` only: when the next attempt is due |
+| `dsn` | object | `dsn` only: `{ action, queueId }`, the notification's action (`failed`, `delayed`, `delivered`, `relayed`) and its own queue item |
+
+## Sinks
+
+- **Webhook** (`[webhook] url`): `POST` of the batch as `application/x-ndjson`, with `X-Haraka-Event-Count` and, with
+  a `secret`, `X-Haraka-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">` (check the time to refuse
+  replays). Any 2xx acknowledges. The URL must be `https`. The request goes through `@haraka/core/public-net`: it
+  reaches only public addresses, checked on the address connected to (so DNS rebinding cannot pass), and a redirect
+  is a failure; `allow` opens CIDRs for a collector on the LAN.
+- **S3** (`[s3] bucket`): one object per batch, `<prefix><yyyy>/<mm>/<dd>/<first event id>-<count>.ndjson`. The key
+  is made from the batch, so a batch sent again overwrites its own object.
+- **File** (`[file] path`): appended and fsynced before the acknowledgement; renamed to `<path>.<epoch ms>` at
+  `rotate_bytes`. For Vector, Fluent Bit or `tail -F`.
+- **Third-party** (`[main] modules`): an npm module exporting `createSink({ config, log, root })` that returns an
+  `EventSink` (`@haraka/core`): `send(batch, signal)` resolves once the receiver holds the batch durably. Kafka or
+  ClickHouse sinks need only `@haraka/core`.
+
+## Public API
+
+- `startEventExporter(options)` → `EventExporter` (`backlog(sink)`, `close(deadlineMs)`, `wal`).
+- `EventWal` (the log: `append`, `read`, `ack`, `backlog`, `wait`, `close`).
+- Sinks: `webhookSink`, `webhookSignature`, `s3Sink`, `fileSink`.
+- Events: `queuedEvents`, `endedEvents`, `dsnEvents`, `eventId`.
+- Config: `bulkEventsShape`, `bulkEventsSchema`, `sinksFromConfig`, `exporterSettings`, `EVENT_TYPES`.
+
+## Configuration
+
+`bulk-events.ini`; the `bulk-events` service of haraka-suite reads it.
+
+| Section | Keys (defaults) |
+| --- | --- |
+| `[main]` | `types` (all six), `dir` (`queue/events`, relative to the install root), `max_bytes` (`1GiB`), `segment_bytes` (`16MiB`), `fsync` (true), `fsync_interval` (`100ms`), `batch_max` (500), `batch_bytes` (`1MiB`), `batch_wait` (`1s`), `retry_min` (`1s`), `retry_max` (`5m`), `modules` |
+| `[webhook]` | `url` (unset: no webhook), `secret`, `timeout` (`30s`), `allow` (CIDRs) |
+| `[s3]` | `bucket` (unset: no S3), `endpoint`, `region` (`us-east-1`), `access_key_id`, `secret_access_key`, `session_token`, `prefix` (`events/`), `force_path_style` (false) |
+| `[file]` | `path` (unset: no file), `rotate_bytes` (`100MiB`) |
+
+## Metrics
+
+`haraka_events_written_total{type}`, `haraka_events_dropped_total{reason}`, `haraka_events_sent_total{sink}`,
+`haraka_event_batches_failed_total{sink}`, `haraka_events_backlog_bytes{sink}`, `haraka_events_log_bytes`
+(docs/METRICS.md).
+
+## Depends on / used by
+
+- Depends on: `@haraka/core` (`EventSink`, public-net), `@haraka/queue` and `@haraka/outbound` (channel types),
+  `@haraka/blob-s3` (the S3 client), `@haraka/config`.
+- Used by: `haraka-suite` (`bulk-events` service).
+
+## Tests
+
+```sh
+timeout 120 npm run test:file -- plugins/bulk-events/test/*.test.ts packages/kernel/suite/test/bulk-events.test.ts
+node bench/outbound/run.ts --only v4 --events   # the drain with export on; without --events: off
+```
+
+`crash.test.ts` kills an exporting process while a batch is in flight and checks that a restart ships every event,
+repeats keeping their ids.
+
+## Limits and gaps
+
+- RFC 5965 ARF feedback-loop parsing, `fbl` events and suppression lists are not built yet.
+- The file sink does not compress rotated files; S3 objects are not gzipped.

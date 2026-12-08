@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import diagnostics_channel from 'node:diagnostics_channel'
 import { test } from 'node:test'
 import type { Address, Clock, QueueId, TraceId } from '@haraka/core'
 import type {
@@ -6,6 +7,7 @@ import type {
   Destination,
   EnqueueRequest,
   Lease,
+  QueueChannels,
   QueueItem,
   QueueRecipient,
   QueueStore,
@@ -205,6 +207,27 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     const back = (await (await q.restart(opts)).get((bounce as QueueItem).id)) as QueueItem
     assert.equal(back.mailFrom.isNull(), true)
     assert.equal(back.mailFrom.format(), '<>')
+  })
+
+  t('enqueue publishes haraka:queue:queued once durable, with the Message-ID', async ({ store }) => {
+    const seen: QueueChannels['haraka:queue:queued'][] = []
+    const onQueued = (m: unknown) => void seen.push(m as QueueChannels['haraka:queue:queued'])
+    diagnostics_channel.subscribe('haraka:queue:queued', onQueued)
+    try {
+      const body = `Subject: s\r\nMessage-ID:\r\n <a.1@example.org>\r\n\r\nMessage-ID: <not@body>\r\n`
+      const items = await store.enqueue(request({ rcpts: ['a@one.example', 'b@two.example'], body }))
+      assert.equal(seen.length, 1)
+      assert.deepEqual(
+        seen[0]?.items.map((i) => i.id),
+        items.map((i) => i.id),
+      )
+      assert.equal(seen[0]?.messageId, '<a.1@example.org>')
+      assert.equal(await readBody(await store.body((items[0] as QueueItem).id)), body)
+      await store.enqueue(request({ rcpts: ['c@one.example'] }))
+      assert.equal(seen[1]?.messageId, null)
+    } finally {
+      diagnostics_channel.unsubscribe('haraka:queue:queued', onQueued)
+    }
   })
 
   t(

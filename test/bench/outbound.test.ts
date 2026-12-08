@@ -26,6 +26,8 @@ describe('outbound benchmark', () => {
     assert.ok((results[0]?.connections ?? 0) <= 2)
     const only = await main(['--messages', '2', '--only', 'v4', '--queue', 'memory', '--shaping'])
     assert.equal(only.length, 1)
+    const events = await main(['--messages', '2', '--only', 'v4', '--events'])
+    assert.equal(events[0]?.messages, 2)
   })
 
   it('reports a v3 that exits, a v3 that delivers nothing in time, and a failing v4 run', async () => {

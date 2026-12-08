@@ -9,6 +9,7 @@ import { type Cancellable, type Clock, createLogger, HarakaError, type Logger, t
 import type { Destination, EnqueueRequest, QueueItem, QueueRecipient, TrafficClass } from './item.ts'
 import type { QueueState } from './store.ts'
 import type { AttemptEnd } from './outbound.ts'
+import { queuedEvents } from './events.ts'
 import {
   CorruptFileError,
   decodeNative,
@@ -1049,6 +1050,7 @@ export class FsQueueStore implements QueueStore {
       ...(req.holdUntil === undefined ? {} : { holdUntil: req.holdUntil }),
     }))
     const files = stored.map((item) => ({ item, tmp: this.#tmpName(), header: encodeHeader(encodeNative(item)) }))
+    const queued = queuedEvents(req.body)
     const handles: FileHandle[] = []
     const published: string[] = []
     let size = 0
@@ -1078,7 +1080,7 @@ export class FsQueueStore implements QueueStore {
         )
         first = false
       }
-      const reader = req.body.getReader()
+      const reader = queued.body.getReader()
       try {
         for (;;) {
           const { done, value } = await reader.read()
@@ -1152,6 +1154,7 @@ export class FsQueueStore implements QueueStore {
     }
     this.#announce(owned)
     if (next > now && owned.length) this.#armAt(next)
+    queued.publish(items)
     return items
   }
 

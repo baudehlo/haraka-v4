@@ -117,6 +117,19 @@ scheduling process, held copies where the removal happened).
 | `haraka_retention_runs_total` | counter | `mode`, `result` | Runs: `run` or `dry-run`; `ok`, or `error` (an account failed, or the run did). Alert when no `ok` run arrives within the interval. |
 | `haraka_retention_exports_total` | counter | `result` | Mailbox exports: `done` or `failed`. |
 
+## Event export
+
+`@haraka/bulk-events`, with the `bulk-events` service and a sink in bulk-events.ini. Each process counts its own log.
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `haraka_events_written_total` | counter | `type` | Events written to the log |
+| `haraka_events_dropped_total` | counter | `reason` | Events not exported: `full` (past `max_bytes`), `error` (the write failed) |
+| `haraka_events_sent_total` | counter | `sink` | Events a sink acknowledged |
+| `haraka_event_batches_failed_total` | counter | `sink` | Batches a sink failed to take (each is retried) |
+| `haraka_events_backlog_bytes` | gauge | `sink` | Log bytes a sink has not acknowledged |
+| `haraka_events_log_bytes` | gauge | | Bytes of the log on disk |
+
 ## Failures
 
 Registered where the failure is handled, not through a channel.
