@@ -91,6 +91,13 @@ export const outboundConfigShape = {
     /** From address of report mail; `noreply-tlsrpt@<me>` when unset. */
     from: 'string?',
   },
+  /**
+   * Traffic shaping by MX site, egress source pools and automated backoff, from config/shaping.yaml (or .json) over
+   * the shipped baseline. Off: concurrency per destination only, as v3.
+   */
+  shaping: {
+    enabled: 'bool=false',
+  },
   /** Smarthost for all remote mail. */
   relay: {
     host: 'host?',
@@ -173,6 +180,7 @@ export const outboundConfigSchema = preprocess(schema(outboundConfigShape), with
 
 export interface ServiceSettings extends RunnerSettings {
   readonly enabled: boolean
+  readonly shaping: boolean
   readonly preference: AddressPreference
   readonly localMxOk: boolean
   readonly mxAddressLimit: number
@@ -210,6 +218,7 @@ export function toSettings(
   const lower = (list: readonly string[]) => list.map((d) => d.toLowerCase())
   return {
     enabled: c.main.enabled,
+    shaping: c.shaping.enabled,
     me,
     maxConnections: c.main.max_connections,
     maxPerDestination: c.main.max_per_destination,

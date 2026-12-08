@@ -50,11 +50,14 @@ export class ConnectionPool {
     return null
   }
 
-  /** Parks a connection after a transaction; closes it when spent or over the idle limit. */
-  give(key: string, client: SmtpClient): void {
+  /**
+   * Parks a connection after a transaction; closes it when spent or over the idle limit. `maxMessages` replaces the
+   * pool's own limit for this connection (a site's `max_deliveries_per_connection`).
+   */
+  give(key: string, client: SmtpClient, maxMessages = this.#opts.maxMessages): void {
     if (client.closed) return
     const list = this.#idle.get(key) ?? []
-    if (this.#closed || client.messages >= this.#opts.maxMessages || list.length >= this.#opts.maxIdlePerKey) {
+    if (this.#closed || client.messages >= maxMessages || list.length >= this.#opts.maxIdlePerKey) {
       void client.quit()
       return
     }

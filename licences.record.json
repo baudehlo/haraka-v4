@@ -878,6 +878,9 @@
   "side-channel-weakmap": [
     "MIT"
   ],
+  "smol-toml": [
+    "BSD-3-Clause"
+  ],
   "split2": [
     "ISC"
   ],

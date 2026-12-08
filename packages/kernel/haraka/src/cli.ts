@@ -20,12 +20,14 @@ import type { HarakaExtension } from './extension.ts'
 import { SUITE_COMMANDS, SUITE_HINT, suitePluginMissing } from './suite-names.ts'
 import type { Server } from './server.ts'
 import { supervise, supervisedWorker, WORKER_READY } from './supervisor.ts'
+import { shapingCommand } from './shaping-import.ts'
 import * as v3 from './v3-cli.ts'
 
 const USAGE_HEAD = `usage:
   haraka -c <dir>                 run the server (config in <dir>/config)
   haraka config check [-c <dir>]  validate the configuration
-  haraka explain <id> [-c <dir>]  every decision and change for a transaction or queue id`
+  haraka explain <id> [-c <dir>]  every decision and change for a transaction or queue id
+  haraka shaping import kumo <shaping.toml>...   KumoMTA shaping files as config/shaping.yaml, on stdout`
 const USAGE_TAIL = `  haraka --version
 v3 compatibility:
   haraka -l [-c <dir>]            list the plugins available
@@ -225,6 +227,7 @@ export async function main(
     io.err(`haraka ${argv[0]} is a haraka-suite command: ${SUITE_HINT}\n`)
     return 2
   }
+  if (argv[0] === 'shaping') return shapingCommand(argv.slice(1), io)
   const v3Result = await v3.dispatch(argv, io)
   if (v3Result !== null) return v3Result
   const { values, positionals } = parseArgs({

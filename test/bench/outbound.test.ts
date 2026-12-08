@@ -24,7 +24,7 @@ describe('outbound benchmark', () => {
     )
     assert.ok(results.every((r) => r.msgPerSec > 0 && r.cpuMsPerMsg > 0))
     assert.ok((results[0]?.connections ?? 0) <= 2)
-    const only = await main(['--messages', '2', '--only', 'v4', '--queue', 'memory'])
+    const only = await main(['--messages', '2', '--only', 'v4', '--queue', 'memory', '--shaping'])
     assert.equal(only.length, 1)
   })
 

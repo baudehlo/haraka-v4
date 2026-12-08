@@ -42,7 +42,8 @@ node bench/suite.ts [--reps 5] [--areas smtp,outbound,mailbox,imap,imaptest] [--
 
 - `node bench/v4-run.ts [--only a,b] [--duration 10] [--baseline result.json]` — the SMTP scenarios once per target,
   with the 05 §8.4 verdict (fails on a v4/v3 ratio below 1.0).
-- `node bench/outbound/run.ts [--messages 2000] [--size 4096] [--concurrency 10] [--queue fs|memory] [--only v3|v4]`.
+- `node bench/outbound/run.ts [--messages 2000] [--size 4096] [--concurrency 10] [--queue fs|memory] [--only v3|v4]
+  [--shaping]`; `--shaping` runs v4 with traffic shaping on (shipped rules, no lower limit), for an A/B of its cost.
 - `node bench/mailbox/run.ts [--accounts 1] [--duration 10] [--conns 50] [--size 4096] [--store-processes 2]
   [--deliver-concurrency n] [--queue-fsync false] [--nodes n] [--port 24700]` — one JSON line: SMTP msg/s, delivered msg/s, CPU ms per delivered
   message (server and its store processes), drain time.

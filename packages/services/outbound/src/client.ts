@@ -332,9 +332,9 @@ export class SmtpClient {
     this.bodyUsed = false
     this.messages++
     this.#submit({ type: 'send', commands })
-    const mail = await this.#reply('transaction')
+    const mail = this.#closing(await this.#reply('transaction'))
     const rcpts: Reply[] = []
-    for (const _ of env.rcpts) rcpts.push(await this.#reply('transaction'))
+    for (const _ of env.rcpts) rcpts.push(this.#closing(await this.#reply('transaction')))
     const data = await this.#reply('transaction')
     const accepted = ok(mail) ? rcpts.filter(ok).length : 0
     if (data.code !== 354) return { mail, rcpts, final: accepted ? data : null, lmtp: null }
@@ -373,6 +373,16 @@ export class SmtpClient {
     }
     const final = await this.#reply('transaction', this.#opts.timeouts.dataEndMs)
     return { mail, rcpts, final: accepted ? final : null, lmtp: null }
+  }
+
+  /**
+   * RFC 5321 §3.8: a 421 means the server is closing the channel, so no reply follows; the transaction fails with the
+   * 421 itself, which says why (a provider's rate limit), instead of with the lost connection that comes next.
+   */
+  #closing(reply: Reply): Reply {
+    if (reply.code !== 421) return reply
+    this.close('421 from peer')
+    throw new SmtpFailure('transaction', reply, true)
   }
 
   /** One command and its reply: `smtp_proxy` steps a transaction as its own client's commands arrive. */

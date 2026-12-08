@@ -180,6 +180,21 @@ describe('SmtpTransport against a v4-engine peer', () => {
     )
   })
 
+  it('keeps the reply of a peer that answers 421 to MAIL or RCPT and closes (RFC 5321 §3.8)', async () => {
+    for (const pipelining of [true, false]) {
+      const rcpt421 = await sink({
+        pipelining,
+        onRcpt: () => ({ code: 421, enhanced: '4.7.28', lines: ['rate limited'] }),
+      })
+      const r = await send({ 'mx.example.test': rcpt421.port }, [mx('mx.example.test')])
+      assert.deepEqual(outcomes(r), ['b@example.test:deferred:421'])
+      assert.deepEqual(r.results[0]?.reply.lines, ['rate limited'])
+    }
+    const mail421 = await sink({ onMail: () => ({ code: 421, enhanced: '4.7.0', lines: ['closing'] }) })
+    const r = await send({ 'mx.example.test': mail421.port }, [mx('mx.example.test')])
+    assert.equal(r.results[0]?.reply.enhanced, '4.7.0')
+  })
+
   it('a refused MAIL or end of data applies to every recipient', async () => {
     const mail451 = await sink({ onMail: () => ({ code: 451, enhanced: '4.3.0', lines: ['try later'] }) })
     assert.deepEqual(outcomes(await send({ 'mx.example.test': mail451.port }, [mx('mx.example.test')])), [

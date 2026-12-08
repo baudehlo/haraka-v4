@@ -4,14 +4,19 @@ import path from 'node:path'
 import { createKernel, createLogger, type HookTable, ServiceRegistry, type TraceId } from '@haraka/core'
 import { createFsQueueStore, type OutboundHooks, type OutboundTransport } from '@haraka/queue'
 import {
+  compileShaping,
   ConnectionPool,
   envelopeAddress,
+  MemoryShapingCoordinator,
   OutboundRunner,
   outboundHookTable,
+  SHAPING_BASELINE,
   SmtpTransport,
   socketDialer,
   TlsReportCollector,
+  TrafficShaper,
 } from '@haraka/outbound'
+import { parse } from 'yaml'
 import { zoneResolver } from '../../conformance/outbound/fake-dns.ts'
 import { memoryQueue } from '../../conformance/outbound/memory-queue.ts'
 
@@ -25,6 +30,8 @@ export interface V4Run {
   readonly messages: number
   readonly size: number
   readonly concurrency: number
+  /** Traffic shaping on, with the shipped rules and no limit below `concurrency`: its cost on the same drain. */
+  readonly shaping?: boolean
 }
 
 export const MESSAGE = (i: number, size: number) =>
@@ -69,6 +76,18 @@ export async function runV4(o: V4Run): Promise<{ ms: number; cpuMs: number; rssM
       'mx.bench.test': { A: ['127.0.0.1'] },
     })
     const pool = new ConnectionPool({ maxMessages: 1000, idleMs: 5000, maxIdlePerKey: o.concurrency })
+    const backend = new MemoryShapingCoordinator()
+    const shaper = o.shaping
+      ? new TrafficShaper({
+          dns,
+          shaping: compileShaping([
+            parse(fs.readFileSync(SHAPING_BASELINE, 'utf8')),
+            { version: 1, default: { max_connections: o.concurrency, max_deliveries_per_connection: 1000 } },
+          ]),
+          backend,
+          log,
+        })
+      : null
     const smtp = new SmtpTransport({
       name: 'smtp',
       mode: 'smtp',
@@ -78,6 +97,7 @@ export async function runV4(o: V4Run): Promise<{ ms: number; cpuMs: number; rssM
       localMxOk: true,
       timeouts: { connectMs: 5000, greetingMs: 30_000, commandMs: 30_000, dataEndMs: 30_000 },
       dialer: (target, handler, l, signal) => socketDialer({ ...target, port: o.port }, handler, l, signal),
+      ...(shaper && { egress: () => shaper }),
     })
     const runner = new OutboundRunner({
       store,
@@ -108,6 +128,7 @@ export async function runV4(o: V4Run): Promise<{ ms: number; cpuMs: number; rssM
         quarantineAfterCrashes: 3,
       }),
       log,
+      ...(shaper && { shaper: () => shaper }),
     })
     const cpu0 = process.cpuUsage()
     const t0 = performance.now()
@@ -120,6 +141,8 @@ export async function runV4(o: V4Run): Promise<{ ms: number; cpuMs: number; rssM
     await runner.drain(1000)
     await pool.close()
     await store.close()
+    shaper?.close()
+    backend.close()
     if (runner.counts.delivered !== o.messages)
       throw new Error(`v4 delivered ${runner.counts.delivered} of ${o.messages}`)
     return {

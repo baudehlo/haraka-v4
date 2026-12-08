@@ -117,7 +117,7 @@ import {
 import { BodyBudget } from './smtp/body.ts'
 import { createSmtpHandler } from './smtp/handler.ts'
 import { createWorkerMetricsBridge, firstProcess, supervisedWorker } from './supervisor.ts'
-import { dkimSignPlugin, outboundService } from '@haraka/outbound'
+import { dkimSignPlugin, ipcShapingBackend, outboundService } from '@haraka/outbound'
 import { rspamdCheck } from '@haraka/rspamd'
 import { clamavCheck } from '@haraka/clamav'
 import { externalPlugins } from '@haraka/external'
@@ -425,7 +425,16 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   const builtin: Record<string, ServiceFactory> = {
     smtp: smtpService,
     // dkim_sign.ini keys_dir is relative to the config directory, as for dkim_sign
-    outbound: outboundService({ ...(configDir !== null && { configDir }), beforeQueue: transEmail }),
+    // the IPC backend listens on the process channel, so it is made only when outbound is one of the services
+    outbound: (c) =>
+      outboundService({
+        ...(configDir !== null && { configDir }),
+        beforeQueue: transEmail,
+        ...(supervisedWorker() &&
+          typeof process.send === 'function' && {
+            shaping: { backend: ipcShapingBackend(), workers: Number(process.env.HARAKA_WORKERS) || 1 },
+          }),
+      })(c),
     ...extensionServices,
   }
   try {

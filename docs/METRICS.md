@@ -63,6 +63,16 @@ consumer domain; `other`; `local` for the store): never a domain.
 | `haraka_delivery_attempt_duration_seconds` | histogram | `step` | Time of one attempt (connection, TLS, the SMTP session). |
 | `haraka_delivery_latency_seconds` | histogram | `provider` | Queued to delivered: the item's age when a recipient was delivered, retries included. |
 
+Traffic shaping (outbound.ini `[shaping] enabled`; labels are never a site or domain):
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `haraka_outbound_shaping_delayed_total` | counter | `reason` | Attempts put off by traffic shaping (`connections`, `rate`, `connection_rate`, `suspended`, `warmup`, `disabled`). |
+| `haraka_outbound_shaping_matches_total` | counter | `action` | Replies that matched a shaping automation rule. |
+| `haraka_outbound_shaping_overrides` | gauge | `action` | Live shaping overrides (`throttle`, `suspend`, `suspend_site`, `suspend_source`). |
+| `haraka_outbound_egress_attempts_total` | counter | `source` | Attempts per egress source (shaping on). |
+
+
 ## HTTP
 
 The shared HTTP(S) listener (admin API, JMAP, webmail, autoconfig, DAV): one event per request once answered.

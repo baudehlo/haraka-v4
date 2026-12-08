@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import type { QueueItem } from '@haraka/queue'
+import {
+  choosePool,
+  compileShaping,
+  envelopeAddress,
+  type EgressSource,
+  SendCounter,
+  WeightedRotation,
+  warmupCaps,
+} from '../src/index.ts'
+
+const s = compileShaping([
+  {
+    version: 1,
+    sources: { a: {}, b: {}, c: {} },
+    pools: { bulk: ['a'], trans: ['b'], vip: ['c'], tenant: ['a', 'b'] },
+    pool_selection: {
+      header: 'X-Haraka-Pool',
+      tenants: { acme: 'tenant' },
+      sender_domains: { 'news.test': 'bulk' },
+      domains: { 'gmail.test': 'trans' },
+    },
+  },
+])
+
+const item = (o: { tenant?: string; from?: string; to?: string; auth?: boolean }) =>
+  ({
+    tenant: o.tenant ?? null,
+    mailFrom: envelopeAddress(o.from ?? 'a@src.test'),
+    destination: { class: 'remote', domain: o.to ?? 'x.test', transport: 'smtp', relay: null },
+    origin: { session: null, txn: null, remoteIp: null, auth: o.auth ? { user: 'u', mechanism: 'PLAIN' } : null },
+  }) as unknown as QueueItem
+
+describe('choosePool', () => {
+  const pick = (i: QueueItem, header: string | null = null) => choosePool(s.poolSelection, s.pools, i, header)
+
+  it('honours the pool header from an authenticated sender only', () => {
+    assert.equal(pick(item({ auth: true }), ' vip '), 'vip')
+    assert.equal(pick(item({ auth: false }), 'vip'), 'default')
+    assert.equal(pick(item({ auth: true }), 'nosuch'), 'default')
+    assert.equal(pick(item({ auth: true }), ''), 'default')
+  })
+
+  it('falls back by tenant, sender domain, recipient domain, then the default', () => {
+    assert.equal(pick(item({ tenant: 'acme', from: 'x@news.test', to: 'gmail.test' })), 'tenant')
+    assert.equal(pick(item({ tenant: 'other', from: 'x@NEWS.test', to: 'gmail.test' })), 'bulk')
+    assert.equal(pick(item({ from: '', to: 'Gmail.test' })), 'trans')
+    assert.equal(pick(item({})), 'default')
+  })
+})
+
+describe('warm-up', () => {
+  const DAY = 86_400_000
+  const src = (warmup: EgressSource['warmup']): EgressSource => ({
+    name: 'a',
+    address: null,
+    ehlo: null,
+    enabled: true,
+    warmup,
+  })
+  const start = Date.parse('2026-12-01T00:00:00Z')
+  const steps = [
+    { day: 1, perHour: 10, perDay: 50 },
+    { day: 3, perHour: null, perDay: 500 },
+  ]
+
+  it('caps by the step of the day, from day 1 until the schedule ends', () => {
+    const a = src({ start, steps })
+    assert.deepEqual(warmupCaps(a, start - DAY), { perHour: 10, perDay: 50 })
+    assert.deepEqual(warmupCaps(a, start + DAY), { perHour: 10, perDay: 50 })
+    assert.deepEqual(warmupCaps(a, start + 2 * DAY), { perHour: null, perDay: 500 })
+    assert.equal(warmupCaps(a, start + 3 * DAY), null)
+    assert.equal(warmupCaps(src(null), start), null)
+    assert.equal(warmupCaps(src({ start, steps: [] }), start), null)
+  })
+
+  it('counts per UTC hour and day and says how long to wait', () => {
+    const c = new SendCounter()
+    const t = start + 3_600_000 * 5 + 600_000
+    const caps = { perHour: 2, perDay: 3 }
+    assert.equal(c.waitMs(caps, t), 0)
+    c.add(t)
+    c.add(t)
+    assert.equal(c.waitMs(caps, t), 3_000_000)
+    c.add(t + 3_600_000)
+    assert.equal(c.hourCount, 1)
+    assert.equal(c.waitMs(caps, t + 3_600_000), DAY - 6 * 3_600_000 - 600_000)
+    assert.equal(c.waitMs(caps, start + DAY), 0)
+    assert.equal(c.waitMs({ perHour: null, perDay: null }, t), 0)
+  })
+})
+
+describe('WeightedRotation', () => {
+  it('spreads picks by weight without bursts', () => {
+    const r = new WeightedRotation()
+    const members = [
+      { source: 'a', weight: 3 },
+      { source: 'b', weight: 1 },
+    ]
+    const picks = Array.from({ length: 8 }, () => r.pick(members))
+    assert.deepEqual(picks, ['a', 'a', 'b', 'a', 'a', 'a', 'b', 'a'])
+  })
+
+  it('leaves out members that cannot take mail now', () => {
+    const r = new WeightedRotation()
+    assert.equal(r.pick([]), null)
+    assert.equal(r.pick([{ source: 'b', weight: 1 }]), 'b')
+  })
+})

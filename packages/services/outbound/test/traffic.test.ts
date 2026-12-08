@@ -1,0 +1,374 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import type { Counter, Gauge, Metrics } from '@haraka/core'
+import type { QueueItem } from '@haraka/queue'
+import { createTestKernel } from '@haraka/testing'
+import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
+import {
+  compileShaping,
+  envelopeAddress,
+  MemoryShapingCoordinator,
+  type Reservation,
+  type ShapingBackend,
+  type ShapingOverride,
+  type Site,
+  TrafficShaper,
+} from '../src/index.ts'
+
+const log = createTestKernel({ hooks: {}, plugins: [] }).log
+let n = 0
+const item = (o: { tenant?: string } = {}) =>
+  ({
+    id: `q${n++}`,
+    tenant: o.tenant ?? null,
+    mailFrom: envelopeAddress('a@src.test'),
+    destination: { class: 'remote', domain: 'x.test', transport: 'smtp', relay: null },
+    origin: { session: null, txn: null, remoteIp: null, auth: null },
+  }) as unknown as QueueItem
+
+const site: Site = { id: 'mx:mx.test', policy: null }
+
+/** A backend whose override list the test sets. */
+function manual(): ShapingBackend & { set(o: readonly ShapingOverride[]): void; reports: unknown[] } {
+  let live: readonly ShapingOverride[] = []
+  const subs = new Set<(o: readonly ShapingOverride[]) => void>()
+  const reports: unknown[] = []
+  return {
+    reports,
+    report: (e) => reports.push(e),
+    overrides: () => live,
+    subscribe(fn) {
+      subs.add(fn)
+      return () => subs.delete(fn)
+    },
+    set(o) {
+      live = o
+      for (const fn of subs) fn(o)
+    },
+    close() {},
+  }
+}
+
+const override = (o: Partial<ShapingOverride>): ShapingOverride => ({
+  id: 'x',
+  rule: 'r',
+  action: 'suspend',
+  source: 'a',
+  site: site.id,
+  set: {},
+  reason: '',
+  createdAt: 0,
+  expiresAt: 1_000_000,
+  triggers: 1,
+  ...o,
+})
+
+function recorder() {
+  const values: Record<string, number> = {}
+  const key = (name: string, labels?: Readonly<Record<string, string>>) =>
+    `${name}${labels ? JSON.stringify(labels) : ''}`
+  const counter = (name: string): Counter => ({
+    inc: (labels, by = 1) => {
+      values[key(name, labels)] = (values[key(name, labels)] ?? 0) + by
+    },
+  })
+  const gauge = (name: string): Gauge => ({
+    set: (v, labels) => {
+      values[key(name, labels)] = v
+    },
+    inc() {},
+    dec() {},
+  })
+  const metrics: Metrics = { counter, gauge, histogram: () => ({ observe() {} }) }
+  return { metrics, values }
+}
+
+function shaper(
+  doc: object,
+  o: { now?: { t: number }; backend?: ShapingBackend; workers?: number; metrics?: Metrics } = {},
+) {
+  const now = o.now ?? { t: 0 }
+  return new TrafficShaper({
+    dns: zoneResolver({}),
+    shaping: compileShaping([{ version: 1, ...doc }]),
+    backend: o.backend ?? manual(),
+    now: () => now.t,
+    log,
+    ...(o.workers && { workers: o.workers }),
+    ...(o.metrics && { metrics: o.metrics }),
+  })
+}
+
+const two = { sources: { a: { address: '192.0.2.1', ehlo: 'a.out.test' }, b: { address: '192.0.2.2' } } }
+const reserved = (r: ReturnType<TrafficShaper['reserve']>) => {
+  assert.ok(!('waitMs' in r), `no room: ${JSON.stringify(r)}`)
+  return r as Reservation
+}
+
+describe('TrafficShaper', () => {
+  it('has room for every source of the site and rotates through the pool', () => {
+    const s = shaper({ default: { max_connections: 2 }, ...two })
+    assert.deepEqual(s.room(site), { n: 4, waitMs: 0 })
+    const items = [item(), item(), item(), item()]
+    const picks = items.map((i) => reserved(s.reserve(site, i, 'default')).source.name)
+    assert.deepEqual(picks, ['a', 'b', 'a', 'b'])
+    assert.deepEqual(s.room(site), { n: 0, waitMs: Number.POSITIVE_INFINITY })
+    assert.deepEqual(s.reserve(site, item(), 'default'), { waitMs: 1000, reason: 'connections' })
+    s.release(items[0] as QueueItem)
+    s.release(items[0] as QueueItem)
+    assert.equal(s.room(site).n, 1)
+    s.close()
+  })
+
+  it('counts leased attempts that have no path yet', () => {
+    const s = shaper({ default: { max_connections: 3 } })
+    s.hold(site, 2)
+    assert.equal(s.room(site).n, 1)
+    s.hold(site, -2)
+    assert.equal(s.room(site).n, 3)
+    s.close()
+  })
+
+  it('caps the site over all sources', () => {
+    const s = shaper({ default: { max_connections: 5, max_site_connections: 3 }, ...two })
+    assert.equal(s.room(site).n, 3)
+    for (let i = 0; i < 3; i++) reserved(s.reserve(site, item(), 'default'))
+    assert.equal(s.room(site).n, 0)
+    assert.deepEqual(s.reserve(site, item(), 'default'), { waitMs: 1000, reason: 'connections' })
+    s.close()
+  })
+
+  it('puts an attempt off until the message rate allows it', () => {
+    const now = { t: 0 }
+    const s = shaper({ default: { max_message_rate: '2/s' } }, { now })
+    assert.equal(s.room(site).n, 2)
+    reserved(s.reserve(site, item(), 'default'))
+    reserved(s.reserve(site, item(), 'default'))
+    assert.deepEqual(s.room(site), { n: 0, waitMs: 500 })
+    assert.deepEqual(s.reserve(site, item(), 'default'), { waitMs: 500, reason: 'rate' })
+    now.t = 500
+    reserved(s.reserve(site, item(), 'default'))
+    s.close()
+  })
+
+  it('skips a disabled source and one past its warm-up cap', () => {
+    const now = { t: Date.parse('2026-12-01T10:30:00Z') }
+    const s = shaper(
+      {
+        sources: {
+          a: { enabled: false },
+          b: { warmup: { start: '2026-12-01', schedule: [{ day: 1, per_hour: 1 }] } },
+        },
+      },
+      { now },
+    )
+    const r = reserved(s.reserve(site, item(), 'default'))
+    assert.equal(r.source.name, 'b')
+    s.release(item())
+    assert.deepEqual(s.reserve(site, item(), 'default'), { waitMs: 1_800_000, reason: 'warmup' })
+    assert.deepEqual(s.room(site), { n: 0, waitMs: 1_800_000 })
+    s.close()
+  })
+
+  it('applies suspensions and throttles from the backend', () => {
+    const backend = manual()
+    const { metrics, values } = recorder()
+    const s = shaper({ default: { max_connections: 4 }, ...two }, { backend, metrics })
+    backend.set([override({ action: 'suspend' })])
+    assert.equal(s.room(site).n, 4, 'a is suspended at this site; b has 4')
+    assert.equal(reserved(s.reserve(site, item(), 'default')).source.name, 'b')
+    backend.set([override({ action: 'suspend_source', site: null, source: 'b' })])
+    assert.equal(reserved(s.reserve(site, item(), 'default')).source.name, 'a')
+    backend.set([override({ action: 'suspend_site', source: null })])
+    assert.deepEqual(s.reserve(site, item(), 'default'), { waitMs: 1_000_000, reason: 'suspended' })
+    assert.deepEqual(s.room({ id: 'other', policy: null }).n, 8)
+    backend.set([
+      override({ action: 'throttle', set: { maxConnections: 1 } }),
+      override({ action: 'throttle', set: { maxConnections: 2, maxMessageRate: { count: 1, perMs: 1000 } } }),
+      override({ action: 'throttle', source: 'b', expiresAt: 0, set: { maxConnections: 1 } }),
+    ])
+    assert.deepEqual(s.limits(site, 'a'), { maxConnections: 1, maxMessageRate: { count: 1, perMs: 1000 } })
+    assert.deepEqual(s.limits(site, 'b'), { maxConnections: 4 }, 'an ended throttle no longer applies')
+    assert.equal(values['outbound_shaping_overrides{"action":"throttle"}'], 3)
+    assert.equal(values['outbound_shaping_delayed_total{"reason":"suspended"}'], 1)
+    assert.equal(values['outbound_egress_attempts_total{"source":"b"}'], 1)
+    s.close()
+  })
+
+  it("shares each limit among the host's workers", () => {
+    const s = shaper(
+      {
+        default: {
+          max_connections: 5,
+          max_site_connections: 9,
+          max_message_rate: '10/s',
+          max_connection_rate: '4/s',
+          max_deliveries_per_connection: 7,
+        },
+      },
+      { workers: 4 },
+    )
+    assert.deepEqual(s.limits(site, 'default'), {
+      maxConnections: 2,
+      maxSiteConnections: 3,
+      maxConnectionRate: { count: 1, perMs: 1000 },
+      maxMessageRate: { count: 2.5, perMs: 1000 },
+      maxDeliveriesPerConnection: 7,
+    })
+    assert.deepEqual(shaper({}, { workers: 4 }).limits(site, 'default'), {})
+    s.close()
+  })
+
+  it('answers the transport: EHLO name, connection rate, transactions per connection', async () => {
+    const s = shaper({ default: { max_connection_rate: '50/s', max_deliveries_per_connection: 3 }, ...two })
+    const i = item()
+    assert.equal(s.maxMessages(i), undefined)
+    await s.connect(i)
+    reserved(s.reserve(site, i, 'default'))
+    assert.equal(s.maxMessages(i), 3)
+    assert.equal(s.ehlo('192.0.2.1'), 'a.out.test')
+    assert.equal(s.ehlo('192.0.2.2'), undefined)
+    assert.equal(s.ehlo(undefined), undefined)
+    const t0 = Date.now()
+    // the shaper's clock is frozen at 0, so only a real clock lets tokens grow back: use one
+    const live = new TrafficShaper({
+      dns: zoneResolver({}),
+      shaping: compileShaping([{ version: 1, default: { max_connection_rate: '50/s' } }]),
+      backend: manual(),
+      log,
+    })
+    const j = item()
+    reserved(live.reserve(site, j, 'default'))
+    for (let k = 0; k < 50; k++) await live.connect(j)
+    await live.connect(j)
+    assert.ok(Date.now() - t0 >= 15)
+    live.close()
+    // one connection a minute: the second waits until aborted, however slow this machine is
+    const slow = new TrafficShaper({
+      dns: zoneResolver({}),
+      shaping: compileShaping([{ version: 1, default: { max_connection_rate: '1/min' } }]),
+      backend: manual(),
+      log,
+    })
+    const k = item()
+    reserved(slow.reserve(site, k, 'default'))
+    await slow.connect(k)
+    const ac = new AbortController()
+    const waiting = slow.connect(k, ac.signal)
+    ac.abort(new Error('stop'))
+    await assert.rejects(waiting, /stop/)
+    slow.close()
+    s.close()
+  })
+
+  it('reports replies that match an automation rule', () => {
+    const backend = new MemoryShapingCoordinator(() => 0)
+    const s = shaper(
+      {
+        default: {
+          automation: [
+            { match: '^421 4\\.7\\.28 ', action: 'throttle', max_connections: 1, duration: '10m', threshold: 2 },
+          ],
+        },
+      },
+      { backend },
+    )
+    const i = item()
+    s.observe(i, [{ code: 421, enhanced: '4.7.28', lines: ['slow'] }])
+    reserved(s.reserve(site, i, 'default'))
+    const reply = { code: 421, enhanced: '4.7.28' as const, lines: ['slow'] }
+    s.observe(i, [reply, { code: 250, lines: ['ok'] }])
+    assert.deepEqual(backend.overrides(), [])
+    s.observe(i, [reply])
+    assert.deepEqual(
+      backend.overrides().map((o) => [o.action, o.source, o.site, o.set.maxConnections]),
+      [['throttle', 'default', site.id, 1]],
+    )
+    assert.equal(s.limits(site, 'default').maxConnections, 1)
+    s.close()
+    backend.close()
+  })
+
+  it('wakes one waiter on a release or after its wait, which hands leftover room on, and all on new rules', async () => {
+    const s = shaper({ default: { max_connections: 1 } })
+    const woke: string[] = []
+    const i = item()
+    reserved(s.reserve(site, i, 'default'))
+    s.wait(site, 'd1', () => woke.push('d1'), Number.POSITIVE_INFINITY)
+    s.wait(site, 'd2', () => woke.push('d2'), Number.POSITIVE_INFINITY)
+    s.wait(site, 'd1', () => woke.push('d1 again'), Number.POSITIVE_INFINITY)
+    s.release(i)
+    assert.deepEqual(woke, ['d1 again'], 'one entry per key, and one waiter per release')
+    s.passOn(site)
+    assert.deepEqual(woke, ['d1 again', 'd2'])
+    s.passOn(site)
+    const j = item()
+    reserved(s.reserve(site, j, 'default'))
+    s.wait(site, 'd3', () => woke.push('d3'), Number.POSITIVE_INFINITY)
+    s.passOn(site)
+    assert.equal(woke.length, 2, 'no room to hand on')
+    s.release(j)
+    s.wait(site, 'late', () => woke.push('late'), 10_000)
+    s.wait(site, 'timer', () => woke.push('timer'), 5)
+    s.wait(site, 'later', () => woke.push('later'), 50)
+    await new Promise((r) => setTimeout(r, 30))
+    assert.deepEqual(woke.slice(3), ['late'], 'the earliest wait fires and wakes the first waiter')
+    s.setShaping(compileShaping([]))
+    assert.deepEqual(woke.slice(4), ['timer', 'later'])
+    s.wait(site, 'never', () => woke.push('never'), 5)
+    s.close()
+    await new Promise((r) => setTimeout(r, 20))
+    assert.ok(!woke.includes('never'))
+  })
+
+  it('forgets idle paths past its bound', () => {
+    const s = shaper({ default: { max_message_rate: '1/s' } })
+    const i = item()
+    reserved(s.reserve(site, i, 'default'))
+    for (let k = 0; k < 10_001; k++) s.room({ id: `s${k}`, policy: null })
+    const sites = s.snapshot().sites.map((x) => x.site)
+    assert.ok(sites.includes(site.id), 'a path in use is kept')
+    assert.ok(sites.length < 10_001)
+    s.close()
+  })
+
+  it('shows sources, pools, sites and overrides', async () => {
+    const backend = manual()
+    const s = shaper(
+      {
+        default: { max_message_rate: '10/min' },
+        sources: { a: { address: '192.0.2.1', warmup: { start: '1970-01-01', schedule: [{ day: 1, per_day: 9 }] } } },
+      },
+      { backend },
+    )
+    backend.set([override({ action: 'throttle', set: { maxMessageRate: { count: 1, perMs: 60_000 } } })])
+    const i = item()
+    reserved(s.reserve(site, i, 'default'))
+    const snap = s.snapshot()
+    assert.deepEqual(snap.sources, [
+      {
+        name: 'a',
+        address: '192.0.2.1',
+        ehlo: null,
+        enabled: true,
+        blocked: null,
+        warmup: { perHour: null, perDay: 9 },
+        sent: { hour: 1, day: 1 },
+      },
+    ])
+    assert.deepEqual(snap.pools, { default: [{ source: 'a', weight: 1 }] })
+    assert.deepEqual(snap.sites, [
+      {
+        site: site.id,
+        active: 1,
+        domains: [],
+        paths: [{ source: 'a', active: 1, limits: { maxMessageRate: '1/min' } }],
+      },
+    ])
+    assert.equal(snap.overrides[0]?.set.maxMessageRate, '1/min')
+    assert.equal(s.reservation(i)?.pool, 'default')
+    assert.equal(s.pool(i, null), 'default')
+    assert.equal(s.shaping.sources.size, 1)
+    s.close()
+  })
+})
