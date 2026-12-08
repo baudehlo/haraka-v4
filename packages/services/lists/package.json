@@ -1,0 +1,26 @@
+{
+  "name": "@haraka/lists",
+  "version": "4.0.0-dev.0",
+  "private": true,
+  "description": "Mailing lists: posts, moderation, subscriptions, bounces, RFC 2369/2919/8058 headers, DMARC-safe From",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.22"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@haraka/auth": "*",
+    "@haraka/config": "^2.1.0",
+    "@haraka/core": "*",
+    "@haraka/deliver": "*",
+    "@haraka/message-index": "*",
+    "@haraka/queue": "*"
+  },
+  "files": [
+    "src",
+    "dist"
+  ]
+}
