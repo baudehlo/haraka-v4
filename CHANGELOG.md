@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- docs: keep only guides, references, plans
+- docs: add OPEN-QUESTIONS.md and BENCHMARKS.md
+- test: check docs paths and Markdown links
+- chore: drop decision ids from code and docs
 - fix(haraka): run pre_send_trans_email on DSNs
 - fix(cli): -c sets HARAKA for every command
 - fix(haraka): name haraka-suite for suite plugins
