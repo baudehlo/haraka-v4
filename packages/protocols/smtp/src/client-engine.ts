@@ -19,7 +19,8 @@ const TERMINATOR = Buffer.from('.\r\n')
 export const REPLY_LINE_MAX = 4096
 /** Total UTF-8 byte cap for one multi-line SMTP reply (v3 #3671). */
 export const REPLY_BYTES_MAX = 64 * 1024
-const REPLY_LINE = /^(\d{3})([ -])(.*)$/
+/** RFC 5321 §4.2: the text after the code is optional. */
+const REPLY_LINE = /^(\d{3})(?:([ -])(.*))?$/
 const ENHANCED = /^([245]\.\d{1,3}\.\d{1,3}) +/
 const PIPELINABLE = new Set<SmtpCommand['verb']>(['MAIL', 'RCPT', 'RSET'])
 

@@ -570,6 +570,27 @@ describe('SmtpTransport: hosts and failures', () => {
     assert.equal(s.messages.length, 0)
   })
 
+  it('tries the next MX after a reply it cannot parse (v3 #3697)', async () => {
+    const ssh = await rawPeer(() => '', 'SSH-2.0-OpenSSH_9.6')
+    const s = await sink()
+    const r = await send({ 'mx.example.test': ssh, 'backup.example.test': s.port }, [
+      mx('mx.example.test'),
+      mx('backup.example.test', { priority: 20 }),
+    ])
+    assert.deepEqual(outcomes(r), ['b@example.test:delivered:250'])
+  })
+
+  it('delivers to a peer whose replies carry no text (RFC 5321 §4.2, v3 #3697)', async () => {
+    const port = await rawPeer((line) => {
+      if (line === '.' || /^(EHLO|MAIL|RCPT)/.test(line)) return '250\r\n'
+      if (line === 'DATA') return '354\r\n'
+      if (line === 'QUIT') return '221\r\n'
+      return ''
+    }, '220')
+    const r = await send({ 'mx.example.test': port }, [mx('mx.example.test')])
+    assert.deepEqual(outcomes(r), ['b@example.test:delivered:250'])
+  })
+
   it('treats a garbled reply as a protocol error', async () => {
     const port = await rawPeer(() => 'garbage\r\n')
     const r = await send({ 'mx.example.test': port }, [mx('mx.example.test')])

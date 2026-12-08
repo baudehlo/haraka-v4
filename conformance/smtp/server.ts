@@ -179,7 +179,7 @@ export async function startMiniServer(opts: MiniServerOptions = {}): Promise<Run
             mode: opts.mode ?? 'smtp',
             extensions,
             maxCommandLine: 512,
-            maxDataLine: 992,
+            maxDataLine: 1000,
             maxMessageBytes: maxBytes,
             maxErrors: opts.maxErrors ?? 0,
             limits: {},

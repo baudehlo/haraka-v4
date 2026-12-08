@@ -1,6 +1,6 @@
 /**
- * Haraka v3.4.2 protocol and security tests (test/connection.js, test/plugins/tls.js; #3616, GHSA-rp4q-8m6x-c43c,
- * the STARTTLS injection fix, the header-injection fixes) ported to the sans-IO engine. Each `it` names the v3 test it
+ * Haraka v3.4.2 to 3.5.3 protocol and security tests (test/connection.js, test/plugins/tls.js; #3616, GHSA-rp4q-8m6x-c43c,
+ * the STARTTLS injection fix, the header-injection fixes, the RFC 5321 fixes of 3.5.x) ported to the sans-IO engine. Each `it` names the v3 test it
  * ports; where v3 tested an internal (soft pause, respond() bookkeeping) the port asserts the observable equivalent.
  */
 import assert from 'node:assert/strict'
@@ -249,5 +249,26 @@ describe('v3 test/plugins/tls.js: STARTTLS command injection (RFC 3207 §4)', ()
     h.push('STARTTLS\r\nMAIL FROM:<attacker@evil>\r\n')
     assert.deepEqual(h.commands, ['HELO', 'UNKNOWN'], 'v3 tls plugin answers STARTTLS from unrecognized_command')
     assert.equal(h.engine.buffered, 0)
+  })
+})
+
+describe('v3 test/connection.js: RFC 5321 DATA line limit (#3697)', () => {
+  it('keeps a 1000-octet text line intact (RFC 5321 §4.5.3.1.6)', () => {
+    const line = `${'x'.repeat(998)}\r\n`
+    const h = inData().push(`${line}.\r\n`)
+    assert.equal(h.body, line)
+    assert.deepEqual(h.errors, [])
+  })
+
+  it('does not count the dot added by dot-stuffing toward the limit', () => {
+    const h = inData().push(`..${'x'.repeat(997)}\r\n.\r\n`)
+    assert.equal(h.body, `.${'x'.repeat(997)}\r\n`)
+    assert.deepEqual(h.errors, [])
+  })
+
+  it('wraps a text line longer than 1000 octets', () => {
+    const h = inData().push(`${'x'.repeat(999)}\r\n.\r\n`)
+    assert.equal(h.body, `${'x'.repeat(998)}\r\n x\r\n`)
+    assert.deepEqual(h.errors, ['line-too-long'])
   })
 })

@@ -328,6 +328,15 @@ describe('client engine', () => {
     assert.deepEqual(extra.events[1], { type: 'protocol-error', error: 'unexpected-reply' })
   })
 
+  it('accepts a reply line with no text (RFC 5321 §4.2, v3 #3697)', () => {
+    const c = new Client().push('220\r\n')
+    assert.deepEqual(c.events[0], { type: 'greeting', reply: { code: 220, lines: [''] } })
+    const multi = ehlo(new Client(), 'ENHANCEDSTATUSCODES')
+    multi.send({ verb: 'NOOP', argument: '' })
+    multi.push('250-\r\n250\r\n')
+    assert.deepEqual(multi.last(), { type: 'reply', command: 'NOOP', reply: { code: 250, lines: ['', ''] } })
+  })
+
   it('reads enhanced codes only when offered and when the class matches', () => {
     const c = ehlo(new Client(), 'ENHANCEDSTATUSCODES')
     c.send({ verb: 'NOOP', argument: 'x' })

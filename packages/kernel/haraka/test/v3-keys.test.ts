@@ -239,6 +239,27 @@ describe('v3 config keys', () => {
     )
   })
 
+  it('[max] data_line_length defaults to the RFC 5321 text line limit of 1000 octets', async () => {
+    const probe = `exports.hook_data_post = function (next, connection) {
+  connection.transaction.message_stream.get_data((data) => {
+    const body = data.toString().split('\\r\\n\\r\\n')[1]
+    next(DENY, 'lines=' + body.split('\\r\\n').map((l) => l.length).join(','))
+  })
+}
+`
+    await v3Install({ 'plugins/probe.js': probe, 'config/plugins': 'probe\n' }, async (c) => {
+      await c.read()
+      await c.send('EHLO client.test')
+      await c.send('MAIL FROM:<a@b.test>')
+      await c.send('RCPT TO:<r@example.com>')
+      await c.send('DATA')
+      assert.equal(
+        await c.send(`Subject: s\r\n\r\n${'x'.repeat(998)}\r\n..${'y'.repeat(997)}\r\n${'z'.repeat(999)}\r\n.`),
+        '550 5.7.1 lines=998,998,998,2,0',
+      )
+    })
+  })
+
   it('[max] line_length keeps a bound on the command line buffer', async () => {
     await assert.rejects(
       v3Install({ 'config/connection.ini': '[max]\nline_length=100000000\n' }, async () => undefined),
