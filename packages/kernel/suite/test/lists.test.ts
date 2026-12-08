@@ -9,6 +9,8 @@ import { ListStore, listSettings, listSettingsDefaults, migrateLists } from '@ha
 import type { QueueItem } from '@haraka/queue'
 import { storeServiceRef } from '@haraka/store'
 import { waitFor } from '@haraka/testing'
+import { generateKeyPairSync } from 'node:crypto'
+import { dkimKey, dkimKeyStoreRef, memoryKeyStore } from '@haraka/outbound'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
 import { memoryQueue } from '../../../services/deliver/test/support/memory-queue.ts'
 import { stored } from '../../../services/deliver/test/support/harness.ts'
@@ -17,6 +19,7 @@ import { Client, type Started, start } from '../../haraka/test/support.ts'
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-lists-'))
 const dirDb = openSqliteDb(':memory:')
 const queue = memoryQueue()
+const key = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' })
 let s: Started
 let team: PrincipalId
 
@@ -85,11 +88,13 @@ before(async () => {
       services: ['store', 'smtp', 'deliver', 'lists'],
       store: { main: { driver: 'memory', blob: 'memory', search: 'none' } },
       lists: { main: { url: 'https://mail.local.test' }, store: { path: path.join(tmp, 'lists.sqlite') } },
+      arc: { seal: { domain: 'local.test' } },
     },
     {
       queue,
       services: [
         { ref: directoryServiceRef, impl: directory },
+        { ref: dkimKeyStoreRef, impl: memoryKeyStore([dkimKey('local.test', 'mx1', key)]) },
         {
           ref: dnsServiceRef,
           impl: zoneResolver({
@@ -115,7 +120,14 @@ describe('mailing lists end to end (SMTP in, queue out)', () => {
     assert.match(far?.item.mailFrom.address as string, /^team\+bounces-[0-9a-f]{20}@local\.test$/)
     assert.match(far?.text as string, /\r\nList-Id: Team <team\.local\.test>\r\n/)
     assert.match(far?.text as string, /\r\nSubject: \[team\] Plans\r\n/)
-    assert.match(far?.text as string, /^List-Unsubscribe: <https:\/\/mail\.local\.test\/lists\/unsubscribe\?/)
+    assert.match(far?.text as string, /\r\nList-Unsubscribe: <https:\/\/mail\.local\.test\/lists\/unsubscribe\?/)
+    // RFC 8058 §4: the one-click headers are under the list domain's DKIM signature, and the copy is ARC-sealed
+    assert.match(
+      far?.text as string,
+      /\r\nDKIM-Signature:[^]*d=local\.test;[^]*h=[^;]*list-unsubscribe:list-unsubscribe-post/i,
+    )
+    assert.match(far?.text as string, /^ARC-Seal: i=1; [^]*d=local\.test;/)
+    assert.ok(s.server.health().checks.some((c) => c.name === 'lists' && c.ok))
     const local = await waitFor(
       async () => (await inbox('alice')).includes('[team] Plans') && inbox('alice'),
       'alice copy',
@@ -151,7 +163,7 @@ describe('mailing lists end to end (SMTP in, queue out)', () => {
       async () => (await remote('new@remote.test')).find((c) => c.text.includes('Second')),
       'a post to the new member',
     )
-    const url = /^List-Unsubscribe: <https:\/\/mail\.local\.test(\/lists\/unsubscribe\?[^>]+)>/.exec(
+    const url = /\r\nList-Unsubscribe: <https:\/\/mail\.local\.test(\/lists\/unsubscribe\?[^>]+)>/.exec(
       copy?.text as string,
     )?.[1] as string
     const res = await fetch(`http://127.0.0.1:${s.http}${url}`, {
@@ -188,5 +200,17 @@ describe('mailing lists end to end (SMTP in, queue out)', () => {
     await send('alice@local.test', 'team@local.test', 'From: alice@local.test\nSubject: Fourth\n\nHello.')
     await waitFor(async () => (await inbox('alice')).includes('Fourth'), 'the fourth post')
     assert.equal((await remote('far@remote.test')).length, before)
+  })
+})
+
+describe('the lists service config', () => {
+  it('refuses postgres without a url', async () => {
+    await assert.rejects(
+      start(
+        { services: ['lists'], lists: { store: { backend: 'postgres' } } },
+        { services: [{ ref: directoryServiceRef, impl: new SqlDirectory({ db: dirDb }) }] },
+      ),
+      /lists\.ini \[store\] url is required for postgres/,
+    )
   })
 })
