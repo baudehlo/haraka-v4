@@ -16,6 +16,8 @@ import {
   TlsReportCollector,
   TrafficShaper,
 } from '@haraka/outbound'
+import { bulkEventsSchema, exporterSettings, fileSink, startEventExporter } from '@haraka/bulk-events'
+import { createConfigLoader } from '@haraka/config/schema'
 import { parse } from 'yaml'
 import { zoneResolver } from '../../conformance/outbound/fake-dns.ts'
 import { memoryQueue } from '../../conformance/outbound/memory-queue.ts'
@@ -32,6 +34,17 @@ export interface V4Run {
   readonly concurrency: number
   /** Traffic shaping on, with the shipped rules and no limit below `concurrency`: its cost on the same drain. */
   readonly shaping?: boolean
+  /** Delivery event export on (every type, to an NDJSON file): its cost on the same drain. */
+  readonly events?: boolean
+}
+
+/** bulk-events.ini defaults: the settings an install gets. */
+const eventsConfig = async () => {
+  const loader = createConfigLoader(
+    { kind: 'objects', objects: {}, env: false },
+    createLogger({ sinks: [] }, { scope: 'config' }),
+  )
+  return { cfg: (await loader.load('bulk-events.ini', bulkEventsSchema)).current().value }
 }
 
 export const MESSAGE = (i: number, size: number) =>
@@ -48,6 +61,13 @@ export async function runV4(o: V4Run): Promise<{ ms: number; cpuMs: number; rssM
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-outbound-v4-'))
   try {
     const log = createLogger({ sinks: [], level: 'warn' }, { scope: 'worker:0' })
+    const exporter = o.events
+      ? await startEventExporter({
+          ...exporterSettings((await eventsConfig()).cfg, dir, 0),
+          sinks: [fileSink({ name: 'file', path: path.join(dir, 'events.ndjson'), rotateBytes: 0 })],
+          log,
+        })
+      : null
     const store =
       o.queue === 'memory'
         ? memoryQueue()
@@ -139,6 +159,8 @@ export async function runV4(o: V4Run): Promise<{ ms: number; cpuMs: number; rssM
     const ms = performance.now() - t0
     const cpu = process.cpuUsage(cpu0)
     await runner.drain(1000)
+    // the events still unsent are cost after the measured drain
+    await exporter?.close(5000)
     await pool.close()
     await store.close()
     shaper?.close()
