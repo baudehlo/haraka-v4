@@ -1,13 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { X509Certificate } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
 import { signedProfile } from '@haraka/autoconfig'
 import { extension, generateCertKey, OID, oid, sequence } from '@haraka/onboard'
-import { repo, target, tailnet, verifyProfile, writeConfig } from '../examples/clients/lib.ts'
+import { localCert, repo, target, tailnet, verifyProfile, writeConfig } from '../examples/clients/lib.ts'
 import { testChain } from '../packages/services/autoconfig/test/support/chain.ts'
 
 const run = promisify(execFile)
@@ -70,7 +71,31 @@ test('verifyProfile: a profile signed by a TLS server certificate verifies to it
   fs.writeFileSync(file, signedProfile(profile, { key: chain.keyPem, cert: chain.chainPem, names: [], notAfter: 0 }))
   const root = path.join(dir, 'root.pem')
   fs.writeFileSync(root, chain.rootPem)
-  assert.equal(await verifyProfile({ mode: 'local', certFile: root }, file), profile)
+  assert.equal(await verifyProfile({ mode: 'local', caFile: root }, file), profile)
   fs.writeFileSync(root, testChain().rootPem)
-  await assert.rejects(verifyProfile({ mode: 'local', certFile: root }, file), /Verification failure/)
+  await assert.rejects(verifyProfile({ mode: 'local', caFile: root }, file), /Verification failure/)
+})
+
+test('localCert: a profile signed by the --local certificate verifies to the local CA, as LibreSSL needs', async (t) => {
+  const dir = tmp(t)
+  const local = {
+    ...target(true),
+    certFile: path.join(dir, 'tls', 'local.crt'),
+    keyFile: path.join(dir, 'tls', 'local.key'),
+    caFile: path.join(dir, 'tls', 'ca.crt'),
+  }
+  localCert(local)
+  const file = path.join(dir, 'alice.mobileconfig')
+  const profile = '<plist version="1.0"><dict/></plist>\n'
+  const [key, cert] = [local.keyFile, local.certFile].map((f) => fs.readFileSync(f, 'utf8')) as [string, string]
+  fs.writeFileSync(file, signedProfile(profile, { key, cert, names: [], notAfter: 0 }))
+  // LibreSSL (macOS /usr/bin/openssl) takes no CA:false self-signed anchor: unable to get local issuer certificate
+  assert.equal(await verifyProfile(local, file), profile)
+  const ca = new X509Certificate(fs.readFileSync(local.caFile))
+  const leaf = new X509Certificate(cert)
+  assert.equal(ca.ca, true)
+  assert.equal(leaf.ca, false)
+  assert(leaf.checkIssued(ca) && leaf.verify(ca.publicKey))
+  assert.equal(leaf.checkHost(local.host), local.host)
+  assert.equal(leaf.checkHost('localhost'), 'localhost')
 })
