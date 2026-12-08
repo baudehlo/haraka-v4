@@ -39,6 +39,7 @@
     "@haraka/outbound": "*",
     "@haraka/pop3": "*",
     "@haraka/queue": "*",
+    "@haraka/queue-sqlite": "*",
     "@haraka/rspamd": "*",
     "@haraka/sasl": "*",
     "@haraka/search-fts5": "*",

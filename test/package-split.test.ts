@@ -33,6 +33,7 @@ const SUITE = new Set([
   '@haraka/onboard',
   '@haraka/otel',
   '@haraka/pop3',
+  '@haraka/queue-sqlite',
   '@haraka/search-fts5',
   '@haraka/search-postgres',
   '@haraka/sieve',

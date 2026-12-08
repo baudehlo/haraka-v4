@@ -20,6 +20,7 @@ It extends `haraka` through its extension seam; `haraka` imports nothing from he
 - The `deliver` service (`deliver.ini`): the local delivery step (`@haraka/deliver`) with Sieve, IMAP Sieve, shared
   folders, ARC sealing of forwards (`arc.ini [seal]`), optional LMTP-in; it provides `@haraka/queue`'s
   `recipientCheckRef` and `directDeliverRef` to the SMTP session.
+- The queue store `sqlite` (`queue.ini [main] store = sqlite`): `@haraka/queue-sqlite`, loaded only when selected.
 - `createServer(options)`: `haraka`'s with the suite, plus the library-mode `store` option (injected drivers).
 - `rspamd_learn`: a move into `\Junk` learns spam, out of it (not to `\Trash`) ham (`@haraka/rspamd` `learn`).
 
