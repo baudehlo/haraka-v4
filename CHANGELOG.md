@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat: v3 routing lanes (haraka/Haraka#3709)
+- feat: rcpt OK with targets checks each
+- feat: connection.ini max.rcpt_targets
+- change: lmtp and smtp_forward own no lane
 - fix(lists): rate-limit confirmation mail
 - fix(lists): refuse cross-site form posts
 - feat(webmail): S/MIME sign, verify, encrypt, decrypt
