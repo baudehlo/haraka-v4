@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { test } from 'node:test'
+
+const ROOT = path.join(import.meta.dirname, '..')
+
+/**
+ * Unscoped `haraka-*` names belong to the haraka org's v3-line packages (haraka-test-fixtures, haraka-plugin-*, …): a
+ * package here under one of them shadows the org's package in any install that resolves both. v4 owns `haraka`,
+ * `haraka-suite` and new `@haraka/*` names only.
+ */
+test('every package under packages/ and plugins/ has a v4-owned npm name', () => {
+  const manifests = execFileSync('git', ['ls-files', 'packages/**/package.json', 'plugins/**/package.json'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  })
+    .split('\n')
+    .filter(Boolean)
+  const names = manifests
+    .map((file) => ({ file, name: JSON.parse(fs.readFileSync(path.join(ROOT, file), 'utf8')).name }))
+    .filter(({ name }) => name !== undefined)
+  assert.ok(names.length > 1)
+  const foreign = names.filter(({ name }) => !['haraka', 'haraka-suite'].includes(name) && !name.startsWith('@haraka/'))
+  assert.deepEqual(foreign, [])
+})
