@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(testing): rename fixtures to @haraka/v3-test-fixtures
 - feat: suppression lists with bounces and FBL
 - feat(haraka): refuse suppressed recipients at RCPT
 - feat: RFC 8058 one-click unsubscribe endpoint
