@@ -107,6 +107,17 @@ These defaults were built as proposed and flagged for review; none was explicitl
 
 - Decides: Matt.
 
+### Should queue/smtp_forward own an exclusive lane?
+
+haraka/Haraka#3709's docs/Routing-Lanes.md names an in-session forward as the case for an exclusive lane, but its
+smtp_forward owns no lane, so v4's follows it: with `check_recipient`, the forward takes every recipient of the message,
+also one another plugin accepted. Owning the lane conditionally (only with `check_recipient`) would keep its `queue`
+hook for unlaned mail, but its `get_mx` would no longer route relayed mail from a forwarded domain
+(`domain_selector=mail_from`), since an owner's `get_mx` runs only for its own lane.
+
+- Options: keep v3's (no lane); own the lane with `check_recipient` and accept the `get_mx` change; wait for v3.
+- Decides: Matt Simerson (v3 first), then Matt.
+
 ## Testing
 
 ### Multi-host cluster test
