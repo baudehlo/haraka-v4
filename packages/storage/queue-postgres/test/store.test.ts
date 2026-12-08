@@ -1,0 +1,347 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { after, test } from 'node:test'
+import { createLogger, type QueueId } from '@haraka/core'
+import type { Destination, QueueItem } from '@haraka/queue'
+import { waitFor } from '@haraka/testing'
+import { delivered, EventLog, readBody, remote, request, testClock } from '../../../../conformance/server/queue/kit.ts'
+import {
+  createPostgresQueueStore,
+  destKey,
+  type PostgresQueueStore,
+  type PostgresQueueStoreOptions,
+  SCHEMA_VERSION,
+} from '../src/index.ts'
+import { checkQueuePg } from './fixtures/check.ts'
+import { freshQueue, type QueueRef, queueDb, sql } from './fixtures/db.ts'
+
+const db = queueDb()
+after(() => db.stop())
+
+async function withQueue(fn: (ref: QueueRef) => Promise<void>): Promise<void> {
+  const ref = await freshQueue(await db.url())
+  try {
+    await fn(ref)
+  } finally {
+    await ref.destroy()
+  }
+}
+
+async function open(ref: QueueRef, opts: Partial<PostgresQueueStoreOptions> = {}): Promise<PostgresQueueStore> {
+  const store = createPostgresQueueStore({ url: ref.url, schema: ref.schema, dir: ref.dir, ...opts })
+  await store.opened
+  return store
+}
+
+const logTo = (lines: string[]) =>
+  createLogger(
+    { sinks: [{ format: 'json', write: (r) => void lines.push(`${r.level} ${r.msg}`) }], level: 'debug' },
+    { scope: 'boot' },
+  )
+
+test('destKey: a field beyond the four of today is part of the identity', () => {
+  const base = remote('x.example')
+  assert.equal(destKey(base), 'remote|x.example|smtp|')
+  assert.equal(destKey({ ...base, domain: 'X.Example', relay: { host: 'h', port: 25 } }), 'remote|x.example|smtp|h:25')
+  const laned = { ...base, lane: 'bulk', laneKey: 'k' } as Destination
+  assert.equal(destKey(laned), 'remote|x.example|smtp||[["lane","bulk"],["laneKey","k"]]')
+  assert.equal(destKey({ ...base, lane: undefined } as Destination), destKey(base))
+})
+
+test('a destination field beyond the four of today splits queues and is stored with the item', async () =>
+  withQueue(async (ref) => {
+    const store = await open(ref)
+    try {
+      const laned = { ...remote('x.example'), lane: 'bulk' } as Destination
+      const items = await store.enqueue(
+        request({ rcpts: ['a@x.example', { address: 'b@x.example', destination: laned }] }),
+      )
+      assert.equal(items.length, 2)
+      assert.equal((await store.ready()).length, 2)
+      const [l] = await store.lease(laned, 10, 60_000)
+      assert.deepEqual(l?.item.destination, laned)
+      assert.equal(l?.item.rcpts[0]?.address.address, 'b@x.example')
+      assert.equal((await store.lease(remote('x.example'), 10, 60_000)).length, 1)
+      assert.deepEqual(await store.lease(remote('never.example'), 10, 60_000), [])
+      assert.deepEqual(await store.lease(remote('x.example'), 0, 60_000), [])
+    } finally {
+      await store.close()
+    }
+  }))
+
+test('an enqueue whose transaction id is taken gets fresh ids', async () =>
+  withQueue(async (ref) => {
+    const store = await open(ref)
+    try {
+      const req = () => ({
+        ...request({ rcpts: ['a@x.example'] }),
+        origin: { session: null, txn: 'T1' as never, remoteIp: null, auth: null },
+      })
+      const [first] = await store.enqueue(req())
+      const [second] = await store.enqueue(req())
+      assert.equal(first?.id, 'T1.1')
+      assert.notEqual(second?.id, 'T1.1')
+      assert.match(second?.id as string, /^[0-9A-F-]+\.1$/)
+    } finally {
+      await store.close()
+    }
+  }))
+
+test('hint(): a hint source wakes the scheduler for work another process queued', async () =>
+  withQueue(async (ref) => {
+    const store = await open(ref)
+    const other = await open(ref)
+    try {
+      const woke: string[] = []
+      store.onReady((d) => woke.push(d.domain))
+      // another process enqueues: this one hears nothing until a hint (or its poll)
+      const [item] = await other.enqueue(request({ rcpts: ['a@x.example'] }))
+      const [y] = await other.enqueue(request({ rcpts: ['b@y.example'] }))
+      assert.deepEqual(woke, [])
+      const [row] = await sql<{ id: number }>(ref, 'SELECT dest_id AS id FROM items WHERE id = $1', [item?.id])
+      const id = (row as { id: number }).id
+      await store.hint(Number(id))
+      assert.deepEqual(woke, ['x.example'])
+      await store.hint(destKey(remote('y.example')))
+      assert.deepEqual(woke, ['x.example', 'y.example'])
+      await store.hint('*')
+      assert.deepEqual(woke.slice(2).sort(), ['x.example', 'y.example'])
+      // a wake asked for while one runs runs once more after it
+      await Promise.all([store.hint('*'), store.hint('*')])
+      woke.length = 4
+      await store.hint('remote|nowhere.example|smtp|')
+      assert.equal(woke.length, 4)
+      // a hint for a destination with nothing to lease announces nothing
+      await store.lease(remote('y.example'), 1, 60_000)
+      await store.hint(destKey(remote('y.example')))
+      assert.equal(woke.length, 4)
+      assert.ok(y)
+    } finally {
+      await other.close()
+      await store.close()
+    }
+  }))
+
+test('without any hint, a deferred item another process queued is promoted by the timer and the poll', async () =>
+  withQueue(async (ref) => {
+    const clock = testClock()
+    const store = await open(ref, { clock })
+    const other = await open(ref, { clock })
+    try {
+      const woke: string[] = []
+      store.onReady((d) => woke.push(d.domain))
+      await other.enqueue({ ...request({ rcpts: ['a@x.example'] }), holdUntil: clock.now() + 50 })
+      await other.close()
+      // the other process is gone before the item is due: this one's poll (ready()) finds and promotes it
+      await new Promise((r) => setTimeout(r, 60))
+      const ready = await store.ready()
+      assert.equal(ready[0]?.count, 1)
+      assert.deepEqual(woke, ['x.example'])
+      assert.equal((await store.lease(remote('x.example'), 1, 60_000)).length, 1)
+    } finally {
+      await store.close()
+    }
+  }))
+
+test('leases of a process on this host that is gone are taken back at open, each ending as one deferred', async () =>
+  withQueue(async (ref) => {
+    const log = new EventLog()
+    const first = await open(ref)
+    const items = await first.enqueue(request({ rcpts: ['a@x.example', 'b@y.example', 'c@z.example', 'd@w.example'] }))
+    for (const d of ['x', 'y', 'z', 'w']) await first.lease(remote(`${d}.example`), 1, 3_600_000)
+    await first.close()
+    const [x, y, z] = items as [QueueItem, QueueItem, QueueItem, QueueItem]
+    const host = os.hostname()
+    // a dead pid, an earlier run of this pid, a live process of another user (EPERM), a process on another host
+    await sql(ref, 'UPDATE leases SET holder = $1 WHERE item_id = $2', [`${host}/2147483646@1`, x.id])
+    await sql(ref, 'UPDATE leases SET holder = $1 WHERE item_id = $2', [`${host}/${process.pid}@1`, y.id])
+    await sql(ref, 'UPDATE leases SET holder = $1 WHERE item_id = $2', [`${host}/1@1`, z.id])
+    await sql(ref, `UPDATE leases SET holder = 'elsewhere/2147483646@1' WHERE item_id NOT IN ($1, $2, $3)`, [
+      x.id,
+      y.id,
+      z.id,
+    ])
+    const again = await open(ref, { onAttemptEnd: log.onAttemptEnd })
+    try {
+      assert.deepEqual(log.events.map((e) => [e.id, e.end.event, e.end.attempt]).sort(), [
+        [x.id, 'deferred', 1],
+        [y.id, 'deferred', 1],
+      ])
+      assert.equal((await again.lease(remote('x.example'), 1, 60_000)).length, 1)
+      assert.equal((await again.lease(remote('z.example'), 1, 60_000)).length, 0)
+      assert.equal((await again.lease(remote('w.example'), 1, 60_000)).length, 0)
+    } finally {
+      await again.close()
+    }
+  }))
+
+test('orphaned bodies are swept once per period, by one process', async () =>
+  withQueue(async (ref) => {
+    const first = await open(ref)
+    const [item] = await first.enqueue(request({ rcpts: ['a@x.example'], body: 'kept' }))
+    for (let i = 0; i < 8; i++) await first.enqueue(request({ rcpts: [`r${i}@x.example`], body: `body ${i}` }))
+    await first.close()
+    const orphan = path.join(ref.dir, 'bodies', 'ab', `ab${'0'.repeat(62)}`)
+    await fs.mkdir(path.dirname(orphan), { recursive: true })
+    await fs.writeFile(orphan, 'orphan')
+    const old = new Date(Date.now() - 2 * 3_600_000)
+    await fs.utimes(orphan, old, old)
+    // a sweep ran recently: this open does not sweep
+    const second = await open(ref)
+    await second.close()
+    assert.equal(await fs.stat(orphan).then(() => true), true)
+    await sql(ref, `UPDATE meta SET value = 0 WHERE key = 'sweep'`)
+    const third = await open(ref)
+    try {
+      await waitFor(async () => !(await fs.stat(orphan).catch(() => null)), 'the sweep')
+      assert.equal(await readBody(await third.body((item as QueueItem).id)), 'kept')
+      assert.deepEqual(await checkQueuePg(ref), [])
+    } finally {
+      await third.close()
+    }
+  }))
+
+async function scratchBlobs() {
+  const { createFsBlobStore } = await import('@haraka/blob-fs')
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-queue-pg-blobs-'))
+  const blobs = await createFsBlobStore({ dir })
+  return { blobs, dir }
+}
+
+test('a failed sweep and a failed body delete are logged; a missing blob is QUEUE_IO', async () =>
+  withQueue(async (ref) => {
+    const lines: string[] = []
+    const { blobs, dir } = await scratchBlobs()
+    const store = await open(ref, {
+      blobs: {
+        ...blobs,
+        name: blobs.name,
+        writer: (s) => blobs.writer(s),
+        get: (id, range, s) => blobs.get(id, range, s),
+        delete: async () => Promise.reject(new Error('read-only')),
+        sweep: async () => Promise.reject(new Error('disk gone')),
+        close: async () => {
+          await blobs.close()
+          await fs.rm(dir, { recursive: true, force: true })
+        },
+      } as typeof blobs,
+      log: logTo(lines),
+    })
+    try {
+      await waitFor(() => lines.some((l) => l.includes('body sweep failed')), 'the sweep failure')
+      const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+      const [l] = await store.lease(remote('x.example'), 1, 60_000)
+      await store.complete(l as never, (item as QueueItem).rcpts.map(delivered))
+      assert.ok(lines.some((x) => x.startsWith('warn cannot delete body')))
+      const [other] = await store.enqueue(request({ rcpts: ['b@x.example'] }))
+      await fs.rm(dir, { recursive: true, force: true })
+      await assert.rejects(store.body((other as QueueItem).id), { code: 'QUEUE_IO' })
+    } finally {
+      await store.close()
+    }
+  }))
+
+test('listeners that throw are logged, not raised', async () =>
+  withQueue(async (ref) => {
+    const lines: string[] = []
+    const store = await open(ref, {
+      log: logTo(lines),
+      onAttemptEnd: () => {
+        throw new Error('listener bug')
+      },
+    })
+    try {
+      store.onReady(() => {
+        throw new Error('ready bug')
+      })
+      const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+      const [l] = await store.lease(remote('x.example'), 1, 60_000)
+      await store.complete(l as never, (item as QueueItem).rcpts.map(delivered))
+      assert.ok(lines.some((x) => x.includes('onReady listener failed')))
+      assert.ok(lines.some((x) => x.includes('onAttemptEnd listener failed')))
+    } finally {
+      await store.close()
+    }
+  }))
+
+test('a serialization failure runs the transaction again; another failure is QUEUE_IO and leaves no body', async () =>
+  withQueue(async (ref) => {
+    const store = await open(ref)
+    try {
+      await sql(
+        ref,
+        `CREATE SEQUENCE fail_once;
+         CREATE FUNCTION fail_once() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+           IF nextval('fail_once') = 1 THEN RAISE EXCEPTION 'conflict' USING ERRCODE = '40001'; END IF;
+           IF NEW.refs = 7 THEN RAISE EXCEPTION 'refused' USING ERRCODE = '23514'; END IF;
+           RETURN NEW; END $$;
+         CREATE TRIGGER fail_once BEFORE INSERT ON bodies FOR EACH ROW EXECUTE FUNCTION fail_once()`,
+      )
+      const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+      assert.equal((await store.get((item as QueueItem).id))?.id, (item as QueueItem).id)
+      const seven = Array.from({ length: 7 }, (_, i) => `r@d${i}.example`)
+      await assert.rejects(store.enqueue(request({ rcpts: seven })), { code: 'QUEUE_IO' })
+      assert.equal((await store.stats()).items, 1)
+      assert.deepEqual(await checkQueuePg(ref), [])
+      const files = await fs.readdir(path.join(ref.dir, 'bodies'), { recursive: true })
+      assert.equal(files.filter((f) => /[0-9a-f]{64}$/.test(f)).length, 1)
+    } finally {
+      await store.close()
+    }
+  }))
+
+test('a failed wake is logged and retried', async () =>
+  withQueue(async (ref) => {
+    const lines: string[] = []
+    const clock = testClock()
+    const store = await open(ref, { log: logTo(lines), clock })
+    try {
+      await store.enqueue({ ...request({ rcpts: ['a@x.example'] }), holdUntil: clock.now() + 30 })
+      await sql(
+        ref,
+        `CREATE FUNCTION no_promote() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+           RAISE EXCEPTION 'no' USING ERRCODE = '23514'; END $$;
+         CREATE TRIGGER no_promote BEFORE UPDATE ON items FOR EACH ROW EXECUTE FUNCTION no_promote()`,
+      )
+      await waitFor(() => lines.some((l) => l.includes('queue wake failed')), 'the failed wake')
+      await assert.rejects(store.stats(), { code: 'QUEUE_IO' })
+    } finally {
+      await store.close()
+    }
+  }))
+
+test('open: a newer schema is refused, a bad URL is QUEUE_IO, bodies need a place, the schema name is checked', async () =>
+  withQueue(async (ref) => {
+    const store = await open(ref)
+    await store.close()
+    await store.close()
+    await assert.rejects(store.stats(), /closed/)
+    await sql(ref, 'UPDATE schema_version SET version = $1', [SCHEMA_VERSION + 1])
+    await assert.rejects(createPostgresQueueStore({ url: ref.url, schema: ref.schema, dir: ref.dir }).opened, {
+      code: 'QUEUE_CORRUPT',
+    })
+    const nodir = createPostgresQueueStore({ url: ref.url, schema: `${ref.schema}_b` })
+    await assert.rejects(nodir.opened, /needs `dir` or `blobs`/)
+    await nodir.close()
+    await sql(ref, `DROP SCHEMA ${ref.schema}_b CASCADE`)
+    const bad = createPostgresQueueStore({ url: 'postgres://nobody@127.0.0.1:1/none', dir: ref.dir })
+    await assert.rejects(bad.opened, { code: 'QUEUE_IO' })
+    await assert.rejects(bad.get('x' as QueueId), { code: 'QUEUE_IO' })
+    await bad.close()
+    assert.throws(() => createPostgresQueueStore({ url: ref.url, schema: 'Bad-Name', dir: ref.dir }), /schema name/)
+  }))
+
+test('stores opening a new schema together migrate it once; a store closed while opening stays closed', async () =>
+  withQueue(async (ref) => {
+    const stores = Array.from({ length: 4 }, () =>
+      createPostgresQueueStore({ url: ref.url, schema: ref.schema, dir: ref.dir }),
+    )
+    await Promise.all(stores.map((s) => s.opened))
+    assert.deepEqual(await sql(ref, 'SELECT version FROM schema_version'), [{ version: SCHEMA_VERSION }])
+    await Promise.all(stores.map((s) => s.close()))
+    const early = createPostgresQueueStore({ url: ref.url, schema: ref.schema, dir: ref.dir, fsync: false })
+    await early.close()
+    await assert.rejects(early.lease(remote('x.example'), 1, 1000), /closed/)
+  }))
