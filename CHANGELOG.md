@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(haraka): name haraka-suite for suite plugins
+- fix(haraka): name haraka-suite for suite commands
+- docs: run the haraka bin, not src/cli.ts
 - fix(mailauth): skip SPF for private client IPs
 - refactor(sasl): split @haraka/sasl from auth
 - refactor(queue): own the local delivery seam
