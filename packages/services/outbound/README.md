@@ -20,8 +20,8 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
   schedule with `*n` repeats, jitter and class minimums; past `max_age` it bounces 5.4.7 with the last error.
 - DSNs: RFC 3464 multipart/report, RET FULL/HDRS, ENVID, ORCPT, NOTIFY; one delay DSN per recipient after
   `delay_notice`; `relayed` DSNs; null-sender mail never bounced; DSNs queued as class `dsn` (class `local` for a
-  sender with a mailbox here) and DKIM-signed when a key store is present (`dkimKeyStoreRef`, e.g. the
-  `@haraka/onboard/dkim` service; without one the service warns at boot), with the keys of `main.me`, else of its
+  sender with a mailbox here) and DKIM-signed from the key store (`dkimKeyStoreRef`, e.g. the `@haraka/onboard/dkim`
+  service, else the files in dkim_sign.ini `keys_dir`, as `dkim_sign` reads them; no key: unsigned, as in v3), with the keys of `main.me`, else of its
   nearest parent domain with keys (relaxed DMARC alignment); TLS reports too. The same builder reports the delivery
   step's bounces and `delivered` notices (`dsnReporterRef`). Each failed or delayed recipient carries the reply that
   ended it, in the text and in `Diagnostic-Code`, local reasons included; `Remote-MTA` only for a peer's reply.
