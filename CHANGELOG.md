@@ -4,6 +4,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat: suppression lists with bounces and FBL
+- feat(haraka): refuse suppressed recipients at RCPT
+- feat: RFC 8058 one-click unsubscribe endpoint
+- feat(bulk-events): export fbl feedback events
+- feat(admin-ui): suppression list page
 - feat(core): suppression list service interface
 - feat(bulk-inject): Handlebars-subset templates
 - feat(bulk-inject): POST /api/v1/inject API
