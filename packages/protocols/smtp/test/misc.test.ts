@@ -148,6 +148,6 @@ describe('reply formatting', () => {
     const reply = { code: 550, lines: ['denied'] }
     assert.equal(decorate(reply, 'ABCDEF-123', 'mx', 0), reply)
     assert.deepEqual(decorate(reply, 'ABCDEF-123', 'mx', 6).lines, ['[ABCDEF@mx] denied'])
-    assert.deepEqual(decorate({ code: 550, lines: [] }, 'U', 'mx', 1).lines, ['[U@mx] '])
+    assert.deepEqual(decorate({ code: 550, lines: [] }, 'U', 'mx', 1).lines, ['[U@mx]'])
   })
 })

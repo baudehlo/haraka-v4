@@ -30,11 +30,20 @@ exports.check_rcpt = function (next, connection, params) {
 exports.hook_mail = function (next, connection, params) {
   connection.notes.mail_seen = params[0].address
   if (params[0].user === 'disc') return next(DISCONNECT)
+  if (params[0].user === 'blank') return next(OK, [' ', ''])
   if (params[0].user === 'throws') throw new Error('legacy boom')
   if (params[0].user === 'fold') connection.transaction.add_header('X-Early', 'early one\\r\\n early two\\r\\n')
   next()
 }
 exports.hook_unrecognized_command = function (next, connection, params) {
+  if (params[0].toUpperCase() === 'XBLANK') {
+    connection.respond(250, ' ')
+    return next(OK)
+  }
+  if (params[0].toUpperCase() === 'X334') {
+    connection.respond(334, ' ')
+    return next(OK)
+  }
   if (params[0].toUpperCase() !== 'XPING') return next()
   connection.respond(250, 'PONG')
   next(OK)
@@ -191,6 +200,23 @@ describe('v3 plugins through the real server (legacy stage, 00 §5)', () => {
     assert.equal(last.header, 'BIG')
     assert.equal(last.body_text, text.replace(/\r\n/g, '\n'))
     assert.ok((last.size as number) > text.length)
+    c.close()
+  })
+
+  it('a blank plugin message sends the bare code (RFC 5321 §4.2, v3 #3703)', async () => {
+    const c = await Client.connect(port)
+    let raw = ''
+    c.socket.on('data', (d: string) => {
+      raw += d
+    })
+    await c.read()
+    await c.send('EHLO client.test')
+    await c.send('XBLANK')
+    assert.match(raw, /\r\n250\r\n$/)
+    await c.send('MAIL FROM:<blank@b.test>')
+    assert.match(raw, /\r\n250 2\.1\.0\r\n$/)
+    await c.send('X334')
+    assert.match(raw, /\r\n334 \r\n$/, 'an AUTH continuation keeps its space')
     c.close()
   })
 

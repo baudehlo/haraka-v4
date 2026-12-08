@@ -1,12 +1,13 @@
 /**
- * Haraka v3.4.2 protocol and security tests (test/connection.js, test/plugins/tls.js; #3616, GHSA-rp4q-8m6x-c43c,
- * the STARTTLS injection fix, the header-injection fixes) ported to the sans-IO engine. Each `it` names the v3 test it
+ * Haraka v3.4.2 to 3.5.3 protocol and security tests (test/connection.js, test/plugins/tls.js; #3616, GHSA-rp4q-8m6x-c43c,
+ * the STARTTLS injection fix, the header-injection fixes, the RFC 5321 fixes of 3.5.x) ported to the sans-IO engine. Each `it` names the v3 test it
  * ports; where v3 tested an internal (soft pause, respond() bookkeeping) the port asserts the observable equivalent.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { formatReply } from '../src/index.ts'
-import { Harness, inData, inTxn, r, ready } from './support.ts'
+import type { Reply } from '@haraka/core'
+import { decorate, formatReply, legacyReply } from '../src/index.ts'
+import { acceptAll, Harness, inData, inTxn, r, ready } from './support.ts'
 
 const codesAfter = (h: Harness, reply = r(250, 'Message Queued', '2.0.0')) => {
   h.submit({ type: 'reply', reply })
@@ -232,6 +233,22 @@ describe('v3 test/connection.js: respond', () => {
     assert.equal(formatReply({ code: 250, lines: ['a', 'b'] }, false), '250-a\r\n250 b\r\n')
     assert.equal(formatReply({ code: 250, lines: ['a\nb'] }, false), '250-a\r\n250 b\r\n')
   })
+
+  it('sends the bare code when the message is blank (RFC 5321 §4.2, #3703)', () => {
+    assert.equal(formatReply({ code: 250, lines: [] }, false), '250\r\n')
+    assert.equal(formatReply({ code: 250, enhanced: '2.0.0', lines: [] }, true), '250 2.0.0\r\n')
+    for (const blank of [' ', '\n', [], ['', ' ']]) {
+      const { reply } = legacyReply('mail', 'CONT', blank)
+      assert.equal(formatReply(reply as Reply, false), '250\r\n', JSON.stringify(blank))
+    }
+    assert.deepEqual(legacyReply('mail', 'CONT', 'a\n \nb').reply?.lines, ['a', 'b'])
+    assert.deepEqual(legacyReply('mail', 'CONT', '', { sender: '<a@b>' }).reply?.lines, ['<a@b> OK'])
+  })
+
+  it('keeps the uuid on a blank rejection', () => {
+    const r550 = decorate({ code: 550, lines: [] }, 'abcdef123', 'mx', 6)
+    assert.equal(formatReply(r550, false), '550 [abcdef@mx]\r\n')
+  })
 })
 
 describe('v3 test/plugins/tls.js: STARTTLS command injection (RFC 3207 §4)', () => {
@@ -249,5 +266,67 @@ describe('v3 test/plugins/tls.js: STARTTLS command injection (RFC 3207 §4)', ()
     h.push('STARTTLS\r\nMAIL FROM:<attacker@evil>\r\n')
     assert.deepEqual(h.commands, ['HELO', 'UNKNOWN'], 'v3 tls plugin answers STARTTLS from unrecognized_command')
     assert.equal(h.engine.buffered, 0)
+  })
+})
+
+describe('v3 test/connection.js: RFC 5321 DATA line limit (#3697)', () => {
+  it('keeps a 1000-octet text line intact (RFC 5321 §4.5.3.1.6)', () => {
+    const line = `${'x'.repeat(998)}\r\n`
+    const h = inData().push(`${line}.\r\n`)
+    assert.equal(h.body, line)
+    assert.deepEqual(h.errors, [])
+  })
+
+  it('does not count the dot added by dot-stuffing toward the limit', () => {
+    const h = inData().push(`..${'x'.repeat(997)}\r\n.\r\n`)
+    assert.equal(h.body, `.${'x'.repeat(997)}\r\n`)
+    assert.deepEqual(h.errors, [])
+  })
+
+  it('wraps a text line longer than 1000 octets', () => {
+    const h = inData().push(`${'x'.repeat(999)}\r\n.\r\n`)
+    assert.equal(h.body, `${'x'.repeat(998)}\r\n x\r\n`)
+    assert.deepEqual(h.errors, ['line-too-long'])
+  })
+})
+
+describe('v3 test/connection.js: ESMTP parameters (RFC 5321 §4.1.1.11, #3701)', () => {
+  it('accepts a MAIL parameter named for a keyword a plugin advertised, not on RCPT', () => {
+    const h = new Harness({}, null).push('EHLO client.test\r\n')
+    h.submit({ type: 'reply', reply: r(250, ['test.local Hello', 'PIPELINING', 'XFOO']) })
+    h.responder = acceptAll
+    h.clear().push('MAIL FROM:<a@b.test> XFOO=1\r\n', 'RCPT TO:<c@d.test> XFOO\r\n', 'RCPT TO:<c@d.test> XBAR\r\n')
+    assert.deepEqual(h.codes, [250, 555, 555])
+  })
+
+  it('answers 555 to an unknown parameter and to one of an extension not advertised', () => {
+    assert.deepEqual(ready().push('MAIL FROM:<a@b.test> FOO=BAR\r\n').codes, [555])
+    const plain = new Harness({}, null).push('EHLO client.test\r\n')
+    plain.submit({ type: 'reply', reply: r(250, ['test.local Hello', 'SIZE 1000']) })
+    plain.responder = acceptAll
+    plain
+      .clear()
+      .push(
+        'MAIL FROM:<a@b.test> RET=HDRS\r\n',
+        'MAIL FROM:<a@b.test> AUTH=<>\r\n',
+        'MAIL FROM:<a@b.test> SIZE=abc\r\n',
+      )
+    assert.deepEqual(plain.codes, [555, 555, 501])
+  })
+})
+
+describe('v3 test/connection.js: RFC 5321 reply codes (#3705)', () => {
+  it('421 to an overlong command line, which closes the session (§3.8)', () => {
+    const h = ready().push(`MAIL FROM:<${'a'.repeat(600)}`)
+    assert.deepEqual(h.codes, [421])
+    assert.match(h.out, /^421 4\.5\.2 Command line too long\r\n$/)
+    assert.equal(h.closed, true)
+  })
+
+  it('501 to VRFY with no argument (§4.1.1.6)', () => {
+    const h = ready().push('VRFY\r\n', 'VRFY  \r\n', 'VRFY user@example.com\r\n')
+    assert.deepEqual(h.codes, [501, 501, 252])
+    assert.match(h.out, /^501 5\.5\.4 Syntax: VRFY <string>\r\n/)
+    assert.deepEqual(h.commands, ['VRFY'])
   })
 })

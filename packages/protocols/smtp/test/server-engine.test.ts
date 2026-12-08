@@ -162,8 +162,11 @@ describe('server engine: sequence and parameters', () => {
     assert.deepEqual(h.codes, [550, 554])
   })
 
-  it('refuses a nested MAIL', () => {
-    assert.deepEqual(inTxn().push('MAIL FROM:<x@y>\r\n').codes, [503])
+  it('refuses a nested MAIL and keeps the open transaction (RFC 5321 §4.1.4, v3 #3696)', () => {
+    const h = inTxn().push('MAIL FROM:<x@y>\r\n', 'RCPT TO:<e@f>\r\n', 'DATA\r\n')
+    assert.deepEqual(h.codes, [503, 250, 354])
+    assert.match(h.out, /^503 5.5.1 Nested MAIL command\r\n/)
+    assert.deepEqual(h.commands, ['RCPT', 'DATA'], 'the session never sees the nested MAIL')
   })
 
   it('checks parameters against what was advertised (RFC 5321 §4.1.1.11)', () => {
@@ -293,10 +296,10 @@ describe('server engine: line rules', () => {
 
   it('closes on an over-long command line, terminated or not', () => {
     const h = ready().push(`NOOP ${'x'.repeat(600)}`)
-    assert.equal(h.out, '521 5.5.2 Command line too long\r\n')
+    assert.equal(h.out, '421 4.5.2 Command line too long\r\n')
     assert.equal(h.closed, true)
     const t = ready().push(`NOOP ${'x'.repeat(506)}\r\n`)
-    assert.deepEqual(t.codes, [521])
+    assert.deepEqual(t.codes, [421])
     const fits = ready().push(`NOOP ${'x'.repeat(505)}\r\n`)
     assert.deepEqual(fits.codes, [250])
   })
@@ -699,7 +702,7 @@ describe('server engine: options', () => {
     const extensions = createExtensionRegistry([pipelining])
     const h = new Harness({ extensions }, null).push('EHLO x\r\n')
     h.submit({ type: 'reply', reply: r(250, ['hi', 'PIPELINING', 'SIZE 100', 'XCLIENT NAME']) })
-    h.push('MAIL FROM:<a@b> SIZE=1\r\n')
+    h.push('MAIL FROM:<a@b> FOO=1\r\n')
     assert.deepEqual(h.codes, [250, 555])
     assert.match(h.out, /555 Unsupported/, 'no enhanced code when not advertised')
   })

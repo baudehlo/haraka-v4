@@ -180,6 +180,53 @@ describe('SmtpTransport against a v4-engine peer', () => {
     )
   })
 
+  it('delivers to recipients accepted with 251 or 252 (RFC 5321 §4.2.1, v3 #3692)', async () => {
+    const s = await sink({
+      onRcpt: (to) =>
+        to.startsWith('fwd')
+          ? { code: 251, enhanced: '2.1.5', lines: ['will forward'] }
+          : to.startsWith('maybe')
+            ? { code: 252, enhanced: '2.1.5', lines: ['cannot verify'] }
+            : to.startsWith('bad')
+              ? { code: 550, enhanced: '5.1.1', lines: ['no such user'] }
+              : undefined,
+    })
+    const r = await send({ 'mx.example.test': s.port }, [mx('mx.example.test')], null, {
+      to: ['ok@example.test', 'fwd@example.test', 'maybe@example.test', 'bad@example.test'],
+    })
+    assert.deepEqual(outcomes(r), [
+      'ok@example.test:delivered:250',
+      'fwd@example.test:delivered:250',
+      'maybe@example.test:delivered:250',
+      'bad@example.test:bounced:550',
+    ])
+    const lmtp = await sink({
+      mode: 'lmtp',
+      onRcpt: (to) => (to.startsWith('fwd') ? { code: 251, enhanced: '2.1.5', lines: ['will forward'] } : undefined),
+      onLmtp: (_m, to) =>
+        to.startsWith('fwd') ? { code: 550, enhanced: '5.1.1', lines: ['no such user'] } : undefined,
+    })
+    const l = await send(
+      { 'mx.example.test': lmtp.port },
+      [mx('mx.example.test')],
+      null,
+      { to: ['fwd@example.test', 'ok@example.test'] },
+      { mode: 'lmtp' },
+    )
+    assert.deepEqual(outcomes(l), ['fwd@example.test:bounced:550', 'ok@example.test:delivered:250'])
+  })
+
+  it('defers a recipient refused with 552 (RFC 5321 §4.5.3.1.10, v3 #3698)', async () => {
+    const s = await sink({
+      onRcpt: (to) =>
+        to.startsWith('over') ? { code: 552, enhanced: '5.5.3', lines: ['too many recipients'] } : undefined,
+    })
+    const r = await send({ 'mx.example.test': s.port }, [mx('mx.example.test')], null, {
+      to: ['ok@example.test', 'over@example.test'],
+    })
+    assert.deepEqual(outcomes(r), ['ok@example.test:delivered:250', 'over@example.test:deferred:552'])
+  })
+
   it('keeps the reply of a peer that answers 421 to MAIL or RCPT and closes (RFC 5321 §3.8)', async () => {
     for (const pipelining of [true, false]) {
       const rcpt421 = await sink({
@@ -531,6 +578,66 @@ describe('SmtpTransport: hosts and failures', () => {
     assert.equal(dialled, 31)
   })
 
+  describe('when this host is one of the MXs (RFC 5321 §5.1, v3 #3700)', () => {
+    const selfZone: Zone = {
+      ...zone,
+      'primary.self.test': { A: ['192.0.2.10'] },
+      'backup.self.test': { A: ['192.0.2.20'] },
+      'backup2.self.test': { A: ['192.0.2.21'] },
+      'backup3.self.test': { A: ['192.0.2.30'] },
+    }
+    const hosts = [
+      mx('primary.self.test'),
+      mx('backup.self.test', { priority: 20 }),
+      mx('backup2.self.test', { priority: 20 }),
+      mx('backup3.self.test', { priority: 30 }),
+    ]
+    const tried = async (self: string, over = {}) => {
+      const s = await sink()
+      const closed = await rawPeer(() => null)
+      servers.at(-1)?.close()
+      const dialled: string[] = []
+      const r = await send(
+        {},
+        hosts,
+        null,
+        {},
+        {
+          dns: zoneResolver(selfZone),
+          localMxOk: false,
+          isSelf: (ip: string) => ip === self,
+          dialer: ((target, handler, l, signal) => {
+            dialled.push(target.servername)
+            const port = target.servername === 'primary.self.test' ? closed : s.port
+            return socketDialer({ ...target, ip: '127.0.0.1', port }, handler, l, signal)
+          }) as ConstructorParameters<typeof SmtpTransport>[0]['dialer'],
+          ...over,
+        },
+      )
+      return { r, dialled }
+    }
+
+    it('tries only the MX hosts preferred over itself', async () => {
+      const { r, dialled } = await tried('192.0.2.20')
+      assert.deepEqual(dialled, ['primary.self.test'])
+      assert.deepEqual(outcomes(r), ['b@example.test:deferred:451'])
+    })
+
+    it('tries none and bounces when it is the most preferred MX', async () => {
+      const { r, dialled } = await tried('192.0.2.10')
+      assert.deepEqual(dialled, [])
+      assert.deepEqual(outcomes(r), ['b@example.test:bounced:550'])
+      assert.equal(r.results[0]?.reply.enhanced, '5.4.6')
+    })
+
+    it('local_mx_ok keeps every MX', async () => {
+      const { r, dialled } = await tried('192.0.2.20', { localMxOk: true })
+      assert.equal(dialled[0], 'primary.self.test')
+      assert.equal(dialled.length, 2)
+      assert.deepEqual(outcomes(r), ['b@example.test:delivered:250'])
+    })
+  })
+
   it('reaches an IPv6-only MX', async () => {
     const s = await sink({ host: '::1' })
     const r = await send({ 'v6only.test': s.port }, [mx('v6only.test')], null, {}, { preference: 'prefer-ipv6' })
@@ -568,6 +675,27 @@ describe('SmtpTransport: hosts and failures', () => {
     assert.deepEqual(outcomes(r), ['b@example.test:deferred:451'])
     assert.match(r.results[0]?.reply.lines[0] as string, /connection lost/)
     assert.equal(s.messages.length, 0)
+  })
+
+  it('tries the next MX after a reply it cannot parse (v3 #3697)', async () => {
+    const ssh = await rawPeer(() => '', 'SSH-2.0-OpenSSH_9.6')
+    const s = await sink()
+    const r = await send({ 'mx.example.test': ssh, 'backup.example.test': s.port }, [
+      mx('mx.example.test'),
+      mx('backup.example.test', { priority: 20 }),
+    ])
+    assert.deepEqual(outcomes(r), ['b@example.test:delivered:250'])
+  })
+
+  it('delivers to a peer whose replies carry no text (RFC 5321 §4.2, v3 #3697)', async () => {
+    const port = await rawPeer((line) => {
+      if (line === '.' || /^(EHLO|MAIL|RCPT)/.test(line)) return '250\r\n'
+      if (line === 'DATA') return '354\r\n'
+      if (line === 'QUIT') return '221\r\n'
+      return ''
+    }, '220')
+    const r = await send({ 'mx.example.test': port }, [mx('mx.example.test')])
+    assert.deepEqual(outcomes(r), ['b@example.test:delivered:250'])
   })
 
   it('treats a garbled reply as a protocol error', async () => {

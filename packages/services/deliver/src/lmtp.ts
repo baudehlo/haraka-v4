@@ -171,7 +171,8 @@ export function createLmtpHandler(opts: LmtpHandlerOptions): ProtocolHandler<Smt
         mode: 'lmtp',
         extensions,
         maxCommandLine: 512,
-        maxDataLine: 992,
+        // the SMTP listener's default: a line it accepted must not be wrapped on the way to the store
+        maxDataLine: 1000,
         maxMessageBytes: maxBytes,
         maxErrors: 10,
         limits: {},

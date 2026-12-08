@@ -45,7 +45,7 @@ in the OS temp dir), `plugins/plugin-bundled/test/*.test.ts` (native ports, also
 | `queue/quarantine` | runs unchanged | parity.test.ts: `quarantine_path`, sub-directory, `quarantine_action` |
 | `queue/smtp_bridge` | **not ported** | It relays with the client's own AUTH password, which v4 does not keep beyond the session. Use outbound.ini `[relay]` with fixed credentials |
 | `queue/smtp_forward` | native `queue/smtp_forward` | smtp-forward.test.ts: forward at queue time, downstream reply passed back (5xx reject, 4xx tempfail, unreachable 451); per-domain and per-address routes, `domain_selector`, `check_sender`, `check_recipient` with split-route deferral, `auth_user`/`auth_pass`, `enable_tls`, `[tls]` rejectUnauthorized/no_tls_hosts/force_tls_hosts/minVersion, `one_message_per_rcpt`, `enable_outbound`, `queue.wants`. One connection per transaction (no pool). Relayed mail it leaves to outbound (`enable_outbound=false`) goes to its route through the outbound `get_mx` hook, as v3 |
-| `queue/smtp_proxy` | native `queue/smtp_proxy` | smtp-proxy.test.ts: downstream opened at MAIL, verdicts on MAIL, RCPT (rcpt_ok), DATA and after the message; RSET/QUIT/disconnect close it; `enable_outbound` |
+| `queue/smtp_proxy` | native `queue/smtp_proxy` | smtp-proxy.test.ts: downstream opened at MAIL, verdicts on MAIL, RCPT (rcpt_ok), DATA and after the message; RSET, every other transaction reset (EHLO, HELO, a refusal; v3 #3693), QUIT and disconnect close it; `enable_outbound` |
 | `queue/test` | runs unchanged | parity.test.ts |
 
 ## Plugins installed with v3 (`optionalDependencies` of Haraka 3.4.2)

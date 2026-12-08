@@ -16,7 +16,7 @@ import { isUtf8 } from './address.ts'
 import { daneLookup, matchTlsa, usable } from './dane.ts'
 import { type ClientTimeouts, localReply, SmtpClient, SmtpFailure } from './client.ts'
 import { type Dialer, socketDialer } from './dial.ts'
-import { type AddressPreference, isLocalAddress, resolveHost } from './mx.ts'
+import { type AddressPreference, type HostAddresses, isSelfAddress, resolveHost } from './mx.ts'
 import { hostPolicy, type TlsHostLists } from './tls-policy.ts'
 import type { ConnectionPool } from './pool.ts'
 
@@ -28,8 +28,13 @@ export interface SmtpTransportOptions {
   readonly pool: ConnectionPool
   readonly dialer?: Dialer
   readonly preference?: AddressPreference
-  /** Deliver to loopback/link-local MX addresses (off: an MX there is a misconfiguration or a loop). */
+  /**
+   * Deliver to an MX on this host (off: an MX there is a misconfiguration or a loop, and the MX hosts not preferred
+   * over it are skipped).
+   */
   readonly localMxOk?: boolean
+  /** This host's addresses (default: loopback, link-local and the interface addresses). */
+  readonly isSelf?: (ip: string) => boolean
   /** MX hosts looked up and addresses tried per attempt; 0 or unset: no limit (`outbound.ini mx_address_limit`). */
   readonly mxAddressLimit?: number
   readonly timeouts: ClientTimeouts & { readonly connectMs: number }
@@ -129,7 +134,18 @@ export class SmtpTransport implements OutboundTransport {
     const limit = this.#o.mxAddressLimit ?? 0
     let looked = 0
     let tried = 0
-    for (const host of mx) {
+    const isSelf = this.#o.isSelf ?? isSelfAddress
+    const resolved = new Map<MxHost, Promise<HostAddresses>>()
+    const addressesOf = (h: MxHost) => {
+      let addrs = resolved.get(h)
+      if (addrs === undefined) {
+        addrs = resolveHost(h.exchange, this.#o.dns, this.#o.preference, signal)
+        resolved.set(h, addrs)
+      }
+      return addrs
+    }
+    let checkedPriority: number | null = null
+    for (const [index, host] of mx.entries()) {
       if (limit > 0 && (looked >= limit || tried >= limit)) {
         log.info(`stop after ${looked} MX hosts and ${tried} addresses (mx_address_limit ${limit})`)
         break
@@ -184,16 +200,27 @@ export class SmtpTransport implements OutboundTransport {
         }
       }
       looked++
-      const addrs = await resolveHost(host.exchange, this.#o.dns, this.#o.preference, signal)
-      let ips = addrs.ips
-      if (!this.#o.localMxOk && host.fromDns) ips = ips.filter((ip) => !isLocalAddress(ip))
+      if (!this.#o.localMxOk && host.fromDns && host.priority !== checkedPriority) {
+        checkedPriority = host.priority
+        // RFC 5321 §5.1: a host in the MX list relays for the domain only to MX hosts preferred over itself; another
+        // backup would hand the message back
+        const group = mx.slice(index).filter((h) => h.fromDns && h.priority === host.priority)
+        const checked = limit > 0 ? group.slice(0, limit - looked + 1) : group
+        const addrs = await Promise.all(checked.map(addressesOf))
+        const self = checked.find((_, i) => (addrs[i] as HostAddresses).ips.some((ip) => isSelf(ip)))
+        if (self !== undefined) {
+          const reply = localReply(550, '5.4.6', `MX ${self.exchange} is this host`)
+          if (host.priority === mx[0]?.priority) last = reply
+          log.info(`skip MX hosts of preference ${host.priority} and above: ${reply.lines[0]}`)
+          break
+        }
+      }
+      const addrs = await addressesOf(host)
+      const ips = addrs.ips
       if (ips.length === 0) {
-        const local = addrs.ips.length > 0
-        last = local
-          ? localReply(550, '5.4.6', `MX ${host.exchange} points to a local address`)
-          : addrs.temporary
-            ? localReply(451, '4.4.3', `MX ${host.exchange}: ${addrs.error}`)
-            : localReply(550, '5.4.4', `MX ${host.exchange} has no address: ${addrs.error}`)
+        last = addrs.temporary
+          ? localReply(451, '4.4.3', `MX ${host.exchange}: ${addrs.error}`)
+          : localReply(550, '5.4.4', `MX ${host.exchange} has no address: ${addrs.error}`)
         permanent &&= last.code >= 500
         log.info(`skip MX ${host.exchange}: ${last.lines[0]}`)
         continue
@@ -304,7 +331,7 @@ export class SmtpTransport implements OutboundTransport {
     const pooled = await this.#o.pool.take(key)
     if (!pooled) return null
     if (
-      (!this.#o.localMxOk && host.fromDns && isLocalAddress(pooled.target.ip)) ||
+      (!this.#o.localMxOk && host.fromDns && (this.#o.isSelf ?? isSelfAddress)(pooled.target.ip)) ||
       this.#step(policyAt(pooled.target.ip), pooled, host).step !== 'proceed'
     ) {
       void pooled.quit()
@@ -420,8 +447,10 @@ export class SmtpTransport implements OutboundTransport {
     let lmtpIndex = 0
     rcpts.forEach((rcpt, i) => {
       let reply = ok(tx.mail) ? (tx.rcpts[i] as Reply) : tx.mail
+      // RFC 5321 §4.5.3.1.10: some servers refuse recipients past their per-message limit with 552, not 452
+      const overLimit = reply !== tx.mail && reply.code === 552
       if (ok(reply)) reply = (tx.lmtp ? tx.lmtp[lmtpIndex++] : tx.final) ?? reply
-      const outcome = ok(reply) ? 'delivered' : reply.code >= 500 ? 'bounced' : 'deferred'
+      const outcome = ok(reply) ? 'delivered' : reply.code >= 500 && !overLimit ? 'bounced' : 'deferred'
       results.push({ rcpt, outcome, reply, host: host.exchange })
     })
     const delivered = results.filter((r) => r.outcome === 'delivered').map((r) => r.rcpt)

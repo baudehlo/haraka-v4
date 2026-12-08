@@ -24,11 +24,12 @@ const refusals = (
   DENY: rule(deny, enh[0], text, effect),
   DENYSOFT: rule(soft, enh[1], text, effect),
   DENYDISCONNECT: rule(deny, enh[0], text, 'close'),
-  DENYSOFTDISCONNECT: rule(soft, enh[1], text, 'close'),
+  // RFC 5321 §3.8: a server that closes the session answers 421
+  DENYSOFTDISCONNECT: rule(421, enh[1], text, 'close'),
 })
 
 /**
- * v3.4.2's `*_respond` methods as data (01 §2.5, connection.js:746-1921). A verdict a hook does not list falls into
+ * v3.5.2's `*_respond` methods as data (01 §2.5, connection.js `*_respond`). A verdict a hook does not list falls into
  * its CONT rule: `next(DISCONNECT)` after `mail` accepts, `noop` DENYSOFT answers 250. `{sender}`/`{rcpt}` are the
  * formatted `<address>`. CONT on `rcpt` is the reply when nothing accepted and the session is not relaying.
  */
@@ -67,18 +68,19 @@ export const legacyReplyTable: ReplyTable = {
     DENY: rule(550, '5.7.1', 'Message denied', 'reset-transaction'),
     DENYSOFT: rule(450, '4.7.1', 'Message denied temporarily', 'reset-transaction'),
     DENYDISCONNECT: rule(550, '5.7.1', 'Message denied', 'close'),
-    DENYSOFTDISCONNECT: rule(450, '4.7.1', 'Message denied temporarily', 'close'),
+    DENYSOFTDISCONNECT: rule(421, '4.7.1', 'Message denied temporarily', 'close'),
     CONT: rule(null, undefined, undefined, 'next-phase'),
   },
   max_data_exceeded: {
     DENYSOFT: rule(450, '4.3.4', 'Message too big!', 'reset-transaction'),
-    CONT: rule(550, '5.3.4', 'Message too big!', 'reset-transaction'),
+    // RFC 1870 §6.1
+    CONT: rule(552, '5.3.4', 'Message too big!', 'reset-transaction'),
   },
   queue: {
     DENY: rule(550, '5.7.1', 'Message denied', 'reset-transaction'),
     DENYSOFT: rule(450, '4.3.0', 'Message denied temporarily', 'reset-transaction'),
     DENYDISCONNECT: rule(550, '5.7.1', 'Message denied', 'close'),
-    DENYSOFTDISCONNECT: rule(450, '4.3.0', 'Message denied temporarily', 'close'),
+    DENYSOFTDISCONNECT: rule(421, '4.3.0', 'Message denied temporarily', 'close'),
     OK: rule(null, undefined, undefined, 'next-phase'),
     CONT: rule(451, '4.3.0', 'Queuing declined or disabled, try later', 'reset-transaction'),
   },
@@ -86,7 +88,7 @@ export const legacyReplyTable: ReplyTable = {
     DENY: rule(550, '5.7.1', 'Message denied', 'reset-transaction'),
     DENYSOFT: rule(450, '4.3.0', 'Message denied temporarily', 'reset-transaction'),
     DENYDISCONNECT: rule(550, '5.7.1', 'Message denied', 'close'),
-    DENYSOFTDISCONNECT: rule(450, '4.3.0', 'Message denied temporarily', 'close'),
+    DENYSOFTDISCONNECT: rule(421, '4.3.0', 'Message denied temporarily', 'close'),
     OK: rule(null, undefined, undefined, 'next-phase'),
     CONT: rule(null, undefined, undefined, 'core-default'),
   },
@@ -94,7 +96,7 @@ export const legacyReplyTable: ReplyTable = {
     DENY: rule(550, '5.7.1', 'Access Denied', 'reset-transaction'),
     DENYSOFT: rule(450, '4.7.1', 'Lookup Failed', 'reset-transaction'),
     DENYDISCONNECT: rule(550, '5.7.1', 'Access Denied', 'close'),
-    DENYSOFTDISCONNECT: rule(450, '4.7.1', 'Lookup Failed', 'close'),
+    DENYSOFTDISCONNECT: rule(421, '4.7.1', 'Lookup Failed', 'close'),
     OK: rule(250, '2.1.5', 'User OK'),
     CONT: rule(252, '2.5.2', "Just try sending a mail and we'll see how it turns out..."),
   },
@@ -129,6 +131,10 @@ export interface LegacyReply {
 const fill = (text: string, vars: Readonly<Record<string, string>>) =>
   text.replace(/\{(\w+)\}/g, (all, name: string) => vars[name] ?? all)
 
+/** v3 `respond()`'s reply lines: a string splits on LF, and blank lines are dropped (none left: the bare code). */
+export const legacyLines = (msg: string | readonly string[]): string[] =>
+  (typeof msg === 'string' ? msg.split('\n') : msg.map(String)).filter((l) => /\S/.test(l))
+
 /** Resolves a legacy verdict: the table cell, the plugin's msg (or the default text), a DSN override. */
 export function legacyReply(
   hook: RespondHook,
@@ -144,8 +150,8 @@ export function legacyReply(
       : { code: msg.code, lines: [msg.text] }
     return { reply, effects: r.effects }
   }
-  const given = typeof msg === 'string' ? (msg === '' ? [] : msg.split('\n')) : (msg ?? [])
-  const lines = given.length ? [...given] : [fill(r.defaultText ?? '', vars)]
+  // v3 `<hook>_respond`: `msg || default`, so only an empty string (or none) takes the default text
+  const lines = msg === undefined || msg === '' ? [fill(r.defaultText ?? '', vars)] : legacyLines(msg)
   return {
     reply: r.enhanced ? { code: r.code, enhanced: r.enhanced, lines } : { code: r.code, lines },
     effects: r.effects,

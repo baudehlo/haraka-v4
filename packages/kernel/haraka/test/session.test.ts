@@ -243,12 +243,13 @@ describe('in-memory injection, connect refusals and log ids', () => {
     name: 'refuse_connect',
     hooks: { connect: (ctx) => (ctx.remote.ip === '192.0.2.66' ? reject(554, '5.7.1', 'go away') : undefined) },
   })
-  it('a refused greeting loops every command but QUIT (v3 LOOP); inject drives the real engine', async () => {
+  it('a refused greeting answers 503 to every command but QUIT (v3 LOOP); inject drives the real engine', async () => {
     const s = await start({ plugins: ['refuse_connect'] }, { plugins: [refuseConnect] })
     const conn = s.server.inject('mx', { ip: '192.0.2.66', port: 5000 })
     assert.match((await conn.read()).toString(), /^554 go away/)
+    // RFC 5321 §3.1: after a 554 greeting, 503 to everything until QUIT (v3 #3705)
     conn.write('EHLO x\r\n')
-    assert.match((await conn.read()).toString(), /^554 go away/)
+    assert.match((await conn.read()).toString(), /^503 go away/)
     conn.write('QUIT\r\n')
     assert.match((await conn.read()).toString(), /^221 /)
     await conn.end()

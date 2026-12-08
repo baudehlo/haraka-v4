@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { DnsResolver } from '@haraka/core'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
-import { addressLiteral, isLocalAddress, resolveHost, resolveMx, sortMx } from '../src/index.ts'
+import { addressLiteral, isLocalAddress, isSelfAddress, resolveHost, resolveMx, sortMx } from '../src/index.ts'
 
 describe('resolveMx', () => {
   const dns = zoneResolver({
@@ -166,5 +166,15 @@ describe('resolveHost', () => {
       assert.ok(isLocalAddress(ip), ip)
     }
     for (const ip of ['192.0.2.1', '2001:db8::1', '10.0.0.1']) assert.ok(!isLocalAddress(ip), ip)
+  })
+
+  it('knows its own addresses: local ones and those on an interface', () => {
+    const nic = (address: string) => ({ address, family: 'IPv4', internal: false }) as never
+    const interfaces = { eth0: [nic('192.0.2.25'), nic('2001:DB8::25')], down: undefined }
+    for (const ip of ['127.0.0.1', '192.0.2.25', '::ffff:192.0.2.25', '2001:db8::25']) {
+      assert.ok(isSelfAddress(ip, interfaces), ip)
+    }
+    assert.ok(!isSelfAddress('192.0.2.26', interfaces))
+    assert.ok(!isSelfAddress('192.0.2.26'))
   })
 })

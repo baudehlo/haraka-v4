@@ -73,7 +73,7 @@ describe('more session edges', () => {
     assert.equal(seen.caps, 0)
     assert.equal(seen.hello, null)
     c.write(Buffer.from('EXPN list\r\n'))
-    assert.match((await c.read()).toString(), /^500 Unrecognized command/)
+    assert.match((await c.read()).toString(), /^502 Command not implemented/)
     ac.abort()
     await assert.rejects(c.read(ac.signal))
     await c.end()
@@ -85,7 +85,18 @@ describe('more session edges', () => {
     assert.match(await c.read(), /^220 /)
     assert.equal(seen.remote, '192.0.2.77')
     assert.equal(seen.proxy, '127.0.0.1')
-    c.close()
+    assert.match(await c.send('EHLO c.test'), /\[192\.0\.2\.77\]/)
+    // the header is a one-shot handshake from the proxy: a later PROXY line came from the client (v3 #3707)
+    assert.equal(await c.send('PROXY TCP4 127.0.0.1 127.0.0.1 40000 25'), '421 4.7.0 PROXY already applied')
+    await c.closed
+  })
+
+  it('refuses a PROXY line on a listener without PROXY and closes', async () => {
+    const c = s.server.inject('mx', { ip: '192.0.2.4', port: 1 })
+    await c.read()
+    c.write('PROXY TCP4 127.0.0.1 127.0.0.1 40000 25\r\n')
+    assert.match((await c.read()).toString(), /^421 PROXY not allowed\r\n/)
+    await c.end()
   })
 
   it('implicit TLS (RFC 8314): TLS facts before the greeting, AUTH required', async () => {

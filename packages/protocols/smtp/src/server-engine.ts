@@ -325,7 +325,8 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
           this.#protocolError('line-too-long')
           continue
         }
-        this.#write(reply(521, '5.5.2', 'Command line too long'))
+        // RFC 5321 §3.8: a server that closes the session answers 421
+        this.#write(reply(421, '4.5.2', 'Command line too long'))
         this.#protocolError('line-too-long')
         this.#close()
         return
@@ -480,7 +481,11 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
       if (this.#hello === 'HELO') return err(555, '5.5.4', 'Invalid command parameters')
       const value = params[key] as string | true
       const rule = rules.get(key)
-      if (!rule) return err(555, '5.5.4', `Unsupported parameter ${key}`)
+      if (!rule) {
+        // a MAIL parameter may carry the name of the keyword that offers it (v3: a plugin's own capability line)
+        if (on === 'MAIL' && this.#ext.has(key)) continue
+        return err(555, '5.5.4', `Unsupported parameter ${key}`)
+      }
       const problem = rule.validate(value)
       if (problem !== null) return err(501, '5.5.4', problem)
       if (key === 'BODY' && value !== true && value.toUpperCase() === 'BINARYMIME') {
@@ -751,10 +756,11 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
             return pos + 3
           }
           // RFC 5321 §4.5.2: a line-start dot followed by more text loses the dot; one followed by a bare CR or LF
-          // is a line of its own
+          // is a line of its own. §4.5.3.1.6: the line limit does not count the removed dot.
           if (b[pos + 1] !== LF && b[pos + 1] !== CR) {
             this.#emit(b.subarray(seg, pos))
-            seg = pos + 1
+            pos++
+            seg = pos
           }
         }
         this.#lineStart = false

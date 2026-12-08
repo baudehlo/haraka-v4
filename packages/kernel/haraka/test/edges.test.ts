@@ -73,11 +73,11 @@ describe('session edges through inject()', () => {
     return out
   }
 
-  it('connect_init crash closes with 421; lookup_rdns refusal loops', async () => {
+  it('connect_init crash closes with 421; lookup_rdns refusal answers 503 until QUIT', async () => {
     assert.match((await talk('192.0.2.1', []))[0] as string, /^421 Temporary failure/)
     const out = await talk('192.0.2.2', ['EHLO x', 'QUIT'])
     assert.match(out[0] as string, /^554 no rdns for you/)
-    assert.match(out[1] as string, /^554 no rdns for you/)
+    assert.match(out[1] as string, /^503 no rdns for you/)
     assert.match(out[2] as string, /^221 /)
   })
 

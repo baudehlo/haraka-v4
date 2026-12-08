@@ -99,7 +99,9 @@ describe('outboundService', () => {
     const s = toSettings((r as { value: Parameters<typeof toSettings>[0] }).value, 'host.test')
     assert.equal(s.me, 'host.test')
     assert.equal(s.retryScheduleMs.length, 25)
-    assert.ok(s.retryScheduleMs.reduce((a, b) => a + b) < s.maxAgeMs)
+    // RFC 5321 §4.5.4.1: give up after 4-5 days (v3 3.5.1 #3699 moved to 5 days)
+    const days = s.retryScheduleMs.reduce((a, b) => a + b) / 86_400_000
+    assert.ok(days > 4.9 && s.retryScheduleMs.reduce((a, b) => a + b) < s.maxAgeMs, `${days} days`)
     assert.equal(s.relay, null)
     assert.equal(toSettings((r as { value: Parameters<typeof toSettings>[0] }).value).me, os.hostname())
   })

@@ -40,7 +40,8 @@ export class Client {
 
   #drain() {
     for (;;) {
-      const m = /^(?:\d{3}-[^\n]*\n)*\d{3}(?: [^\n]*)?\n/.exec(this.#buf)
+      // RFC 5321 §4.2: the text after the code is optional
+      const m = /^(?:\d{3}-[^\n]*\n)*\d{3}(?:[ \r][^\n]*)?\n/.exec(this.#buf)
       if (m === null || this.#waiters.length === 0) return
       this.#buf = this.#buf.slice(m[0].length)
       ;(this.#waiters.shift() as (r: string) => void)(m[0].replace(/\r\n/g, '\n').trimEnd())

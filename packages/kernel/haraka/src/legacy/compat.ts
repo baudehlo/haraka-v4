@@ -3,6 +3,7 @@ import type { Writable } from 'node:stream'
 import type { Reply } from '@haraka/core'
 import { decodeWords } from '@haraka/message-index'
 import { Connection as LegacyConnection, Transaction } from '@haraka/legacy'
+import { legacyLines } from '@haraka/smtp'
 import libmime from 'libmime'
 import type { MessageBody } from '../smtp/body.ts'
 import type { Headers } from '../smtp/headers.ts'
@@ -205,7 +206,7 @@ export class Connection extends LegacyConnection {
   }
 
   override respond(code: number, msg: unknown, cb?: () => void) {
-    this.#host.respond({ code, lines: Array.isArray(msg) ? msg.map(String) : [String(msg)] })
+    this.#host.respond({ code, lines: legacyLines(Array.isArray(msg) ? msg : String(msg)) })
     cb?.()
   }
 

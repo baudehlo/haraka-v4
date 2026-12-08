@@ -78,7 +78,8 @@ describe('parseCommand', () => {
 
   it('keeps arguments of NOOP, HELP, VRFY, EXPN', () => {
     assert.deepEqual(ok('NOOP hi there'), { verb: 'NOOP', argument: 'hi there' })
-    assert.deepEqual(ok('VRFY'), { verb: 'VRFY', argument: '' })
+    assert.deepEqual(ok('VRFY user'), { verb: 'VRFY', argument: 'user' })
+    assert.equal(bad('VRFY').code, 501)
     assert.deepEqual(ok('EXPN list'), { verb: 'EXPN', argument: 'list' })
     assert.deepEqual(ok('HELP'), { verb: 'HELP', argument: '' })
   })

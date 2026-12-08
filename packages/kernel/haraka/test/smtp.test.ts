@@ -96,6 +96,38 @@ describe('SMTP inbound through the real server', () => {
     await c.closed
   })
 
+  it('MAIL FROM needs a domain; RCPT TO:<postmaster> does not (RFC 5321 §4.1.2, §4.1.1.3; v3 #3711)', async () => {
+    const c = await Client.connect(s.port)
+    await c.read()
+    await c.send('EHLO client.test')
+    for (const sender of ['<postmaster>', '<Postmaster>', 'postmaster']) {
+      assert.match(
+        await c.send(`MAIL FROM:${sender}`),
+        /^501 5\.1\.7 Invalid MAIL FROM address .*: a domain is required$/,
+        sender,
+      )
+    }
+    assert.match(await c.send('MAIL FROM:<>'), /^250 /)
+    // parsed and handed to the rcpt hooks, which here accept no recipient without a domain
+    assert.equal(await c.send('RCPT TO:<postmaster>'), '550 5.7.1 I cannot deliver mail for <postmaster>')
+    c.close()
+  })
+
+  it('Received: an IPv6 client as an address literal, the envelope sender in a comment (RFC 5321 §4.4)', async () => {
+    const c = s.server.inject('mx', { ip: '::1', port: 1 })
+    await c.read()
+    for (const line of ['EHLO client.test', 'MAIL FROM:<"a(b)"@b.test>', 'RCPT TO:<x@example.com>', 'DATA']) {
+      c.write(`${line}\r\n`)
+      await c.read()
+    }
+    c.write('Subject: v6\r\n\r\nbody\r\n.\r\n')
+    assert.match((await c.read()).toString(), /^250 /)
+    await c.end()
+    const received = (seen.at(-1)?.body ?? '').split('\r\nSubject:')[0] as string
+    assert.match(received, /^Received: from client\.test \(.* \[IPv6:::1\]\)\r\n/)
+    assert.match(received, /\r\n\t\(envelope-from <"a\\\(b\\\)"@b\.test>\);\r\n/)
+  })
+
   it('refusals at each phase use the decision codes and reset what v3 resets', async () => {
     const c = await Client.connect(s.port)
     await c.read()
@@ -122,7 +154,11 @@ describe('SMTP inbound through the real server', () => {
     assert.equal(await c.send('NOOP'), '250 2.0.0 OK')
     assert.equal(await c.send('VRFY root'), '250 root is here')
     assert.equal(await c.send('VRFY nobody'), "252 2.5.2 Just try sending a mail and we'll see how it turns out...")
-    assert.equal(await c.send('HELP'), '500 5.5.1 Unrecognized command')
+    // RFC 5321 §4.1.1.6, §4.1.1.8, §3.5.2 (v3 #3705)
+    assert.equal(await c.send('VRFY'), '501 5.5.4 Syntax: VRFY <string>')
+    assert.equal(await c.send('HELP'), '214 2.0.0 See https://haraka.github.io')
+    assert.equal(await c.send('EXPN staff'), '502 5.5.1 Command not implemented')
+    assert.equal(await c.send('XUNKNOWN'), '500 5.5.1 Unrecognized command')
     assert.equal(await c.send('XHELLO there'), '250 2.0.0 hello yourself')
     assert.equal(await c.send('XBYE'), '421 4.7.0 bye now')
     await c.closed
@@ -159,7 +195,7 @@ describe('SMTP inbound through the real server', () => {
     await c.send('DATA')
     c.write(`Subject: big\r\n\r\n${'x'.repeat(900)}\r\n`.repeat(4))
     c.write('.\r\n')
-    assert.equal(await c.read(), '550 5.3.4 Message too big!')
+    assert.equal(await c.read(), '552 5.3.4 Message too big!')
     const replies = [c.read(), c.read(), c.read()]
     c.write('MAIL FROM:<p@b.test>\r\nRCPT TO:<x@example.com>\r\nBDAT 12\r\nSubject: x\r\n')
     assert.deepEqual(await Promise.all(replies), [

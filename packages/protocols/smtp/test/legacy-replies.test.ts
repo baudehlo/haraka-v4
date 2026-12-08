@@ -7,22 +7,22 @@ const code = (hook: RespondHook, v: LegacyVerdict) => legacyReply(hook, v).reply
 const effects = (hook: RespondHook, v: LegacyVerdict) => legacyReply(hook, v).effects
 
 describe('legacy reply table (01 §2.5)', () => {
-  it('matches the v3.4.2 code matrix', () => {
+  it('matches the v3.5.2 code matrix (#3705: DENYSOFTDISCONNECT 421, a message over the size limit 552)', () => {
     // hook: DENY, DENYSOFT, DENYDISCONNECT, DENYSOFTDISCONNECT, DISCONNECT, CONT, OK
     const matrix: Record<RespondHook, (number | null)[]> = {
       lookup_rdns: [554, 421, 554, 421, 554, null, null],
       connect: [554, 421, 554, 421, 554, 220, 220],
-      helo: [550, 450, 550, 450, 250, 250, 250],
-      ehlo: [550, 450, 550, 450, 250, 250, 250],
-      mail: [550, 450, 550, 450, 250, 250, 250],
-      rcpt: [550, 450, 550, 450, 550, 550, null],
-      rcpt_ok: [550, 450, 550, 450, 250, 250, 250],
-      data: [554, 451, 554, 451, 354, 354, 354],
-      data_post: [550, 450, 550, 450, null, null, null],
-      max_data_exceeded: [550, 450, 550, 550, 550, 550, 550],
-      queue: [550, 450, 550, 450, 451, 451, null],
-      queue_outbound: [550, 450, 550, 450, null, null, null],
-      vrfy: [550, 450, 550, 450, 252, 252, 250],
+      helo: [550, 450, 550, 421, 250, 250, 250],
+      ehlo: [550, 450, 550, 421, 250, 250, 250],
+      mail: [550, 450, 550, 421, 250, 250, 250],
+      rcpt: [550, 450, 550, 421, 550, 550, null],
+      rcpt_ok: [550, 450, 550, 421, 250, 250, 250],
+      data: [554, 451, 554, 421, 354, 354, 354],
+      data_post: [550, 450, 550, 421, null, null, null],
+      max_data_exceeded: [552, 450, 552, 552, 552, 552, 552],
+      queue: [550, 450, 550, 421, 451, 451, null],
+      queue_outbound: [550, 450, 550, 421, null, null, null],
+      vrfy: [550, 450, 550, 421, 252, 252, 250],
       noop: [500, 250, 500, 250, 250, 250, 250],
       unrecognized_command: [500, 500, 521, 421, 500, 500, null],
     }

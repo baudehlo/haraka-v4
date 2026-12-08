@@ -13,6 +13,10 @@ export const TOO_MANY_CONNECTIONS = '421 4.7.0 Too many connections, try again l
 export function formatReply(reply: Reply, enhanced: boolean): string {
   const prefix = enhanced && reply.enhanced ? `${reply.enhanced} ` : ''
   const raw = reply.lines
+  // RFC 5321 §4.2: the text is optional, the reply line is not; RFC 4954 §4: a 334 keeps its space
+  if (raw.length === 0 && reply.code !== 334) {
+    return prefix ? `${reply.code} ${prefix.trimEnd()}\r\n` : `${reply.code}\r\n`
+  }
   if (raw.length === 1) {
     const l0 = raw[0] as string
     if (!BREAK.test(l0)) return `${reply.code} ${prefix}${l0}\r\n`
@@ -28,7 +32,7 @@ export function formatReply(reply: Reply, enhanced: boolean): string {
 export function decorate(reply: Reply, uuid: string, host: string, chars: number): Reply {
   if (chars <= 0) return reply
   const tag = `[${chars > 1 ? uuid.slice(0, chars) : uuid}@${host}] `
-  return { ...reply, lines: (reply.lines.length ? reply.lines : ['']).map((l) => tag + l) }
+  return { ...reply, lines: reply.lines.length ? reply.lines.map((l) => tag + l) : [tag.trimEnd()] }
 }
 
 export type { ReplyDecorations }

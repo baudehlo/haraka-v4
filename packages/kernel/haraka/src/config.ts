@@ -118,10 +118,13 @@ export const connectionShape = {
   },
   max: {
     bytes: 'bytes?',
-    /** Command line limit, then 521 (RFC 5321 §4.5.3.1.4: at least 512). Bounded: the line is held in memory. */
+    /** Command line limit, then 421 and a close (RFC 5321 §4.5.3.1.4: at least 512). Bounded: the line is held in memory. */
     line_length: { type: 'int', default: 512, min: 512, max: 65536 },
-    /** Longer DATA lines are wrapped (`CRLF SP` inserted), as Sendmail and v3 do. */
-    data_line_length: { type: 'int', default: 992, min: 3 },
+    /**
+     * Longer DATA lines are wrapped (`CRLF SP` inserted), as Sendmail and v3 do. Counts the CRLF, not a stuffed dot;
+     * 1000 is the RFC 5321 §4.5.3.1.6 text line limit.
+     */
+    data_line_length: { type: 'int', default: 1000, min: 3 },
     /** The most targets one recipient may expand to, nested aliases counted; 0 turns expansion off. */
     rcpt_targets: { type: 'int', default: 5, min: 0 },
   },
