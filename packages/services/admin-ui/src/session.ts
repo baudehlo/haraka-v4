@@ -9,6 +9,7 @@ import { RetentionApi } from './retention.ts'
 import type { RuntimeConfig } from './runtime-config.ts'
 import { ServerApi } from './server-api.ts'
 import { SharingApi } from './sharing.ts'
+import { SuppressionApi } from './suppression.ts'
 import { Store } from './store.ts'
 import type { CredentialJson, LoginOptionsJson } from './webauthn.ts'
 
@@ -36,6 +37,7 @@ export class AdminSession {
   readonly sharing: SharingApi
   readonly lists: ListsApi
   readonly retention: RetentionApi
+  readonly suppression: SuppressionApi
   readonly store = new Store<SessionState>({
     status: 'loading',
     principal: null,
@@ -61,6 +63,7 @@ export class AdminSession {
     this.sharing = new SharingApi(this.api)
     this.lists = new ListsApi(this.api)
     this.retention = new RetentionApi(this.api)
+    this.suppression = new SuppressionApi(this.api)
   }
 
   get state(): SessionState {

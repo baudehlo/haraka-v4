@@ -18,7 +18,7 @@ describe('bulk-events.ini', () => {
     assert.deepEqual(await sinksFromConfig(cfg, { config, log, root: null }), [])
     const s = exporterSettings(cfg, '/srv/haraka', 3)
     assert.equal(s.dir, '/srv/haraka/queue/events/3')
-    assert.deepEqual([...s.types], ['queued', 'delivered', 'deferred', 'bounced', 'expired', 'dsn'])
+    assert.deepEqual([...s.types], ['queued', 'delivered', 'deferred', 'bounced', 'expired', 'dsn', 'fbl'])
     assert.deepEqual(
       [s.fsyncMs, s.batchMax, s.batchWaitMs, s.retryMinMs, s.retryMaxMs],
       [100, 500, 1000, 1000, 300_000],

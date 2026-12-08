@@ -15,6 +15,7 @@ import { parsePrometheus, summarize } from '../src/metrics.ts'
 import { addressText, itemState } from '../src/queue.ts'
 import { runSummary } from '../src/retention.ts'
 import { OPERATOR_REQUIRED } from '../src/server-api.ts'
+import { importSummary, SuppressionApi } from '../src/suppression.ts'
 import { AdminSession } from '../src/session.ts'
 import { OnboardingWizard, reportCounts } from '../src/wizard.ts'
 import { cookieFetch } from './support/http.ts'
@@ -353,6 +354,55 @@ describe('retention', () => {
       'policy-create',
     ])
     await assert.rejects(s.retention.deletePolicy(policy.id), (e: ApiError) => e.status === 404)
+  })
+})
+
+describe('suppression', () => {
+  test('add, filter, page, remove, import and export, per tenant', async () => {
+    const s = await signedIn()
+    const tenant = unique('t')
+    const added = await s.suppression.add(tenant, { target: 'Gone@X.test', reason: 'complaint' })
+    assert.deepEqual([added.target, added.tenant, added.source], ['gone@x.test', tenant, 'admin'])
+    await s.suppression.add(tenant, { target: 'y.test', reason: 'manual', expires: '2100-01-01T00:00:00Z' })
+    const result = await s.suppression.import(tenant, 'target,reason\na@csv.test,bounce\nnonsense\n')
+    assert.equal(importSummary(result), '1 entry added; 1 line(s) skipped')
+    assert.equal(importSummary({ added: 2, invalid: [] }), '2 entries added')
+    const all = await s.suppression.list({ tenant })
+    assert.deepEqual(
+      all?.entries.map((e) => e.target),
+      ['a@csv.test', 'gone@x.test', 'y.test'],
+    )
+    const complaints = await s.suppression.list({ tenant, reason: 'complaint', search: 'GONE' })
+    assert.deepEqual(
+      complaints?.entries.map((e) => e.target),
+      ['gone@x.test'],
+    )
+    const after = await s.suppression.list({ tenant, after: 'gone@x.test' })
+    assert.deepEqual(
+      after?.entries.map((e) => e.target),
+      ['y.test'],
+    )
+    assert.deepEqual(
+      (await s.suppression.list({ tenant: '' }))?.entries.filter((e) => e.target === 'gone@x.test'),
+      [],
+    )
+    const csv = await s.api.text(s.suppression.exportPath(tenant))
+    assert.match(csv, /^target,reason,source,created,expires\r\na@csv\.test,bounce,import,/)
+    await s.suppression.remove(tenant, 'gone@x.test')
+    await assert.rejects(s.suppression.remove(tenant, 'gone@x.test'), (e: ApiError) => e.status === 404)
+  })
+
+  test('the list is null without the service; other errors are thrown', async () => {
+    const answering = (status: number) =>
+      new SuppressionApi(
+        new ApiClient({
+          base: '/api/v1',
+          csrf: () => null,
+          fetch: async () => new Response('{"error":"x"}', { status, headers: { 'content-type': 'application/json' } }),
+        }),
+      )
+    assert.equal(await answering(404).list({ tenant: '' }), null)
+    await assert.rejects(answering(500).list({ tenant: '' }), (e: ApiError) => e.status === 500)
   })
 })
 

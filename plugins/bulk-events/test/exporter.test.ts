@@ -52,7 +52,7 @@ describe('event exporter', () => {
     const exporter = await startEventExporter({
       dir: `${t.dir}/0`,
       sinks,
-      types: new Set(['queued', 'delivered', 'deferred', 'bounced', 'expired', 'dsn']),
+      types: new Set(['queued', 'delivered', 'deferred', 'bounced', 'expired', 'dsn', 'fbl']),
       segmentBytes: 1 << 20,
       maxBytes: 1 << 24,
       fsyncMs: 5,
@@ -78,14 +78,20 @@ describe('event exporter', () => {
     diagnostics_channel
       .channel('haraka:dsn:queued')
       .publish({ item: item(), action: 'failed', recipients: ['b@example.net'], messageId: null, queued: [] })
-    await waitFor(() => sink.taken.length === 6, 'six events shipped')
+    diagnostics_channel.channel('haraka:fbl:report').publish({
+      report: { feedbackType: 'abuse', recipients: ['c@example.net'], txn: null },
+      tenant: null,
+      session: 'S',
+      txn: 'S.1',
+    })
+    await waitFor(() => sink.taken.length === 7, 'seven events shipped')
     await exporter.close(100)
     assert.deepEqual(
       sink.taken.map((e) => e.type),
-      ['queued', 'delivered', 'deferred', 'bounced', 'expired', 'dsn'],
+      ['queued', 'delivered', 'deferred', 'bounced', 'expired', 'dsn', 'fbl'],
     )
     assert.equal(metrics.value('events_written_total', { type: 'delivered' }), 1)
-    assert.equal(metrics.value('events_sent_total', { sink: 'mem' }), 6)
+    assert.equal(metrics.value('events_sent_total', { sink: 'mem' }), 7)
     assert.equal(metrics.value('events_backlog_bytes', { sink: 'mem' }), 0)
     // unsubscribed: nothing more is recorded
     diagnostics_channel.channel('haraka:delivery:delivered').publish(delivered(2))

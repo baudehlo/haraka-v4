@@ -130,6 +130,16 @@ scheduling process, held copies where the removal happened).
 | `haraka_events_backlog_bytes` | gauge | `sink` | Log bytes a sink has not acknowledged |
 | `haraka_events_log_bytes` | gauge | | Bytes of the log on disk |
 
+## Suppression
+
+`@haraka/suppression`: the `suppression` service and the `fbl` plugin.
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `haraka_suppression_added_total` | counter | `reason` | Entries added or replaced: `bounce`, `complaint`, `unsubscribe`, `manual` |
+| `haraka_suppression_hits_total` | counter | `reason` | Recipients a check found on the list (SMTP RCPT, injection) |
+| `haraka_fbl_reports_total` | counter | `type` | Feedback-loop messages: the ARF feedback type (`abuse`, `fraud`, `virus`, `not-spam`, `auth-failure`, `other` for any other), or `invalid` (no ARF report) |
+
 ## Failures
 
 Registered where the failure is handled, not through a channel.

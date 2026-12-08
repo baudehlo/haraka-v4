@@ -16,9 +16,10 @@ import type {
   Reply,
   ResolvedScope,
   Services,
+  SuppressionEntry,
   TlsInfo,
 } from '@haraka/core'
-import { type Kernel, reject, tempfail } from '@haraka/core'
+import { type Kernel, reject, suppressionListRef, tempfail } from '@haraka/core'
 import { inAddressList } from '@haraka/core/public-net'
 import { SpoolPause } from '@haraka/core/spool'
 import type { SaslExchange, SaslService } from '@haraka/sasl'
@@ -606,6 +607,11 @@ export class SessionDriver implements CompatHost {
           const of = expansion === null ? undefined : target.address
           return this.#rcptRefused(txn, rcpt, start, deferral, decidedBy, unavailable, of)
         }
+        const suppressed = await this.#suppressed(txn, target.address)
+        if (suppressed !== null) {
+          const of = expansion === null ? undefined : target.address
+          return this.#rcptRefused(txn, rcpt, start, suppressed.decision, suppressed.decidedBy, 'suppressed', of)
+        }
         this.#record('rcpt', decision, decidedBy, null)
         if (expansion === null) return this.#rcptAccepted(txn, rcpt, start)
       } else if (expansion === null) {
@@ -718,6 +724,42 @@ export class SessionDriver implements CompatHost {
     }
     ;(txn.meta.get(rcpt) as RecipientMeta).scopeDomain = host as DomainName
     return { decision: { action: 'accept' }, decidedBy: by('default') }
+  }
+
+  /**
+   * Relayed mail to an address on the suppression list (the `suppression` service): a 550 to refuse, or, with
+   * suppression.ini `action = drop`, null after putting the recipient in core's `discard` lane. A list that cannot be
+   * read defers the recipient: sending to someone who complained or unsubscribed is the worse failure.
+   */
+  async #suppressed(
+    txn: SmtpTransaction,
+    address: Address,
+  ): Promise<{ decision: Decision; decidedBy: DecidedBy } | null> {
+    const list = txn.relaying ? this.#rt.services.find(suppressionListRef) : undefined
+    if (list === undefined) return null
+    const decidedBy: DecidedBy = {
+      plugin: 'core',
+      hook: 'rcpt',
+      kind: 'decide',
+      scope: { kind: 'server', name: '*' },
+      reason: 'default',
+      at: Date.now(),
+    }
+    let entry: SuppressionEntry | null | undefined
+    try {
+      ;[entry] = await list.check(txn.tenant, [address.address], this.#conn.signal)
+    } catch (err) {
+      this.#log.error(`suppression list check failed: ${(err as Error).message}`, err as Error)
+      return { decision: tempfail(451, '4.3.0', 'Suppression list unavailable, try again later'), decidedBy }
+    }
+    if (!entry) return null
+    if (list.action === 'drop') {
+      this.#log.info(`recipient ${address.format()} suppressed (${entry.reason}): dropped`)
+      ;(address as Address & Laned).lane = 'discard'
+      return null
+    }
+    const text = `${address.format()} is on the suppression list (${entry.reason})`
+    return { decision: reject(550, '5.7.1', text), decidedBy }
   }
 
   /** What the delivery step would certainly refuse; a failing check refuses nothing. */

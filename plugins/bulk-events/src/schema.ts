@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { DeliveryEvent, DeliveryEventType, Reply } from '@haraka/core'
 import type { DsnChannels, OutboundChannels, RecipientsEnded } from '@haraka/outbound'
 import type { QueueChannels, QueueItem } from '@haraka/queue'
+import type { FblChannels } from '@haraka/suppression'
 
 /**
  * The event id: a hash of what makes the event this event (type, queue id, attempt, recipient, and a DSN's action), so
@@ -113,5 +114,47 @@ export function dsnEvents(m: DsnChannels['haraka:dsn:queued'], now: number): Del
     source: null,
     reply: null,
     dsn: { action: m.action, queueId: dsnId },
+  }))
+}
+
+/**
+ * `haraka:fbl:report` as events, one per complaining recipient (one with recipient `""` when the reporter redacted
+ * them). `queueId` is the transaction that sent the reported message, read from this server's `Received` field, and
+ * `traceId` follows from it; both are `""` when the report does not show it.
+ */
+export function fblEvents(m: FblChannels['haraka:fbl:report'], now: number): DeliveryEvent[] {
+  const r = m.report
+  const txn = r.txn ?? ''
+  const recipients = r.recipients.length > 0 ? r.recipients : ['']
+  return recipients.map((recipient) => ({
+    v: 1 as const,
+    // the report's own transaction makes each report a distinct event, also when the reporter redacted everything
+    id: eventId('fbl', txn, 0, recipient, m.txn),
+    time: iso(now),
+    type: 'fbl',
+    queueId: txn,
+    messageId: r.messageId,
+    traceId: txn === '' ? '' : txn.slice(0, txn.lastIndexOf('.')).replace(/-/g, '').toLowerCase(),
+    tenant: m.tenant,
+    sender: r.originalMailFrom ?? '',
+    recipient,
+    attempt: 0,
+    destination: {
+      domain: recipient.slice(recipient.lastIndexOf('@') + 1),
+      class: 'remote',
+      mx: null,
+      ip: null,
+      site: null,
+    },
+    source: null,
+    lane: null,
+    reply: null,
+    fbl: {
+      feedbackType: r.feedbackType,
+      userAgent: r.userAgent,
+      arrivalDate: r.arrivalDate,
+      reportingMta: r.reportingMta,
+      sourceIp: r.sourceIp,
+    },
   }))
 }
