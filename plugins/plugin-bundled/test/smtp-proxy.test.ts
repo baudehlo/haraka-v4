@@ -6,7 +6,7 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createServer, type Server } from 'haraka'
 import { bounded, waitFor } from '@haraka/testing'
-import { type Sink, startSink } from '../../../conformance/outbound/sink.ts'
+import { type Sink, startSink, testCerts } from '../../../conformance/outbound/sink.ts'
 import { Client, recordSink } from '../../../packages/kernel/haraka/test/support.ts'
 
 /** queue/smtp_proxy through the real server: smtp_proxy.ini in v3 form, a scripted downstream SMTP peer. */
@@ -140,6 +140,30 @@ describe('queue/smtp_proxy', () => {
       await s.stop()
       await new Promise<void>((r) => drop.close(() => r()))
     }
+  })
+
+  it('tls=required defers MAIL when the backend offers no STARTTLS; opportunistic upgrades (v3 #3676)', async () => {
+    const plain = await sink()
+    const peer = await sink({ tls: { key: testCerts.key, cert: testCerts.cert } })
+    for (const [ini, reply] of [
+      [`host=127.0.0.1\nport=${plain.port}\ntls=required\n`, '451 4.7.4 127.0.0.1 does not offer STARTTLS'],
+      [`host=127.0.0.1\nport=${peer.port}\ntls=opportunistic\n`, /^250 /],
+    ] as const) {
+      const s = await serve(ini)
+      try {
+        const c = await Client.connect(s.port)
+        await c.read()
+        await c.send('EHLO client.test')
+        const got = await c.send('MAIL FROM:<a@remote.test>')
+        if (typeof reply === 'string') assert.equal(got, reply)
+        else assert.match(got, reply)
+        c.close()
+      } finally {
+        await s.stop()
+      }
+    }
+    await waitFor(() => peer.commands.some((l) => /STARTTLS/.test(l)), 'STARTTLS downstream')
+    assert.equal(plain.commands.filter((l) => /MAIL/.test(l)).length, 0)
   })
 
   it('leaves relayed mail to the outbound queue unless enable_outbound', async () => {

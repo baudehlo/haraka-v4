@@ -12,5 +12,4 @@ docs/v3sync-in/FINDINGS.md).
 | outbound client certificate (v3 tls.ini `[outbound] key`, `cert`) | done | `[tls] key`, `cert`, N42 |
 | OCSP stapling (v3 `requestOCSP`) | done | `packages/kernel/haraka/src/ocsp.ts`, `tls.ini ocsp_stapling` |
 
-Open: smtp_forward/smtp_proxy `tls=` (#3676) and their per-domain `tls` on `get_mx` (#3678); v4 reads their
-`enable_tls` only.
+smtp_forward/smtp_proxy `tls=` (#3676) and their per-domain `tls` on `get_mx` (#3678): done in docs/w-fwdtls.

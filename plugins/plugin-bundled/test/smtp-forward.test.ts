@@ -216,6 +216,65 @@ describe('queue/smtp_forward', () => {
   })
 })
 
+describe('queue/smtp_forward tls= (v3 #3676)', () => {
+  const tlsPeer = () => sink({ tls: { key: testCerts.key, cert: testCerts.cert } })
+  async function forwardVia(ini: string) {
+    const s = await serve(ini)
+    try {
+      return last(await send(s.port, {}))
+    } finally {
+      await s.stop()
+    }
+  }
+
+  it('none, opportunistic, required, verified; tls wins over enable_tls', async () => {
+    const plain = await sink()
+    const peer = await tlsPeer()
+    const at = (p: Sink) => `host=127.0.0.1\nport=${p.port}\n`
+    assert.equal(await forwardVia(`${at(plain)}tls=required\n`), '451 4.7.4 127.0.0.1 does not offer STARTTLS')
+    assert.equal(plain.messages.length, 0)
+    assert.match(await forwardVia(`${at(plain)}tls=opportunistic\n`), /^250 /)
+    assert.match(await forwardVia(`${at(peer)}tls=Opportunistic\n`), /^250 /)
+    assert.match(await forwardVia(`${at(peer)}tls=required\n`), /^250 /)
+    assert.match(await forwardVia(`${at(peer)}tls=none\nenable_tls=true\n`), /^250 /)
+    assert.deepEqual(
+      peer.messages.map((m) => m.tls),
+      [true, true, false],
+    )
+    assert.equal(await forwardVia(`${at(peer)}tls=verified\n`), '451 4.7.5 127.0.0.1: certificate not verified')
+    assert.equal(peer.messages.length, 3)
+  })
+
+  it('a route section takes its own tls or enable_tls, else [main]', async () => {
+    const plain = await sink()
+    const peer = await tlsPeer()
+    const ini = (route: string) =>
+      `host=127.0.0.1\nport=${peer.port}\ntls=required\n[test.com]\nhost=127.0.0.1\nport=${plain.port}\n${route}`
+    assert.equal(await forwardVia(ini('')), '451 4.7.4 127.0.0.1 does not offer STARTTLS')
+    assert.match(await forwardVia(ini('enable_tls=true\n')), /^250 /)
+    assert.match(await forwardVia(ini('tls=none\n')), /^250 /)
+    assert.equal(plain.messages.length, 2)
+  })
+
+  it('[tls] force_tls_hosts raises a host to verified, no_tls_hosts (name, address or CIDR) lowers it to none', async () => {
+    const peer = await tlsPeer()
+    const at = `host=127.0.0.1\nport=${peer.port}\n`
+    assert.equal(
+      await forwardVia(`${at}[tls]\nforce_tls_hosts[]=127.0.0.1\n`),
+      '451 4.7.5 127.0.0.1: certificate not verified',
+    )
+    assert.equal(
+      await forwardVia(`${at}tls=required\n[tls]\nno_tls_hosts[]=127.0.0.0/8\nforce_tls_hosts[]=127.0.0.1\n`),
+      '451 4.7.5 127.0.0.1: certificate not verified',
+    )
+    assert.match(await forwardVia(`${at}tls=required\n[tls]\nno_tls_hosts[]=127.0.0.0/8\n`), /^250 /)
+    assert.deepEqual(
+      peer.messages.map((m) => m.tls),
+      [false],
+    )
+  })
+})
+
 describe('queue/smtp_forward, more v3 cases', () => {
   it('accepts any recipient from a relaying local sender; null senders skip check_sender', async () => {
     const a = await sink()
@@ -309,6 +368,33 @@ describe('queue/smtp_forward routes for outbound (get_mx)', () => {
   })
 })
 
+describe('queue/smtp_forward route tls for outbound (v3 #3678)', () => {
+  it("a route's tls becomes its MX's tls mode; a route without one leaves outbound's mode", async () => {
+    const peer = await sink({ tls: { key: testCerts.key, cert: testCerts.cert } })
+    const route = `host=127.0.0.1\nport=${peer.port}\n`
+    const ini = `host=127.0.0.1\nport=1\n[plain.test]\n${route}tls=none\n[open.test]\n${route}[strict.test]\n${route}tls=verified\n`
+    fs.writeFileSync(path.join(cfg(), 'services'), 'smtp\noutbound\n')
+    try {
+      const s = await serve(ini, ['relay_all', 'queue/smtp_forward'])
+      try {
+        for (const to of ['x@plain.test', 'y@open.test', 'z@strict.test']) {
+          assert.match(last(await send(s.port, { to: [to] })), /^250 /)
+        }
+        await waitFor(() => peer.messages.length >= 2, 'delivery over the plain.test and open.test routes')
+        await waitFor(() => /TLS policy verify not met/.test(s.log.text()), 'strict.test deferred on its certificate')
+        assert.deepEqual(peer.messages.map((m) => [m.to[0], m.tls]).sort(), [
+          ['x@plain.test', false],
+          ['y@open.test', true],
+        ])
+      } finally {
+        await s.stop()
+      }
+    } finally {
+      fs.rmSync(path.join(cfg(), 'services'))
+    }
+  })
+})
+
 describe('smtp_forward.ini', () => {
   const parse = (ini: Record<string, Record<string, unknown>>) => {
     const r = forwardSchema['~standard'].validate(ini)
@@ -320,12 +406,11 @@ describe('smtp_forward.ini', () => {
 
   it('reads v3 defaults, booleans and per-domain sections', () => {
     const c = parse({ main: { host: 'h', enable_tls: 'true', port: '2525' }, 'Example.COM': { host: 'e', port: '26' } })
-    assert.equal(c.main.enable_tls, true)
+    assert.equal(c.main.tls, 'opportunistic')
     assert.equal(c.main.port, 2525)
     assert.deepEqual(c.routes.get('example.com'), {
       host: 'e',
       port: 26,
-      enable_tls: true,
       enable_outbound: false,
       auth_user: '',
       auth_pass: '',
@@ -333,6 +418,10 @@ describe('smtp_forward.ini', () => {
     assert.equal(c.tls.rejectUnauthorized, false)
     assert.throws(() => parse({ main: { port: '99999' } }), /bad port/)
     assert.throws(() => parse({ main: { port: '0' } }), /bad port/)
+    assert.equal(parse({}).main.tls, 'none')
+    const t = parse({ main: { enable_tls: 'false' }, 'a.test': { tls: 'Required', enable_tls: 'true' } })
+    assert.deepEqual([t.main.tls, t.routes.get('a.test')?.tls], ['none', 'required'])
+    assert.throws(() => parse({ 'a.test': { tls: 'requierd' } }), /bad tls=requierd in \[a.test\]/)
     assert.equal(parse({}).main.port, 25)
     assert.equal(parse(undefined as never).main.host, '')
   })

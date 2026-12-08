@@ -8,9 +8,9 @@ import {
   saslServiceRef,
 } from '@haraka/auth'
 import type { Logger, PrincipalId, SetupEnv, StandardSchemaV1 } from '@haraka/core'
-import { SmtpClient } from '@haraka/outbound'
+import { hostList, SmtpClient } from '@haraka/outbound'
 import { definePlugin } from './define.ts'
-import { openDownstream } from './downstream.ts'
+import { openDownstream, TLS_MODES, type TlsMode } from './downstream.ts'
 import type { ForwardConfig } from './smtp-forward.ts'
 
 /** `host[:port]` → host and port (25), IPv6 in brackets, as haraka-net-utils Endpoint parsed them. */
@@ -23,11 +23,6 @@ const split = (v: unknown) =>
   String(v ?? '')
     .split(/[,; ]+/)
     .filter(Boolean)
-
-/** v3 `tls=` toward a backend (outbound, smtp_forward, smtp_proxy, auth_proxy): credentials go only over TLS unless `none`. */
-export type TlsMode = 'none' | 'opportunistic' | 'required' | 'verified'
-
-const TLS_MODES: readonly string[] = ['none', 'opportunistic', 'required', 'verified']
 
 /** `[main] tls`, else the deprecated `enable_tls` (`true` opportunistic, `false` none), else `verified` (v3 #3679). */
 export function tlsMode(main: Record<string, unknown> = {}): TlsMode {
@@ -54,7 +49,7 @@ export async function proxyAuth(
       main: {
         host,
         port,
-        enable_tls: tls !== 'none',
+        tls,
         enable_outbound: false,
         auth_user: user,
         auth_pass: password,
@@ -64,11 +59,7 @@ export async function proxyAuth(
         domain_selector: 'rcpt_to',
         connect_timeout: 30,
       },
-      tls: {
-        rejectUnauthorized: tls === 'verified',
-        no_tls_hosts: [],
-        force_tls_hosts: tls === 'required' || tls === 'verified' ? [host] : [],
-      },
+      tls: { rejectUnauthorized: false, no_tls_hosts: hostList([]), force_tls_hosts: hostList([]) },
       routes: new Map(),
     }
     const out = await openDownstream(cfg, cfg.main, { helo: 'auth-proxy', log })
