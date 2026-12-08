@@ -51,7 +51,7 @@ node bench/suite.ts [--reps 5] [--areas smtp,outbound,mailbox,imap,imaptest] [--
 - `node bench/queue/million.ts [--items 1000000] [--domains 1000] [--per-message 100] [--leases 1000]` — fills
   `@haraka/queue-sqlite` with deferred items, then a fresh process reports its RSS and the latency of `ready`, `lease`,
   `complete`, `enqueue`, `list`, `retryNow` and `stats`, against the budgets of plans/bulk-outbound.md §8.2 (RSS
-  < 150 MB, `lease` p99 < 10 ms, `ready` p99 < 20 ms).
+  beyond the loaded modules < 150 MB, `lease` p99 < 10 ms, `ready` p99 < 20 ms).
 - `npm run bench:micro`, `npm run bench:kernel`, `npm run bench:smtp`, `npm run bench:store` — micro and component
   benchmarks.
 

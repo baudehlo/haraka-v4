@@ -240,7 +240,8 @@ export function openQueueDb(file: string, fsync: boolean): DatabaseSync {
   retryBusy(() =>
     db.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = ${fsync ? 'NORMAL' : 'OFF'}; PRAGMA foreign_keys = ON`),
   )
-  db.exec('PRAGMA cache_size = -16000')
+  // the page cache is the only memory that grows with the queue; 8 MB keeps the hot index pages of a million items
+  db.exec('PRAGMA cache_size = -8000')
   // checkpoints run after a WAL fsync (`SqliteQueueStore.#sync`), not inside whichever commit crosses the threshold:
   // a lease commit that ran one took 20-50 ms instead of under 1 ms
   db.exec('PRAGMA wal_autocheckpoint = 0')
