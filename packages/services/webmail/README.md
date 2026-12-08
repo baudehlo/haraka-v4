@@ -22,7 +22,8 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
   VIPs (contacts with the `VIP` keyword); sort and grouping; message cards with folder chips and details; selection,
   bulk actions and drag to folders; optimistic archive, delete, move, spam, flag and read with Undo; folder create,
   rename, move, delete; per-message reply, forward, mark unread, show source (the first MiB, raw 8-bit bytes kept) and `.eml`
-  download; quota meter.
+  download; Unsubscribe on a mailing list message (its `List-Unsubscribe` HTTPS page in a new tab, else a message to
+  its mailto address; other schemes are not offered); quota meter.
 - Compose: in the main pane; a split Send button (send later); autosaved drafts, attachments (picker and drop), identity switch with signature swap, rich text, address
   suggestions from mail and JMAP Contacts, send with an undo window (server-side HOLDFOR when the server offers
   `maxDelayedSend`, else in the client), send later, `$answered`/`$forwarded`, Sent move.

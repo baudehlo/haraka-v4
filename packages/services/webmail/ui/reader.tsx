@@ -1,6 +1,6 @@
 import { Fragment, type JSX } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { emptyDraft, forwardDraft, parseAddresses, replyDraft } from '../src/compose.ts'
+import { emptyDraft, forwardDraft, parseAddresses, replyDraft, unsubscribeOf } from '../src/compose.ts'
 import {
   displayName,
   formatSize,
@@ -278,6 +278,7 @@ function MessageView({
   const flagged = email.keywords.$flagged === true
   const when = email.sentAt ?? email.receivedAt
   const folders = Object.keys(email.mailboxIds).flatMap((id) => mailboxes.find((m) => m.id === id) ?? [])
+  const unsubscribe = isDraft ? null : unsubscribeOf(email, { identities })
   const report = (p: Promise<unknown>): void => {
     p.catch((err) => model.notify(errorText(err), true))
   }
@@ -386,6 +387,20 @@ function MessageView({
               {m.name}
             </span>
           ))}
+          {unsubscribe ? (
+            <button
+              type="button"
+              class="link small"
+              title="Stop getting mail from this mailing list"
+              onClick={() =>
+                unsubscribe.kind === 'web'
+                  ? window.open(unsubscribe.url, '_blank', 'noopener,noreferrer')
+                  : compose(unsubscribe.draft)
+              }
+            >
+              Unsubscribe
+            </button>
+          ) : null}
         </div>
       ) : null}
       {expanded && details ? (

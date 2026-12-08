@@ -146,6 +146,7 @@ export interface Email {
   readonly htmlBody?: readonly EmailBodyPart[]
   readonly attachments?: readonly EmailBodyPart[]
   readonly bodyValues?: Readonly<Record<string, EmailBodyValue>>
+  readonly 'header:List-Unsubscribe:asURLs'?: readonly string[] | null
 }
 
 export interface Thread {

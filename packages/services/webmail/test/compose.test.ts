@@ -19,6 +19,7 @@ import {
   replyDraft,
   replySubject,
   signatureBlock,
+  unsubscribeOf,
 } from '../src/compose.ts'
 import type { Email, Identity } from '../src/jmap/types.ts'
 
@@ -313,4 +314,27 @@ test('textToHtml escapes and turns > quotes into cite blockquotes', () => {
     'On x wrote:<blockquote type="cite">one<br>two<blockquote type="cite">deep</blockquote></blockquote>end',
   )
   assert.equal(textToHtml('> "q"'), '<blockquote type="cite">&quot;q&quot;</blockquote>')
+})
+
+describe('unsubscribeOf (List-Unsubscribe, RFC 2369)', () => {
+  const opts = { identities: [me, work] }
+  const of = (urls: string[] | null | undefined) =>
+    unsubscribeOf(email({ 'header:List-Unsubscribe:asURLs': urls }), opts)
+  test('prefers the HTTPS page, then a message to the mailto address', () => {
+    assert.deepEqual(of(['mailto:l+unsubscribe@x.net', 'https://x.net/u?t=1']), {
+      kind: 'web',
+      url: 'https://x.net/u?t=1',
+    })
+    const mail = of(['mailto:l%2Bu@x.net?subject=stop&body=please'])
+    assert.equal(mail?.kind, 'mail')
+    const d = (mail as { draft: { to: string; subject: string; body: string; identityId: string | null } }).draft
+    assert.deepEqual([d.to, d.subject, d.body, d.identityId], ['l+u@x.net', 'stop', 'please', 'I2'])
+    assert.equal((of(['mailto:l@x.net']) as { draft: { subject: string } }).draft.subject, 'unsubscribe')
+  })
+
+  test('offers nothing for other schemes, bad URLs or no header', () => {
+    assert.equal(of(['javascript:alert(1)', 'http://x.net/u', 'https://[bad', 'mailto:not an address']), null)
+    assert.equal(of(null), null)
+    assert.equal(of(undefined), null)
+  })
 })
