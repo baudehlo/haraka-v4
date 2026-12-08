@@ -3,30 +3,30 @@
 Run everything from the repo root. `npm run ci` runs the gates in CI order: licences, lint, format:check, typecheck,
 test:coverage, build.
 
-| Script                                                          | What                                                                  |
-| --------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `test`                                                          | `*.test.ts` in each package's `test/` and in root `test/`             |
-| `test:coverage`, `test:coverage:lcov`                           | the coverage gate (below); both write `coverage/lcov.info`            |
-| `lint`, `format:check`, `format`                                | Biome lint, Biome format check, fix both                              |
-| `typecheck`                                                     | `tsc --noEmit`                                                        |
-| `build`                                                         | `.js` + `.d.ts` into each package's `dist/`, then imports each entry  |
-| `licences`, `licences:update`                                   | the licence gate (below)                                              |
-| `bench:setup`, `bench`, `bench:micro`                           | benchmarks (below)                                                    |
-| `conformance:crash`, `conformance:imaptest`, `conformance:diff` | conformance runners (below)                                           |
+| Script                                                          | What                                                                 |
+| --------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `test`                                                          | `*.test.ts` in each package's `test/` and in root `test/`            |
+| `test:coverage`, `test:coverage:lcov`                           | the coverage gate (below); both write `coverage/lcov.info`           |
+| `lint`, `format:check`, `format`                                | Biome lint, Biome format check, fix both                             |
+| `typecheck`                                                     | `tsc --noEmit`                                                       |
+| `build`                                                         | `.js` + `.d.ts` into each package's `dist/`, then imports each entry |
+| `licences`, `licences:update`                                   | the licence gate (below)                                             |
+| `bench:setup`, `bench`, `bench:micro`                           | benchmarks (below)                                                   |
+| `conformance:crash`, `conformance:imaptest`, `conformance:diff` | conformance runners (below)                                          |
 
 ## Repo layout
 
 One npm workspace. The root `package.json` `workspaces` (`packages/*/*`, `plugins/*`) is the list of package
 directories; the directories group packages and do not change their names.
 
-| Directory             | Packages                                                                                                                                |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/kernel/`    | core, legacy, testing, haraka, suite (`haraka-suite`), bundle                                                                             |
-| `packages/protocols/` | wire, smtp, imap, pop3, managesieve, sieve, jmap, dav, mcp                                                                              |
-| `packages/storage/`   | store, store-sqlite, store-postgres, blob-fs, blob-pack, blob-s3, search-fts5, search-postgres, notify, groupware, message-index, queue |
-| `packages/services/`  | sasl, auth, deliver, lists, outbound, autoconfig, onboard, webmail, admin-ui                                                            |
-| `packages/observability/` | otel (OpenTelemetry traces, opt-in through `config/services`)                                                                       |
-| `plugins/`            | mailauth, rspamd, clamav, ban, external, plugin-bundled                                                                                 |
+| Directory                 | Packages                                                                                                                                |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/kernel/`        | core, legacy, testing, haraka, suite (`haraka-suite`), bundle                                                                           |
+| `packages/protocols/`     | wire, smtp, imap, pop3, managesieve, sieve, jmap, dav, mcp                                                                              |
+| `packages/storage/`       | store, store-sqlite, store-postgres, blob-fs, blob-pack, blob-s3, search-fts5, search-postgres, notify, groupware, message-index, queue |
+| `packages/services/`      | sasl, auth, deliver, lists, outbound, autoconfig, onboard, webmail, admin-ui, retention                                                 |
+| `packages/observability/` | otel (OpenTelemetry traces, opt-in through `config/services`)                                                                           |
+| `plugins/`                | mailauth, rspamd, clamav, ban, external, plugin-bundled                                                                                 |
 
 Root tooling: `tools/` (gates), `bench/`, `conformance/`, `test/`, `examples/`, `docs/`.
 

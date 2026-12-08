@@ -22,8 +22,8 @@ export interface V3Io {
 const quiet = () => createLogger({ sinks: [], level: 'emerg' }, { scope: 'config' })
 const rootOf = (dir: string) => (path.basename(dir) === 'config' ? path.dirname(dir) : dir)
 
-/** One admin API call to the running server named by `<dir>/http.ini` (address and admin token). */
-export async function admin(dir: string, io: V3Io, route: string, method = 'GET'): Promise<unknown> {
+/** One admin API call to the running server named by `<dir>/http.ini` (address and admin token); `body` is sent as JSON. */
+export async function admin(dir: string, io: V3Io, route: string, method = 'GET', body?: unknown): Promise<unknown> {
   const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, quiet())
   const http = (await loader.load('http.ini', httpSchema)).current().value
   const on = await httpEnabled(loader, http.main.enabled)
@@ -32,8 +32,10 @@ export async function admin(dir: string, io: V3Io, route: string, method = 'GET'
   const host = http.main.host === '0.0.0.0' ? '127.0.0.1' : http.main.host
   const token = http.admin.token || readAdminToken(rootOf(dir))
   const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {}
+  if (body !== undefined) headers['content-type'] = 'application/json'
   const url = `http://${host}:${http.main.port}/api/v1${route}`
-  const res = await io.fetch(url, { method, headers }).catch((err: Error) => {
+  const init = body === undefined ? { method, headers } : { method, headers, body: JSON.stringify(body) }
+  const res = await io.fetch(url, init).catch((err: Error) => {
     throw new Error(`cannot reach the admin API at ${url}: ${err.message}`)
   })
   if (!res.ok) throw new Error(`admin API answered ${res.status}`)

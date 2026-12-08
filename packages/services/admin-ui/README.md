@@ -2,7 +2,7 @@
 
 The operator, tenant-admin and self-service web UI, served at `/admin` on the shared HTTP listener in the server
 process. A Preact single-page app over the admin APIs: `@haraka/auth`'s directory, `/me`, bans and web sessions,
-`@haraka/onboard` (DNS records, DNS check, DKIM, certificates), and the server core's queue, metrics and explain routes.
+`@haraka/onboard` (DNS records, DNS check, DKIM, certificates), `@haraka/retention`, and the server core's queue, metrics and explain routes.
 
 Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/onboard`):
 
@@ -48,6 +48,10 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
   (as / on behalf); the read/unread mode (per person or shared). Shared mailboxes have no password.
 - Queue: filters, paging, retry, detail, delete, and `explain` (decisions and changes).
 - Bans: list, ban an address or CIDR for a duration, unban, unlock an account.
+- Retention (operators, when `retention.ini` enables `@haraka/retention`): the last run with a per-mailbox table, dry
+  run and run now; policies (everyone, a tenant or an account; a special-use mailbox, all, or one by name; days;
+  archive first); legal holds with reason, who placed and released them; mailbox exports and where they are written;
+  the retention audit trail.
 - Self-service: password change, sign out everywhere, app passwords (shown once), TOTP enrolment with a locally drawn QR code, passkeys,
   connected apps (OAuth/MCP grants) with Disconnect; operators see and revoke any account's connected apps.
 - Accessibility: labelled controls, focus management, skip link, live status region; mobile layout.

@@ -15,6 +15,8 @@ import type { ChangeType } from './changes.ts'
 import { decodeStream } from './decode.ts'
 import type { AccountDriver, MailStoreDriver, NewMessage, VerifyReport } from './driver.ts'
 import { StoreError } from './errors.ts'
+import { hasFlag } from './flags.ts'
+import type { HeldMessage, LegalHold } from './hold.ts'
 import type { Flag, MailboxInfo, MessageMeta, QuotaRoot, SearchQuery, SpecialUse, UidSet } from './model.ts'
 import type { Notifier } from './notifier.ts'
 import { matchesQuery, queryKeys, sortRows } from './query.ts'
@@ -22,7 +24,7 @@ import type { SearchIndex } from './search.ts'
 import { createSearchIndexer } from './search-indexer.ts'
 import { searchWithIndex } from './search-planner.ts'
 import { orderedSubject, references } from './thread.ts'
-import { intersectSorted, pages, uidSet, uidsOf } from './uidset.ts'
+import { EMPTY_UID_SET, intersectSorted, pages, uidSet, uidsOf } from './uidset.ts'
 import type { MessageRow } from './core/tables.ts'
 import type { MimePart } from '@haraka/message-index'
 
@@ -58,6 +60,8 @@ export interface StoreServiceOptions {
   readonly defaultMailboxes?: readonly { readonly name: string; readonly specialUse: readonly SpecialUse[] }[]
   /** GC keeps unreferenced blobs younger than this (appends in flight). */
   readonly gcGraceMs?: number
+  /** Legal hold: removals from a held account keep a hidden copy first. Absent: nothing is asked. */
+  readonly hold?: LegalHold
   readonly now?: () => number
 }
 
@@ -79,6 +83,8 @@ export const DEFAULT_MAILBOXES: readonly { readonly name: string; readonly speci
 export const OWNER_RIGHTS = 'acdeiklprstwx'
 
 const ROW_FIELDS = ['flags', 'modseq', 'internalDate', 'saveDate', 'size', 'blob', 'ids', 'index'] as const
+const HELD_FIELDS = ['flags', 'internalDate', 'size', 'blob', 'ids'] as const
+const ALL_UIDS: UidSet = { ranges: [[1, 0xffff_ffff]] }
 
 /** Meta with every ROW_FIELDS field is a row for the query evaluator. */
 const toRow = (m: MessageMeta): MessageRow => m as unknown as MessageRow
@@ -250,6 +256,34 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
     }
     const all = async (mailbox: MailboxId, signal?: Cancellable) => uidSet(await d.uids(mailbox, signal))
 
+    const held = async (signal?: Cancellable) => opts.hold !== undefined && (await opts.hold.held(account, signal))
+    /** On hold: hands `uids` of `mailbox` (with `deletedOnly`, the \Deleted ones) to the hold; returns the UIDs kept. */
+    const keep = async (mailbox: MailboxId, uids: UidSet, deletedOnly: boolean, signal?: Cancellable) => {
+      const hold = opts.hold as LegalHold
+      const mb = await info(mailbox, signal)
+      const kept: Uid[] = []
+      for await (const page of d.meta(mailbox, uids, HELD_FIELDS, signal)) {
+        const doomed = deletedOnly ? page.filter((m) => hasFlag(m.flags as Flag[], '\\Deleted')) : page
+        if (!doomed.length) continue
+        const messages = doomed.map(
+          (m): HeldMessage => ({
+            mailbox: { id: mb.id, name: mb.name, specialUse: mb.specialUse },
+            uidValidity: mb.uidValidity,
+            uid: m.uid,
+            emailId: m.emailId as MessageId,
+            blob: m.blob as BlobId,
+            size: m.size as number,
+            internalDate: m.internalDate as number,
+            flags: m.flags as Flag[],
+            open: (s) => blobsFor(account).get(m.blob as BlobId, undefined, s),
+          }),
+        )
+        await hold.keepMessages(account, messages, signal)
+        kept.push(...doomed.map((m) => m.uid))
+      }
+      return kept
+    }
+
     const sizes = async (mailbox: MailboxId, uids: UidSet, signal?: Cancellable) => {
       const out: number[] = []
       for await (const page of d.meta(mailbox, uids, ['size'], signal)) for (const m of page) out.push(m.size as number)
@@ -418,6 +452,7 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
       async replace(mailbox, old, message, origin, signal) {
         const [was] = await sizes(mailbox, uidSet([old]), signal)
         await checkQuota(was === undefined ? 1 : 0, message.blob.size - (was ?? 0), signal)
+        if (await held(signal)) await keep(mailbox, uidSet([old]), false, signal)
         const result = await d.replace(mailbox, old, await newMessage(account, message, signal), signal)
         await publish(mailbox, result.modseq, ['append', 'expunge'])
         if (opts.onEvent) {
@@ -468,7 +503,13 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
         return result
       },
       async expunge(mailbox, uids, origin, signal) {
-        const result = await d.expunge(mailbox, uids, signal)
+        let target = uids
+        if (await held(signal)) {
+          // only what was kept goes: a message flagged \Deleted after the copy waits for the next EXPUNGE
+          target = uidSet(await keep(mailbox, uids ?? ALL_UIDS, true, signal))
+          if (!target.ranges.length) return { expunged: EMPTY_UID_SET, modseq: null }
+        }
+        const result = await d.expunge(mailbox, target, signal)
         if (result.modseq === null) return result
         await publish(mailbox, result.modseq, ['expunge'])
         if (opts.onEvent)
@@ -491,6 +532,7 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
       },
       async deleteMailbox(mailbox, origin, signal) {
         const mb = await info(mailbox, signal)
+        if (await held(signal)) await keep(mailbox, ALL_UIDS, false, signal)
         await d.deleteMailbox(mailbox, signal)
         await mailboxChanged({ ...mb, modseq: await d.highestModseq(signal) }, 'deleted', 'mailbox-delete', origin)
       },
@@ -559,6 +601,8 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
         })
     },
     async deleteAccount(account, signal) {
+      if (await opts.hold?.held(account, signal))
+        throw new StoreError('STORE_CANNOT', `account ${account} is on legal hold`)
       await driver.deleteAccount(account, signal)
       await searchIndex?.reset(account, signal)
     },

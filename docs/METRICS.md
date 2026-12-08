@@ -102,6 +102,21 @@ request per page.
 | `haraka_store_rpc_total` | counter | `method`, `result` | Requests by driver method (`appendRaw`, `mailboxes`, `query`, `gw.put`, `blob.get`, …): `ok`, `error` (the store answered with an error code), or `unavailable` (the process went away or did not come back). |
 | `haraka_store_rpc_duration_seconds` | histogram | `method` | Request time, the store process's work included. |
 
+## Retention
+
+`@haraka/retention`, with `retention.ini [main] enabled`. Counters only: each process counts what it did (runs in the
+scheduling process, held copies where the removal happened).
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `haraka_retention_messages_deleted_total` | counter | | Messages retention policies deleted. |
+| `haraka_retention_deleted_bytes_total` | counter | | Their bytes. |
+| `haraka_retention_messages_archived_total` | counter | | Messages written to the archive store before deletion. |
+| `haraka_retention_held_copies_total` | counter | `kind` | Copies a legal hold kept of removed `message`s and calendar or contact `object`s. |
+| `haraka_retention_tombstones_trimmed_total` | counter | | Change-log entries trimmed past `[tombstones] max_age`. |
+| `haraka_retention_runs_total` | counter | `mode`, `result` | Runs: `run` or `dry-run`; `ok`, or `error` (an account failed, or the run did). Alert when no `ok` run arrives within the interval. |
+| `haraka_retention_exports_total` | counter | `result` | Mailbox exports: `done` or `failed`. |
+
 ## Failures
 
 Registered where the failure is handled, not through a channel.

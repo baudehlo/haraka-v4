@@ -104,6 +104,41 @@ describe("the suite's commands", () => {
     assert.equal(b.out.join(''), 'mail UID: gap\nindex a share -: stale (repaired)\n2 accounts: 1 problems\n')
   })
 
+  it('store retention prints each mailbox and error, exit 1 on errors; store export prints where it writes', async () => {
+    const bodies: unknown[] = []
+    const run = async (args: string[], answer: unknown) => {
+      const out: string[] = []
+      const code = await suiteCommands.store?.([...args, '-c', dir], {
+        out: (t) => void out.push(t),
+        err: (t) => void out.push(t),
+        fetch: async (_url, init) => {
+          bodies.push(JSON.parse(String(init?.body)))
+          return Response.json(answer)
+        },
+      })
+      return { code, out: out.join('') }
+    }
+    const report = {
+      accounts: 3,
+      messages: 4,
+      bytes: 900,
+      archived: 4,
+      held: 1,
+      tombstones: 7,
+      items: [{ account: 'a', mailbox: 'Trash', messages: 4 }],
+      errors: ['b: disk full'],
+    }
+    assert.deepEqual(await run(['retention'], report), {
+      code: 1,
+      out: 'a Trash: 4\nerror b: disk full\ndeleted 4 messages (900 bytes) in 3 accounts; 4 archived, 1 accounts held, 7 tombstones trimmed\n',
+    })
+    assert.deepEqual(await run(['export', 'a@t.test'], { id: 'x1', location: '/arch/exports/x1/' }), {
+      code: 0,
+      out: 'export x1 started: /arch/exports/x1/ (GET /api/v1/retention/exports/x1)\n',
+    })
+    assert.deepEqual(bodies, [{ dryRun: false }, { principal: 'a@t.test' }])
+  })
+
   it('mcp: a failed operator sign-in ends the command; without credentials it runs on the given streams', async () => {
     const saved = { user: process.env.HARAKA_USER, password: process.env.HARAKA_PASSWORD }
     process.env.HARAKA_USER = 'ops@t.test'

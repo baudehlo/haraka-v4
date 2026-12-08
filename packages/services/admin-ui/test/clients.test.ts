@@ -13,6 +13,7 @@ import { settingsFromForm } from '../src/lists.ts'
 import { sortKeys } from '../src/onboard.ts'
 import { parsePrometheus, summarize } from '../src/metrics.ts'
 import { addressText, itemState } from '../src/queue.ts'
+import { runSummary } from '../src/retention.ts'
 import { OPERATOR_REQUIRED } from '../src/server-api.ts'
 import { AdminSession } from '../src/session.ts'
 import { OnboardingWizard, reportCounts } from '../src/wizard.ts'
@@ -309,6 +310,49 @@ describe('bans', () => {
     assert.equal((await s.bans.list()).length, 0)
     await assert.rejects(s.bans.unban('192.0.2.7'), (e: ApiError) => e.status === 404)
     await assert.rejects(s.bans.unlock('nobody@admin.test'), (e: ApiError) => e.status === 404)
+  })
+})
+
+describe('retention', () => {
+  test('status, policies, holds, runs, exports and the audit trail', async () => {
+    const s = await signedIn()
+    const status = await s.retention.status()
+    assert.equal(status?.policies, 0)
+    const name = `${unique('kept')}@admin.test`
+    await s.directory.createPrincipal({ name, emails: [name], password: 'first-password' })
+    const policy = await s.retention.createPolicy({
+      scope: { type: 'install' },
+      mailbox: { type: 'role', role: 'Trash' },
+      days: 30,
+      archive: true,
+    })
+    assert.deepEqual(
+      (await s.retention.policies()).map((p) => p.id),
+      [policy.id],
+    )
+    const hold = await s.retention.placeHold({ type: 'principal', principal: name }, 'litigation')
+    assert.equal(hold.createdBy, OPERATOR.username)
+    assert.equal((await s.retention.releaseHold(hold.id)).releasedBy, OPERATOR.username)
+    assert.equal((await s.retention.holds())[0]?.releasedAt !== null, true)
+    const report = await s.retention.run(true)
+    assert.match(runSummary(report), /^Would delete 0 messages \(0 B\) in \d+ accounts$/)
+    assert.equal((await s.retention.runs())[0]?.id, report.id)
+    const started = await s.retention.startExport(name)
+    await waitFor(
+      async () => (await s.retention.exports()).find((x) => x.id === started.id)?.status !== 'running',
+      'export',
+    )
+    await s.retention.deletePolicy(policy.id)
+    const actions = (await s.retention.audit()).map((a) => a.action)
+    assert.deepEqual(actions.slice(0, 6), [
+      'policy-delete',
+      'export',
+      'run',
+      'hold-release',
+      'hold-create',
+      'policy-create',
+    ])
+    await assert.rejects(s.retention.deletePolicy(policy.id), (e: ApiError) => e.status === 404)
   })
 })
 

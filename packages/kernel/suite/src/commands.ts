@@ -17,6 +17,8 @@ export const SUITE_USAGE = `  haraka mcp [-c <dir>]           MCP operator tools
   haraka auth -c <dir> <command>  users, domains, aliases, passwords (haraka auth help)
   haraka blob verify|repair|rebuild <dir>   the blob pack store
   haraka store verify [--repair] [account...] [-c <dir>]   accounts and the share index of the running server
+  haraka store retention [--dry-run] [-c <dir>]   run the retention policies now (retention.ini enabled)
+  haraka store export <login> [-c <dir>]   export a principal's mail, calendars and contacts to the archive
   haraka quickstart <domain>      write a working suite install (haraka quickstart --help)`
 
 const quietLog = (): Logger => createLogger({ sinks: [], level: 'emerg' }, { scope: 'config' })
@@ -95,19 +97,55 @@ export async function storeVerify(
   return left ? 1 : 0
 }
 
-/** `haraka store verify [--repair] [account...] [-c <dir>]`. */
+/** `haraka store retention [--dry-run]`: one run now, reported per account and mailbox. Exit 1 on errors. */
+export async function storeRetention(dir: string, dryRun: boolean, io: CliIo): Promise<number> {
+  const r = (await admin(dir, io, '/retention/runs', 'POST', { dryRun })) as {
+    accounts: number
+    messages: number
+    bytes: number
+    archived: number
+    held: number
+    tombstones: number
+    items: { account: string; mailbox: string; messages: number }[]
+    errors: string[]
+  }
+  for (const i of r.items) io.out(`${i.account} ${i.mailbox}: ${i.messages}\n`)
+  for (const e of r.errors) io.out(`error ${e}\n`)
+  io.out(
+    `${dryRun ? 'would delete' : 'deleted'} ${r.messages} messages (${r.bytes} bytes) in ${r.accounts} accounts; ` +
+      `${r.archived} archived, ${r.held} accounts held, ${r.tombstones} tombstones trimmed\n`,
+  )
+  return r.errors.length ? 1 : 0
+}
+
+/** `haraka store export <login>`: starts the export and prints where it is written; the admin API reports progress. */
+export async function storeExport(dir: string, principal: string, io: CliIo): Promise<number> {
+  const r = (await admin(dir, io, '/retention/exports', 'POST', { principal })) as { id: string; location: string }
+  io.out(`export ${r.id} started: ${r.location} (GET /api/v1/retention/exports/${r.id})\n`)
+  return 0
+}
+
+const STORE_USAGE =
+  'usage: haraka store verify [--repair] [account...] | retention [--dry-run] | export <login> [-c <dir>]\n'
+
+/** `haraka store verify|retention|export`. */
 const storeCommand: CliCommand = async (args, io) => {
   const { values, positionals } = parseArgs({
     args: [...args],
     allowPositionals: true,
-    options: { config: { type: 'string', short: 'c' }, repair: { type: 'boolean' } },
+    options: {
+      config: { type: 'string', short: 'c' },
+      repair: { type: 'boolean' },
+      'dry-run': { type: 'boolean' },
+    },
   })
-  const [sub, ...accounts] = positionals
-  if (sub !== 'verify') {
-    io.err(`usage: haraka store verify [--repair] [account...] [-c <dir>]\n`)
-    return 2
-  }
-  return storeVerify(configDir(path.resolve(values.config ?? '.')), accounts, values.repair === true, io)
+  const [sub, ...rest] = positionals
+  const dir = configDir(path.resolve(values.config ?? '.'))
+  if (sub === 'verify') return storeVerify(dir, rest, values.repair === true, io)
+  if (sub === 'retention' && rest.length === 0) return storeRetention(dir, values['dry-run'] === true, io)
+  if (sub === 'export' && rest.length === 1) return storeExport(dir, rest[0] as string, io)
+  io.err(STORE_USAGE)
+  return 2
 }
 
 /** The suite's subcommands of `haraka`. */

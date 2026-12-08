@@ -55,6 +55,7 @@ import { createFts5SearchIndex, startFts5Process } from '@haraka/search-fts5'
 import { type HarakaService, type ServiceContext, sendRightsRef } from 'haraka'
 import { firstProcess, supervisedWorker } from 'haraka/extension'
 import type { SuiteHooks } from './hooks.ts'
+import { openRetention } from './retention-service.ts'
 import { type Factory, type StoreDriverRegistry, storeDriverRegistry } from './store-drivers.ts'
 
 // blob-s3, store-postgres and search-postgres are imported only when store.ini selects them: a worker without them
@@ -430,6 +431,7 @@ export async function storeService(
             })
           : await registered('notifier', cfg.main.notifier, drivers.notifier, raw)
     closers.push(() => notifier.close())
+    const retention = await openRetention(ctx, { s3: cfg.s3, pageSize, fsync: cfg.main.fsync }, base)
     const specialUse = new Map(DEFAULT_MAILBOXES.map((m) => [m.name.toLowerCase(), m.specialUse]))
     const service = createStoreService({
       driver,
@@ -446,6 +448,7 @@ export async function storeService(
         specialUse: specialUse.get(name.toLowerCase()) ?? [],
       })),
       ...(search === null ? {} : { search }),
+      ...(retention ? { hold: retention.retention.hold } : {}),
       ...(shared && supervisorIndexes(cfg) ? { indexInBackground: false } : {}),
       ...(ctx.kernel
         .plans()
@@ -495,7 +498,12 @@ export async function storeService(
         }
       },
       ...gwSettings,
+      ...(retention ? { hold: retention.retention.hold } : {}),
     })
+    if (retention) {
+      retention.retention.attach({ store: service, driver, groupware: groupwareDriver })
+      closers.push(() => retention.retention.stop())
+    }
     const sharing = createSharingService({
       store: service,
       groupware,
@@ -529,13 +537,15 @@ export async function storeService(
     }
     return {
       name: 'store',
-      http: [{ prefix: '/api/v1/store', auth: 'operator', handle: verify }],
+      http: [{ prefix: '/api/v1/store', auth: 'operator', handle: verify }, ...(retention ? [retention.mount] : [])],
       provides: [
         { ref: storeServiceRef, impl: service },
         { ref: groupwareServiceRef, impl: groupware },
         { ref: sharingServiceRef, impl: sharing },
         { ref: sendRightsRef, impl: sharing },
       ],
+      // a removal from a held account fails until the holds are read
+      ...(retention ? { start: () => retention.retention.start() } : {}),
       async drain() {
         for (const close of [...closers].reverse()) await close()
       },
