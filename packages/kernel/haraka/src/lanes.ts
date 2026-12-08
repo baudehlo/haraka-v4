@@ -1,4 +1,5 @@
-import { type Address, type AnyPluginDefinition, HarakaError, type Recipient } from '@haraka/core'
+import { type Address, type AnyPluginDefinition, HarakaError, type KernelPlugin, type Recipient } from '@haraka/core'
+import type { DeliveryAttempt } from '@haraka/queue'
 import type { RecipientMeta } from './smtp/state.ts'
 
 export interface Lane {
@@ -42,6 +43,27 @@ export class Lanes {
   ownedBy(plugin: string): Lane | undefined {
     return this.#byOwner.get(plugin)
   }
+}
+
+type GetMx = (ctx: { readonly delivery: DeliveryAttempt }, ...args: unknown[]) => unknown
+
+/**
+ * Only a lane's owner answers `get_mx` for mail queued in its lane: any other plugin's answer would send it somewhere
+ * the owner never chose. Mail of an orphaned lane gets no answer at all, and outbound defers it. The binding stays the
+ * loader's object (its prototype), which swaps in each reloaded config.
+ */
+export function ownerRoutes(plugins: readonly KernelPlugin[], lanes: Lanes): KernelPlugin[] {
+  return plugins.map((plugin) => {
+    const def = plugin.definition
+    const hooks = def.kind === 'plugin' ? (def.hooks as Record<string, GetMx | undefined> | undefined) : undefined
+    const getMx = hooks?.get_mx
+    if (getMx === undefined) return plugin
+    const guarded: GetMx = (ctx, ...args) => {
+      const lane = ctx.delivery.item.destination.lane
+      return lane === undefined || lanes.get(lane)?.owner === def.name ? getMx(ctx, ...args) : undefined
+    }
+    return Object.create(plugin, { definition: { value: { ...def, hooks: { ...hooks, get_mx: guarded } } } })
+  })
 }
 
 /** Recipients that share a lane, a key and (for v3 plugins) a `queue.next_hop` are delivered together. */

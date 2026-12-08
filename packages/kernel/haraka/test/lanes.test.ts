@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import { Address } from '@haraka/email-address'
 import { createServer, definePlugin, tempfail } from 'haraka'
-import { Lanes } from '../src/lanes.ts'
+import { Lanes, ownerRoutes } from '../src/lanes.ts'
 import { memoryQueue, recordSink, type Started, start } from './support.ts'
 
 const addr = (a: string) => new Address(`<${a}>`) as never
@@ -270,6 +270,33 @@ describe('Lanes', () => {
       () => new Lanes([{ name: 'x', lane: { name: 'discard' } }]),
       /lane 'discard' of x is already owned by core/,
     )
+  })
+
+  it('only the owner answers get_mx for mail in its lane; an orphaned lane gets no answer', () => {
+    const plugin = (name: string, lane?: object) =>
+      ({
+        binding: { plugin: name, position: 0 },
+        definition: { kind: 'plugin', name, ...(lane && { lane }), hooks: { get_mx: () => [name], rcpt: () => {} } },
+        config: {},
+      }) as never
+    const plugins = [
+      plugin('owner', {}),
+      plugin('other'),
+      { ...(plugin('none') as object), definition: { kind: 'plugin', name: 'none' } },
+    ]
+    const lanes = new Lanes(plugins.map((p) => (p as { definition: never }).definition))
+    const routed = ownerRoutes(plugins as never, lanes)
+    assert.equal(routed[2], plugins[2])
+    const ask = (lane?: string) =>
+      routed.slice(0, 2).map((p) =>
+        (p.definition as unknown as { hooks: { get_mx: (ctx: unknown) => unknown } }).hooks.get_mx({
+          delivery: { item: { destination: lane === undefined ? {} : { lane } } },
+        }),
+      )
+    assert.deepEqual(ask(), [['owner'], ['other']])
+    assert.deepEqual(ask('owner'), [['owner'], undefined])
+    assert.deepEqual(ask('gone'), [undefined, undefined])
+    assert.equal(routed[0]?.config, (plugins[0] as unknown as { config: unknown }).config)
   })
 
   it('a server with two owners of one lane does not boot', async () => {

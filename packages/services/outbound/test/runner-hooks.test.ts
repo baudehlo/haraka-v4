@@ -272,6 +272,38 @@ describe('routing', () => {
     })
   })
 
+  it('a laned item takes its hop from get_mx on each attempt, never the smarthost or DNS; no answer defers', async () => {
+    const s = await sink()
+    let port: number | null = null
+    const owner = definePlugin({
+      name: 'owner',
+      hooks: {
+        get_mx: (ctx) =>
+          ctx.delivery.item.destination.lane === 'vault' && port !== null
+            ? [{ exchange: 'relay.test', priority: 0, port, lmtp: false, fromDns: false }]
+            : undefined,
+      },
+    })
+    const rec = recorder()
+    await run(
+      {
+        sink: s,
+        plugins: [owner, rec.plugin],
+        settings: { retryScheduleMs: [10], relay: { host: 'smarthost.invalid', port: 1 } },
+      },
+      async (h) => {
+        await enqueue(h.store, { to: ['x@example.test'], destination: { lane: 'vault', laneKey: 'k' } })
+        h.runner.start()
+        await waitFor(() => rec.events.length >= 1, 'the first attempt')
+        assert.deepEqual(rec.events.slice(0, 1), ['deferred:x@example.test'])
+        assert.equal(s.messages.length, 0, 'example.test has an MX, but a lane never falls back to DNS')
+        port = s.port
+        await waitFor(() => rec.events.includes('delivered:x@example.test'), 'the attempt after the owner answered')
+        assert.deepEqual(s.messages[0]?.to, ['x@example.test'])
+      },
+    )
+  })
+
   it('defers to an unknown transport', async () => {
     const rec = recorder()
     await run({ plugins: [rec.plugin], settings: { retryScheduleMs: [60_000] } }, async (h) => {

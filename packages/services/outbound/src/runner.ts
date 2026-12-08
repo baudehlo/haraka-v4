@@ -388,12 +388,16 @@ export class OutboundRunner {
     }
 
     const settings = this.#o.settings()
+    // a lane's hop is its owner's to choose, the smarthost included
     const start: Destination =
-      item.destination.relay === null && item.destination.class !== 'local' && settings.relay
+      item.destination.relay === null &&
+      item.destination.class !== 'local' &&
+      item.destination.lane === undefined &&
+      settings.relay
         ? { ...item.destination, relay: { host: settings.relay.host, port: settings.relay.port } }
         : item.destination
     const dest = (await kernel.transform('route', attempt, start)).value
-    const routed = await this.#route(attempt, dest, settings, signal)
+    const routed = await this.#route(attempt, dest, settings, log, signal)
     if ('failure' in routed) {
       log.info(`routing ${dest.domain} failed: ${routed.failure.reply.lines[0]}`)
       return this.#finish(
@@ -447,6 +451,7 @@ export class OutboundRunner {
     attempt: DeliveryAttempt,
     dest: Destination,
     settings: RunnerSettings,
+    log: Logger,
     signal: AbortSignal,
   ): Promise<{ hosts: readonly MxHost[]; relay: boolean } | { failure: RouteFailure }> {
     if (dest.relay) {
@@ -467,6 +472,12 @@ export class OutboundRunner {
       return { failure: { permanent: pd.action === 'reject', reply: replyOf(pd) } }
     }
     if (provided.value?.length) return { hosts: provided.value, relay: false }
+    // DNS may well name this host for a laned domain (an LMTP mailbox server's domain): a lane whose owner gave no
+    // hop, or was removed while its mail was queued, waits for the owner instead
+    if (dest.lane !== undefined) {
+      log.warn(`lane ${dest.lane}: its owner gave no route for ${dest.domain}; deferred`)
+      return { failure: { permanent: false, reply: localReply(451, '4.4.0', `no route from lane ${dest.lane}`) } }
+    }
     const mx = await resolveMx(dest.domain, this.#o.dns, signal, this.#o.random)
     return mx.ok ? { hosts: mx.hosts, relay: false } : { failure: mx.failure }
   }
