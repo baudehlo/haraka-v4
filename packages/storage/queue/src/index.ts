@@ -6,6 +6,11 @@ export type * from './item.ts'
 export type * from './tls-policy.ts'
 export type * from './store.ts'
 export type * from './outbound.ts'
+export { junkNote } from './junk.ts'
+export * from './local.ts'
+export * from './sender.ts'
+export * from './srs.ts'
+export { deliveryLogContext } from './log-context.ts'
 export { createFsQueueStore, FsQueueStore, type FsQueueStoreOptions, partitionOf } from './fs-store.ts'
 
 export const queueStoreRef = createServiceRef<QueueStore>('queue.store')

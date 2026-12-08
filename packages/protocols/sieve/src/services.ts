@@ -6,7 +6,7 @@ import { storeServiceRef } from '@haraka/store'
 import { createQueueForward, createQueueSender, type ForwardSeal } from './forward.ts'
 import { createImapSieveRunner, type ImapSieveRunner } from './imapsieve.ts'
 import { createSieveRunner, type SieveRunnerOptions } from './runner.ts'
-import type { SrsOptions } from './srs.ts'
+import type { SrsOptions } from '@haraka/queue'
 import { metadataScriptStore, sieveScriptStoreRef } from './storage.ts'
 
 export interface SieveDeliverySeams {

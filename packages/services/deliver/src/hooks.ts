@@ -1,16 +1,7 @@
-import type { ContextSpec, ContextView, HookTable, LogContext, TenantId } from '@haraka/core'
+import type { ContextSpec, ContextView, HookTable, LogContext } from '@haraka/core'
+import { deliveryLogContext } from '@haraka/queue'
 import { resolveScope } from '@haraka/core'
 import type { DeliverHooks, LocalDelivery } from './index.ts'
-
-/** The ids every delivery line carries: the queue item, and the SMTP transaction it came from (00 §3.2.14.4). */
-export function deliveryLogContext(item: LocalDelivery['item']): LogContext {
-  return {
-    queue_id: item.id,
-    trace_id: item.traceId,
-    ...(item.origin.txn !== null && { txn_id: item.origin.txn }),
-    ...(item.tenant !== null && { tenant: item.tenant as TenantId }),
-  }
-}
 
 /** Scope chain of one recipient: listener `deliver`, then tenant, recipient domain and account (07 §4.1). */
 class DeliveryView implements ContextView {

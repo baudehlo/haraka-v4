@@ -25,7 +25,7 @@ import {
 } from '@haraka/ban'
 import { type AuthConfig, authConfigSchema } from './config.ts'
 import { credentialEventsRef, Credentials } from './credentials.ts'
-import type { DirectoryBackend, PrincipalRole, TokenVerifier } from './directory.ts'
+import type { DirectoryBackend, PrincipalRole, TokenVerifier } from '@haraka/sasl'
 import { DirectoryError } from './directory/errors.ts'
 import { createLdapDirectory, type LdapDirectoryOptions } from './directory/ldap.ts'
 import { openPostgresDb } from './directory/postgres.ts'
@@ -37,7 +37,7 @@ import { migrate, SqlDirectory } from './directory/sql.ts'
 import { openSqliteDb } from './directory/sqlite.ts'
 import { type MetadataFetch, OAuthServer } from './oauth/server.ts'
 import { createOidcVerifier } from './oidc.ts'
-import { Authenticator } from './sasl/authenticator.ts'
+import { Authenticator } from '@haraka/sasl'
 import {
   cramMd5Mechanism,
   externalMechanism,
@@ -46,12 +46,13 @@ import {
   plainMechanism,
   scramMechanism,
   xoauth2Mechanism,
-} from './sasl/mechanisms.ts'
-import { createSaslService, type SaslServiceImpl } from './sasl/service.ts'
-import type { SaslMechanism } from './sasl.ts'
-import { authFailureSinkRef, directoryServiceRef, saslServiceRef } from './refs.ts'
+} from '@haraka/sasl'
+import { createSaslService, type SaslServiceImpl } from '@haraka/sasl'
+import type { SaslMechanism } from '@haraka/sasl'
+import { authFailureSinkRef, directoryServiceRef, saslServiceRef } from '@haraka/sasl'
 import { AdminApi } from './web/admin.ts'
 import { sharingServiceRef } from '@haraka/store'
+import { operatorAuthRef } from 'haraka'
 import { type ClientInfo, MAX_BODY } from './web/http.ts'
 import { SessionStore } from './web/sessions.ts'
 import { WebAuth } from './web/web-auth.ts'
@@ -340,7 +341,8 @@ async function bootstrap(cfg: AuthConfig, directory: DirectoryBackend, root: str
 /**
  * The auth service (docs/overnight/PLAN.md, s-auth): the directory, the shared SASL service, web sessions (`/auth`),
  * the directory admin API (`/api/v1/directory`, `/api/v1/me`, `/api/v1/bans`, `/api/v1/accounts` shares) and auto-ban. Provides
- * `saslServiceRef`, `directoryServiceRef`, `authFailureSinkRef`, `banServiceRef` and `webAuthServiceRef`.
+ * `saslServiceRef`, `directoryServiceRef`, `authFailureSinkRef`, `banServiceRef`, `webAuthServiceRef` and haraka's
+ * `operatorAuthRef` (the admin API's web sign-in).
  */
 export async function createAuthService(ctx: AuthServiceContext, given: AuthServiceSeams = {}): Promise<AuthService> {
   const clock = ctx.services.find(clockServiceRef)
@@ -512,6 +514,7 @@ export async function createAuthService(ctx: AuthServiceContext, given: AuthServ
       { ref: saslServiceRef as ServiceRef<unknown>, impl: sasl },
       { ref: directoryServiceRef as ServiceRef<unknown>, impl: directory },
       { ref: webAuthServiceRef as ServiceRef<unknown>, impl: webAuth },
+      { ref: operatorAuthRef as ServiceRef<unknown>, impl: webAuth },
       { ref: credentialEventsRef as ServiceRef<unknown>, impl: credentials },
       ...(oauth ? [{ ref: oauthServiceRef as ServiceRef<unknown>, impl: oauth }] : []),
       ...(ban

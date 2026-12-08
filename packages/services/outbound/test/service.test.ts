@@ -324,16 +324,39 @@ describe('outboundService', () => {
     await svc.drain?.(100)
     await config.close()
 
+    // no key store and no keys in dkim_sign.ini keys_dir: unsigned, as v3, and nothing to warn about
     const unsigned = context(dir)
-    const plain = await outboundService()(unsigned.ctx)
-    assert.ok(
-      unsigned.lines.some(
-        (l) => l.includes('"scope":"boot"') && l.includes('no DKIM key store: DSNs and TLS reports go unsigned'),
-      ),
-      unsigned.lines.join('\n'),
-    )
+    const plain = await outboundService({ configDir: dir })(unsigned.ctx)
+    assert.ok(!unsigned.lines.some((l) => l.includes('DKIM')), unsigned.lines.join('\n'))
     await plain.drain?.(10)
     await unsigned.config.close()
+  })
+
+  it('without a key store service, DSNs sign with the keys in dkim_sign.ini keys_dir, as dkim_sign does', async () => {
+    const s = await startSink({
+      onRcpt: (to) => (to.startsWith('bad') ? { code: 550, enhanced: '5.1.1', lines: ['no'] } : undefined),
+    })
+    sinks.push(s)
+    const dir = configDir(
+      `[main]\nme=out.test\nlocal_mx_ok=true\npoll=50ms\n[relay]\nhost=relay.test\nport=${s.port}\n`,
+    )
+    fs.mkdirSync(path.join(dir, 'dkim', 'out.test'), { recursive: true })
+    const { privateKey } = generateKeyPairSync('ed25519')
+    fs.writeFileSync(
+      path.join(dir, 'dkim', 'out.test', 'k1.pem'),
+      privateKey.export({ type: 'pkcs8', format: 'pem' }) as string,
+    )
+    const { ctx, store, config } = context(dir)
+    const svc = await outboundService({ configDir: dir })(ctx)
+    await svc.start?.()
+    await enqueue(store, { to: ['bad@example.test'] })
+    await waitFor(() => s.messages.length === 1 && store.size === 0, 'the DSN')
+    assert.match(
+      s.messages[0]?.body.toString() ?? '',
+      /^DKIM-Signature: ?v=1; a=ed25519-sha256;[\s\S]*d=out\.test; s=k1;/,
+    )
+    await svc.drain?.(100)
+    await config.close()
   })
 
   it('sends the TLS-RPT reports at the UTC day boundary when enabled', async () => {

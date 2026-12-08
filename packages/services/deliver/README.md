@@ -59,20 +59,18 @@ the server process and, when configured, an LMTP listener for an external MTA.
 - `createDeliverService(options)` → `DeliverService` (`deliver(item, body, signal)`, `refusal({ rcpt, message, log,
   signal })`); options include `directory`, `store`, `log`, `kernel`, `sieve`, `forward`, `junk`, `shared`,
   `unverified` (`() => 'drop' | 'send'`, default `drop`), `maxInMemory` (bytes, default 1 MiB) and `spoolDir`.
-- `MessageSource`: what `deliver` reads a message from. A `ReadableStream` (read once; a large one is spooled first)
-  or `{ open() }`, a fresh reader on every call.
-- `recipientCheckRef` (service ref for `refusal`), `directDeliverRef` (`DirectDeliverHandle` for `direct_local`),
-  `PendingMessage` (in memory as `chunks`, or `open()` with `size` for a message the session streams).
+- It provides `@haraka/queue`'s `recipientCheckRef` and `directDeliverRef` and reads a message from its
+  `MessageSource` and `PendingMessage`: the SMTP session's side of local delivery lives in the MTA (decision N46).
 - `SieveInput.body()` and `ForwardRequest.body()` may return a promise: a large message is opened from its source.
-- Sender verdict: `SENDER_AUTH_NOTE` (`sender_auth`), `SenderAuth`, `senderAuth`, `senderVerified`, `mayReply`,
-  `dkimAligned`, `unverifiedReason`, `UnverifiedPolicy`.
+- `junkClassify` (`junk_classify` plugin, `deliver_classify`): a message `@haraka/queue`'s `junkNote` marks goes to
+  the note's mailbox.
 - `sharedFolders({ sharing, directory, namespaces? })` → `SharedFolders` (`target(principal, name)`: a `PostTarget`,
   `personal`, or null).
 - `startLocalDelivery({ queue, deliver, log, concurrency?, leaseMs?, retrySchedule?, classes?, report?, onAttemptEnd? })`,
   `LOCAL_RETRY_SCHEDULE`.
 - `createLmtpHandler({ deliver, me, maxMessageBytes?, maxInMemory?, spoolDir?, checkRcpt? })`,
   `createLmtpStoreTransport({ target, me, name? })`.
-- `deliverHookTable`, `localDeliveryContext`, `deliveryLogContext`, `toAddress`, `splitDetail`, `junkReason`.
+- `deliverHookTable`, `localDeliveryContext`, `toAddress`, `splitDetail`, `junkReason`.
 - Types: `DeliverHooks` (`deliver_resolve`, `deliver_sieve`, `deliver_classify`, `deliver_encrypt`,
   `delivered_local`), `SieveRunner`, `SieveAction`, `SieveInput`, `Classification`, `RecipientOutcome`,
   `LocalRecipient`, `LmtpStoreTarget`, `ForwardRequest`.

@@ -5,7 +5,8 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { createServer, type LogRecord, type Server } from '../src/index.ts'
+import { createServer } from 'haraka-suite'
+import type { LogRecord, Server } from '../src/index.ts'
 import { clientAddress, type ProxyTrust, proxyTrust } from '../src/client-address.ts'
 
 // sec-auth2 P1: one place decides the client address of an HTTP request, and proxy headers count only from trusted

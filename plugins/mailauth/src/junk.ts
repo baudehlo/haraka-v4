@@ -1,10 +1,7 @@
-import { defineNote, definePluginFor, definePolicyFor, type MessageBody, quarantine } from '@haraka/core'
+import { definePolicyFor, type MessageBody } from '@haraka/core'
 import { type Infer, schema } from '@haraka/config/schema'
-import type { DeliverHooks } from '@haraka/deliver'
+import { junkNote } from '@haraka/queue'
 import type { SmtpHooks } from '@haraka/smtp'
-
-/** Set on the transaction when findings say "Junk"; it travels in the queue item's notes to the delivery step. */
-export const junkNote = defineNote<{ reasons: string[]; mailbox: string }>('junk', 'transaction')
 
 export const junkConfigShape = {
   main: {
@@ -19,7 +16,7 @@ export type JunkConfig = Infer<typeof junkConfigShape>
 /**
  * Turns findings into a Junk filing (07 §4.1: findings → Inbox | Junk | quarantine | reject). A phase policy on
  * `data_post` that never decides: DMARC `quarantine` (RFC 9989 §8.3, "treat with suspicion") and Rspamd's soft actions
- * mark the transaction, and `junkClassify` files each local copy in the Junk mailbox.
+ * mark the transaction (`junkNote`), and the delivery step's `junk_classify` files each local copy in the Junk mailbox.
  */
 export const junkPolicy = definePolicyFor<SmtpHooks<MessageBody>>()<JunkConfig, 'data_post'>({
   name: 'junk',
@@ -36,17 +33,5 @@ export const junkPolicy = definePolicyFor<SmtpHooks<MessageBody>>()<JunkConfig, 
       if (values.some((x) => String(x) === want)) reasons.push(rule)
     }
     if (reasons.length) ctx.txn.notes.set(junkNote, { reasons, mailbox: ctx.config.main.mailbox })
-  },
-})
-
-/** The delivery step's classify hook: a message marked Junk goes to that mailbox (07 §4.2). */
-export const junkClassify = definePluginFor<DeliverHooks>()({
-  name: 'junk_classify',
-  hooks: {
-    deliver_classify(ctx) {
-      const note = ctx.delivery.item.notes[junkNote.name] as { reasons: string[]; mailbox: string } | undefined
-      if (!note) return
-      return quarantine(note.reasons.join(', '), note.mailbox)
-    },
   },
 })

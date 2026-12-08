@@ -1,5 +1,5 @@
 import type { JsonValue } from '@haraka/core'
-import type { QueueItem } from '@haraka/queue'
+import type { QueueItem } from './item.ts'
 
 /**
  * How the envelope sender of a received message was verified. The SMTP session writes it into the transaction notes

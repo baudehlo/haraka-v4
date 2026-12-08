@@ -3,7 +3,7 @@ import diagnostics_channel from 'node:diagnostics_channel'
 import { describe, it } from 'node:test'
 import { directoryServiceRef } from '@haraka/auth'
 import { type AccountId, dnsServiceRef, jsonSink, type Uid } from '@haraka/core'
-import { directDeliverRef } from '@haraka/deliver'
+import { directDeliverRef } from '@haraka/queue'
 import { metadataScriptStore } from '@haraka/sieve'
 import { StoreError, storeServiceRef, uidRange } from '@haraka/store'
 import { waitFor } from '@haraka/testing'
@@ -54,6 +54,8 @@ async function sendMail(
   try {
     await c.read()
     await c.send('EHLO client.test')
+    await c.send('XCLIENT ADDR=1.1.1.10')
+    await c.send('EHLO client.test')
     const out = [await c.send(`MAIL FROM:<${from}>${opts.mail ?? ''}`)]
     for (const r of rcpts) out.push(await c.send(`RCPT TO:<${r}>${opts.rcpt ?? ''}`))
     if (!out.slice(1).some((r) => r.startsWith('250'))) return out
@@ -81,9 +83,12 @@ function makeDirectory() {
   })
 }
 
+/** The client is 1.1.1.10 through XCLIENT: SPF skips the loopback peer, a private address (as are the TEST-NETs). */
+const XCLIENT_PEER = { xclient: { hosts: '127.0.0.1' } }
+
 const dns = zoneResolver({
   'forged.test': { TXT: ['v=spf1 -all'], MX: [{ exchange: 'mx.forged.test', priority: 10 }] },
-  'good.test': { TXT: ['v=spf1 ip4:127.0.0.1 -all'], MX: [{ exchange: 'mx.good.test', priority: 10 }] },
+  'good.test': { TXT: ['v=spf1 ip4:1.1.1.10 -all'], MX: [{ exchange: 'mx.good.test', priority: 10 }] },
 })
 
 async function setSieve(s: Started, account: string, source: string) {
@@ -150,6 +155,7 @@ describe('Lever 4: deliver.ini [main] direct_local', () => {
         outbound: { main: { enabled: false } },
         deliver: { main: { direct_local: true } },
         plugins: 'spf\nobserve-qok',
+        smtp: XCLIENT_PEER,
       },
       {
         queue,
@@ -214,6 +220,7 @@ describe('Lever 4: deliver.ini [main] direct_local', () => {
         outbound: { main: { enabled: false } },
         deliver: { main: { direct_local: true } },
         plugins: 'spf',
+        smtp: XCLIENT_PEER,
       },
       {
         queue,
@@ -274,6 +281,7 @@ describe('Lever 4: deliver.ini [main] direct_local', () => {
         outbound: { main: { enabled: false } },
         deliver: { main: { direct_local: true } },
         plugins: 'spf',
+        smtp: XCLIENT_PEER,
       },
       {
         queue,
@@ -379,6 +387,7 @@ describe('Lever 4: deliver.ini [main] direct_local', () => {
         outbound: { main: { enabled: false } },
         deliver: { main: { direct_local: true } },
         plugins: 'spf',
+        smtp: XCLIENT_PEER,
       },
       {
         queue,

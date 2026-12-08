@@ -16,12 +16,22 @@ The native mail-authentication checks are opt-in: they run only when `config/plu
 `dmarc`, their code loads only then, and they skip relaying and authenticated sessions by default. An installed
 `haraka-plugin-<name>` takes precedence over the built-in of that name.
 
-`haraka-suite` starts at 4.0.0 and is released in lockstep with `haraka`, pinning its exact version.
+`haraka-suite` starts at 4.0.0 and is released in lockstep with `haraka`, pinning its exact version. It extends
+`haraka` through an extension seam (decision N46); `haraka` imports nothing from the suite, and
+`test/package-split.test.ts` fails if a suite package becomes reachable from it. Only `haraka` declares the
+`haraka` bin, and it hands over to haraka-suite's CLI when that is installed: `npx haraka` runs the suite's commands
+(`auth`, `quickstart`, `store verify`, …) in a suite install and the MTA's otherwise. `haraka-suite` declares the bin
+`haraka-suite` (`npx haraka-suite quickstart <domain>` needs no install); globally, `npm i -g haraka haraka-suite`
+gives both commands. A `haraka` bin in both packages fails `npm i -g haraka-suite` next to an installed `haraka`
+(EEXIST), checked with packed packages of this layout.
 
 ## Libraries
 
-The parts are published as `@haraka/*` packages (`@haraka/core`, `@haraka/smtp`, `@haraka/sieve`, `@haraka/imap`,
-`@haraka/store`, `@haraka/testing`, …), so a project can depend on one piece without the server. All share one version
+The parts are published as `@haraka/*` packages (`@haraka/core`, `@haraka/smtp`, `@haraka/sasl`, `@haraka/sieve`,
+`@haraka/imap`, `@haraka/store`, `@haraka/testing`, …), so a project can depend on one piece without the server.
+`haraka` depends on `@haraka/core`, `smtp`, `wire`, `queue`, `outbound`, `legacy`, `message-index` (the MIME parser),
+`sasl` (the SASL engine the v3 `auth/*` plugins use, split from `@haraka/auth`), `plugin-bundled`, `mailauth`,
+`rspamd`, `clamav`, `ban` and `external`; every other package is the suite's. All share one version
 number with `haraka`. v4 uses the existing `@haraka/*` 2.x libraries (`@haraka/results`, `@haraka/notes`,
 `@haraka/net-utils`, …) and publishes none of their names. None of the new names is taken on npm.
 
@@ -37,13 +47,16 @@ number with `haraka`. v4 uses the existing `@haraka/*` 2.x libraries (`@haraka/r
 ## Requests
 
 - Publish rights for v4 releases on the `haraka` package and in the `@haraka` npm org.
-- Agreement on the new `@haraka/*` names, and on when `latest` moves to v4.
+- Agreement on the new `@haraka/*` names (`@haraka/sasl` is new with the split), and on when `latest` moves to v4.
 
 ## Before the first release
 
-- Separate the suite from the `haraka` package: today `packages/kernel/haraka` imports the store, local delivery, IMAP
-  and DAV wiring directly; that moves into `haraka-suite`, which registers its services and CLI commands.
-- Check v3 parity for internal servers: v3's `spf` skipped private client IPs.
-- Package metadata (`files`, `repository`, `engines`, READMEs) and a release-ready CHANGELOG.
+- [x] Separate the suite from the `haraka` package: the store, local delivery, IMAP and DAV wiring and the suite's CLI
+  commands live in `haraka-suite` (`packages/kernel/suite`), which registers them (N46, docs/w-split).
+- [x] Check v3 parity for internal servers: the native `spf` skips private client IPs, as v3 did; DMARC then judges
+  their mail on DKIM alone.
+- [ ] Smoke-test the packed tarballs (built `dist/`): `haraka` alone with a v3 config dir, `haraka-suite` through
+  quickstart, and `npx haraka` / `npx haraka-suite` in both.
+- [ ] Package metadata (`files`, `repository`, `engines`, READMEs) and a release-ready CHANGELOG.
 
 Related: [bulk outbound plan](../bulk-outbound/PLAN.md), [recipient lanes (haraka/Haraka#3706)](../routing/LANES.md).

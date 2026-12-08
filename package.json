@@ -38,7 +38,7 @@
     "conformance:imap-fuzz": "node conformance/imap/fuzz.ts",
     "conformance:imap-accept": "node conformance/imap/dovecot-accept.ts",
     "imap:corpus": "node tools/imap-corpus/harvest.ts",
-    "dev:suite": "node packages/kernel/haraka/src/cli.ts -c examples/suite",
+    "dev:suite": "node packages/kernel/suite/src/cli.ts -c examples/suite",
     "conformance:server-crash": "node conformance/server/crash.ts",
     "bench:v4": "node bench/v4-setup.ts && node bench/v4-run.ts",
     "e2e:webmail": "npm run e2e -w @haraka/webmail",

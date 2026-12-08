@@ -9,7 +9,7 @@ import {
   type Principal,
   plainMechanism,
   saslServiceRef,
-} from '@haraka/auth'
+} from '@haraka/sasl'
 import { type Address, type PrincipalId, reject, type StandardSchemaV1 } from '@haraka/core'
 import { get_organizational_domain, ready } from '@haraka/tld'
 import { definePlugin } from './define.ts'

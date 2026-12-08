@@ -70,7 +70,8 @@ const norm = (r: string): Result => r as Result
  */
 export const spfCheck = defineCheck<{ mfrom: Result; domain: string }, 'remote.ip', AuthConfig, 'mail'>({
   name: 'spf',
-  when: (ctx) => !skipForRelay(ctx, ctx.config.skip),
+  // v3 skipped private clients (an internal host is in no SPF record); DMARC then has DKIM only
+  when: (ctx) => !ctx.remote.isPrivate && !skipForRelay(ctx, ctx.config.skip),
   phase: 'mail',
   needs: ['remote.ip'],
   config: config('spf.ini'),
@@ -152,7 +153,9 @@ export const dmarcCheck = defineCheck<
     'result=temperror': 'tempfail 451 4.7.5 DMARC lookup failed, try again later',
   },
   async run(ctx, { body }) {
-    const { result: r, reason } = await verifyDmarc(ctx.txn, body, spfInput(ctx), options(ctx))
+    // as v3's spf: a private client is in no SPF record, so SPF could only fail it
+    const spf = ctx.remote.isPrivate ? null : spfInput(ctx)
+    const { result: r, reason } = await verifyDmarc(ctx.txn, body, spf, options(ctx))
     if (!r) return { result: 'permerror', policy: 'none', domain: '', from: reason ?? '', disposition: 'none' }
     const result = norm(r.status.result)
     const policy = r.policy ?? 'none'

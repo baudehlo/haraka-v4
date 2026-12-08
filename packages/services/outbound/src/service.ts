@@ -1,4 +1,6 @@
 import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+import { schema } from '@haraka/config/schema'
 import {
   clockServiceRef,
   dnsServiceRef,
@@ -8,12 +10,12 @@ import {
   metricsServiceRef,
 } from '@haraka/core'
 import { type OutboundHooks, type OutboundTransport, queueStoreRef } from '@haraka/queue'
-import { directoryServiceRef } from '@haraka/auth'
+import { directoryServiceRef } from '@haraka/sasl'
 import type { HarakaService, ServiceContext, ServiceFactory } from 'haraka'
 import { outboundConfigSchema, type ServiceSettings, toSettings, v3TlsIniSchema } from './config.ts'
 import type { Dialer } from './dial.ts'
 import { stubResolver } from './dns/client.ts'
-import { type DkimKeyStore, dkimKeyStoreRef } from './dkim/plugin.ts'
+import { type DkimKeyStore, dkimKeyStoreRef, dkimSignConfigShape, fileKeyStore } from './dkim/plugin.ts'
 import { type DkimKey, signMessage } from './dkim/sign.ts'
 import { dsnReporter, dsnReporterRef } from './dsn-queue.ts'
 import { httpsStsFetch, kvStsCache, memoryStsCache, type StsFetch, StsResolver } from './mta-sts.ts'
@@ -45,6 +47,8 @@ export interface OutboundServiceOptions {
   readonly ca?: readonly (string | Uint8Array)[]
   /** For `main.me` when unset; the server's name (config/me) by default. */
   readonly hostname?: string
+  /** The config dir dkim_sign.ini `keys_dir` is relative to (as `dkimSignPlugin`'s); default `./config`. */
+  readonly configDir?: string
 }
 
 /** A PEM file in config/, as v3 read tls.ini's `key` and `cert`. */
@@ -136,18 +140,21 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       cache: kv ? kvStsCache(kv) : memoryStsCache(),
       ...(clock && { clock }),
     })
-    const keys = ctx.services.find(dkimKeyStoreRef)
-    if (!keys)
-      ctx.log
-        .child({ scope: 'boot', origin: 'outbound' })
-        .warn('no DKIM key store: DSNs and TLS reports go unsigned (list @haraka/onboard/dkim before outbound)')
-    const signDsn = keys
-      ? async (message: Uint8Array) => {
-          const found = await domainKeys(keys, settings.me)
-          const sigs = signMessage(message, found)
-          return Buffer.concat([Buffer.from(sigs.map((s) => `DKIM-Signature:${s}\r\n`).join('')), message])
-        }
-      : undefined
+    // as dkim_sign and the ARC sealer: the key store service (@haraka/onboard/dkim), else dkim_sign.ini keys_dir; a
+    // domain without keys there gets its reports unsigned, as v3 sent them
+    const keys =
+      ctx.services.find(dkimKeyStoreRef) ??
+      fileKeyStore(
+        path.resolve(
+          opts.configDir ?? 'config',
+          (await ctx.config.load('dkim_sign.ini', schema(dkimSignConfigShape))).current().value.main.keys_dir,
+        ),
+      )
+    const signDsn = async (message: Uint8Array) => {
+      const found = await domainKeys(keys, settings.me)
+      const sigs = signMessage(message, found)
+      return Buffer.concat([Buffer.from(sigs.map((s) => `DKIM-Signature:${s}\r\n`).join('')), message])
+    }
     const localDomain = async (domain: string) => {
       const info = await ctx.services.find(directoryServiceRef)?.domain(domain)
       return ['local', 'alias'].includes(String(info?.kind))
@@ -163,7 +170,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       settings: () => settings,
       log,
       ...(clock && { clock }),
-      ...(signDsn && { signDsn }),
+      signDsn,
       ...(ctx.services.find(metricsServiceRef) && { metrics: ctx.services.find(metricsServiceRef) }),
       localDomain,
     })
@@ -175,7 +182,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
         org: { name: settings.tlsRpt.org, contact: settings.tlsRpt.contact },
         from: settings.tlsRpt.from,
         me: settings.me,
-        ...(signDsn && { sign: signDsn }),
+        sign: signDsn,
       })
       for (const r of results) log[r.ok ? 'info' : 'warn'](`TLS-RPT for ${r.domain} to ${r.uri}: ${r.detail}`)
     }
@@ -201,7 +208,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
             settings: () => settings,
             log,
             localDomain,
-            ...(signDsn && { signDsn }),
+            signDsn,
             ...(clock && { now: () => clock.now() }),
           }),
         },

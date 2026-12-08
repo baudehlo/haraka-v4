@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, createHmac } from 'node:crypto'
 import { test } from 'node:test'
-import { cramMd5Contexts, cramMd5Digest, MD5_INIT, md5Finish } from '@haraka/auth'
+import { cramMd5Contexts, cramMd5Digest, MD5_INIT, md5Finish } from '@haraka/sasl'
 
 test('MD5 matches node:crypto for lengths around the block boundaries (RFC 1321 A.5 included)', () => {
   assert.equal(md5Finish(MD5_INIT, Buffer.from('abc'), 0).toString('hex'), '900150983cd24fb0d6963f7d28e17f72')

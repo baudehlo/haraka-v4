@@ -8,6 +8,7 @@ import {
   SUPPORTED_RIGHTS,
   unionRights,
 } from '@haraka/core'
+import type { SendRight } from '@haraka/core/submission'
 import type { CollectionId } from '@haraka/groupware'
 import type { AccountStore } from '../account-store.ts'
 import type { AclEntry } from '../model.ts'
@@ -18,7 +19,6 @@ import type {
   AccountSharingSettings,
   Actor,
   PrincipalResolver,
-  SendRight,
   ShareEvent,
   ShareIndexDriver,
   SharingDriver,

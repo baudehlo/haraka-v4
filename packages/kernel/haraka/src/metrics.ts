@@ -1,6 +1,6 @@
 import diagnostics_channel from 'node:diagnostics_channel'
-import type { QueueStats } from '@haraka/queue'
-import type { AuthChannels } from '@haraka/auth'
+import type { LocalDeliveryChannels, QueueStats } from '@haraka/queue'
+import type { AuthChannels } from '@haraka/sasl'
 import type { BanChannels } from '@haraka/ban'
 import type { DkimSignChannels, OutboundChannels } from '@haraka/outbound'
 import type {
@@ -14,7 +14,6 @@ import type {
   Metrics,
   Reply,
 } from '@haraka/core'
-import type { DeliverChannels } from '@haraka/deliver'
 import type { WireChannels } from '@haraka/wire'
 import type { CertificateExpiry } from './cert-stores.ts'
 import type { DnsChannels } from './dns.ts'
@@ -579,7 +578,7 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
     [
       'haraka:delivery:end',
       (m) => {
-        const message = m as OutboundChannels['haraka:delivery:end'] | DeliverChannels['haraka:delivery:end']
+        const message = m as OutboundChannels['haraka:delivery:end'] | LocalDeliveryChannels['haraka:delivery:end']
         const step = 'outcomes' in message ? 'local' : 'outbound'
         activeDeliveries.dec({ step })
         const counts: Record<string, number> = {}

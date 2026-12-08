@@ -9,6 +9,7 @@ import type {
   ShareKind,
   TenantId,
 } from '@haraka/core'
+import type { SendPermission, SendRight } from '@haraka/core/submission'
 import { createServiceRef } from '@haraka/core'
 import type {
   Collection,
@@ -94,9 +95,6 @@ export interface Actor {
    */
   readonly admin: 'operator' | 'tenant-admin' | null
 }
-
-/** Submission as an account's addresses: `as` sends with From = the owner; `on-behalf` adds Sender = the actor. */
-export type SendRight = 'as' | 'on-behalf'
 
 /**
  * An account-wide grant: delegation, or a shared account's team. Each kind's rights are a template: setting it writes
@@ -269,11 +267,6 @@ export interface ShareEvent {
   readonly oldRights: Rights | null
   readonly newRights: Rights | null
 }
-
-/** What `sendAs` decides for one From address. */
-export type SendPermission =
-  | { readonly allowed: true; readonly account: AccountId; readonly mode: 'own' | SendRight }
-  | { readonly allowed: false }
 
 export interface SharingService {
   /** The actor of an authenticated session; `admin` from the principal's roles. */

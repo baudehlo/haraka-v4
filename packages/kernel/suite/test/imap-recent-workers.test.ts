@@ -10,7 +10,7 @@ import { type StoreService, storeServiceRef } from '@haraka/store'
 import { waitFor } from '@haraka/testing'
 import { fixtureSasl } from '../../../protocols/imap/test/support/fixtures.ts'
 import { startSharedStore } from '../src/store-service.ts'
-import { Imap, type Started, start, tlsCert, tlsKey } from './support.ts'
+import { Imap, type Started, start, tlsCert, tlsKey } from '../../haraka/test/support.ts'
 
 /** NOOPs until the session reports the new message; returns that NOOP's response. */
 function noopUntilExists(imap: Imap, tag: string): Promise<string> {

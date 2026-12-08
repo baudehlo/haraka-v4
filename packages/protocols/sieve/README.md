@@ -33,7 +33,7 @@ runner executes in the server process inside the local delivery step; ManageSiev
   `/private/vendor/haraka/*` internal secrets); spam and virus scores from the check findings. With `shared`,
   `mailboxexists` and `metadata` on another account's mailbox respect the script owner's ACLs (SH36, RFC 5490).
 - Forwarding: redirects and vacation replies go to the outbound queue (`local` class for our own domains, `remote`
-  otherwise), with SRS0/SRS1 rewriting of the sender when an SRS secret is set; `srsReverse` maps bounces back. The
+  otherwise), with SRS0/SRS1 rewriting of the sender (`@haraka/queue`'s SRS) when an SRS secret is set. The
   sender of a message whose envelope sender was not verified gets an SRS address under a derived key (same format);
   `srsLookup` tells it apart, so the SMTP session can refuse bounces to it (docs/x-backscatter D7). A `seal` option
   (`ForwardSeal`, the server's ARC sealer from `@haraka/mailauth`) reads each forwarded body as it goes out and puts its
@@ -60,7 +60,7 @@ runner executes in the server process inside the local delivery step; ManageSiev
   `sieve` and `forward` seams from `storeServiceRef`, `queueStoreRef`, `directoryServiceRef`, the `seal` option and
   `sieveScriptStoreRef`), `defaultSpam`, `defaultVirus`, `JMAP_VACATION_ENTRY`, `metadataTrackingStore`.
 - Messages: `vacationReply`, `vacationRefusal`, `notifyMessage`, `createQueueForward`, `createQueueSender`,
-  `REDIRECT_HEADER`, `srsForward`, `srsReverse`.
+  `REDIRECT_HEADER`.
 - IMAP Sieve (`createImapSieveRunner`, `DEFAULT_IMAPSIEVE_LIMITS`): RFC 6785 scripts resolved via
   `/shared/imapsieve/script` (admin/global only) and `/private/imapsieve/script` METADATA on IMAP `APPEND`, `COPY`,
   `MOVE`, `REPLACE`, and `STORE` events, exposing `imap.user`, `imap.email`, `imap.mailbox`, `imap.cause`, and
@@ -84,7 +84,7 @@ Sieve), 4790 and 5051 (comparators), 3894 (copy), 3834 (vacation responses), dra
 
 - Depends on: `@haraka/core`, `@haraka/store`, `@haraka/queue`, `@haraka/deliver`, `@haraka/message-index`,
   `@haraka/auth`; `re2js` (MIT).
-- Used by: `haraka` (deliver service, inbound `srsReverse`), `managesieve`, `jmap`.
+- Used by: haraka-suite (deliver service), `managesieve`, `jmap`.
 
 ## Tests
 

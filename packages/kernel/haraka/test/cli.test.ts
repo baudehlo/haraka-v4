@@ -5,6 +5,7 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createLogger, textSink } from '@haraka/core'
 import { waitFor } from '@haraka/testing'
+import { suite } from 'haraka-suite'
 import { checkConfig, configDir, guardProcess, main, runDaemon, stopOnSignals } from '../src/cli.ts'
 import { supervise, WORKER_READY, WORKER_SEMI_SPACE_MB, workerExecArgv } from '../src/supervisor.ts'
 import { Client } from './support.ts'
@@ -46,19 +47,23 @@ describe('the haraka CLI', () => {
   })
   after(() => fs.rmSync(root, { recursive: true, force: true }))
 
-  it('hands auth and blob subcommands to their packages', async () => {
+  it("hands the suite's auth and blob subcommands to their packages", async () => {
     const a = io()
-    assert.equal(await main(['blob', 'nope'], a.io), 2)
+    assert.equal(await main(['blob', 'nope'], a.io, [suite]), 2)
     assert.match(a.err.join(''), /usage: blob-pack/)
     const pack = fs.mkdtempSync(path.join(work, 'pack-'))
     try {
-      assert.equal(await main(['blob', 'verify', pack], a.io), 0)
+      assert.equal(await main(['blob', 'verify', pack], a.io, [suite]), 0)
       assert.match(a.out.join(''), /blobs 0/)
     } finally {
       fs.rmSync(pack, { recursive: true, force: true })
     }
-    assert.equal(await main(['auth', 'frobnicate'], a.io), 2)
+    assert.equal(await main(['auth', 'frobnicate'], a.io, [suite]), 2)
     assert.match(a.err.join(''), /usage: haraka-auth/)
+    // without the suite they are unknown commands
+    const mta = io()
+    assert.equal(await main(['auth', 'frobnicate'], mta.io), 2)
+    assert.match(mta.err.join(''), /unknown command auth/)
   })
 
   it('--version, --help, unknown commands', async () => {
@@ -115,7 +120,9 @@ describe('the haraka CLI', () => {
   it('config check accepts the built-in plugins quickstart writes', async () => {
     fs.writeFileSync(path.join(root, 'config', 'plugins'), 'spf\ndkim\ndkim_sign\nimip\npresent\n')
     try {
-      assert.deepEqual(await checkConfig(path.join(root, 'config')), [])
+      assert.deepEqual(await checkConfig(path.join(root, 'config'), [suite]), [])
+      // imip is the suite's: the MTA alone does not know it
+      assert.match((await checkConfig(path.join(root, 'config'))).join('\n'), /plugin imip not found/)
     } finally {
       fs.writeFileSync(path.join(root, 'config', 'plugins'), 'present\n')
     }
@@ -315,7 +322,7 @@ process.send(${JSON.stringify(WORKER_READY)})
       "process.on('SIGTERM', () => process.exit(0))\nprocess.on('SIGHUP', () => {})\nsetInterval(() => {}, 1000)\n",
     )
     const before = new Set([...process.listeners('SIGHUP'), ...process.listeners('SIGUSR2')])
-    const daemon = await runDaemon(dir, log, quiet)
+    const daemon = await runDaemon(dir, log, quiet, [suite])
     // the supervisor runs the store processes and the notifier hub its workers share
     for (const socket of ['store-0.sock', 'notifier.sock'])
       assert.ok(fs.existsSync(path.join(dir, 'store', 'sockets', socket)), socket)

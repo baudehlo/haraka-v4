@@ -116,6 +116,8 @@ export async function deliver(
     user?: string
     /** A relay ACL session (v3 `connection.relaying`); an authenticated session relays in the server. */
     relaying?: boolean
+    /** The client address is private (RFC 1918, loopback, ...), as the server decides it. */
+    isPrivate?: boolean
   },
 ): Promise<{
   txn: Transaction
@@ -130,6 +132,7 @@ export async function deliver(
   const rcpts = (msg.rcpts ?? []).map((r) => ({ address: envelopeAddress(r), params: {}, status: 'accepted' }))
   Object.assign(txn, { mailFrom: from, body, headers: body.headers, rcpts })
   if (msg.user) Object.assign(session, { auth: { username: msg.user } })
+  if (msg.isPrivate) Object.assign(session, { remote: { ...session.remote, isPrivate: true } })
   const mail = await k.kernel.decide('mail', txn, from, {})
   const dataPost = await k.kernel.decide('data_post', txn)
   return { txn, body, mail, dataPost }

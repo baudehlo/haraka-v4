@@ -13,7 +13,7 @@ Node 24.22 or later. From a checkout:
 ```sh
 npm ci
 npm run quickstart -- example.com --dir /srv/haraka
-node packages/kernel/haraka/src/cli.ts -c /srv/haraka
+node packages/kernel/suite/src/cli.ts -c /srv/haraka
 ```
 
 Quickstart writes `config/`, `data/` and `queue/` under the install dir. It creates the first operator

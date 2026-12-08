@@ -43,6 +43,13 @@ deliver step lease from it.
   `report`), `QueueRecipient`, `Lease`, `QueueFilter`, `QueueStats`, `QueueErrorCode`, `TlsPolicy`,
   `TlsFailureType`, `MxHost`, `DeliveryReport`, `AttemptEnd`, `OutboundTransport`, `OutboundOptions`,
   `V3QueueFileName`.
+- Local delivery seam (decision N46): `recipientCheckRef`, `directDeliverRef` (`DirectDeliverHandle`),
+  `PendingMessage`, `MessageSource`, `RefusalRequest`, `LocalOutcome`, `LocalDeliveryChannels`; `@haraka/deliver`
+  provides them, the SMTP session uses them when present.
+- Sender verdict the session notes and outbound and deliver read: `SENDER_AUTH_NOTE` (`sender_auth`), `SenderAuth`,
+  `senderAuth`, `senderVerified`, `mayReply`, `dkimAligned`, `unverifiedReason`, `UnverifiedPolicy`; `junkNote`;
+  `deliveryLogContext(item)`.
+- SRS (Shevek/Mail::SRS): `srsForward`, `srsReverse`, `srsLookup`, `SrsOptions`.
 - `OutboundHooks`: the v3 hooks `pre_send_trans_email`, `send_email`, `get_mx`, `deferred`, `bounce`, `delivered`,
   and the new `route`, `tls_policy`, `delayed`. `bounce` is a decide hook (`discard`: no DSN); `deferred`
   allows `discard` and `tempfail` with `retryAfter`.
@@ -64,7 +71,7 @@ The store takes options; `haraka` fills them from `queue.ini`:
 ## Depends on / used by
 
 - Depends on: `@haraka/core`.
-- Used by: `haraka`, `outbound`, `deliver`, `legacy`, `jmap` (EmailSubmission), `sieve`, `plugin-bundled`.
+- Used by: `haraka`, `outbound`, `deliver`, `legacy`, `jmap` (EmailSubmission), `sieve`, `plugin-bundled`, `mailauth`.
 
 ## Tests
 

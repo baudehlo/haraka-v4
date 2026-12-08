@@ -6,7 +6,7 @@ import {
   type Principal,
   plainMechanism,
   saslServiceRef,
-} from '@haraka/auth'
+} from '@haraka/sasl'
 import type { Logger, PrincipalId, SetupEnv, StandardSchemaV1 } from '@haraka/core'
 import { hostList, SmtpClient } from '@haraka/outbound'
 import { definePlugin } from './define.ts'

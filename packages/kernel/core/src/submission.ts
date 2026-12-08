@@ -1,5 +1,18 @@
-import type { AccountId, Cancellable } from '@haraka/core'
-import type { Actor, SendRight, SharingService } from './contract.ts'
+import type { Cancellable } from './signal.ts'
+import type { AccountId } from './ids.ts'
+
+/** Submission as an account's addresses: `as` sends with From = the owner; `on-behalf` adds Sender = the actor. */
+export type SendRight = 'as' | 'on-behalf'
+
+/** What `sendAs` decides for one From address. */
+export type SendPermission =
+  | { readonly allowed: true; readonly account: AccountId; readonly mode: 'own' | SendRight }
+  | { readonly allowed: false }
+
+/** The send rights the store's `SharingService` grants; `A` is its actor. */
+export interface SendAs<A> {
+  sendAs(actor: A, address: string, signal?: Cancellable): Promise<SendPermission>
+}
 
 /**
  * # Who may send as whom (SH12, SH35)
@@ -31,9 +44,9 @@ export function primaryAddress(emails: readonly string[]): string | null {
 }
 
 /** How `actor` (whose directory addresses are `emails`) may send as `address`; null: not at all. */
-export async function submissionRight(
-  sharing: Pick<SharingService, 'sendAs'>,
-  actor: Actor,
+export async function submissionRight<A extends { readonly account: AccountId | null }>(
+  sharing: SendAs<A>,
+  actor: A,
   emails: readonly string[],
   address: string,
   signal?: Cancellable,
@@ -73,9 +86,9 @@ export type SubmissionVerdict =
  * actor's own when any From is sent on behalf (no Sender given: `addSender`); MAIL FROM must be one of the From
  * addresses or have a right of its own.
  */
-export async function checkSubmission(
-  sharing: Pick<SharingService, 'sendAs'>,
-  actor: Actor,
+export async function checkSubmission<A extends { readonly account: AccountId | null }>(
+  sharing: SendAs<A>,
+  actor: A,
   emails: readonly string[],
   message: SubmissionAddresses,
   signal?: Cancellable,

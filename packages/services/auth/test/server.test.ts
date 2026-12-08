@@ -4,7 +4,8 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
-import { createServer, type LogRecord, type Server } from 'haraka'
+import type { LogRecord, Server } from 'haraka'
+import { createServer } from 'haraka-suite'
 import { scramClient } from './support.ts'
 
 // The auth service composed by the real server (library mode): SMTP AUTH over the shared SASL service, and the

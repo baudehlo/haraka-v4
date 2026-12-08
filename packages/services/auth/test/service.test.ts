@@ -20,6 +20,7 @@ import { createConfigLoader } from '@haraka/config/schema'
 import { clockServiceRef, kvServiceRef, ServiceRegistry } from '@haraka/core'
 import type { ServiceFactory } from 'haraka'
 import { ctx as saslCtx, testLog } from './support.ts'
+import { operatorAuthRef } from 'haraka'
 
 // Compile-time: the factory fits haraka's ServiceFactory.
 const asFactory: ServiceFactory = authServiceFactory
@@ -70,6 +71,7 @@ test('sqlite directory by default; bootstrap operator; mounts, refs and health',
       saslServiceRef.id,
       directoryServiceRef.id,
       webAuthServiceRef.id,
+      operatorAuthRef.id,
       credentialEventsRef.id,
       'auth.oauth',
       'auth.failures',
@@ -190,7 +192,7 @@ test('options: memory KV, shared KV service, no ban, OIDC, mechanism list', asyn
   assert.deepEqual(svc.sasl.mechanisms(saslCtx()), ['PLAIN', 'CRAM-MD5', 'OAUTHBEARER', 'XOAUTH2'])
   assert.ok(records.some((r) => r.msg.includes('GSSAPI is not available')))
   assert.equal(svc.ban, null)
-  assert.equal(svc.provides.length, 4)
+  assert.equal(svc.provides.length, 5)
   await svc.close()
 
   const noAudience = context({ auth: { kv: { backend: 'memory' }, oidc: { issuer: 'https://idp.example/realm' } } })

@@ -192,7 +192,7 @@ describe('nodes=2 on Linux (SO_REUSEPORT): every listener in every worker', () =
       IMAGE,
       'sh',
       '-c',
-      `mkdir -p /srv/data && cp -r /cfg /srv/config && exec node ${repo}/packages/kernel/haraka/src/cli.ts -c /srv`,
+      `mkdir -p /srv/data && cp -r /cfg /srv/config && exec node ${repo}/packages/kernel/suite/src/cli.ts -c /srv`,
     ])
   })
   after(async () => {

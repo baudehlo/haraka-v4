@@ -2,7 +2,8 @@ import { cp, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createServer, type Server } from 'haraka'
+import type { Server } from 'haraka'
+import { createServer } from 'haraka-suite'
 import { memoryQueue } from '../../../../../conformance/outbound/memory-queue.ts'
 
 const repo = fileURLToPath(new URL('../../../../../', import.meta.url))

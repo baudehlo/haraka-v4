@@ -4,7 +4,8 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
-import { createServer, type LogRecord, type Server } from 'haraka'
+import type { LogRecord, Server } from 'haraka'
+import { createServer } from 'haraka-suite'
 import { waitFor } from '@haraka/testing'
 
 // 00 §3.2.14: the authenticator's lines belong to the session that logged in (SMTP, POP3, ManageSieve).

@@ -1,6 +1,6 @@
 import type { AccountId, Cancellable, PrincipalId } from '@haraka/core'
 import type { PrincipalResolver, SharingPrincipal } from '@haraka/store'
-import type { DirectoryBackend } from './directory.ts'
+import type { DirectoryBackend } from '@haraka/sasl'
 
 /** s-auth D9: groups nest at most this deep. */
 const MAX_DEPTH = 8

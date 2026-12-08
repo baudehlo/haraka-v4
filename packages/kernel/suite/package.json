@@ -1,0 +1,56 @@
+{
+  "name": "haraka-suite",
+  "version": "4.0.0-dev.0",
+  "private": true,
+  "description": "Haraka with the mailbox suite: store, local delivery, Sieve, IMAP, POP3, JMAP, CalDAV/CardDAV, webmail, admin UI",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.22"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./cli": "./src/cli.ts"
+  },
+  "bin": {
+    "haraka-suite": "./src/cli.ts"
+  },
+  "dependencies": {
+    "@haraka/admin-ui": "*",
+    "@haraka/auth": "*",
+    "@haraka/autoconfig": "*",
+    "@haraka/blob-fs": "*",
+    "@haraka/blob-pack": "*",
+    "@haraka/blob-s3": "*",
+    "@haraka/bundle": "*",
+    "@haraka/config": "^2.1.0",
+    "@haraka/core": "*",
+    "@haraka/dav": "*",
+    "@haraka/deliver": "*",
+    "@haraka/groupware": "*",
+    "@haraka/imap": "*",
+    "@haraka/jmap": "*",
+    "@haraka/managesieve": "*",
+    "@haraka/mcp": "*",
+    "@haraka/message-index": "*",
+    "@haraka/notify": "*",
+    "@haraka/onboard": "*",
+    "@haraka/otel": "*",
+    "@haraka/outbound": "*",
+    "@haraka/pop3": "*",
+    "@haraka/queue": "*",
+    "@haraka/rspamd": "*",
+    "@haraka/sasl": "*",
+    "@haraka/search-fts5": "*",
+    "@haraka/search-postgres": "*",
+    "@haraka/sieve": "*",
+    "@haraka/store": "*",
+    "@haraka/store-postgres": "*",
+    "@haraka/store-sqlite": "*",
+    "@haraka/webmail": "*",
+    "haraka": "*"
+  },
+  "devDependencies": {
+    "@haraka/testing": "*"
+  }
+}

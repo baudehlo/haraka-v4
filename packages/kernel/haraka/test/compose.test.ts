@@ -12,7 +12,8 @@ import { waitFor } from '@haraka/testing'
 import { createInProcessNotifier, createMemoryBlobStore, createMemoryDriver, storeServiceRef } from '@haraka/store'
 import { startSink } from '../../../../conformance/outbound/sink.ts'
 import { definePlugin } from '../src/define.ts'
-import { createServer } from '../src/create-server.ts'
+import { createServer } from 'haraka-suite'
+import { createServer as createMta } from '../src/create-server.ts'
 import type { Server } from '../src/server.ts'
 import { Client, recordSink } from './support.ts'
 
@@ -364,7 +365,7 @@ describe('a v3 install without config/services', () => {
     }
     fs.mkdirSync(path.join(root, 'config'))
     for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(root, 'config', f), text)
-    const s = await createServer({
+    const s = await createMta({
       config: { dir: path.join(root, 'config') },
       plugins: [relay],
       log: { sinks: [recordSink()] },
@@ -394,7 +395,7 @@ describe('a v3 install without config/services', () => {
     fs.mkdirSync(path.join(root, 'config'))
     const boot = async (files: Record<string, string>) => {
       for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(root, 'config', f), text)
-      const s = await createServer({ config: { dir: path.join(root, 'config') }, log: { sinks: [recordSink()] } })
+      const s = await createMta({ config: { dir: path.join(root, 'config') }, log: { sinks: [recordSink()] } })
       await s.listen()
       const on = s.http !== undefined && s.http !== null
       await s.close()
@@ -421,7 +422,7 @@ describe('a v3 install without config/services', () => {
     }
     for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(root, 'config', f), text)
     const accept = definePlugin({ name: 'accept_rcpt', hooks: { rcpt: () => ({ action: 'accept' }) } })
-    const s = await createServer({
+    const s = await createMta({
       config: { dir: path.join(root, 'config') },
       plugins: [accept],
       log: { sinks: [recordSink()] },
@@ -440,6 +441,20 @@ describe('a v3 install without config/services', () => {
     } finally {
       await s.close()
       fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('without haraka-suite, a suite service in config/services fails the boot and names the package to install', async () => {
+    const log = { sinks: [recordSink()] }
+    for (const [service, message] of [
+      ['store', /config\/services names store: install haraka-suite/],
+      ['deliver', /config\/services names deliver: install haraka-suite/],
+      [
+        '@haraka/not-installed',
+        /names @haraka\/not-installed, which is not installed: install haraka-suite \(or @haraka\/not-installed\)/,
+      ],
+    ] as const) {
+      await assert.rejects(createMta({ config: { services: ['smtp', service] }, log }), message)
     }
   })
 })

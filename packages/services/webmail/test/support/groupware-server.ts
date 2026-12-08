@@ -1,7 +1,8 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { clockServiceRef, createServer, type Server } from 'haraka'
+import { clockServiceRef, type Server } from 'haraka'
+import { createServer } from 'haraka-suite'
 import { JmapClient } from '../../src/jmap/client.ts'
 
 export const USER = { username: 'alice@cal.test', password: 'alice-cal-password' }

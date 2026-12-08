@@ -21,9 +21,8 @@ import {
   type ForwardSeal,
   JMAP_VACATION_ENTRY,
   metadataScriptStore,
-  srsLookup,
-  srsReverse,
 } from '../src/index.ts'
+import { srsLookup, srsReverse } from '@haraka/queue'
 
 const SRS = { secret: 'sekrit', domain: 'example.com' }
 

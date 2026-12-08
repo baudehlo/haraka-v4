@@ -8,9 +8,11 @@ import { createTestKernel, waitFor } from '@haraka/testing'
 import { createMemoryDriver } from '@haraka/store'
 import { ALICE, boxId, input, message, ORIGIN, service } from '../../../conformance/store/kit.ts'
 import { createMemoryBlobStore } from '@haraka/store'
-import { junkNote, junkPolicy } from '@haraka/mailauth'
+import { junkPolicy } from '@haraka/mailauth'
+import { junkNote } from '@haraka/queue'
 import { deliver, kit } from '../../mailauth/test/support/kit.ts'
-import { learn, rspamdCheck, rspamdLearn, scan } from '../src/index.ts'
+import { rspamdLearn } from 'haraka-suite'
+import { learn, rspamdCheck, scan } from '../src/index.ts'
 
 interface Seen {
   readonly path: string

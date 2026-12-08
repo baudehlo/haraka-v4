@@ -20,7 +20,7 @@ import type {
 import type { Kernel } from '@haraka/core'
 import { inAddressList } from '@haraka/core/public-net'
 import { SpoolPause } from '@haraka/core/spool'
-import type { SaslExchange, SaslService } from '@haraka/auth'
+import type { SaslExchange, SaslService } from '@haraka/sasl'
 import { banServiceRef } from '@haraka/ban'
 import { Address as EmailAddress } from '@haraka/email-address'
 import {
@@ -34,9 +34,9 @@ import {
   type SmtpServerInput,
 } from '@haraka/smtp'
 import type { DriverConnection } from '@haraka/wire'
-import { directDeliverRef, type PendingMessage, recipientCheckRef } from '@haraka/deliver'
+import { directDeliverRef, type PendingMessage, recipientCheckRef } from '@haraka/queue'
 import { dsnReporterRef } from '@haraka/outbound'
-import { srsLookup } from '@haraka/sieve'
+import { srsLookup } from '@haraka/queue'
 import { date_to_str } from '@haraka/utils'
 import * as constants from '@haraka/constants'
 import type { HarakaHooks } from '../hooks.ts'

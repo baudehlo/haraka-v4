@@ -14,10 +14,10 @@
   "dependencies": {
     "@haraka/config": "^2.1.0",
     "@haraka/core": "*",
-    "@haraka/smtp": "*",
-    "@haraka/store": "*"
+    "@haraka/smtp": "*"
   },
   "devDependencies": {
-    "@haraka/testing": "*"
+    "@haraka/testing": "*",
+    "haraka-suite": "*"
   }
 }

@@ -2,7 +2,8 @@
 
 Authentication and the account directory: the SASL service every protocol uses, the directory (SQLite, Postgres or
 read-only LDAP), web sessions, passkeys and the directory admin API. The `auth` service (`config/services` line
-`@haraka/auth`) runs in the server process and provides its services by ref.
+`@haraka/auth`) runs in the server process and provides its services by ref. The SASL engine, password hashing and
+the directory interface live in `@haraka/sasl`, which this package re-exports.
 
 ## What it does
 

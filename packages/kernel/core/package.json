@@ -12,7 +12,8 @@
     ".": "./src/index.ts",
     "./rights": "./src/rights.ts",
     "./public-net": "./src/public-net.ts",
-    "./spool": "./src/spool.ts"
+    "./spool": "./src/spool.ts",
+    "./submission": "./src/submission.ts"
   },
   "dependencies": {
     "@standard-schema/spec": "1.1.0"

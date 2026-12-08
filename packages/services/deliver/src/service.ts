@@ -17,21 +17,21 @@ import {
   type StoreService,
 } from '@haraka/store'
 import { junkReason } from './classify.ts'
-import { deliveryLogContext } from './hooks.ts'
+import { deliveryLogContext } from '@haraka/queue'
 import type {
   DeliverHooks,
   DeliverService,
   LocalDelivery,
-  PendingMessage,
   LocalRecipient,
   RecipientOutcome,
   SieveAction,
   SieveRunner,
 } from './index.ts'
+import type { PendingMessage } from '@haraka/queue'
 import { hold, indexOfChunks, indexOfStream, type MessageBytes, pendingBytes, streamOf } from './message.ts'
 import { deferred, failedDsn, fromRefusal, rejected, reply, smtpRefusal } from './replies.ts'
 import { directoryFailure, Resolver } from './resolve.ts'
-import { mayReply, type UnverifiedPolicy } from './sender.ts'
+import { mayReply, type UnverifiedPolicy } from '@haraka/queue'
 import type { PostTarget, SharedFolders } from './shared.ts'
 
 /** Alias forwards and Sieve redirects leave through the outbound queue; the server supplies the enqueue. */
@@ -85,24 +85,6 @@ export interface DeliverServiceOptions {
 }
 
 /** `diagnostics_channel` names the delivery step publishes; `tools/log-ids` marks deliveries from them. */
-export interface DeliverChannels {
-  'haraka:delivery:start': {
-    readonly queue: QueueId
-    readonly traceId: QueueItem['traceId']
-    /** The transaction the message came from; the trace continues it. */
-    readonly txn: QueueItem['origin']['txn']
-  }
-  'haraka:delivery:end': {
-    readonly queue: QueueId
-    readonly traceId: QueueItem['traceId']
-    readonly outcomes: ReadonlyMap<string, RecipientOutcome>
-    /** This delivery's own time. */
-    readonly durationMs: number
-    /** The item's age at the end of the delivery. */
-    readonly queuedMs: number
-  }
-}
-
 const startChannel = diagnostics_channel.channel('haraka:delivery:start')
 const endChannel = diagnostics_channel.channel('haraka:delivery:end')
 

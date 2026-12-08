@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, type KeyObject } from 'node:crypto'
 import { describe, it } from 'node:test'
-import type { DeliveryAttempt } from '@haraka/queue'
+import { junkClassify } from '@haraka/deliver'
+import { type DeliveryAttempt, junkNote } from '@haraka/queue'
 import { dkimKey, signMessage } from '@haraka/outbound'
 import { sealMessage } from 'mailauth'
 import {
@@ -9,8 +10,6 @@ import {
   authResultsPolicy,
   dkimCheck,
   dmarcCheck,
-  junkClassify,
-  junkNote,
   junkPolicy,
   mailauthResolver,
   spfCheck,
@@ -330,6 +329,20 @@ describe('the [skip] section: relaying and authenticated sessions', () => {
       relaying: true,
     })
     assert.equal(r.body.headers.first('Authentication-Results'), 'mx.test; none')
+    assert.equal(r.body.headers.has('Received-SPF'), false)
+  })
+
+  it('skips SPF for a private client address, as v3 did: an internal server is not in any SPF record', async () => {
+    const k = kit(zone, all)
+    const r = await deliver(k, {
+      ip: '10.1.2.3',
+      from: 'bob@example.test',
+      raw: message('a@example.test'),
+      isPrivate: true,
+    })
+    assert.deepEqual(r.txn.results.get('spf')?.skip, ['when'])
+    assert.equal(r.dataPost.findings.of('spf'), undefined)
+    assert.doesNotMatch(r.body.headers.first('Authentication-Results') as string, /spf=/)
     assert.equal(r.body.headers.has('Received-SPF'), false)
   })
 

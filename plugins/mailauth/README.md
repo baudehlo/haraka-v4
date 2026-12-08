@@ -26,13 +26,15 @@ service.
 - Relaying and authenticated sessions (submission, a relay ACL) get none of the checks and neither header: `[skip]` in
   each ini file, `relaying` and `auth` true by default. SPF, DKIM and DMARC on a user's submission only report the
   user's home IP and their unsigned MUA, and a `dmarc=fail` would file their outgoing mail in Junk.
-- `junk` policy and `junk_classify` (`deliver_classify`): rules over findings (default: DMARC `quarantine`, Rspamd
-  `add_header`/`rewrite_subject`) mark the transaction; the delivery step files each local copy in the Junk mailbox.
+- A private client IP (RFC 1918, loopback, link-local) gets no SPF check, as in v3: an internal host is in no SPF
+  record. DMARC judges its mail on DKIM alone.
+- `junk` policy: rules over findings (default: DMARC `quarantine`, Rspamd `add_header`/`rewrite_subject`) mark the
+  transaction (`junkNote` of `@haraka/queue`); haraka-suite's `junk_classify` (`@haraka/deliver`) files each local copy
+  in the Junk mailbox.
 
 ## Public API
 
-- Checks and policies: `spfCheck`, `dkimCheck`, `arcCheck`, `dmarcCheck`, `authResultsPolicy`, `junkPolicy`,
-  `junkClassify`, `junkNote`.
+- Checks and policies: `spfCheck`, `dkimCheck`, `arcCheck`, `dmarcCheck`, `authResultsPolicy`, `junkPolicy`.
 - `verifySpf`, `verifyDkim`, `verifyArc`, `verifyDmarc`, `verificationsOf` (results shared per transaction so DMARC
   reuses SPF and DKIM), `mailauthResolver(dns, signal)`.
 - Sealing: `createArcSealer({ domain, keys, dns, me, log, timeoutMs? })` → `ArcSealer`, a function of the forwarded
@@ -48,7 +50,8 @@ service.
 | `auth_results.ini` | `[main] authserv_id` (host name), `received_spf` (true); `[skip] relaying`, `auth` (true: neither field is added) |
 | `junk.ini` | `[main] rules` (`dmarc.disposition=quarantine,rspamd.action=add_header,rspamd.action=rewrite_subject`), `mailbox` (`Junk`) |
 
-Enable with `config/plugins` lines `spf`, `dkim`, `arc`, `dmarc`, `auth_results`, `junk`, `junk_classify`.
+Enable with `config/plugins` lines `spf`, `dkim`, `arc`, `dmarc`, `auth_results`, `junk` (and `junk_classify` with
+haraka-suite).
 
 ## Standards
 
@@ -62,7 +65,7 @@ Sieve `redirect`) are not known yet (N34).
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@haraka/config/schema`, `@haraka/smtp`, `@haraka/deliver`; `mailauth` (MIT).
+- Depends on: `@haraka/core`, `@haraka/config/schema`, `@haraka/smtp`, `@haraka/queue`; `mailauth` (MIT).
 - Used by: `haraka` (built-in plugins).
 
 ## Tests

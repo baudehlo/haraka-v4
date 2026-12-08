@@ -7,7 +7,8 @@ import { type Instance, instances, listenHost, v3Dir } from './v3.ts'
 
 const repo = path.join(import.meta.dirname, '..', '..')
 export const v4Root = path.join(repo, '.work', 'bench-v4')
-export const v4Cli = path.join(repo, 'packages', 'kernel', 'haraka', 'src', 'cli.ts')
+/** The `haraka` bin: it runs haraka-suite's CLI, which the mailbox bench's store needs (decision N46). */
+export const v4Cli = path.join(repo, 'packages', 'kernel', 'haraka', 'src', 'bin.ts')
 const fixtures = path.join(repo, 'test', 'fixtures', 'tls')
 
 /** v4 listens beside v3 (bench/lib/ports.ts), one port per plugin set, so a v3 instance can stay up at the same time. */

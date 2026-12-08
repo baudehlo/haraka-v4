@@ -1,4 +1,5 @@
 import type {
+  AccountId,
   AnyPluginDefinition,
   Cancellable,
   ExternalPluginSpec,
@@ -10,14 +11,17 @@ import type {
   ChangeLogEntry,
   ServiceRef,
   TransactionId,
+  PrincipalId,
   QueueId,
   Services,
 } from '@haraka/core'
 import { createExtensionPoint, createServiceRef } from '@haraka/core'
 import type { LibraryConfig, ReloadResult } from '@haraka/config/schema'
+import type { SendAs } from '@haraka/core/submission'
 import type { QueueStore } from '@haraka/queue'
-import type { BlobStore, MailStoreDriver, Notifier, SearchIndex } from '@haraka/store'
 import type { RunningListener } from '@haraka/wire'
+import type { HarakaExtension } from './extension.ts'
+import type { HttpClient } from './service.ts'
 
 export interface ServiceProvision<T = unknown> {
   readonly ref: ServiceRef<T>
@@ -41,14 +45,8 @@ export interface CreateServerOptions {
   readonly env?: boolean
   readonly log?: { readonly sinks: readonly LogSink[]; readonly level?: LogLevel }
   readonly queue?: QueueStore
-  /** Injected store drivers; the test kit passes in-memory drivers that pass the conformance kit (08 §3). */
-  readonly store?: {
-    readonly mailStore: MailStoreDriver
-    readonly blobs: BlobStore
-    /** Omitted: text searches scan the stored indexes. */
-    readonly search?: SearchIndex
-    readonly notifier: Notifier
-  }
+  /** Packages that add services, hooks and plugins (haraka-suite); its own `createServer` passes it (N46). */
+  readonly extensions?: readonly HarakaExtension[]
   /** Library mode always runs in-process; `nodes` is a daemon setting. */
   readonly signal?: Cancellable
 }
@@ -122,3 +120,29 @@ export const httpDispatchRef = createServiceRef<HttpDispatch>('haraka.http')
  * because it also takes lesser credentials (`/api/v1/onboard`: tenant admins read their own domains).
  */
 export const adminTokenRef = createServiceRef<string>('haraka.adminToken')
+
+/** Who sends in a submission: the account whose addresses it owns. */
+export interface SubmissionActor {
+  readonly account: AccountId | null
+}
+
+/**
+ * The send rights of shared accounts and delegation for the submission sender check (the store's `SharingService`,
+ * provided by haraka-suite). Without it a session sends only as its own addresses and aliases.
+ */
+export interface SendRights extends SendAs<SubmissionActor> {
+  actor(principal: PrincipalId, signal?: Cancellable): Promise<SubmissionActor>
+}
+export const sendRightsRef = createServiceRef<SendRights>('haraka.sendRights')
+
+/** A web sign-in the admin API accepts instead of the Bearer token: a principal with the `operator` role. */
+export interface OperatorAuth {
+  verifyRequest(
+    request: Request,
+    client: HttpClient,
+  ): Promise<
+    | { readonly ok: true; readonly principal: { readonly roles?: readonly string[] } }
+    | { readonly ok: false; readonly response: Response }
+  >
+}
+export const operatorAuthRef = createServiceRef<OperatorAuth>('haraka.operatorAuth')

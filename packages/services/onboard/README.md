@@ -5,7 +5,8 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
 `@haraka/onboard`, after `@haraka/auth`) runs in the server process; the admin UI's onboarding wizard is its client.
 The `dkim` service (`config/services` line `@haraka/onboard/dkim`, before `deliver` and `outbound`) holds each
 domain's DKIM keys: `dkim_sign` (relayed mail), outbound's DSNs and TLS reports and deliver's ARC sealer sign with
-them, and onboard manages them. Without it each of those reads the key directory on its own and DSNs go unsigned.
+them, and onboard manages them. Without it each of those reads the key directory (dkim_sign.ini `keys_dir`) on its
+own.
 
 ## What it does
 

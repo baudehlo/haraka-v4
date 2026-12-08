@@ -13,7 +13,7 @@ export {
 } from './define.ts'
 export type * from './server.ts'
 export type * from './service.ts'
-export { adminRoutesExtensionPoint, adminTokenRef, httpDispatchRef } from './server.ts'
+export { adminRoutesExtensionPoint, adminTokenRef, httpDispatchRef, operatorAuthRef, sendRightsRef } from './server.ts'
 export { createServer } from './create-server.ts'
 export { configDirOf, readSmtpConfig } from './config.ts'
 export { systemResolver } from './dns.ts'

@@ -24,11 +24,11 @@ import {
   type DeliverHooks,
   deliverHookTable,
   type ForwardRequest,
-  type MessageSource,
   type RecipientOutcome,
   type SieveAction,
   type SieveRunner,
 } from '../src/index.ts'
+import type { MessageSource } from '@haraka/queue'
 import { memoryDirectory } from './support/directory.ts'
 import { logger, makeItem, memoryStore, stored } from './support/harness.ts'
 

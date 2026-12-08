@@ -3,22 +3,16 @@ import path from 'node:path'
 import { directoryServiceRef } from '@haraka/auth'
 import { dnsServiceRef } from '@haraka/core'
 import { schema } from '@haraka/config/schema'
-import {
-  createDeliverService,
-  createLmtpHandler,
-  directDeliverRef,
-  recipientCheckRef,
-  sharedFolders,
-  startLocalDelivery,
-} from '@haraka/deliver'
+import { createDeliverService, createLmtpHandler, sharedFolders, startLocalDelivery } from '@haraka/deliver'
+import { directDeliverRef, recipientCheckRef } from '@haraka/queue'
 import { imapSieveRef } from '@haraka/imap/imapsieve'
 import { DEFAULT_NAMESPACES } from '@haraka/imap/namespace'
 import { dkimKeyStoreRef, dkimSignConfigShape, dsnReporterRef, fileKeyStore } from '@haraka/outbound'
 import { type ForwardSeal, sieveDeliverySeams } from '@haraka/sieve'
 import { queueStoreRef } from '@haraka/queue'
 import { sharingServiceRef, storeServiceRef } from '@haraka/store'
-import { configDirOf, connectionSchema } from './config.ts'
-import type { HarakaService, ServiceContext, TcpMount } from './service.ts'
+import { configDirOf, type HarakaService, type ServiceContext, type TcpMount } from 'haraka'
+import { connectionSchema } from 'haraka/extension'
 
 const deliverSchema = schema({
   main: {
