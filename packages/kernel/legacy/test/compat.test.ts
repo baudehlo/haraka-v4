@@ -208,7 +208,7 @@ describe('Connection is a view over session state', () => {
     assert.equal(zoned.local.ip, 'fe80::2%en0-1')
   })
 
-  it('createConnection reads smtp.ini through the project haraka-config', () => {
+  it('createConnection reads smtp.ini through haraka-config', () => {
     const conn = createConnection()
     assert.equal(typeof conn.cfg.main, 'object')
     assert.equal(conn.local.info, 'Haraka')

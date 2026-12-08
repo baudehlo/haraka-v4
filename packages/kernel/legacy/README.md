@@ -18,12 +18,12 @@ whenever `config/plugins` names one; it also carries Haraka v3.4.2's bundled plu
 - `HMailItem`: v3's hmail for outbound hooks over one delivery attempt (`todo.domain`, `mail_from`, `rcpt_to`,
   haraka-notes `notes`, `queue_time`, `uuid`; `num_failures`, `filename`; `path` is null), with the v3 params of
   `deferred`, `bounce` and `delivered`, and `mxHosts` for `get_mx` answers (through haraka-net-utils `HarakaMx`).
-- Plugin loader: plain v3 files and npm packages (`require`), subdirectory and scoped names, `this.config` from the
-  real `haraka-config` package resolved from the install (else this package's `@haraka/config` 2). A plain plugin that
-  requires a v3 core library by its v3 name (`haraka-net-utils`, `haraka-utils`, …) and finds none of its own gets the
-  2.x `@haraka/*` module with v3's signatures (`v3Module`, `src/v3-modules.ts`): config `getDir(name, opts, cb)`,
-  net-utils `get_mx`/`get_ips_by_host`/`get_public_ip` callbacks and an assignable `config`, message-stream
-  `add_line_end(cb)`/`get_data(cb)`, utils `FsyncWriteStream.close(cb)`.
+- Plugin loader: plain v3 files and npm packages (`require`), subdirectory and scoped names, `this.config` and a plain
+  plugin's `require('haraka-config')` from this package's `@haraka/config` 2, also when the install has its own
+  `haraka-config` 1.x. A plain plugin that requires another v3 core library by its v3 name (`haraka-net-utils`,
+  `haraka-utils`, …) and finds none of its own gets the 2.x `@haraka/*` module with v3's signatures (`v3Module`,
+  `src/v3-modules.ts`): config `getDir(name, opts, cb)`, net-utils `get_mx`/`get_ips_by_host`/`get_public_ip` callbacks
+  and an assignable `config`, message-stream `add_line_end(cb)`/`get_data(cb)`, utils `FsyncWriteStream.close(cb)`.
 - Search order for a `config/plugins` name (v3's): `plugins/<name>.js`, the package `haraka-plugin-<name>`, a package
   directory `plugins/<name>/` (loaded by its `main`), the package `<name>`, then this package's `plugins/` (v3.4.2's
   bundled plugins, unmodified, without `auth/auth_vpopmaild`: plugins/README.md). Packages, and the bases `inherits()`
@@ -46,10 +46,7 @@ whenever `config/plugins` names one; it also carries Haraka v3.4.2's bundled plu
 
 ## Configuration
 
-None of its own. v3 plugins read their own files (`config/<plugin>.ini`, ...) through `haraka-config`, as in v3. With
-an install's own `haraka-config` (1.x), a result is kept in memory while its file's presence is unchanged and until
-haraka-config reloads it (for a missing file 1.x would stat it again on every `get()`, and plugins call `get()` per
-message); `@haraka/config` 2.2 caches a watched missing file itself.
+None of its own. v3 plugins read their own files (`config/<plugin>.ini`, ...) through `this.config`, as in v3.
 
 ## Standards
 

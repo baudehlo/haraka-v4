@@ -32,16 +32,6 @@ new), and a date when `latest` moves from v3 to v4. Prereleases go to `next` unt
 - Publishing: npm trusted publishing must be set up for workflows in that repo.
 - Decides: Matt, with Matt Simerson.
 
-### An install's own `haraka-config` 1.x
-
-`projectConfig` gives v3 plugins the install's own `haraka-config` (1.x, e.g. hoisted from a plugin's dependencies)
-before `@haraka/config` 2.2. 1.x re-stats a missing file on every `get()`, so `@haraka/legacy` keeps
-`src/config-memo.ts` for that copy only (the bench's v4 instances use bench/v3's 1.8.0: without the memo, +50-75% CPU
-per message). Using `@haraka/config` for every install would delete the memo, at the cost of v3's read-at-once for a
-file created at run time.
-
-- Decides: Matt.
-
 ### v4 built-ins that duplicate haraka org repos
 
 Before the move to haraka/Haraka, decide per overlap whether v4 keeps its own implementation (an installed

@@ -152,7 +152,7 @@ describe('repo-wide security guards', () => {
     const v3Root = mkdtempSync(path.join(os.tmpdir(), 'haraka-v4-guards-'))
     t.after(() => rmSync(v3Root, { recursive: true, force: true }))
     mkdirSync(path.join(v3Root, 'config'))
-    const v3Config = projectConfig(v3Root).module_config(v3Root)
+    const v3Config = projectConfig().module_config(v3Root)
 
     // 4. Config loads (ref resolution, env override merge / setPath) — must never pollute
     const anySchema = {
@@ -198,7 +198,7 @@ describe('repo-wide security guards', () => {
     t.after(() => rmSync(root, { recursive: true, force: true }))
     mkdirSync(path.join(root, 'config'))
     writeFileSync(path.join(root, 'secret.ini'), '[main]\nkey=leaked\n')
-    const v3 = projectConfig(root)
+    const v3 = projectConfig()
     for (const cfg of [v3, v3.module_config(root), v3.module_config(root, path.join(root, 'site'))]) {
       for (const args of [
         ['../secret.ini'],

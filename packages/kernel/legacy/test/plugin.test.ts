@@ -4,13 +4,14 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { after, afterEach, before, describe, it } from 'node:test'
 
+import config from '@haraka/config'
 import * as constants from '@haraka/constants'
 
+import { projectConfig } from '../src/connection.ts'
 import { Plugin, loadAndCompile, newGlobals, registry } from '../src/plugin.ts'
 import { logger } from '../src/logger.ts'
 import * as outbound from '../src/outbound.ts'
 
-// Inside the package, so the temp projects resolve haraka-config from its node_modules.
 const tmp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-'))
 const write = (rel: string, body: string) => {
   const p = path.join(tmp, rel)
@@ -166,6 +167,33 @@ describe('package plugins', () => {
     assert.throws(() => new Plugin('ghost'), /could not find path to plugin ghost/)
     const p = Object.create(Plugin.prototype)
     assert.equal(p._get_plugin_path.call(Object.assign(p, { name: 'ghost' })), undefined)
+  })
+})
+
+describe("an install's own haraka-config 1.x", () => {
+  it('is not used: v3 plugins read through @haraka/config', () => {
+    write('own1x/config/own.ini', '[main]\nfrom=file\n')
+    write(
+      'own1x/plugins/own.js',
+      `exports.register = function () { this.cfg = this.config.get('own.ini') }
+exports.required = require('haraka-config')`,
+    )
+    write('own1x/node_modules/haraka-config/package.json', '{"name":"haraka-config","version":"1.8.0"}')
+    write(
+      'own1x/node_modules/haraka-config/index.js',
+      `class Config {
+  arrange_args([name, ...rest]) { return [name, 'value', undefined, undefined] }
+  get() { return 'from haraka-config 1.x' }
+  module_config() { return new Config() }
+}
+module.exports = new Config()`,
+    )
+    at('own1x')
+    assert.equal(projectConfig(), config)
+    const plugin = new Plugin('own')
+    plugin.register()
+    assert.equal(plugin.cfg.main.from, 'file')
+    assert.equal(plugin.required, config)
   })
 })
 

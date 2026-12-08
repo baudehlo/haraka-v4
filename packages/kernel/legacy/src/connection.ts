@@ -1,5 +1,4 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: v3 compat objects and plugin APIs are untyped; plugins add expando properties
-import { createRequire } from 'node:module'
 import path from 'node:path'
 
 import { unmapIpv4 } from '@haraka/core/public-net'
@@ -7,7 +6,6 @@ import ResultStore from '@haraka/results'
 import * as constants from '@haraka/constants'
 import * as utils from '@haraka/utils'
 
-import { memoizeConfigReads } from './config-memo.ts'
 import { addLogMethods } from './logger.ts'
 import { newSession, stateAccessors, type SessionState } from './state.ts'
 import { Transaction } from './transaction.ts'
@@ -349,18 +347,11 @@ export interface Connection {
 }
 
 /**
- * haraka-config resolved from the project under test, so `config.get('smtp.ini')` reads its config/ as v3 does; an
- * install root without its own copy (a v4 install) uses this package's.
+ * The haraka-config v3 plugins read through: always `@haraka/config` 2, also when the install has its own
+ * haraka-config 1.x (that copy re-stats a missing file on every `get()`, which plugins call per message).
  */
-export function projectConfig(root = process.cwd()) {
-  let config: any
-  try {
-    config = createRequire(`${root}/package.json`)('haraka-config')
-  } catch {
-    return v3Module('haraka-config')
-  }
-  memoizeConfigReads(config)
-  return config
+export function projectConfig(): any {
+  return v3Module('haraka-config')
 }
 
 export function createConnection(client: Client = {}, server: Server = {}, cfg: Cfg = {}) {
