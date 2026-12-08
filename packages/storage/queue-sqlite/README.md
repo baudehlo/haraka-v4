@@ -28,7 +28,8 @@ server uses it when `queue.ini [main] store = sqlite`; the file queue stays the 
 - `items`: `id`, `dest_id`, `state` (0 ready, 1 waiting, 2 leased, 3 quarantined), `next_at`, `priority`,
   `queued_at`, `attempts`, the lease columns, `tenant`, `size`, `body` (blob id) and `data`, the rest of the
   `QueueItem` as JSON. Partial indexes serve the lease order (priority, then age, ready items only), the due times
-  of waiting items, and lease expiry.
+  of waiting items, and lease expiry; `list` pages by age overall, per destination (a domain filter matches its
+  `dests` rows) and per tenant.
 - `dests`: one row per destination with items: its `key`, `class`, `domain`, the whole `Destination` as JSON in
   `data`, and per-state counters with the earliest waiting `next_at`. A new destination field (a recipient lane, an
   egress pool) is part of the key without a code change (`destKey`), and becomes a column when something selects on

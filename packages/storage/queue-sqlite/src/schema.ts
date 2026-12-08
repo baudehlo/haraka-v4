@@ -51,6 +51,7 @@ CREATE TABLE dests (
   wait_next INTEGER
 );
 CREATE INDEX dests_wait_next ON dests (wait_next) WHERE wait_next IS NOT NULL;
+CREATE INDEX dests_domain ON dests (domain, class);
 CREATE TABLE suspended (
   class TEXT NOT NULL,
   domain TEXT NOT NULL,
@@ -87,6 +88,7 @@ CREATE INDEX items_waiting ON items (dest_id, next_at) WHERE state = ${WAITING};
 CREATE INDEX items_leased ON items (lease_expires) WHERE state = ${LEASED};
 CREATE INDEX items_age ON items (queued_at, id);
 CREATE INDEX items_dest ON items (dest_id, queued_at, id);
+CREATE INDEX items_tenant ON items (tenant, queued_at, id) WHERE tenant IS NOT NULL;
 CREATE TRIGGER items_insert AFTER INSERT ON items BEGIN
   ${add('new')}
 END;

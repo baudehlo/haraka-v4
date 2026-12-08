@@ -396,3 +396,29 @@ test('the WAL is checkpointed after a WAL fsync once enough commits piled up', a
       await store.close()
     }
   }))
+
+test('list by domain covers every destination of the domain, in age order; list by tenant', async () =>
+  withDir(async (dir) => {
+    const clock = testClock()
+    const store = await open({ dir, clock })
+    try {
+      const relayed = { ...remote('x.example'), relay: { host: 'smarthost', port: 587 } }
+      const [a] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+      clock.advance(5)
+      const [b] = await store.enqueue(request({ rcpts: [{ address: 'b@x.example', destination: relayed }] }))
+      clock.advance(5)
+      const [c] = await store.enqueue({ ...request({ rcpts: ['c@x.example'] }), tenant: 't1' as never })
+      await store.enqueue(request({ rcpts: ['d@y.example'] }))
+      const ids = (items: readonly QueueItem[]) => items.map((i) => i.id)
+      const page = await store.list({ domain: 'X.example' }, { limit: 2 })
+      assert.deepEqual(ids(page.items), [a?.id, b?.id])
+      assert.deepEqual(
+        ids((await store.list({ domain: 'x.example' }, { limit: 2, cursor: page.cursor as string })).items),
+        [c?.id],
+      )
+      assert.deepEqual(ids((await store.list({ tenant: 't1' as never }, { limit: 10 })).items), [c?.id])
+      assert.deepEqual((await store.list({ domain: 'none.example' }, { limit: 10 })).items, [])
+    } finally {
+      await store.close()
+    }
+  }))

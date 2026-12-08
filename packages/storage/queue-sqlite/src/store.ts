@@ -180,8 +180,16 @@ const dataOf = (item: QueueItem): ItemData => {
   return data
 }
 
-/** The SQL condition and parameters of a QueueFilter over `items i JOIN dests d`. */
-function filterSql(f: QueueFilter, now: number): { where: string; params: SQLInputValue[] } {
+/**
+ * The SQL condition and parameters of a QueueFilter over `items i JOIN dests d`. A domain is matched by its `dests`
+ * ids (`destIds`), so the planner walks `items_dest` in age order: matching `d.domain` instead, it walks the whole age
+ * index for a rare domain (the file has no statistics to tell it otherwise).
+ */
+function filterSql(
+  f: QueueFilter,
+  now: number,
+  destIds: readonly number[],
+): { where: string; params: SQLInputValue[] } {
   const parts: string[] = []
   const params: SQLInputValue[] = []
   if (f.class !== undefined) {
@@ -189,8 +197,8 @@ function filterSql(f: QueueFilter, now: number): { where: string; params: SQLInp
     params.push(f.class)
   }
   if (f.domain !== undefined) {
-    parts.push('d.domain = ?')
-    params.push(f.domain.toLowerCase())
+    parts.push(destIds.length === 1 ? 'i.dest_id = ?' : `i.dest_id IN (${destIds.map(() => '?').join(', ')})`)
+    params.push(...destIds)
   }
   if (f.tenant !== undefined) {
     parts.push('i.tenant = ?')
@@ -251,8 +259,6 @@ export function openQueueDb(file: string, fsync: boolean): DatabaseSync {
       throw err
     }
   }
-  // table statistics for the planner (a domain's list walks its index or the age index, by its size); bounded work
-  db.exec('PRAGMA analysis_limit = 400; PRAGMA optimize = 0x10002')
   return db
 }
 
@@ -429,6 +435,11 @@ export class SqliteQueueStore implements QueueStore {
     } finally {
       this.#inflight.delete(p)
     }
+  }
+
+  #destIdsOf(f: QueueFilter): number[] {
+    if (f.domain === undefined) return []
+    return (this.#stmts.destsOfDomain.all(f.domain.toLowerCase()) as { id: number }[]).map((r) => r.id)
   }
 
   #itemLog(item: QueueItem): Logger {
@@ -941,7 +952,7 @@ export class SqliteQueueStore implements QueueStore {
     signal?: Cancellable,
   ): Promise<{ readonly items: readonly QueueItem[]; readonly cursor: string | null }> {
     return this.#call(signal, async () => {
-      const { where, params } = filterSql(filter, this.#clock.now())
+      const { where, params } = filterSql(filter, this.#clock.now(), this.#destIdsOf(filter))
       let after = ''
       if (page.cursor) {
         const [at, id] = JSON.parse(Buffer.from(page.cursor, 'base64url').toString()) as [number, string]
@@ -968,7 +979,7 @@ export class SqliteQueueStore implements QueueStore {
   retryNow(filter: QueueFilter, signal?: Cancellable): Promise<number> {
     return this.#call(signal, async () => {
       const now = this.#clock.now()
-      const { where, params } = filterSql(filter, now)
+      const { where, params } = filterSql(filter, now, this.#destIdsOf(filter))
       const quarantined = filter.state === 'quarantined' ? `OR i.state = ${QUARANTINED}` : ''
       const rows = this.#tx(() =>
         (this.#db as DatabaseSync)
@@ -1092,6 +1103,7 @@ function prepare(db: DatabaseSync) {
     destByKey: q('SELECT id, wait_next FROM dests WHERE key = ?'),
     destById: q('SELECT data, n_ready FROM dests WHERE id = ?'),
     destsOf: q('SELECT id FROM dests WHERE class = ? AND domain = ?'),
+    destsOfDomain: q('SELECT id FROM dests WHERE domain = ?'),
     destOfSeq: q('SELECT dest_id FROM items WHERE seq = ?'),
     insertDest: q('INSERT INTO dests (key, class, domain, data) VALUES (?, ?, ?, ?) RETURNING id'),
     idExists: q('SELECT 1 FROM items WHERE id = ?'),
