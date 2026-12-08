@@ -51,7 +51,7 @@ export interface ListEngineOptions {
   /** DKIM-Signature fields for a copy From the list's domain ('' when it has no key). */
   readonly sign?: (bytes: Uint8Array, domain: string, signal?: Cancellable) => Promise<string>
   readonly seal?: ListSeal
-  /** For what no queue item carries (web confirmations, approvals): bound to an explicit scope (`[lists]`). */
+  /** For what no queue item carries (web confirmations, approvals): the process logger, with its scope. */
   readonly log: Logger
   /** Hard bounces within `bounceWindowMs` that disable a member. Default 3 in 30 days. */
   readonly bounceLimit?: number
