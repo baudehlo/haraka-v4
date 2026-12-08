@@ -7,7 +7,7 @@ import {
   type MessageBody,
 } from '@haraka/core'
 import { readLimitedText } from '@haraka/core/public-net'
-import { type Infer, schema } from '@haraka/settings'
+import { type Infer, schema } from '@haraka/config/schema'
 import type { SmtpHooks, SmtpNeeds } from '@haraka/smtp'
 import { type StoreHooks, storeServiceRef, uidSet } from '@haraka/store'
 

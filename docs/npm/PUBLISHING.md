@@ -38,9 +38,6 @@ number with `haraka`. v4 uses the existing `@haraka/*` 2.x libraries (`@haraka/r
 
 - Publish rights for v4 releases on the `haraka` package and in the `@haraka` npm org.
 - Agreement on the new `@haraka/*` names, and on when `latest` moves to v4.
-- `@haraka/settings` (v4's typed config loader) is meant to be replaced by `@haraka/config/schema` once
-  [haraka/haraka-config#104](https://github.com/haraka/haraka-config/pull/104) lands, so v4 adds no config package of
-  its own.
 
 ## Before the first release
 

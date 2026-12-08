@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { type AccountId, clockServiceRef, type HookKernel, type ServiceRef, type Services } from '@haraka/core'
 import { saslServiceRef } from '@haraka/auth'
-import { createConfigLoader, schema } from '@haraka/settings'
+import { createConfigLoader, schema } from '@haraka/config/schema'
 import { messageIndexer } from '@haraka/message-index'
 import {
   createInProcessNotifier,

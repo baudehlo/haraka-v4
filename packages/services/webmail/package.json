@@ -21,8 +21,8 @@
     "shots": "node src/build.ts && playwright test -c e2e/shots/playwright.config.ts"
   },
   "dependencies": {
+    "@haraka/config": "^2.1.0",
     "@haraka/core": "*",
-    "@haraka/settings": "*",
     "dompurify": "^3.5.0",
     "haraka": "*",
     "preact": "^11.2.0"

@@ -1,6 +1,6 @@
 import os from 'node:os'
 import { HarakaError } from '@haraka/core'
-import { type Infer, preprocess, schema, v3True } from '@haraka/settings'
+import { type Infer, preprocess, schema, v3True } from '@haraka/config/schema'
 import { parseDuration, parseSchedule } from './classify.ts'
 import type { AddressPreference } from './mx.ts'
 import type { RunnerSettings } from './runner.ts'

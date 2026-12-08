@@ -13,8 +13,8 @@
   },
   "dependencies": {
     "@haraka/auth": "*",
+    "@haraka/config": "^2.1.0",
     "@haraka/core": "*",
-    "@haraka/settings": "*",
     "@haraka/sieve": "*",
     "@haraka/store": "*",
     "@haraka/wire": "*",

@@ -1,4 +1,4 @@
-import type { Infer, Shape } from '@haraka/settings'
+import type { Infer, Shape } from '@haraka/config/schema'
 import type { RuntimeConfig } from './runtime-config.ts'
 
 export type { RuntimeConfig }

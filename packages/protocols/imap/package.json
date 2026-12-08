@@ -16,9 +16,9 @@
   "dependencies": {
     "@haraka/auth": "*",
     "@haraka/ban": "*",
+    "@haraka/config": "^2.1.0",
     "@haraka/core": "*",
     "@haraka/message-index": "*",
-    "@haraka/settings": "*",
     "@haraka/store": "*",
     "@haraka/wire": "*",
     "re2js": "^2.10.0"

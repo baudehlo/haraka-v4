@@ -14,7 +14,7 @@ import {
   type TenantId,
   createServiceRef,
 } from '@haraka/core'
-import { type ConfigLoader, ConfigError } from '@haraka/settings'
+import { type ConfigLoader, ConfigError } from '@haraka/config/schema'
 import {
   banConfigSchema,
   banServiceRef,

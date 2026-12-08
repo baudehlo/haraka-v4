@@ -467,7 +467,7 @@ describe('blob-pack', () => {
   })
 
   it('reads store.ini [pack] with defaults', async () => {
-    const { schema } = await import('@haraka/settings')
+    const { schema } = await import('@haraka/config/schema')
     const { packConfigShape, packOptions } = await import('../src/index.ts')
     const r = schema(packConfigShape)['~standard'].validate({}) as { value: import('../src/index.ts').PackConfig }
     assert.deepEqual(packOptions(r.value, '/var/haraka'), {

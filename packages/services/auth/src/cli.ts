@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { createConfigLoader } from '@haraka/settings'
+import { createConfigLoader } from '@haraka/config/schema'
 import { createLogger, type DomainName, type Logger, type PrincipalId, type TenantId, textSink } from '@haraka/core'
 import { type AuthConfig, authConfigSchema } from './config.ts'
 import type { DirectoryAdmin, DirectoryBackend, PrincipalRole } from './directory.ts'

@@ -1,5 +1,5 @@
 import { defineNote, definePluginFor, definePolicyFor, type MessageBody, quarantine } from '@haraka/core'
-import { type Infer, schema } from '@haraka/settings'
+import { type Infer, schema } from '@haraka/config/schema'
 import type { DeliverHooks } from '@haraka/deliver'
 import type { SmtpHooks } from '@haraka/smtp'
 

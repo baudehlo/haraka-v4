@@ -10,7 +10,7 @@ import type {
   StandardSchemaV1,
   Subscription,
 } from '@haraka/core'
-import { type Infer, schema } from '@haraka/settings'
+import { type Infer, schema } from '@haraka/config/schema'
 
 const MILTER_STAGES: readonly MilterStage[] = ['connect', 'ehlo', 'mail', 'rcpt', 'data']
 

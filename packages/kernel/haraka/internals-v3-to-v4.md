@@ -28,7 +28,7 @@ code for a developer who knows Haraka v3.4.2 from the inside.
 | `plugins.js` for v3 plugins | | `packages/kernel/legacy/src/runner.ts` (`HookRunner`), `plugin.ts`; `packages/kernel/haraka/src/legacy/plugins.ts` | 428, 284, 194 |
 | `Connection`/`Transaction` as plugins see them | | `packages/kernel/legacy/src/connection.ts`, `transaction.ts`, `state.ts`, `bridge.ts`; `packages/kernel/haraka/src/legacy/compat.ts` | 367, 204, 129, 94, 235 |
 | `logger.js` | 357 | `packages/kernel/core/src/runtime/logger.ts`; `packages/kernel/legacy/src/logger.ts` | 234, 198 |
-| haraka-config | | `packages/kernel/settings/src/` (`loader.ts`, `compile.ts`, `schema.ts`) | 419, 314, 133 |
+| haraka-config | | upstream `@haraka/config/schema` (`lib/schema/loader.js`, `compile.js`, `types.js`) | 390, 340, 221 |
 | haraka-results, haraka-notes | | `packages/kernel/core/src/runtime/results.ts` (`bindResults`), `notes.ts`; `@haraka/results` backs sessions (S6) and the test kit | 13, 50 |
 | `http/`, `setup_http_listeners` | | `packages/kernel/haraka/src/http.ts`, `admin.ts`, `metrics.ts` | 202, 181, 176 |
 | `outbound/index.js` | 348 | `packages/kernel/haraka/src/queue-default.ts`; `packages/kernel/legacy/src/outbound.ts`, `packages/kernel/haraka/src/legacy/outbound.ts` | 60; 52, 60 |
@@ -242,7 +242,7 @@ The test kit `haraka-test-fixtures` is reimplemented over the compat objects in 
 
 | v3 | v4 | Notes |
 | --- | --- | --- |
-| haraka-config `config.get(name, type, cb)` | `@haraka/settings` `createConfigLoader` (`loader.ts`), `schema()` (`compile.ts`) | Field DSL (`'int=100'`, `duration`, `bytes`, `enum:a\|b`, `secret?`), validated frozen snapshots, `${env:}`/`${file:}` refs (#4), env override `HARAKA_<FILE>__<SECTION>__<KEY>` (#5), JSON Schema export. Reload results: `swapped`, `unchanged`, `kept-old` (invalid file keeps the old snapshot), `restart-required` (#7). v3 plugins keep reading through haraka-config (the install's own, else `@haraka/config` 2 with v3's `getDir` callback) |
+| haraka-config `config.get(name, type, cb)` | `@haraka/config/schema` `createConfigLoader`, `schema()` | Field DSL (`'int=100'`, `duration`, `bytes`, `enum:a\|b`, `secret?`), validated frozen snapshots, `${env:}`/`${file:}` refs (#4), env override `HARAKA_<FILE>__<SECTION>__<KEY>` (#5), JSON Schema export. Reload results: `swapped`, `unchanged`, `kept-old` (invalid file keeps the old snapshot), `restart-required` (#7). v3 plugins keep reading through haraka-config (the install's own, else `@haraka/config` 2 with v3's `getDir` callback) |
 | `config/smtp.ini`, `connection.ini` keys | `smtpSchema` and `readListeners` in `packages/kernel/haraka/src/config.ts` | `haraka config check` validates them. Mapping table: [v3-to-v4.md](v3-to-v4.md#config-mapping) |
 | `logger.js` (levels, `log` hook plugins, `[uuid]` slot) | `createLogger` (`packages/kernel/core/src/runtime/logger.ts`); sinks `textSink`, `jsonSink`, `logfmtSink`; `log.ini [main] level, format, timestamps` | No logger without a context: `conn_id`/`txn_id`/`queue_id`/`account`, or a scope marker (`[boot]`, `[config]`, `[worker:3]`, `[supervisor]`). v3 plugins log through `packages/kernel/legacy/src/logger.ts`, which takes the ids from `logScope` (AsyncLocalStorage). `log` is an `observe` hook |
 | haraka-results `transaction.results` | haraka-results stores shared by `ctx.results` (`bindResults`) and v3 plugins (S6) | Native findings and v3 results are the same entries |

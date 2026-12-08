@@ -2,8 +2,8 @@ import type { StandardSchemaV1 } from '@standard-schema/spec'
 
 /**
  * The Standard Schema v1 types from the spec's own package (standardschema.dev, MIT), so valibot, zod, arktype and
- * `@haraka/settings`'s DSL meet one definition. The spec groups its types in a namespace; v4 code avoids namespaces, so
- * the members are also exported under flat names.
+ * `@haraka/config/schema`'s DSL meet one definition. The spec groups its types in a namespace; v4 code avoids
+ * namespaces, so the members are also exported under flat names.
  */
 export type { StandardSchemaV1 }
 export type StandardSchemaProps<Input = unknown, Output = Input> = StandardSchemaV1.Props<Input, Output>
