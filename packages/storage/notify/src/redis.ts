@@ -1,34 +1,24 @@
 import net from 'node:net'
 import type { AccountId, Cancellable } from '@haraka/core'
 import type { ChangeBeacon, MailboxSet, Notifier } from '@haraka/store'
+import {
+  createRespParser,
+  encodeCommand,
+  type RedisEndpointOptions,
+  RespError,
+  type RespValue,
+  redisEndpoint,
+} from '@haraka/redis'
 import { createOutbox, ignore, keepConnected, type RetryOptions } from './link.ts'
-import { createRespParser, encodeCommand, RespError, type RespValue } from './resp.ts'
 import { createSubscriptions, fromWire, toWire, type WireBeacon } from './subscriptions.ts'
 
-export interface RedisNotifierOptions extends RetryOptions {
-  /** `redis://[user[:password]@]host[:port]`; or give `host`/`port`/`password` */
-  readonly url?: string
-  readonly host?: string
-  readonly port?: number
-  readonly username?: string
-  readonly password?: string
+export interface RedisNotifierOptions extends RedisEndpointOptions, RetryOptions {
   /** channel = prefix + account id (default `haraka:beacon:`) */
   readonly channelPrefix?: string
   /** PUBLISH commands kept while Redis is unreachable (default 10 000) */
   readonly queueLimit?: number
   /** error replies (a failed AUTH) and protocol violations, after which the connection is dropped and retried */
   readonly onError?: (err: Error) => void
-}
-
-/** where and as whom to connect: `url` wins over `host`/`port`/`username`/`password` */
-export function redisEndpoint(opts: RedisNotifierOptions) {
-  const url = opts.url ? new URL(opts.url) : undefined
-  return {
-    host: url?.hostname || opts.host || '127.0.0.1',
-    port: Number(url?.port || opts.port || 6379),
-    username: url?.username ? decodeURIComponent(url.username) : opts.username,
-    password: url?.password ? decodeURIComponent(url.password) : opts.password,
-  }
 }
 
 /**

@@ -26,6 +26,7 @@
     "packages/storage/blob-fs/src/**",
     "packages/storage/store-postgres/src/**",
     "packages/storage/notify/src/**",
+    "packages/storage/redis/src/**",
     "packages/storage/blob-s3/src/**",
     "packages/storage/groupware/src/**",
     "packages/protocols/dav/src/{paths,privileges}.ts",

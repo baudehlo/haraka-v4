@@ -16,8 +16,8 @@ the IPC hub and each worker's `in-process` notifier is an IPC client.
 
 - IPC wire format: newline-delimited JSON over a unix socket; `modseq` is a decimal string. Clients subscribe per
   account, so the hub forwards only relevant beacons; clients filter by `MailboxSet` with `beaconMatches`.
-- Redis: a built-in RESP2 client over `node:net`, one connection for PUBLISH and one for SUBSCRIBE. `rediss://` (TLS)
-  is not supported.
+- Redis: `@haraka/redis`'s RESP2 over `node:net`, one connection for PUBLISH and one for SUBSCRIBE. A URL other than
+  `redis://` (such as `rediss://`, TLS) is refused.
 - Both reconnect with exponential backoff and resubscribe. `publish` never throws; while disconnected, frames wait in a
   bounded queue (`queueLimit`, default 10 000, oldest dropped).
 
@@ -37,7 +37,7 @@ resync covers it; a publisher-only break (the hub or Redis stays up) can lose th
 - `createIpcNotifierHub({ socketPath })` → `IpcNotifierHub`; a live socket path is refused, a stale one replaced.
 - `createIpcNotifier({ socketPath, queueLimit?, minDelayMs?, maxDelayMs? })`.
 - `createRedisNotifier({ url | host, port, username?, password?, channelPrefix?, queueLimit?, onError?, minDelayMs?,
-  maxDelayMs? })`; channel = `channelPrefix` (default `haraka:beacon:`) + account id; `redisEndpoint(opts)`.
+  maxDelayMs? })`; channel = `channelPrefix` (default `haraka:beacon:`) + account id.
 - `resyncBeacon`, `isResyncBeacon` (re-exported from `@haraka/store`).
 - Reconnect backoff (`RetryOptions`): `minDelayMs` 50, doubling to `maxDelayMs` 5000, with jitter.
 
@@ -52,7 +52,7 @@ through `storeDriversExtensionPoint`.
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@haraka/store`.
+- Depends on: `@haraka/core`, `@haraka/redis`, `@haraka/store`.
 - Used by: no workspace package.
 
 ## Tests
