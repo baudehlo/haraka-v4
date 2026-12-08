@@ -246,6 +246,8 @@ export function openQueueDb(file: string, fsync: boolean): DatabaseSync {
       throw err
     }
   }
+  // table statistics for the planner (a domain's list walks its index or the age index, by its size); bounded work
+  db.exec('PRAGMA analysis_limit = 400; PRAGMA optimize = 0x10002')
   return db
 }
 

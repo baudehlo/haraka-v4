@@ -86,6 +86,7 @@ CREATE INDEX items_lease ON items (dest_id, priority DESC, queued_at, id) WHERE 
 CREATE INDEX items_waiting ON items (dest_id, next_at) WHERE state = ${WAITING};
 CREATE INDEX items_leased ON items (lease_expires) WHERE state = ${LEASED};
 CREATE INDEX items_age ON items (queued_at, id);
+CREATE INDEX items_dest ON items (dest_id, queued_at, id);
 CREATE TRIGGER items_insert AFTER INSERT ON items BEGIN
   ${add('new')}
 END;

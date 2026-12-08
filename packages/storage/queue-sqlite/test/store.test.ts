@@ -359,8 +359,9 @@ test('a file broken under the store fails calls with QUEUE_IO, and the timer ret
     const clock = testClock()
     const store = await open({ dir, clock, log: logTo(lines) })
     try {
-      await store.enqueue({ ...request({ rcpts: ['a@x.example'] }), holdUntil: clock.now() + 30 })
       sql(dir, 'ALTER TABLE suspended RENAME TO gone')
+      // the enqueue of a held item does not read the suspensions; its wake does
+      await store.enqueue({ ...request({ rcpts: ['a@x.example'] }), holdUntil: clock.now() + 30 })
       await assert.rejects(
         store.get('x' as QueueId).then(() => store.lease(remote('x.example'), 1, 1000)),
         {
