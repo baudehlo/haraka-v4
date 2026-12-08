@@ -595,13 +595,43 @@ npx haraka-suite quickstart example.com
 
 ---
 
+## Observability: metrics and traces
+
+<div class="cols">
+<div class="card">
+
+### Prometheus metrics
+
+- `/metrics` on the admin listener: 70+ metrics
+- Sessions and latency for SMTP, IMAP, POP3, JMAP and DAV
+- Queue depth and delivery outcomes per provider group
+- TLS versions and groups (post-quantum included), AUTH, bans
+- SPF / DKIM / DMARC results, shaping state, certificate expiry
+- Low cardinality: no address, domain or user as a label
+
+</div>
+<div class="card">
+
+### OpenTelemetry traces
+
+- Opt-in `@haraka/otel`, exported over OTLP/HTTP
+- One trace per session: connection → transaction → hooks → queue → every delivery attempt
+- A trace follows its message across processes
+- Log lines carry the same `trace_id`
+- Check results, decisions and crashes as span events
+- Built on `node:diagnostics_channel`: free when off
+
+</div>
+</div>
+
+---
+
 ## Built to operate
 
 <div class="cols">
 <div>
 
-- **Prometheus metrics** for every protocol, queue and check
-- **OpenTelemetry** traces: connection → transaction → hook → delivery
+- Prometheus metrics and OpenTelemetry traces (previous slide)
 - Structured logs with session and trace IDs
 - Every event on `node:diagnostics_channel` for your own tooling
 - Graceful drain and reload, multi-process supervisor
