@@ -162,8 +162,11 @@ describe('server engine: sequence and parameters', () => {
     assert.deepEqual(h.codes, [550, 554])
   })
 
-  it('refuses a nested MAIL', () => {
-    assert.deepEqual(inTxn().push('MAIL FROM:<x@y>\r\n').codes, [503])
+  it('refuses a nested MAIL and keeps the open transaction (RFC 5321 §4.1.4, v3 #3696)', () => {
+    const h = inTxn().push('MAIL FROM:<x@y>\r\n', 'RCPT TO:<e@f>\r\n', 'DATA\r\n')
+    assert.deepEqual(h.codes, [503, 250, 354])
+    assert.match(h.out, /^503 5.5.1 Nested MAIL command\r\n/)
+    assert.deepEqual(h.commands, ['RCPT', 'DATA'], 'the session never sees the nested MAIL')
   })
 
   it('checks parameters against what was advertised (RFC 5321 §4.1.1.11)', () => {
