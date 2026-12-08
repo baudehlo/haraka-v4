@@ -35,6 +35,8 @@ export interface ResolveOptions {
   readonly builtins?: readonly AnyPluginDefinition[]
   /** Searched last for a v3 plain `<dir>/<name>.js`, as v3 searched its own core plugins after the install's. */
   readonly fallbackDirs?: readonly string[]
+  /** The error message for a name nothing above provides, in place of the default `not found`; undefined keeps it. */
+  readonly notFound?: (name: string) => string | undefined
 }
 
 /**
@@ -88,5 +90,8 @@ export async function resolvePlugin(binding: PluginBinding, options: ResolveOpti
     const file = path.join(fallback, `${name}.js`)
     if (fs.existsSync(file)) return { kind: 'legacy', form: 'plain', path: file }
   }
-  throw new HarakaError('PLUGIN_NOT_FOUND', `plugin ${name} not found in ${dir} or node_modules`)
+  throw new HarakaError(
+    'PLUGIN_NOT_FOUND',
+    options.notFound?.(name) ?? `plugin ${name} not found in ${dir} or node_modules`,
+  )
 }

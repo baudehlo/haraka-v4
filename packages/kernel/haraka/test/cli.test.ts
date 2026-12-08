@@ -127,12 +127,15 @@ describe('the haraka CLI', () => {
     fs.writeFileSync(path.join(root, 'config', 'plugins'), 'spf\ndkim\ndkim_sign\nimip\npresent\n')
     try {
       assert.deepEqual(await checkConfig(path.join(root, 'config'), [suite]), [])
-      // imip is the suite's: the MTA alone names what runs it
+      // imip is the suite's: the MTA alone names what runs it, unless the install has its own
       assert.match(
         (await checkConfig(path.join(root, 'config'))).join('\n'),
-        /plugins: config\/plugins names imip, a haraka-suite plugin: install haraka-suite/,
+        /plugin imip: config\/plugins names imip, a haraka-suite plugin: install haraka-suite/,
       )
+      fs.writeFileSync(path.join(root, 'plugins', 'imip.js'), 'exports.hook_rcpt = (next) => next()\n')
+      assert.deepEqual(await checkConfig(path.join(root, 'config')), [])
     } finally {
+      fs.rmSync(path.join(root, 'plugins', 'imip.js'), { force: true })
       fs.writeFileSync(path.join(root, 'config', 'plugins'), 'present\n')
     }
   })

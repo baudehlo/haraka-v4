@@ -78,7 +78,7 @@ import {
 } from './config.ts'
 import { systemResolver } from './dns.ts'
 import type { HarakaExtension } from './extension.ts'
-import { SUITE_HINT, SUITE_PLUGINS, SUITE_SERVICES } from './suite-names.ts'
+import { SUITE_HINT, SUITE_SERVICES, suitePluginMissing } from './suite-names.ts'
 import { createHookTable } from './hook-table.ts'
 import type { HarakaHooks } from './hooks.ts'
 import { proxyTrust } from './client-address.ts'
@@ -311,6 +311,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     // built-in native plugins load only when config/plugins names them; the install's own file or npm package wins
     builtins: await builtinPlugins(configDir, new Set(file.bindings.map((b) => b.plugin)), extensions),
     fallbackDirs: [bundledPluginsDir],
+    notFound: suitePluginMissing,
     config: (def, binding) => configOf(def, binding),
     legacy: async (_source, binding) => {
       const plugin = loadLegacyPlugin(binding.plugin, smtpCfg.main.plugin_timeout / 1000)
@@ -801,29 +802,25 @@ const lazyPlugins: Readonly<Record<string, () => Promise<AnyPluginDefinition>>> 
 
 /**
  * Native plugins that ship with the server and its extensions; each runs only when config/plugins names it. `names`
- * (the plugins file's) also limits which lazy built-ins are imported; without it every built-in is returned. A
- * haraka-suite plugin in `names` without the suite fails.
+ * (the plugins file's) also limits which lazy built-ins are imported; without it every built-in is returned.
  */
-export async function builtinPlugins(
+export const builtinPlugins = async (
   configDir: string | null,
   names?: ReadonlySet<string>,
   extensions: readonly HarakaExtension[] = [],
-): Promise<AnyPluginDefinition[]> {
-  const lazy = [...Object.entries(lazyPlugins), ...extensions.flatMap((e) => Object.entries(e.plugins ?? {}))]
-  for (const name of names ?? []) {
-    if (SUITE_PLUGINS.has(name) && !lazy.some(([n]) => n === name))
-      throw new HarakaError('CONFIG_INVALID', `config/plugins names ${name}, a haraka-suite plugin: ${SUITE_HINT}`)
-  }
-  return [
-    // dkim_sign.ini keys_dir is relative to the config directory (library mode: ./config)
-    dkimSignPlugin(configDir === null ? {} : { configDir }),
-    ...(await Promise.all(lazy.filter(([name]) => names?.has(name) ?? true).map(([, load]) => load()))),
-    rspamdCheck,
-    clamavCheck,
-    ...externalPlugins,
-    ...bundledPlugins(),
-  ]
-}
+): Promise<AnyPluginDefinition[]> => [
+  // dkim_sign.ini keys_dir is relative to the config directory (library mode: ./config)
+  dkimSignPlugin(configDir === null ? {} : { configDir }),
+  ...(await Promise.all(
+    [...Object.entries(lazyPlugins), ...extensions.flatMap((e) => Object.entries(e.plugins ?? {}))]
+      .filter(([name]) => names?.has(name) ?? true)
+      .map(([, load]) => load()),
+  )),
+  rspamdCheck,
+  clamavCheck,
+  ...externalPlugins,
+  ...bundledPlugins(),
+]
 
 /**
  * `config/services` lines name packages: their `service` export (or default export) is the factory. A name the

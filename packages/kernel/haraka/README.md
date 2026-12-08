@@ -18,7 +18,7 @@ POP3, JMAP, DAV, webmail, admin UI) is [haraka-suite](../suite/README.md), which
   export is a `ServiceFactory`. A line naming `store` or `deliver` without haraka-suite, or a package that is not
   installed, fails the boot: `config/services names store, a haraka-suite service: install haraka-suite and run the
   haraka command (npx haraka), not src/cli.ts`. So do a suite plugin in `config/plugins` (`junk_classify`, `imip`,
-  `rspamd_learn`) and a suite command (`haraka auth`, `blob`, `store`, `mcp`, `quickstart`): `src/cli.ts` is the MTA
+  `rspamd_learn`) that the install does not provide itself, and a suite command (`haraka auth`, `blob`, `store`, `mcp`, `quickstart`): `src/cli.ts` is the MTA
   alone (`src/suite-names.ts` lists the names).
 - Extensions (`HarakaExtension`, `haraka/extension`): a package passes itself to `createServer({ extensions })` and the
   CLI's `main(argv, io, extensions)` to add service factories by `config/services` name, hook-table entries, built-in

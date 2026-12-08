@@ -17,7 +17,7 @@ import { readAdminToken } from './admin-token.ts'
 import { httpSchema, readListeners, readServices, readSmtpConfig, workerCount } from './config.ts'
 import { builtinPlugins, createServer } from './create-server.ts'
 import type { HarakaExtension } from './extension.ts'
-import { SUITE_COMMANDS, SUITE_HINT } from './suite-names.ts'
+import { SUITE_COMMANDS, SUITE_HINT, suitePluginMissing } from './suite-names.ts'
 import type { Server } from './server.ts'
 import { supervise, supervisedWorker, WORKER_READY } from './supervisor.ts'
 import * as v3 from './v3-cli.ts'
@@ -86,7 +86,7 @@ export async function checkConfig(dir: string, extensions: readonly HarakaExtens
     const builtins = await builtinPlugins(dir, new Set(file.bindings.map((b) => b.plugin)), extensions)
     for (const binding of file.bindings)
       await step(`plugin ${binding.plugin}`, () =>
-        resolvePlugin(binding, { root, builtins, fallbackDirs: [bundledPluginsDir] }),
+        resolvePlugin(binding, { root, builtins, fallbackDirs: [bundledPluginsDir], notFound: suitePluginMissing }),
       )
   })
   await loader.close()

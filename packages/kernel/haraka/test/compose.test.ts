@@ -14,6 +14,7 @@ import { startSink } from '../../../../conformance/outbound/sink.ts'
 import { definePlugin } from '../src/define.ts'
 import { createServer } from 'haraka-suite'
 import { createServer as createMta } from '../src/create-server.ts'
+import { SUITE_PLUGINS } from '../src/extension.ts'
 import type { Server } from '../src/server.ts'
 import { Client, recordSink } from './support.ts'
 
@@ -462,10 +463,46 @@ describe('a v3 install without config/services', () => {
   })
 
   // mail.baudehlo.com's unit ran src/cli.ts, the MTA's main, for a suite config
-  it('without haraka-suite, a suite plugin in config/plugins fails the boot and names the haraka command', async () => {
-    await assert.rejects(
-      createMta({ config: { plugins: ['junk_classify'] }, log: { sinks: [recordSink()] } }),
-      /config\/plugins names junk_classify, a haraka-suite plugin: install haraka-suite and run the haraka command/,
+  it('without haraka-suite, a missing suite plugin in config/plugins fails the boot and names the haraka command', async () => {
+    for (const name of SUITE_PLUGINS)
+      await assert.rejects(
+        createMta({ config: { plugins: [name] }, log: { sinks: [recordSink()] } }),
+        new RegExp(
+          `config/plugins names ${name}, a haraka-suite plugin: install haraka-suite and run the haraka command`,
+        ),
+      )
+  })
+
+  it("without haraka-suite, the install's own plugin of a suite plugin's name runs (N27)", async () => {
+    fs.mkdirSync(work, { recursive: true })
+    const root = fs.mkdtempSync(path.join(work, 'own-imip-'))
+    fs.mkdirSync(path.join(root, 'config'))
+    fs.mkdirSync(path.join(root, 'plugins'))
+    fs.writeFileSync(
+      path.join(root, 'plugins', 'imip.js'),
+      "export default { kind: 'plugin', name: 'imip', hooks: { rcpt: () => ({ action: 'reject', code: 550, enhanced: '5.7.1', text: 'own imip' }) } }\n",
     )
+    const files: Record<string, string> = {
+      plugins: 'imip\n',
+      'http.ini': '[main]\nenabled=false\n',
+      'smtp.ini': '[listener:mx]\nhost=127.0.0.1\nport=0\ntls=none\n',
+    }
+    for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(root, 'config', f), text)
+    const s = await createMta({ config: { dir: path.join(root, 'config') }, log: { sinks: [recordSink()] } })
+    try {
+      const c = s.inject('mx', { ip: '192.0.2.10', port: 1 })
+      const say = async (line: string) => {
+        c.write(`${line}\r\n`)
+        return (await c.read()).toString()
+      }
+      await c.read()
+      await say('EHLO client.test')
+      await say('MAIL FROM:<a@src.test>')
+      assert.match(await say('RCPT TO:<b@far.test>'), /^550 .*own imip/)
+      await c.end()
+    } finally {
+      await s.close()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
   })
 })

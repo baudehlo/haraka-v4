@@ -3,7 +3,6 @@ import { execFileSync } from 'node:child_process'
 import { describe, it } from 'node:test'
 import { suite } from 'haraka-suite'
 import { builtinPlugins } from '../src/create-server.ts'
-import { SUITE_PLUGINS } from '../src/extension.ts'
 
 const createServerUrl = new URL('../src/create-server.ts', import.meta.url).href
 const suiteUrl = import.meta.resolve('haraka-suite')
@@ -41,7 +40,7 @@ process.stdout.write('\\nimported=' + JSON.stringify([...imported].sort()) + '\\
 describe('built-in plugins', () => {
   it('imports the store drivers, @haraka/mailauth and @haraka/dav only when the config selects them', () => {
     assert.deepEqual(imported(['dkim_sign', 'rspamd']), [])
-    assert.deepEqual(imported(['dmarc']), ['@haraka/mailauth'])
+    assert.deepEqual(imported(['dmarc', 'imip']), ['@haraka/mailauth'])
     assert.deepEqual(imported(['dkim_sign', 'rspamd'], true), [])
     assert.deepEqual(imported(['dmarc', 'imip'], true), ['@haraka/dav', '@haraka/mailauth'])
   })
@@ -55,15 +54,5 @@ describe('built-in plugins', () => {
         .filter((n) => !always.has(n))
       assert.deepEqual(got, [name])
     }
-  })
-  it("without haraka-suite, refuses each of the suite's plugin names", async () => {
-    assert.deepEqual(Object.keys(suite.plugins ?? {}).sort(), [...SUITE_PLUGINS].sort())
-    for (const name of SUITE_PLUGINS)
-      await assert.rejects(
-        builtinPlugins(null, new Set([name])),
-        new RegExp(
-          `config/plugins names ${name}, a haraka-suite plugin: install haraka-suite and run the haraka command`,
-        ),
-      )
   })
 })

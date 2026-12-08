@@ -108,6 +108,14 @@ describe('plugin resolution', () => {
     await assert.rejects(resolvePlugin(bind('nowhere')[0] as never, { root }), { code: 'PLUGIN_NOT_FOUND' })
   })
 
+  it('notFound words the error for a name nothing provides, and never shadows a plugin that exists', async () => {
+    const notFound = (name: string) => (name === 'nowhere' || name === 'plain' ? `install ${name}` : undefined)
+    const at = (name: string) => resolvePlugin(bind(name)[0] as never, { root, notFound })
+    await assert.rejects(at('nowhere'), { code: 'PLUGIN_NOT_FOUND', message: 'install nowhere' })
+    await assert.rejects(at('elsewhere'), { code: 'PLUGIN_NOT_FOUND', message: /plugin elsewhere not found/ })
+    assert.equal((await at('plain')).kind, 'legacy')
+  })
+
   it('searches the fallback dirs last, as v3 searched its core plugins after the install', async () => {
     const core = tmpDir('core-plugins')
     writeTree(core, { 'plain.js': 'exports.register = function () {}\n', 'queue/fwd.js': '\n' })
