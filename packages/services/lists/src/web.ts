@@ -50,6 +50,17 @@ async function formOf(request: Request): Promise<URLSearchParams> {
 }
 
 /**
+ * A form this site served, as the sign-in form checks it: a browser posting from another site (a page that makes each
+ * visitor submit the form, so the requests come from many IPs) sends a foreign Origin or `Sec-Fetch-Site`.
+ */
+function sameOrigin(request: Request, url: URL): boolean {
+  const origin = request.headers.get('origin')
+  if (origin) return origin === url.origin
+  const site = request.headers.get('sec-fetch-site')
+  return site === null || site === 'same-origin' || site === 'none'
+}
+
+/**
  * The public pages under `/lists`: RFC 8058 one-click unsubscribe (`POST`), confirmation links and a subscribe
  * form. A `GET` never changes anything: mail scanners and link previews fetch URLs from messages.
  */
@@ -59,6 +70,9 @@ export function listsPublicHandler(o: ListsHttpOptions) {
     const q = url.searchParams
     const post = request.method === 'POST'
     if (request.method !== 'GET' && !post) return new Response(null, { status: 405, headers: { allow: 'GET, POST' } })
+    // RFC 8058 §3.2: one-click unsubscribe POSTs come from the mail provider, so only the forms served here are checked
+    if (post && url.pathname !== '/lists/unsubscribe' && !sameOrigin(request, url))
+      return page('Forbidden', '<p>This form was sent from another site.</p>', 403)
     const fields = post ? await formOf(request) : new URLSearchParams()
     const param = (k: string) => q.get(k) ?? fields.get(k) ?? ''
     switch (url.pathname) {

@@ -51,6 +51,8 @@ async function web(settings = {}, limits?: Partial<RequestLimits>) {
     ...s,
     ask,
     pub: (m: string, p: string, b?: string | FormData, t?: string) => call(pub, m, p, b, t),
+    post: (p: string, headers: Record<string, string>) =>
+      call(pub, 'POST', p, 'List-Unsubscribe=One-Click', 'application/x-www-form-urlencoded', undefined, headers),
     admin: (m: string, p: string, b?: unknown) => call(admin, m, p, b === undefined ? undefined : JSON.stringify(b)),
   }
 }
@@ -106,6 +108,35 @@ describe('lists public pages', () => {
     assert.equal((await s.pub('POST', `/lists/confirm?t=${token}`)).status, 400)
     assert.equal((await s.pub('DELETE', '/lists/confirm')).status, 405)
     assert.equal((await s.pub('GET', '/lists/other')).status, 404)
+  })
+  it('refuses a subscribe or confirm form posted from another site, as the sign-in form does', async () => {
+    const s = await web()
+    const cross: Record<string, string>[] = [
+      { origin: 'https://evil.test' },
+      { 'sec-fetch-site': 'cross-site' },
+      { 'sec-fetch-site': 'same-site' },
+    ]
+    for (const headers of cross) {
+      const r = await s.ask('v@victim.test', '192.0.2.1', headers)
+      assert.equal(r.status, 403)
+      assert.match(await r.text(), /another site/)
+    }
+    assert.equal(s.sent.length, 0)
+    const same: Record<string, string>[] = [
+      { origin: 'https://mail.example.com' },
+      { 'sec-fetch-site': 'same-origin' },
+      {},
+    ]
+    for (const [n, headers] of same.entries())
+      assert.equal((await s.ask(`v${n}@victim.test`, '192.0.2.1', headers)).status, 200)
+    assert.equal(s.sent.length, 3)
+    const token = /confirm\?t=([0-9a-f]{32})/.exec(s.text(s.sent[0] as never))?.[1] as string
+    assert.equal((await s.post(`/lists/confirm?t=${token}`, { origin: 'https://evil.test' })).status, 403)
+    assert.equal((await s.post(`/lists/confirm?t=${token}`, { origin: 'https://mail.example.com' })).status, 200)
+    // RFC 8058 §3.2: one-click POSTs come from the mail provider, not from this site
+    const t = listMac('test-secret', 'unsubscribe', LIST.id, 'bob@remote.test')
+    const unsub = `/lists/unsubscribe?l=${LIST.id}&a=bob%40remote.test&t=${t}`
+    assert.equal((await s.post(unsub, { origin: 'https://mail.provider.test' })).status, 200)
   })
 })
 

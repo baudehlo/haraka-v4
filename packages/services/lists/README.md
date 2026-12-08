@@ -34,7 +34,9 @@ before.
 - Archive: with `archive` set to a shared mailbox's address, each post is stored there too; share that mailbox with
   the list principal so members read it over IMAP, JMAP or webmail.
 - HTTP: `/lists/unsubscribe` (one-click `POST`), `/lists/confirm`, `/lists/subscribe` (public; a `GET` never changes
-  anything), and the operator API `/api/v1/lists` (settings, subscribers, held posts) for the admin UI.
+  anything), and the operator API `/api/v1/lists` (settings, subscribers, held posts) for the admin UI. The pages set
+  no cookie, so they carry no CSRF token; a `POST` to `/lists/confirm` or `/lists/subscribe` with another site's
+  `Origin` or `Sec-Fetch-Site` gets 403, as the sign-in form does. One-click unsubscribe takes any origin (RFC 8058).
 
 ## Public API
 
