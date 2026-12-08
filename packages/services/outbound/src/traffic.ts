@@ -106,7 +106,8 @@ export class TrafficShaper implements EgressShaping {
   readonly #sent = new Map<string, SendCounter>()
   readonly #rotations = new Map<string, WeightedRotation>()
   readonly #byItem = new WeakMap<QueueItem, Reservation>()
-  readonly #waiters = new Map<string, Set<() => void>>()
+  /** Per site, the destinations waiting for room, in arrival order, by the runner's key. */
+  readonly #waiters = new Map<string, Map<string, () => void>>()
   readonly #timers = new Map<string, { at: number; timer: NodeJS.Timeout }>()
   #overrides: readonly ShapingOverride[] = []
   #suspended = new Map<string, number>()
@@ -345,7 +346,7 @@ export class TrafficShaper implements EgressShaping {
     const left = (this.#siteActive.get(r.site.id) ?? 1) - 1
     if (left > 0) this.#siteActive.set(r.site.id, left)
     else this.#siteActive.delete(r.site.id)
-    this.#wake(r.site.id)
+    this.#wake(r.site.id, false)
   }
 
   /** Waits for the item's path to allow one more new connection (`max_connection_rate`). */
@@ -397,36 +398,48 @@ export class TrafficShaper implements EgressShaping {
     }
   }
 
-  /** Calls `fn` once when the site may have room again: a release, an override change, or after `waitMs`. */
-  wait(site: Site, fn: () => void, waitMs: number): void {
-    let set = this.#waiters.get(site.id)
-    if (!set) {
-      set = new Set()
-      this.#waiters.set(site.id, set)
+  /**
+   * Calls `fn` once when the site may have room again: after a release or `waitMs` (the first waiter only, which
+   * passes leftover room on), or on new rules or overrides (every waiter). One entry per `key`, however often it waits.
+   */
+  wait(site: Site, key: string, fn: () => void, waitMs: number): void {
+    let waiting = this.#waiters.get(site.id)
+    if (!waiting) {
+      waiting = new Map()
+      this.#waiters.set(site.id, waiting)
     }
-    set.add(fn)
+    waiting.set(key, fn)
     if (!Number.isFinite(waitMs)) return
     const at = this.#now() + waitMs
     const t = this.#timers.get(site.id)
     if (t && t.at <= at) return
     if (t) clearTimeout(t.timer)
-    const timer = setTimeout(() => this.#wake(site.id), waitMs)
+    const timer = setTimeout(() => this.#wake(site.id, false), waitMs)
     timer.unref()
     this.#timers.set(site.id, { at, timer })
   }
 
-  #wake(site: string): void {
+  /** Wakes the next waiter when the site has room left: one that took less than there was hands the rest on. */
+  passOn(site: Site): void {
+    if (this.room(site).n > 0) this.#wake(site.id, false)
+  }
+
+  // waking one at a time keeps a release O(1) when thousands of domains of one site wait
+  #wake(site: string, all: boolean): void {
     const t = this.#timers.get(site)
     if (t) clearTimeout(t.timer)
     this.#timers.delete(site)
-    const fns = this.#waiters.get(site)
-    if (!fns) return
-    this.#waiters.delete(site)
+    const waiting = this.#waiters.get(site)
+    if (!waiting) return
+    const fns = all ? [...waiting.values()] : [waiting.values().next().value as () => void]
+    if (all) waiting.clear()
+    else waiting.delete(waiting.keys().next().value as string)
+    if (waiting.size === 0) this.#waiters.delete(site)
     for (const fn of fns) fn()
   }
 
   #wakeAll(): void {
-    for (const site of [...this.#waiters.keys()]) this.#wake(site)
+    for (const site of [...this.#waiters.keys()]) this.#wake(site, true)
   }
 
   /** What the admin API shows: sources, pools, busy sites and live overrides. */

@@ -257,7 +257,7 @@ export class OutboundRunner {
       if (egress) {
         const room = egress.shaper.room(egress.site)
         if (room.n === 0) {
-          egress.shaper.wait(egress.site, () => this.kick(d), room.waitMs)
+          egress.shaper.wait(egress.site, key, () => this.kick(d), room.waitMs)
           return
         }
         n = Math.min(n, room.n)
@@ -275,7 +275,10 @@ export class OutboundRunner {
       this.#take(key, -n)
       egress?.shaper.hold(egress.site, leases.length - n)
       for (const lease of leases) this.#start(lease, key, d, egress)
-      if (leases.length < n) return
+      if (leases.length < n) {
+        egress?.shaper.passOn(egress.site)
+        return
+      }
     }
   }
 
