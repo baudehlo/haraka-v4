@@ -377,3 +377,22 @@ test('a file broken under the store fails calls with QUEUE_IO, and the timer ret
       await store.close()
     }
   }))
+
+test('the WAL is checkpointed after a WAL fsync once enough commits piled up', async () =>
+  withDir(async (dir) => {
+    const store = await open({ dir })
+    const walSize = async () => (await fs.stat(path.join(dir, 'queue.sqlite-wal'))).size
+    try {
+      const domains = Array.from({ length: 210 }, (_, i) => `r@d${i}.example`)
+      const items = await store.enqueue(request({ rcpts: domains }))
+      const leases = []
+      for (const item of items) leases.push(...(await store.lease(item.destination, 1, 60_000)))
+      const grown = await walSize()
+      // this outcome's fsync checkpoints; later commits then reuse the WAL from its start instead of growing it
+      await store.quarantine((items[0] as QueueItem).id, 'test')
+      for (const l of leases.slice(1)) await store.release(l)
+      assert.ok((await walSize()) < grown * 1.5, `WAL grew from ${grown} to ${await walSize()}`)
+    } finally {
+      await store.close()
+    }
+  }))

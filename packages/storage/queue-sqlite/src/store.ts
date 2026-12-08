@@ -56,6 +56,8 @@ export interface SqliteQueueStoreOptions {
 const NONCE_BYTES = 16
 /** Rows one promotion or expiry pass changes in one transaction; a larger backlog continues on the next tick. */
 const BATCH = 5000
+/** Commits between WAL checkpoints: each touches a handful of pages, so about SQLite's default of 1000 pages. */
+const CHECKPOINT_COMMITS = 200
 /** A body blob without a row this old is an orphan of a crash between the blob commit and the row commit. */
 const SWEEP_GRACE_MS = 3_600_000
 const SWEEP_EVERY_MS = 6 * 3_600_000
@@ -231,6 +233,9 @@ export function openQueueDb(file: string, fsync: boolean): DatabaseSync {
     db.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = ${fsync ? 'NORMAL' : 'OFF'}; PRAGMA foreign_keys = ON`),
   )
   db.exec('PRAGMA cache_size = -16000')
+  // checkpoints run after a WAL fsync (`SqliteQueueStore.#sync`), not inside whichever commit crosses the threshold:
+  // a lease commit that ran one took 20-50 ms instead of under 1 ms
+  db.exec('PRAGMA wal_autocheckpoint = 0')
   const version = () => (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
   if (version() > SCHEMA_VERSION)
     throw queueError('QUEUE_CORRUPT', `queue schema ${version()} is newer than this server (${SCHEMA_VERSION})`)
@@ -286,6 +291,7 @@ export class SqliteQueueStore implements QueueStore {
   #timer: NodeJS.Timeout | undefined
   #timerAt = Number.POSITIVE_INFINITY
   #sweep: Promise<void> | undefined
+  #commits = 0
   #closed = false
 
   constructor(options: SqliteQueueStoreOptions) {
@@ -366,6 +372,7 @@ export class SqliteQueueStore implements QueueStore {
       db.exec('BEGIN IMMEDIATE')
       const out = fn()
       db.exec('COMMIT')
+      this.#commits++
       return out
     } catch (err) {
       if (db.isTransaction) db.exec('ROLLBACK')
@@ -375,7 +382,10 @@ export class SqliteQueueStore implements QueueStore {
 
   /** Group commit of the WAL: a caller is covered by an fsync that starts after its call. */
   #sync(): Promise<void> {
-    if (!this.#fsync) return Promise.resolve()
+    if (!this.#fsync) {
+      this.#checkpoint()
+      return Promise.resolve()
+    }
     const st = this.#walSync
     if (st.queued) return st.queued
     const start = (): Promise<void> => {
@@ -383,6 +393,7 @@ export class SqliteQueueStore implements QueueStore {
         // the WAL exists while this connection is open, and the store has written to it before any sync
         this.#wal ??= fsp.open(`${this.#file}-wal`, 'r+')
         await (await this.#wal).sync()
+        this.#checkpoint()
       })().finally(() => {
         if (st.running === run) st.running = undefined
       })
@@ -393,6 +404,13 @@ export class SqliteQueueStore implements QueueStore {
     if (!st.running) return start()
     st.queued = st.running.then(start, start)
     return st.queued
+  }
+
+  /** A PASSIVE checkpoint once enough commits piled up: it waits for no other process's reader or writer. */
+  #checkpoint(): void {
+    if (this.#commits < CHECKPOINT_COMMITS) return
+    this.#commits = 0
+    ;(this.#db as DatabaseSync).exec('PRAGMA wal_checkpoint(PASSIVE)')
   }
 
   /** Runs `fn` as a tracked call, so close() waits for it. */

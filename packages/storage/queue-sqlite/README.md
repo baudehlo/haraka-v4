@@ -83,8 +83,9 @@ trigger-kept counters and the body references.
 ## Limits and gaps
 
 - The SQLite calls are synchronous: each blocks the event loop for its duration (microseconds for a lease or an
-  outcome; `retryNow` or `list` with a filter over a million items take longer). WAL checkpoints run in the process
-  that crosses the threshold and fsync on the loop.
+  outcome; `retryNow` or `list` with a filter over a million items take longer). A PASSIVE WAL checkpoint runs after
+  a WAL fsync once 200 commits piled up, on the loop of that process (SQLite's automatic checkpoint is off: it ran
+  inside whichever commit crossed its threshold, often a lease).
 - A promotion or expiry pass changes at most 5000 rows per transaction and continues on the next tick.
 - Orphaned bodies (a crash between the blob commit and the row commit) are swept at open, at most every 6 hours over
   all processes, once they are an hour old.
