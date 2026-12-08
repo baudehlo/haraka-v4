@@ -146,16 +146,9 @@ const der = (pem: string) => new X509Certificate(pem).raw
 describe('OCSP stapling (RFC 6960, v3 tls.ini requestOCSP)', () => {
   it('builds the request openssl builds and reads the responder URL', () => {
     const ours = ocspRequest(der(leafPem), der(caPem)).der
-    const theirs = openssl(
-      'ocsp',
-      '-issuer',
-      file('ca.pem'),
-      '-cert',
-      file('leaf.pem'),
-      '-no_nonce',
-      '-reqout',
-      '/dev/stdout',
-    )
+    // a file: on GitHub's Linux runners stdout is a socket, which openssl cannot fopen as /dev/stdout
+    openssl('ocsp', '-issuer', file('ca.pem'), '-cert', file('leaf.pem'), '-no_nonce', '-reqout', 'req.der')
+    const theirs = fs.readFileSync(path.join(dir, 'req.der'))
     assert.equal(Buffer.from(ours).toString('hex'), theirs.toString('hex'))
     assert.equal(ocspUrl(new X509Certificate(leafPem)), `http://127.0.0.1:${port}/`)
     assert.equal(ocspUrl(new X509Certificate(plainPem)), null)
