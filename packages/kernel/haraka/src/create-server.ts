@@ -77,7 +77,8 @@ import {
   tlsSchema,
 } from './config.ts'
 import { systemResolver } from './dns.ts'
-import { type HarakaExtension, SUITE_SERVICES } from './extension.ts'
+import type { HarakaExtension } from './extension.ts'
+import { SUITE_HINT, SUITE_SERVICES, suitePluginMissing } from './suite-names.ts'
 import { createHookTable } from './hook-table.ts'
 import type { HarakaHooks } from './hooks.ts'
 import { proxyTrust } from './client-address.ts'
@@ -310,6 +311,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     // built-in native plugins load only when config/plugins names them; the install's own file or npm package wins
     builtins: await builtinPlugins(configDir, new Set(file.bindings.map((b) => b.plugin)), extensions),
     fallbackDirs: [bundledPluginsDir],
+    notFound: suitePluginMissing,
     config: (def, binding) => configOf(def, binding),
     legacy: async (_source, binding) => {
       const plugin = loadLegacyPlugin(binding.plugin, smtpCfg.main.plugin_timeout / 1000)
@@ -826,7 +828,7 @@ export const builtinPlugins = async (
  */
 async function resolveFactory(name: string, root: string | null): Promise<ServiceFactory> {
   if (SUITE_SERVICES.has(name))
-    throw new HarakaError('CONFIG_INVALID', `config/services names ${name}: install haraka-suite`)
+    throw new HarakaError('CONFIG_INVALID', `config/services names ${name}, a haraka-suite service: ${SUITE_HINT}`)
   let url: string
   try {
     url = pathToFileURL(createRequire(path.join(root ?? process.cwd(), 'package.json')).resolve(name)).href

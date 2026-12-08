@@ -1,5 +1,6 @@
 import { storeDriversExtensionPoint } from '@haraka/store'
-import type { HarakaExtension } from 'haraka/extension'
+import type { AnyPluginDefinition } from '@haraka/core'
+import type { HarakaExtension, SuitePlugin } from 'haraka/extension'
 import { SUITE_USAGE, suiteCommands } from './commands.ts'
 import { suiteHookTable } from './hooks.ts'
 import { storeDriverRegistry } from './store-drivers.ts'
@@ -15,7 +16,7 @@ export const suite: HarakaExtension = {
     junk_classify: async () => (await import('@haraka/deliver')).junkClassify,
     imip: async () => (await import('@haraka/dav')).imipPlugin,
     rspamd_learn: async () => (await import('./rspamd-learn.ts')).rspamdLearn,
-  },
+  } satisfies Readonly<Record<SuitePlugin, () => Promise<AnyPluginDefinition>>>,
   commands: suiteCommands,
   usage: SUITE_USAGE,
   boot(registry) {

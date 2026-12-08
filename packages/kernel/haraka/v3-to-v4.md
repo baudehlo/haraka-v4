@@ -5,8 +5,9 @@ For developers: how the v3 code maps to v4 is in [internals-v3-to-v4.md](interna
 v4 runs a v3 install directory: `haraka -c /path/to/haraka` reads `config/`, loads `plugins/` and `node_modules/`, and
 delivers the v3 queue directory in place. `npm i haraka@4` installs the mail server only, as v3 did; the mailbox suite
 (the `store` and `deliver` services, IMAP, POP3, JMAP, DAV, webmail, admin UI, and the commands `haraka auth`, `blob`,
-`store verify`, `mcp` and `quickstart`) is `npm i haraka-suite@4`. A `config/services` line naming a suite service
-without it stops the boot with `install haraka-suite` (N46). Without a `config/services` file it runs the SMTP listeners and outbound
+`store verify`, `mcp` and `quickstart`) is `npm i haraka-suite@4`. A `config/services` line naming a suite service, or a
+`config/plugins` line naming a suite plugin (`junk_classify`, `imip`, `rspamd_learn`) that `plugins/` or `node_modules/` does not provide, without it stops the boot with
+`install haraka-suite and run the haraka command` (N46, N47); a suite command exits 2 with the same hint. Without a `config/services` file it runs the SMTP listeners and outbound
 delivery, as v3 did (N26); a `config/services` file lists the services to run. Without the `deliver` service, inbound
 mail that no queue plugin takes gets v3's `451 Queuing declined or disabled`. Most v3 plugins run unchanged on the legacy stage; the rest have native
 ports under the same names. This page lists what changes. The per-feature table, with the test behind each row, is

@@ -9,6 +9,7 @@ import { runTestCli } from './cli-runner.ts'
 import { httpEnabled, httpSchema } from './config.ts'
 import { builtinPlugins } from './create-server.ts'
 import { loadLegacyPlugin } from './legacy/plugins.ts'
+import { suitePluginMissing } from './suite-names.ts'
 
 /** What the v3 compat commands need from the CLI. */
 export interface V3Io {
@@ -106,7 +107,12 @@ export async function order(dir: string, io: V3Io): Promise<number> {
   const real = fs.realpathSync(root)
   const file = renameV3Plugins(parsePluginsFile(raw ? raw.toString('utf8') : ''), (t) => io.err(`${t}\n`))
   for (const binding of file.bindings) {
-    const source = await resolvePlugin(binding, { root, builtins, fallbackDirs: [bundledPluginsDir] })
+    const source = await resolvePlugin(binding, {
+      root,
+      builtins,
+      fallbackDirs: [bundledPluginsDir],
+      notFound: suitePluginMissing,
+    })
     const hooks =
       source.kind === 'native'
         ? Object.keys((source.definition as { hooks?: object }).hooks ?? {}).concat(

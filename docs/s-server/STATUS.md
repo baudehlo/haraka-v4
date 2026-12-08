@@ -38,7 +38,7 @@ bench/**/v4*, conformance/server/**. Decisions: [DECISIONS.md](DECISIONS.md). Re
   service (deliver.ini, optional `[listener:lmtp]`).
 - Built-in services: `smtp`, `store` (store.ini), `deliver`, `outbound` (@haraka/outbound); hook tables of deliver and
   outbound merged into the server's.
-- examples/suite: `node packages/kernel/haraka/src/cli.ts -c examples/suite` runs SMTP (21025/21587/21465), LMTP (21024),
+- examples/suite: `node packages/kernel/haraka/src/bin.ts -c examples/suite` runs SMTP (21025/21587/21465), LMTP (21024),
   HTTP (21080: JMAP, admin), the store under .work/suite, a DEV directory/SASL from accounts.json. Verified end to end:
   SMTP in → FS queue → deliver → SQLite store → JMAP Email/query + Email/get.
 - `HttpMount.upgrade` for WebSocket; the process guard (dropped rejections logged, uncaught exceptions exit for the
@@ -53,7 +53,7 @@ bench/**/v4*, conformance/server/**. Decisions: [DECISIONS.md](DECISIONS.md). Re
   admin@suite.test), store (SQLite + blob-fs + FTS5 search process), smtp, deliver, outbound, @haraka/imap,
   @haraka/pop3, @haraka/jmap, @haraka/webmail; config/plugins runs the native mailauth checks (spf, dkim, arc, dmarc,
   auth_results, junk, junk_classify), rspamd/clamav commented out.
-- Verified in a browser (Playwright): `node packages/kernel/haraka/src/cli.ts -c examples/suite`, open
+- Verified in a browser (Playwright): `node packages/kernel/haraka/src/bin.ts -c examples/suite`, open
   http://127.0.0.1:21080/webmail/, sign in as alice@suite.test / alice-dev-password, the message sent over SMTP is in
   the Inbox, Reply → Send → JMAP EmailSubmission → FS queue (remote) → outbound; the remote domain does not exist, so
   the DSN comes back, is delivered to Alice's INBOX through the delivery step and appears in the webmail live.
@@ -158,6 +158,6 @@ bench/**/v4*, conformance/server/**. Decisions: [DECISIONS.md](DECISIONS.md). Re
 npm ci
 node --test packages/kernel/haraka/test/*.test.ts
 node --test --experimental-test-coverage --test-coverage-include='packages/kernel/haraka/src/**' packages/kernel/haraka/test/*.test.ts
-node packages/kernel/haraka/src/cli.ts -c <dir>          # the daemon
-node packages/kernel/haraka/src/cli.ts config check -c <dir>
+node packages/kernel/haraka/src/bin.ts -c <dir>          # the daemon
+node packages/kernel/haraka/src/bin.ts config check -c <dir>
 ```
