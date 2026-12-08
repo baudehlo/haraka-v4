@@ -4,6 +4,18 @@ import path from 'node:path'
 import pg from 'pg'
 import { dropSchema, freshSchema, lazyPostgres } from '../../../../../conformance/store/postgres.ts'
 
+/** YugabyteDB refuses a DDL that races another (40001) and asks for it to run again. */
+async function dropWithRetry(url: string, schema: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await dropSchema(url, schema)
+    } catch (err) {
+      if (attempt >= 5 || (err as { code?: unknown }).code !== '40001') throw err
+      await new Promise((r) => setTimeout(r, 200 * (attempt + 1)))
+    }
+  }
+}
+
 /**
  * The database the tests use: `HARAKA_QUEUE_PG_URL` when set (the YugabyteDB workflow points it at its container),
  * else one throwaway `postgres:17` container per test file.
@@ -28,7 +40,7 @@ export async function freshQueue(url: string): Promise<QueueRef & { destroy(): P
     schema,
     dir,
     async destroy() {
-      await dropSchema(url, schema)
+      await dropWithRetry(url, schema)
       await fs.rm(dir, { recursive: true, force: true })
     },
   }

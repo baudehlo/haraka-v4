@@ -739,25 +739,27 @@ export class PostgresQueueStore implements QueueStore {
               ...(req.holdUntil === undefined ? {} : { holdUntil: req.holdUntil }),
             }
             k++
-            await tx.query(
-              `INSERT INTO items (id, dest_id, state, next_at, priority, queued_at, attempts, tenant, size, body, data)
-               VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8, $9, $10)`,
-              [
-                item.id,
-                destId,
-                state,
-                next,
-                item.priority,
-                now,
-                item.tenant,
-                body.size,
-                body.id,
-                encodeData(dataOf(item)),
-              ],
-            )
             out.push(item)
             destIds.push(destId)
           }
+          // one statement for all of the message's items, however many destinations it splits into
+          await tx.query(
+            `INSERT INTO items (id, dest_id, state, next_at, priority, queued_at, attempts, tenant, size, body, data)
+             SELECT u.id, u.dest_id, $3, $4, $5, $6, 0, $7, $8, $9, u.data
+             FROM unnest($1::text[], $2::bigint[], $10::text[]) AS u (id, dest_id, data)`,
+            [
+              out.map((x) => x.id),
+              destIds,
+              state,
+              next,
+              req.priority ?? 0,
+              now,
+              req.tenant,
+              body.size,
+              body.id,
+              out.map((x) => encodeData(dataOf(x))),
+            ],
+          )
           return out
         })
       } catch (err) {

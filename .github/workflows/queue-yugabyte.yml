@@ -36,7 +36,7 @@ jobs:
         env:
           HARAKA_QUEUE_PG_URL: postgres://yugabyte@127.0.0.1:5433/yugabyte
         run: >
-          node --test --test-timeout=600000
+          node --test --test-concurrency=1 --test-timeout=600000
           packages/storage/queue-postgres/test/conformance.test.ts
           packages/storage/queue-postgres/test/store.test.ts
       - name: Crash kit
