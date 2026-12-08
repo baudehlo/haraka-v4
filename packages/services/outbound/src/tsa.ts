@@ -54,6 +54,35 @@ const scope = (e: ShapingEvent) => ({
   site: e.action === 'suspend_source' ? null : e.site,
 })
 
+/** The key an event's matches are counted under, which is also the id of the override it fires. */
+export function overrideId(e: ShapingEvent): string {
+  const { source, site } = scope(e)
+  return `${e.rule}|${source ?? '*'}|${site ?? '*'}`
+}
+
+/**
+ * The override a rule firing at `now` publishes. A repeat while the last override is live (or just ended) means the
+ * path is still unwelcome: back off longer.
+ */
+export function fireOverride(e: ShapingEvent, prev: ShapingOverride | undefined, now: number): ShapingOverride {
+  const triggers = prev && prev.expiresAt + e.durationMs > now ? prev.triggers + 1 : 1
+  const durationMs = e.durationMs * Math.min(MAX_ESCALATION, 2 ** (triggers - 1))
+  return {
+    id: overrideId(e),
+    rule: e.rule,
+    action: e.action,
+    ...scope(e),
+    set: e.set,
+    reason: e.text,
+    createdAt: now,
+    expiresAt: now + durationMs,
+    triggers,
+  }
+}
+
+/** An ended override is kept one duration longer, so a repeat in that time escalates. */
+export const forgotten = (o: ShapingOverride, now: number): boolean => o.expiresAt + (o.expiresAt - o.createdAt) <= now
+
 /** Counts matches per key in a sliding window and publishes overrides with a TTL; all in memory. */
 export class MemoryShapingCoordinator implements ShapingBackend {
   readonly #now: () => number
@@ -68,8 +97,7 @@ export class MemoryShapingCoordinator implements ShapingBackend {
 
   report(e: ShapingEvent): void {
     const now = this.#now()
-    const { source, site } = scope(e)
-    const id = `${e.rule}|${source ?? '*'}|${site ?? '*'}`
+    const id = overrideId(e)
     const hits = (this.#hits.get(id) ?? []).filter((t) => t > now - e.windowMs)
     hits.push(now)
     this.#hits.delete(id)
@@ -78,22 +106,7 @@ export class MemoryShapingCoordinator implements ShapingBackend {
       while (this.#hits.size > MAX_KEYS) this.#hits.delete(this.#hits.keys().next().value as string)
       return
     }
-    // a repeat while the last override is live (or just ended) means the path is still unwelcome: back off longer
-    const prev = this.#live.get(id)
-    const triggers = prev && prev.expiresAt + e.durationMs > now ? prev.triggers + 1 : 1
-    const durationMs = e.durationMs * Math.min(MAX_ESCALATION, 2 ** (triggers - 1))
-    this.#live.set(id, {
-      id,
-      rule: e.rule,
-      action: e.action,
-      source,
-      site,
-      set: e.set,
-      reason: e.text,
-      createdAt: now,
-      expiresAt: now + durationMs,
-      triggers,
-    })
+    this.#live.set(id, fireOverride(e, this.#live.get(id), now))
     this.#publish()
   }
 
@@ -110,7 +123,7 @@ export class MemoryShapingCoordinator implements ShapingBackend {
   /** Drops ended overrides (kept one duration longer, for escalation) and wakes at the next end. */
   #publish(): void {
     const now = this.#now()
-    for (const [id, o] of this.#live) if (o.expiresAt + (o.expiresAt - o.createdAt) <= now) this.#live.delete(id)
+    for (const [id, o] of this.#live) if (forgotten(o, now)) this.#live.delete(id)
     const live = this.overrides()
     for (const fn of this.#subs) fn(live)
     if (this.#timer) clearTimeout(this.#timer)

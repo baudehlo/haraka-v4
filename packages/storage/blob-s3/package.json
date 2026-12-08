@@ -12,8 +12,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@haraka/core": "*",
-    "@haraka/store": "*"
+    "@haraka/core": "*"
   },
   "devDependencies": {
     "@haraka/testing": "*"

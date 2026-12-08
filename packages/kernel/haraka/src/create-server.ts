@@ -7,6 +7,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { directoryServiceRef, saslServiceRef } from '@haraka/sasl'
 import { type ConfigLoader, createConfigLoader, schema } from '@haraka/config/schema'
+import type { BlobStore } from '@haraka/core/blob'
 import {
   type AnyPluginDefinition,
   type CertStore,
@@ -67,6 +68,7 @@ import {
   connectionSchema,
   httpSchema,
   logSchema,
+  type QueueConfig,
   queueSchema,
   readListeners,
   workerCount,
@@ -116,7 +118,8 @@ import {
 } from './service.ts'
 import { BodyBudget } from './smtp/body.ts'
 import { createSmtpHandler } from './smtp/handler.ts'
-import { createWorkerMetricsBridge, firstProcess, supervisedWorker } from './supervisor.ts'
+import { clusterShaping } from './shaping-backend.ts'
+import { createWorkerMetricsBridge, firstProcess, listenForQueueHints, supervisedWorker } from './supervisor.ts'
 import { dkimSignPlugin, ipcShapingBackend, outboundService } from '@haraka/outbound'
 import { rspamdCheck } from '@haraka/rspamd'
 import { clamavCheck } from '@haraka/clamav'
@@ -150,14 +153,33 @@ async function rawText(loader: ConfigLoader, file: string): Promise<string> {
 const digest = (s: string) => createHash('sha256').update(s).digest()
 const sameSecret = (given: string, expected: string) => timingSafeEqual(digest(given), digest(expected))
 
-/** The SQLite queue does not read the file queue: mail still in it waits until the file queue runs again. */
-async function warnLeftInFileQueue(dir: string, log: Logger): Promise<void> {
+/** The SQLite and Postgres queues do not read the file queue: mail still in it waits until the file queue runs again. */
+async function warnLeftInFileQueue(store: string, dir: string, log: Logger): Promise<void> {
   const files = (await fs.promises.readdir(dir).catch(() => [] as string[])).filter((f) => !f.startsWith('.'))
   if (files.length === 0) return
   log.warn(
-    `queue.ini store = sqlite: the file queue ${dir} is not empty (${files.length} entries) and its mail is not ` +
+    `queue.ini store = ${store}: the file queue ${dir} is not empty (${files.length} entries) and its mail is not ` +
       'delivered; run with store = fs until it is empty to send it',
   )
+}
+
+/** queue.ini `[bodies] store = s3`: the bodies of the Postgres queue in a bucket every host reads. */
+async function s3Bodies(c: QueueConfig['bodies']): Promise<BlobStore> {
+  if (!c.endpoint || !c.bucket || !c.access_key_id || !c.secret_access_key)
+    throw new HarakaError(
+      'CONFIG_INVALID',
+      'queue.ini [bodies] store = s3 needs endpoint, bucket, access_key_id and secret_access_key',
+    )
+  const { createS3BlobStore } = await import('@haraka/blob-s3')
+  return createS3BlobStore({
+    endpoint: c.endpoint,
+    bucket: c.bucket,
+    region: c.region,
+    prefix: c.prefix,
+    accessKeyId: c.access_key_id,
+    secretAccessKey: c.secret_access_key,
+    forcePathStyle: c.path_style,
+  })
 }
 
 /**
@@ -255,10 +277,27 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     const dir = main.dir ?? (root === null ? null : 'queue')
     const base = root ?? process.cwd()
     let queue = options.queue
+    if (queue === undefined && main.store !== 'fs' && dir !== null && firstProcess())
+      await warnLeftInFileQueue(main.store, path.resolve(base, dir), boot)
     if (queue === undefined && main.store === 'sqlite') {
-      if (dir !== null && firstProcess()) await warnLeftInFileQueue(path.resolve(base, dir), boot)
       const { createSqliteQueueStore } = await import('@haraka/queue-sqlite')
       queue = createSqliteQueueStore({ dir: path.resolve(base, queueCfg.sqlite.dir), log, fsync: main.fsync })
+    } else if (queue === undefined && main.store === 'postgres') {
+      const pgCfg = queueCfg.postgres
+      if (!pgCfg.url) throw new HarakaError('CONFIG_INVALID', 'queue.ini store = postgres needs [postgres] url')
+      const { createPostgresQueueStore } = await import('@haraka/queue-postgres')
+      const bodies = queueCfg.bodies
+      queue = createPostgresQueueStore({
+        url: pgCfg.url,
+        schema: pgCfg.schema,
+        pool: { max: pgCfg.pool },
+        shared: pgCfg.shared,
+        ...(bodies.store === 's3'
+          ? { blobs: await s3Bodies(bodies), sharedBodies: true }
+          : { dir: path.resolve(base, bodies.dir), sharedBodies: bodies.shared }),
+        log,
+        fsync: main.fsync,
+      })
     } else if (queue === undefined && dir !== null) {
       queue = createFsQueueStore({
         dir: path.resolve(base, dir),
@@ -272,6 +311,14 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     }
     if (queue) registry.provide(queueStoreRef, queue)
   }
+  // hintQueue in any worker reaches this one through the supervisor
+  if (supervisedWorker())
+    teardown.push(
+      listenForQueueHints(
+        (target) => registry.find(queueStoreRef)?.hint?.(target),
+        (err) => boot.warn(`queue hint failed: ${err.message}`),
+      ),
+    )
   teardown.push(() => registry.find(queueStoreRef)?.close())
   const adminRoutes: AdminRoute[] = []
   registry.publish('haraka', adminRoutesExtensionPoint, { add: (route) => void adminRoutes.push(route) })
@@ -441,15 +488,24 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     smtp: smtpService,
     // dkim_sign.ini keys_dir is relative to the config directory, as for dkim_sign
     // the IPC backend listens on the process channel, so it is made only when outbound is one of the services
-    outbound: (c) =>
-      outboundService({
+    outbound: async (c) => {
+      // a supervised worker reaches the supervisor's coordinator; one process runs the configured one itself
+      const supervised = supervisedWorker() && typeof process.send === 'function'
+      const cluster = supervised ? null : await clusterShaping(c.config, boot)
+      if (cluster)
+        teardown.push(async () => {
+          cluster.close()
+          await cluster.ended
+        })
+      return outboundService({
         ...(configDir !== null && { configDir }),
         beforeQueue: transEmail,
-        ...(supervisedWorker() &&
-          typeof process.send === 'function' && {
-            shaping: { backend: ipcShapingBackend(), workers: Number(process.env.HARAKA_WORKERS) || 1 },
-          }),
-      })(c),
+        ...(supervised && {
+          shaping: { backend: ipcShapingBackend(), workers: Number(process.env.HARAKA_WORKERS) || 1 },
+        }),
+        ...(cluster && { shaping: { backend: cluster, workers: 1 } }),
+      })(c)
+    },
     ...extensionServices,
   }
   try {

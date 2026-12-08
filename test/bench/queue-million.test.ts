@@ -20,6 +20,26 @@ describe('million-message queue benchmark', () => {
     assert.equal(typeof report.withinBudget, 'boolean')
   })
 
+  it('fills the Postgres queue in its own container and drops the schema afterwards', async () => {
+    const report = (await main([
+      '--store',
+      'postgres',
+      '--items',
+      '120',
+      '--domains',
+      '4',
+      '--per-message',
+      '40',
+      '--leases',
+      '5',
+    ])) as Report
+    assert.equal(report.store, 'postgres')
+    assert.equal(report.measured.items, 120)
+    assert.equal(report.measured.destinations, 4)
+    assert.equal(report.measured.retryNow.items, 30)
+    assert.ok(report.diskMb >= 0)
+  })
+
   it('stops leasing when the destination runs dry, and runs as a command', async () => {
     const { stdout } = await promisify(execFile)(process.execPath, [
       CLI,

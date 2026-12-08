@@ -218,8 +218,11 @@ export const httpSchema = schema(httpShape)
 /** `queue.ini`: the queue store (00 §3.2.7). The file queue reads a v3 queue directory in place. */
 export const queueShape = {
   main: {
-    /** `fs`: one file per item in `dir`. `sqlite`: `@haraka/queue-sqlite` in `[sqlite] dir`. */
-    store: 'enum:fs|sqlite=fs',
+    /**
+     * `fs`: one file per item in `dir`. `sqlite`: `@haraka/queue-sqlite` in `[sqlite] dir`. `postgres`:
+     * `@haraka/queue-postgres` at `[postgres] url`, which several hosts can share.
+     */
+    store: 'enum:fs|sqlite|postgres=fs',
     /** The file queue's directory, relative to the install root. Daemon default `queue` (v3's place); library mode: no queue unless set. */
     dir: 'string?',
     /** Off only for benchmarks and tests: an acknowledged message may be lost on power failure. */
@@ -229,8 +232,36 @@ export const queueShape = {
     /** `queue.sqlite` and the bodies, relative to the install root (the working directory in library mode). */
     dir: 'string=queue-sqlite',
   },
+  postgres: {
+    /** `postgres://user:pass@host:port/db`; required with `store = postgres`. */
+    url: 'secret?',
+    schema: 'string=haraka_queue',
+    /** Connections per process. */
+    pool: 'int=10',
+    /** Several hosts lease from this queue; its `[bodies]` must then be S3 or a directory every host mounts. */
+    shared: 'bool=false',
+  },
+  /** Where `store = postgres` keeps the message bodies. */
+  bodies: {
+    /** `fs`: `@haraka/blob-fs` in `dir`. `s3`: `@haraka/blob-s3`, any S3-compatible endpoint. */
+    store: 'enum:fs|s3=fs',
+    /** `bodies/` goes here, relative to the install root. */
+    dir: 'string=queue-postgres',
+    /** `dir` is a filesystem every host mounts (NFS, EFS), so a shared queue may keep its bodies there. */
+    shared: 'bool=false',
+    endpoint: 'string?',
+    bucket: 'string?',
+    region: 'string=us-east-1',
+    /** Key prefix in the bucket. */
+    prefix: 'string=',
+    access_key_id: 'string?',
+    secret_access_key: 'secret?',
+    /** `<endpoint>/<bucket>/<key>` URLs, which most S3-compatible servers other than AWS need. */
+    path_style: 'bool=false',
+  },
 } as const
 export const queueSchema = schema(queueShape)
+export type QueueConfig = Infer<typeof queueShape>
 
 export const logShape = {
   main: {

@@ -100,6 +100,16 @@ export const outboundConfigShape = {
    */
   shaping: {
     enabled: 'bool=false',
+    /**
+     * Where automated backoff state lives. `memory`: this host (the supervisor, or the process itself). `postgres`:
+     * shared by every host that names the same database (`@haraka/shaping-cluster`).
+     */
+    backend: 'enum:memory|postgres=memory',
+    /** `postgres://user:pass@host:port/db`; required with `backend = postgres`. */
+    url: 'secret?',
+    schema: 'string=haraka_shaping',
+    /** How often a host reads the shared overrides: the delay before another host's backoff applies here. */
+    poll: 'duration=1s',
   },
   /** Smarthost for all remote mail. */
   relay: {

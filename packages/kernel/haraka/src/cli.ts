@@ -19,6 +19,7 @@ import { builtinPlugins, createServer } from './create-server.ts'
 import type { HarakaExtension } from './extension.ts'
 import { SUITE_COMMANDS, SUITE_HINT, suitePluginMissing } from './suite-names.ts'
 import type { Server } from './server.ts'
+import { clusterShaping } from './shaping-backend.ts'
 import { supervise, supervisedWorker, WORKER_READY } from './supervisor.ts'
 import { shapingCommand } from './shaping-import.ts'
 import * as v3 from './v3-cli.ts'
@@ -145,14 +146,23 @@ export async function runDaemon(
       const stop = await e.beforeWorkers?.({ loader, root, services, log })
       if (stop) stops.push(stop)
     }
+    const shaping = await clusterShaping(loader, log)
     await loader.close()
-    const sup = supervise({ workers, exec: script, args: ['-c', dir], drainMs: main.drain_timeout, log })
+    const sup = supervise({
+      workers,
+      exec: script,
+      args: ['-c', dir],
+      drainMs: main.drain_timeout,
+      log,
+      ...(shaping && { shaping }),
+    })
     process.on('SIGHUP', () => sup.reload())
     process.on('SIGUSR2', () => void sup.restart())
     return {
       server: null,
       async stop() {
         await sup.stop()
+        await shaping?.ended
         for (const stop of stops.reverse()) await stop()
       },
     }

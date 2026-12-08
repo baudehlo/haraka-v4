@@ -2,7 +2,8 @@ import { type ChildProcess, fork } from 'node:child_process'
 import cluster from 'node:cluster'
 import { randomBytes } from 'node:crypto'
 import type { Logger } from '@haraka/core'
-import { MemoryShapingCoordinator, shapingHub } from '@haraka/outbound'
+import { MemoryShapingCoordinator, type ShapingBackend, shapingHub } from '@haraka/outbound'
+import { isQueueHint, type QueueHintTarget } from '@haraka/queue'
 import { REUSEPORT_ENV } from '@haraka/wire'
 import { mergeSnapshots, type MetricsSnapshot, type Registry, renderSnapshot } from './metrics.ts'
 
@@ -18,6 +19,8 @@ export interface SupervisorOptions {
   /** Restart a worker that exits on its own after this delay, doubling with each crash of that worker (max 30 s). */
   readonly restartDelayMs?: number
   readonly platform?: NodeJS.Platform
+  /** The automated-backoff coordinator every worker reports to: a cluster backend, or one in this process. */
+  readonly shaping?: ShapingBackend
 }
 
 export interface Supervisor {
@@ -91,6 +94,22 @@ export const firstProcess = (env: NodeJS.ProcessEnv = process.env): boolean =>
 
 /** True in a worker a supervisor started (smtp.ini nodes > 0): it shares the supervisor's store processes. */
 export const supervisedWorker = (env: NodeJS.ProcessEnv = process.env): boolean => env.HARAKA_WORKER !== undefined
+
+/**
+ * A worker's side of `hintQueue`: the supervisor passes every `QUEUE_HINT` to every worker, and this hands it to the
+ * worker's queue store. Returns the step that stops listening.
+ */
+export function listenForQueueHints(
+  hint: (target: QueueHintTarget) => Promise<void> | undefined,
+  onError: (err: Error) => void,
+  channel: Pick<NodeJS.Process, 'on' | 'off'> = process,
+): () => void {
+  const onMessage = (msg: unknown) => {
+    if (isQueueHint(msg)) hint(msg.target)?.catch(onError)
+  }
+  channel.on('message', onMessage)
+  return () => void channel.off('message', onMessage)
+}
 
 /**
  * What a worker sends its supervisor once it handles SIGHUP. Until then SIGHUP's default action would end it, so a
@@ -195,7 +214,7 @@ export function supervise(opts: SupervisorOptions): Supervisor {
   >()
   let stopping = false
   // one backoff coordinator for every worker: a provider throttles this host's IPs, whichever worker it answered
-  const shaping = shapingHub(new MemoryShapingCoordinator(), (msg) => {
+  const shaping = shapingHub(opts.shaping ?? new MemoryShapingCoordinator(), (msg) => {
     for (const c of ready) c.send(msg)
   })
   const finishScrape = (id: string) => {
@@ -244,6 +263,10 @@ export function supervise(opts: SupervisorOptions): Supervisor {
         return
       }
       if (typeof msg !== 'object' || msg === null || shaping.message(msg)) return
+      if (isQueueHint(msg)) {
+        for (const c of ready) c.send(msg)
+        return
+      }
       const m = msg as { type?: string; id?: string; snapshot?: MetricsSnapshot }
       if (m.type === METRICS_SCRAPE && typeof m.id === 'string') {
         startScrape(m.id, child)
