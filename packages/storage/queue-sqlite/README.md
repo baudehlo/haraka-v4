@@ -52,13 +52,14 @@ server uses it when `queue.ini [main] store = sqlite`; the file queue stays the 
 
 `haraka` fills the options from `queue.ini`:
 
-| Key | Default | Meaning |
-| --- | --- | --- |
-| `[main] store` | `fs` | `sqlite` selects this store |
-| `[main] dir` | `queue` | the directory of `queue.sqlite` and `bodies/`, relative to the install root |
-| `[main] fsync` | `true` | `false`: `synchronous = OFF` and no body fsync; a power loss can lose accepted mail |
+| Key            | Default | Meaning                                                                             |
+| -------------- | ------- | ----------------------------------------------------------------------------------- |
+| `[main] store` | `fs`    | `sqlite` selects this store                                                         |
+| `[main] dir`   | `queue` | the directory of `queue.sqlite` and `bodies/`, relative to the install root         |
+| `[main] fsync` | `true`  | `false`: `synchronous = OFF` and no body fsync; a power loss can lose accepted mail |
 
-A v3 queue directory is not read: drain it with the file queue before switching.
+A v3 queue directory is not read. To switch, put the new install on the listening address and leave the old one
+running outbound-only until its queue is empty.
 
 ## Standards
 

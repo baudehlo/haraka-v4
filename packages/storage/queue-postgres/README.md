@@ -99,18 +99,18 @@ sync (NTP), and keep the lease time (outbound `lease`) well above the skew.
 
 `haraka` fills the options from `queue.ini`:
 
-| Key | Default | Meaning |
-| --- | --- | --- |
-| `[main] store` | `fs` | `postgres` selects this store |
-| `[main] fsync` | `true` | `false`: `synchronous_commit = off` and no body fsync |
-| `[postgres] url` | (required) | `postgres://user:pass@host:port/db` |
-| `[postgres] schema` | `haraka_queue` | the schema of the tables |
-| `[postgres] pool` | `10` | connections per process |
-| `[postgres] shared` | `false` | several hosts lease from this queue (below) |
-| `[bodies] store` | `fs` | `fs`: `@haraka/blob-fs` in `dir`; `s3`: `@haraka/blob-s3` |
-| `[bodies] dir` | `queue-postgres` | the directory of `bodies/`, relative to the install root |
-| `[bodies] shared` | `false` | `dir` is a filesystem every host mounts (NFS, EFS) |
-| `[bodies] endpoint`, `bucket`, `region`, `prefix`, `access_key_id`, `secret_access_key`, `path_style` | | the S3 bucket (`path_style = true` for most servers other than AWS) |
+| Key                                                                                                   | Default          | Meaning                                                             |
+| ----------------------------------------------------------------------------------------------------- | ---------------- | ------------------------------------------------------------------- |
+| `[main] store`                                                                                        | `fs`             | `postgres` selects this store                                       |
+| `[main] fsync`                                                                                        | `true`           | `false`: `synchronous_commit = off` and no body fsync               |
+| `[postgres] url`                                                                                      | (required)       | `postgres://user:pass@host:port/db`                                 |
+| `[postgres] schema`                                                                                   | `haraka_queue`   | the schema of the tables                                            |
+| `[postgres] pool`                                                                                     | `10`             | connections per process                                             |
+| `[postgres] shared`                                                                                   | `false`          | several hosts lease from this queue (below)                         |
+| `[bodies] store`                                                                                      | `fs`             | `fs`: `@haraka/blob-fs` in `dir`; `s3`: `@haraka/blob-s3`           |
+| `[bodies] dir`                                                                                        | `queue-postgres` | the directory of `bodies/`, relative to the install root            |
+| `[bodies] shared`                                                                                     | `false`          | `dir` is a filesystem every host mounts (NFS, EFS)                  |
+| `[bodies] endpoint`, `bucket`, `region`, `prefix`, `access_key_id`, `secret_access_key`, `path_style` |                  | the S3 bucket (`path_style = true` for most servers other than AWS) |
 
 The role needs `CREATE` on the database for the first open (it creates the schema), then only DML on the schema.
 
@@ -149,4 +149,5 @@ the blobs.
 - Orphaned bodies (a crash between the blob commit and the row commit) are swept at open, at most every 6 hours over
   all processes and hosts, once they are an hour old. The sweep holds 8 bytes per live body.
 - `dests` keeps every destination key ever queued.
-- A v3 queue directory is not read: drain it with the file queue before switching.
+- A v3 queue directory is not read. To switch, put the new install on the listening address and leave the old one
+  running outbound-only until its queue is empty.
