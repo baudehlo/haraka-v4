@@ -43,16 +43,6 @@ move upstream with that release or stay here, with their test in `test/security/
 
 ## Features
 
-### SQLite queue without the suite
-
-`queue.ini store = sqlite` (`@haraka/queue-sqlite`) needs haraka-suite: it keeps bodies in `@haraka/blob-fs`, and
-blob-fs and the `BlobStore` type (`@haraka/store`) are suite packages. An MTA-only install (`npm i haraka`) can only use
-the file queue.
-
-- Options: keep it in the suite; move `BlobStore` and blob-fs out of the suite so `haraka` can run it; give the SQLite
-  queue its own body files.
-- Decides: Matt.
-
 ### Password hash import
 
 The directory verifies only its own scrypt hashes, and every account path (CLI, admin API, `[bootstrap] accounts`) takes

@@ -28,7 +28,7 @@ import {
   type QueueStore,
   type TrafficClass,
 } from '@haraka/queue'
-import type { BlobStore } from '@haraka/store'
+import type { BlobStore } from '@haraka/core/blob'
 import { LEASED, MIGRATIONS, QUARANTINED, READY, SCHEMA_VERSION, WAITING } from './schema.ts'
 
 export interface SqliteQueueStoreOptions {
