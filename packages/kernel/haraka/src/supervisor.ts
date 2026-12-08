@@ -2,6 +2,7 @@ import { type ChildProcess, fork } from 'node:child_process'
 import cluster from 'node:cluster'
 import { randomBytes } from 'node:crypto'
 import type { Logger } from '@haraka/core'
+import { MemoryShapingCoordinator, shapingHub } from '@haraka/outbound'
 import { REUSEPORT_ENV } from '@haraka/wire'
 import { mergeSnapshots, type MetricsSnapshot, type Registry, renderSnapshot } from './metrics.ts'
 
@@ -193,6 +194,10 @@ export function supervise(opts: SupervisorOptions): Supervisor {
     }
   >()
   let stopping = false
+  // one backoff coordinator for every worker: a provider throttles this host's IPs, whichever worker it answered
+  const shaping = shapingHub(new MemoryShapingCoordinator(), (msg) => {
+    for (const c of ready) c.send(msg)
+  })
   const finishScrape = (id: string) => {
     const s = scrapes.get(id)
     if (!s) return
@@ -218,7 +223,12 @@ export function supervise(opts: SupervisorOptions): Supervisor {
     cluster.setupPrimary({ exec: opts.exec, args: [...opts.args], execArgv })
   }
   const start = (n: number) => {
-    const env = { ...process.env, HARAKA_WORKER: String(n), ...(mode === 'reuseport' ? { [REUSEPORT_ENV]: '1' } : {}) }
+    const env = {
+      ...process.env,
+      HARAKA_WORKER: String(n),
+      HARAKA_WORKERS: String(opts.workers),
+      ...(mode === 'reuseport' ? { [REUSEPORT_ENV]: '1' } : {}),
+    }
     const child =
       mode === 'cluster'
         ? wrap(cluster.fork(env) as unknown as { process: ChildProcess; kill(sig?: string): void })
@@ -230,9 +240,10 @@ export function supervise(opts: SupervisorOptions): Supervisor {
         ready.add(child)
         log.info(`worker ${n} ready pid=${child.pid}`)
         if (reloadWhenReady.delete(child)) child.kill('SIGHUP')
+        shaping.ready(child.send)
         return
       }
-      if (typeof msg !== 'object' || msg === null) return
+      if (typeof msg !== 'object' || msg === null || shaping.message(msg)) return
       const m = msg as { type?: string; id?: string; snapshot?: MetricsSnapshot }
       if (m.type === METRICS_SCRAPE && typeof m.id === 'string') {
         startScrape(m.id, child)
@@ -281,6 +292,7 @@ export function supervise(opts: SupervisorOptions): Supervisor {
     },
     async stop() {
       stopping = true
+      shaping.close()
       for (const s of scrapes.values()) clearTimeout(s.timer)
       scrapes.clear()
       const exits = [...children.values()].map((c) => new Promise<void>((resolve) => c.onExit(() => resolve())))
