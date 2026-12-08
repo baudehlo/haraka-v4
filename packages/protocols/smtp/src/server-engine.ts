@@ -325,7 +325,8 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
           this.#protocolError('line-too-long')
           continue
         }
-        this.#write(reply(521, '5.5.2', 'Command line too long'))
+        // RFC 5321 §3.8: a server that closes the session answers 421
+        this.#write(reply(421, '4.5.2', 'Command line too long'))
         this.#protocolError('line-too-long')
         this.#close()
         return

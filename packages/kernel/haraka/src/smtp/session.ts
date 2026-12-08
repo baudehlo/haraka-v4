@@ -1,6 +1,6 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: the compat Connection is v3-shaped and untyped
 import diagnostics_channel from 'node:diagnostics_channel'
-import type { BlockList } from 'node:net'
+import net, { type BlockList } from 'node:net'
 import type {
   Accept,
   Address,
@@ -359,7 +359,11 @@ export class SessionDriver implements CompatHost {
         this.#pending = true
         this.#legacyReplied = false
         this.session.state.currentLine = ev.raw
-        if (this.#loop !== null && ev.command.verb !== 'QUIT') return this.#submit(this.#loop)
+        if (this.#loop !== null && ev.command.verb !== 'QUIT') {
+          // RFC 5321 §3.1: after a 554 greeting the server waits for QUIT and answers 503 to anything else
+          const loop = this.#loop
+          return this.#submit(loop.code >= 500 ? { ...loop, code: 503, enhanced: '5.5.1' } : loop)
+        }
         return this.#command(ev.command)
       case 'data':
         return this.#data(ev.bytes, ev.last)
@@ -408,8 +412,10 @@ export class SessionDriver implements CompatHost {
       case 'UNKNOWN':
         if (c.name.toUpperCase() === 'XCLIENT') return this.#xclient(c.rest)
         return this.#unrecognized(c.name, c.rest)
-      case 'EXPN':
+      // RFC 5321 §4.1.1.8: HELP answers 214, as in v3
       case 'HELP':
+        return this.#submit(r(214, '2.0.0', 'See https://haraka.github.io'))
+      case 'EXPN':
         return this.#unrecognized(c.verb, c.argument)
     }
   }
@@ -437,6 +443,13 @@ export class SessionDriver implements CompatHost {
     if (out.decision?.action === 'reply' && out.decision.reply.code !== 0) {
       this.#record('unrecognized_command', out.decision, out.decidedBy, out.decision.reply)
       return this.#submit(out.decision.reply, out.decision.disconnect ? 'close' : undefined)
+    }
+    // RFC 5321 §3.5.2: EXPN is a known command this server does not implement
+    if (verb === 'EXPN' && mapReply('unrecognized_command', out.decision).effects.includes('errors++')) {
+      const notImplemented = r(502, '5.5.1', 'Command not implemented')
+      this.#record('unrecognized_command', out.decision, out.decidedBy, notImplemented)
+      this.session.state.errors++
+      return this.#submit(notImplemented)
     }
     const m = this.#answer('unrecognized_command', out.decision, out.decidedBy)
     if (m.reply === null && this.#pending) this.#submit(r(500, '5.5.1', 'Unrecognized command'))
@@ -1031,8 +1044,11 @@ export class SessionDriver implements CompatHost {
     if (s.tls) proto += 'S'
     if (s.auth) proto += 'A'
     const tls = s.tls ? `\r\n\ttls ${s.tls.cipher}` : ''
-    const remote = `${s.remote.host ?? 'Unknown'} [${s.remote.ip}]`
-    return `from ${s.state.hello.host} (${remote})\r\n\tby ${s.local.host} (Haraka) with ${proto} id ${txn.id}\r\n\tenvelope-from ${(txn.mailFrom as Address).format()}${tls};\r\n\t${rfc5322Now()}`
+    // RFC 5321 §4.1.3: an IPv6 address literal is tagged
+    const remote = `${s.remote.host ?? 'Unknown'} [${net.isIPv6(s.remote.ip) ? 'IPv6:' : ''}${s.remote.ip}]`
+    // RFC 5321 §4.4 has no envelope-from clause: the sender goes in a comment, its parentheses and backslashes quoted
+    const from = (txn.mailFrom as Address).format().replace(/[()\\]/g, '\\$&')
+    return `from ${s.state.hello.host} (${remote})\r\n\tby ${s.local.host} (Haraka) with ${proto} id ${txn.id}\r\n\t(envelope-from ${from})${tls};\r\n\t${rfc5322Now()}`
   }
 
   /** SH35 on listeners with `sender_check`, for authenticated sessions; null: go on. */

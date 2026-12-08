@@ -73,7 +73,7 @@ describe('more session edges', () => {
     assert.equal(seen.caps, 0)
     assert.equal(seen.hello, null)
     c.write(Buffer.from('EXPN list\r\n'))
-    assert.match((await c.read()).toString(), /^500 Unrecognized command/)
+    assert.match((await c.read()).toString(), /^502 Command not implemented/)
     ac.abort()
     await assert.rejects(c.read(ac.signal))
     await c.end()

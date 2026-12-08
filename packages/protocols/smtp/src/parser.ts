@@ -123,9 +123,11 @@ export function parseCommand(line: string): ParsedCommand {
     case 'QUIT':
     case 'STARTTLS':
       return rest.trimEnd() === '' ? { verb } : syntax()
+    case 'VRFY':
+      // RFC 5321 §4.1.1.6: VRFY SP String
+      return rest.trim() === '' ? syntax('Syntax: VRFY <string>') : { verb, argument: rest }
     case 'NOOP':
     case 'HELP':
-    case 'VRFY':
     case 'EXPN':
       return { verb, argument: rest }
     case 'AUTH': {

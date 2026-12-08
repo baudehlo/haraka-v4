@@ -296,10 +296,10 @@ describe('server engine: line rules', () => {
 
   it('closes on an over-long command line, terminated or not', () => {
     const h = ready().push(`NOOP ${'x'.repeat(600)}`)
-    assert.equal(h.out, '521 5.5.2 Command line too long\r\n')
+    assert.equal(h.out, '421 4.5.2 Command line too long\r\n')
     assert.equal(h.closed, true)
     const t = ready().push(`NOOP ${'x'.repeat(506)}\r\n`)
-    assert.deepEqual(t.codes, [521])
+    assert.deepEqual(t.codes, [421])
     const fits = ready().push(`NOOP ${'x'.repeat(505)}\r\n`)
     assert.deepEqual(fits.codes, [250])
   })

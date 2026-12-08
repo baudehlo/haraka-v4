@@ -314,3 +314,19 @@ describe('v3 test/connection.js: ESMTP parameters (RFC 5321 §4.1.1.11, #3701)',
     assert.deepEqual(plain.codes, [555, 555, 501])
   })
 })
+
+describe('v3 test/connection.js: RFC 5321 reply codes (#3705)', () => {
+  it('421 to an overlong command line, which closes the session (§3.8)', () => {
+    const h = ready().push(`MAIL FROM:<${'a'.repeat(600)}`)
+    assert.deepEqual(h.codes, [421])
+    assert.match(h.out, /^421 4\.5\.2 Command line too long\r\n$/)
+    assert.equal(h.closed, true)
+  })
+
+  it('501 to VRFY with no argument (§4.1.1.6)', () => {
+    const h = ready().push('VRFY\r\n', 'VRFY  \r\n', 'VRFY user@example.com\r\n')
+    assert.deepEqual(h.codes, [501, 501, 252])
+    assert.match(h.out, /^501 5\.5\.4 Syntax: VRFY <string>\r\n/)
+    assert.deepEqual(h.commands, ['VRFY'])
+  })
+})

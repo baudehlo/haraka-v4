@@ -234,7 +234,7 @@ describe('v3 config keys', () => {
           await c.send('Received: from a\r\nReceived: from b\r\nReceived: from c\r\n\r\nbody\r\n.'),
           '550 5.4.6 Too many received headers - possible mail loop',
         )
-        assert.equal(await c.send(`NOOP ${'n'.repeat(1000)}`), '521 5.5.2 Command line too long')
+        assert.equal(await c.send(`NOOP ${'n'.repeat(1000)}`), '421 4.5.2 Command line too long')
       },
     )
   })
