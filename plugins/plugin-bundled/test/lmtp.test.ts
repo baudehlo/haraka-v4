@@ -137,20 +137,20 @@ describe('queue/lmtp', () => {
     }
   })
 
-  it('get_mx gives the lmtp.ini target for mail in its lane on each attempt, nothing for other mail', () => {
+  it('get_mx gives the lmtp.ini target for mail it queued on each attempt, nothing for other mail', () => {
     const config = (
       lmtpSchema['~standard'].validate({ main: { host: 'h' }, 'a.test': { port: '2424' } }) as {
         value: unknown
       }
     ).value
-    const ask = (lane: string | undefined, domain: string) =>
+    const ask = (transport: string, domain: string) =>
       (lmtpPlugin.hooks as unknown as { get_mx: (ctx: unknown, d: string) => unknown }).get_mx(
-        { config, delivery: { item: { destination: lane === undefined ? {} : { lane } } } },
+        { config, delivery: { item: { destination: { transport } } } },
         domain,
       )
     assert.deepEqual(ask('lmtp', 'A.test'), [{ exchange: 'h', priority: 0, port: 2424, lmtp: true, fromDns: false }])
     assert.deepEqual(ask('lmtp', 'b.test'), [{ exchange: 'h', priority: 0, port: 24, lmtp: true, fromDns: false }])
-    assert.equal(ask(undefined, 'a.test'), undefined)
+    assert.equal(ask('smtp', 'a.test'), undefined)
   })
 
   it('reads lmtp.ini as v3 did: 127.0.0.1:24 by default, sections per domain', () => {

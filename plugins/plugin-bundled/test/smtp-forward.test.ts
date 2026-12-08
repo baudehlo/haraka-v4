@@ -395,37 +395,18 @@ describe('queue/smtp_forward route tls for outbound (v3 #3678)', () => {
   })
 })
 
-describe('queue/smtp_forward lane (haraka/Haraka#3706)', () => {
-  it('a recipient another plugin accepts beside a forwarded one is deferred; targets added at DATA are queued apart', async () => {
+describe('queue/smtp_forward and the other recipients of a message', () => {
+  it('as in v3, the forward takes every recipient of the message, also one another plugin accepted', async () => {
     const a = await sink()
-    const b = await sink()
-    fs.writeFileSync(
-      path.join(root, 'plugins', 'alias_at_data.js'),
-      `exports.hook_data_post = function (next, connection) {
-  const txn = connection.transaction
-  if (txn.rcpt_to[0].user === 'list') txn.rcpt_to.push(new txn.rcpt_to[0].constructor('<member@other.test>'))
-  next()
-}
-`,
-    )
-    const ini = `host=127.0.0.1\nport=${a.port}\ncheck_recipient=true\n[routed.test]\n[other.test]\nport=${b.port}\n`
-    fs.writeFileSync(path.join(cfg(), 'services'), 'smtp\noutbound\n')
+    const ini = `host=127.0.0.1\nport=${a.port}\ncheck_recipient=true\n[routed.test]\n`
+    const s = await serve(ini, ['queue/smtp_forward'])
     try {
-      const s = await serve(ini, ['alias_at_data', 'queue/smtp_forward'])
-      try {
-        const split = await send(s.port, { to: ['one@routed.test', 'local@test.com'] })
-        assert.equal(split[3], '450 4.4.0 Split transaction, retry soon')
-        assert.match(last(split), /^250 /)
-        assert.deepEqual(a.messages.at(-1)?.to, ['one@routed.test'])
-        assert.match(last(await send(s.port, { to: ['list@routed.test'] })), /^250 /)
-        assert.deepEqual(a.messages.at(-1)?.to, ['list@routed.test'])
-        await waitFor(() => b.messages.length > 0, 'the alias target, through the queue and the other.test route')
-        assert.deepEqual(b.messages[0]?.to, ['member@other.test'])
-      } finally {
-        await s.stop()
-      }
+      const out = await send(s.port, { to: ['one@routed.test', 'local@test.com'] })
+      assert.match(out[3] as string, /^250 /)
+      assert.match(last(out), /^250 /)
+      assert.deepEqual(a.messages.at(-1)?.to, ['one@routed.test', 'local@test.com'])
     } finally {
-      fs.rmSync(path.join(cfg(), 'services'))
+      await s.stop()
     }
   })
 })

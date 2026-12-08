@@ -89,7 +89,7 @@ import { queueSender, sendTransEmail } from './legacy/outbound.ts'
 import { bindLegacy, legacyPluginDefinition, loadLegacyPlugin } from './legacy/plugins.ts'
 import { Registry, subscribeMetrics } from './metrics.ts'
 import { pluginConfig } from './plugin-config.ts'
-import { Lanes, ownerRoutes } from './lanes.ts'
+import { Lanes, scopeHooks } from './lanes.ts'
 import { defaultEnqueue } from './queue-default.ts'
 import {
   adminRoutesExtensionPoint,
@@ -343,7 +343,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   const lanes = new Lanes(loaded.plugins.map((p) => p.definition))
   const kernel: Kernel<HarakaHooks> = createKernel<HarakaHooks>({
     hooks: table,
-    plugins: ownerRoutes(loaded.plugins, lanes),
+    plugins: scopeHooks(loaded.plugins, lanes),
     services: registry,
     log,
     deadlineMs: smtpCfg.main.plugin_timeout,
@@ -526,6 +526,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
           bannerUuidChars: connectionCfg.uuid.banner_chars,
           heloText: connectionCfg.message.helo,
           closeText: connectionCfg.message.close,
+          rcptTargets: connectionCfg.max.rcpt_targets,
           senderCheck: l.sender_check ?? l.auth === 'required',
         },
         extensions,

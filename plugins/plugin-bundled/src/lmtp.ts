@@ -34,14 +34,12 @@ export const lmtpSchema: StandardSchemaV1<unknown, LmtpConfig> = {
 
 /**
  * Native `queue/lmtp`: queues the transaction for LMTP delivery to the lmtp.ini target of each recipient's domain.
- * v3 handed it to outbound with a `get_mx` override; v4 queues it in the `lmtp` lane with transport `lmtp`, and the
- * outbound service asks this plugin's `get_mx` for the target on every attempt, so an lmtp.ini change reaches queued
- * mail. A unix socket `path` is not supported.
+ * As v3 handed it to outbound with a `get_mx` override, v4 queues it with transport `lmtp`, and the outbound service
+ * asks this plugin's `get_mx` for the target on every attempt, so an lmtp.ini change reaches queued mail. A unix
+ * socket `path` is not supported.
  */
 export const lmtpPlugin = definePluginFor<SmtpHooks<MessageBody> & OutboundHooks>()<LmtpConfig>({
   name: 'queue/lmtp',
-  // v3's `queue.wants` value: a recipient a v3 plugin routes with `queue.wants=lmtp` is in this lane
-  lane: { name: 'lmtp' },
   config: { file: 'lmtp.ini', schema: lmtpSchema },
   hooks: {
     async queue(ctx) {
@@ -62,7 +60,6 @@ export const lmtpPlugin = definePluginFor<SmtpHooks<MessageBody> & OutboundHooks
           domain: String(r.address.host).toLowerCase(),
           transport: 'lmtp',
           relay: null,
-          lane: 'lmtp',
         } as const,
       }))
       const items = await queue.enqueue(
@@ -89,7 +86,7 @@ export const lmtpPlugin = definePluginFor<SmtpHooks<MessageBody> & OutboundHooks
       return { id: ids }
     },
     get_mx(ctx, domain) {
-      if (ctx.delivery.item.destination.lane !== 'lmtp') return
+      if (ctx.delivery.item.destination.transport !== 'lmtp') return
       const t = ctx.config.domains.get(domain.toLowerCase()) ?? ctx.config.main
       return [{ exchange: t.host, priority: 0, port: t.port, lmtp: true, fromDns: false }]
     },

@@ -34,7 +34,7 @@ import type { DsnAction } from './dsn.ts'
 import { type DsnSubject, notifies, type PrepareGenerated, queueDsn } from './dsn-queue.ts'
 import type { StsResolver } from './mta-sts.ts'
 import { resolveMx, type RouteFailure } from './mx.ts'
-import type { UnverifiedPolicy } from '@haraka/queue'
+import { BOUNCE_LANE, routedByDns, type UnverifiedPolicy } from '@haraka/queue'
 import { basePolicy, filterMx, raiseTls, type TlsSettings } from './tls-policy.ts'
 import type { TlsReportCollector } from './tls-rpt.ts'
 import type { Site } from './site.ts'
@@ -496,6 +496,9 @@ export class OutboundRunner {
     log: Logger,
     signal: AbortSignal,
   ): Promise<{ hosts: readonly MxHost[]; relay: boolean } | { failure: RouteFailure }> {
+    // a share the session could not hand on after another share took the message: its recipients bounce
+    if (dest.lane === BOUNCE_LANE)
+      return { failure: { permanent: true, reply: localReply(550, '5.3.0', dest.laneKey ?? 'Queuing declined') } }
     if (dest.relay) {
       const auth = settings.relay?.host === dest.relay.host ? settings.relay.auth : undefined
       const host: MxHost = {
@@ -514,9 +517,9 @@ export class OutboundRunner {
       return { failure: { permanent: pd.action === 'reject', reply: replyOf(pd) } }
     }
     if (provided.value?.length) return { hosts: provided.value, relay: false }
-    // DNS may well name this host for a laned domain (an LMTP mailbox server's domain): a lane whose owner gave no
-    // hop, or was removed while its mail was queued, waits for the owner instead
-    if (dest.lane !== undefined) {
+    // DNS may well name this host for a laned domain (an LMTP mailbox server's domain), or deliver a domain the owner
+    // never meant to accept: a lane whose owner gave no hop, or was removed while its mail was queued, waits for it
+    if (!routedByDns(dest.lane)) {
       log.warn(`lane ${dest.lane}: its owner gave no route for ${dest.domain}; deferred`)
       return { failure: { permanent: false, reply: localReply(451, '4.4.0', `no route from lane ${dest.lane}`) } }
     }
@@ -784,7 +787,7 @@ export class OutboundRunner {
 
 /** The destination with the smarthost (`[relay]`) for remote mail that has no relay of its own. */
 const viaRelay = (d: Destination, s: RunnerSettings): Destination =>
-  d.relay === null && d.class !== 'local' && d.lane === undefined && s.relay
+  d.relay === null && d.class !== 'local' && routedByDns(d.lane) && s.relay
     ? { ...d, relay: { host: s.relay.host, port: s.relay.port } }
     : d
 

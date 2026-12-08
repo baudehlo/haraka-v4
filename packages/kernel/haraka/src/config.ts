@@ -122,6 +122,8 @@ export const connectionShape = {
     line_length: { type: 'int', default: 512, min: 512, max: 65536 },
     /** Longer DATA lines are wrapped (`CRLF SP` inserted), as Sendmail and v3 do. */
     data_line_length: { type: 'int', default: 992, min: 3 },
+    /** The most targets one recipient may expand to, nested aliases counted; 0 turns expansion off. */
+    rcpt_targets: { type: 'int', default: 5, min: 0 },
   },
   message: {
     /** Lines of the 220 greeting after `<host> ESMTP`. */

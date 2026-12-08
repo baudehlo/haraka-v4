@@ -28,6 +28,7 @@ const zone = {
 /** Every terminal event, as `hook:rcpt,rcpt`. */
 function recorder() {
   const events: string[] = []
+  const bounces: unknown[] = []
   /** DSNs are queue items too; their events are left out. */
   const push = (ctx: unknown, text: string) => {
     if ((ctx as DeliveryCtx<unknown>).delivery.item.destination.class !== 'dsn') events.push(text)
@@ -36,12 +37,15 @@ function recorder() {
     name: 'recorder',
     hooks: {
       delivered: (ctx, report) => push(ctx, `delivered:${report.delivered.map((r) => r.address.address)}`),
-      bounce: (ctx, _err, rcpts) => push(ctx, `bounce:${rcpts.map((r) => r.address.address)}`),
+      bounce: (ctx, err, rcpts) => {
+        push(ctx, `bounce:${rcpts.map((r) => r.address.address)}`)
+        bounces.push(err)
+      },
       deferred: (ctx, info) => push(ctx, `deferred:${info.rcpts.map((r) => r.address.address)}`),
       delayed: (ctx, info) => push(ctx, `delayed:${info.rcpts.map((r) => r.address.address)}`),
     },
   })
-  return { events, plugin }
+  return { events, bounces, plugin }
 }
 
 async function run(
@@ -300,6 +304,29 @@ describe('routing', () => {
         port = s.port
         await waitFor(() => rec.events.includes('delivered:x@example.test'), 'the attempt after the owner answered')
         assert.deepEqual(s.messages[0]?.to, ['x@example.test'])
+      },
+    )
+  })
+
+  it("a share the session couldn't hand on bounces with its reason; the outbound lane goes by the smarthost", async () => {
+    const s = await sink()
+    const rec = recorder()
+    await run(
+      {
+        sink: s,
+        plugins: [rec.plugin],
+        settings: { retryScheduleMs: [60_000], relay: { host: 'relay.test', port: s.port } },
+      },
+      async (h) => {
+        await enqueue(h.store, {
+          to: ['b@example.test'],
+          destination: { lane: 'bounce', laneKey: 'sink failed' },
+        })
+        await enqueue(h.store, { to: ['o@nowhere-in-dns.test'], destination: { lane: 'outbound' } })
+        h.runner.start()
+        await waitFor(() => rec.events.length >= 2, 'two outcomes')
+        assert.deepEqual(rec.events.toSorted(), ['bounce:b@example.test', 'delivered:o@nowhere-in-dns.test'])
+        assert.deepEqual(rec.bounces, [{ code: 550, enhanced: '5.3.0', lines: ['sink failed'], local: true }])
       },
     )
   })

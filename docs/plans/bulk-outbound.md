@@ -8,8 +8,8 @@
 > _who delivers each recipient_ (which plugin/transport owns it, resolved per attempt); this plan answers _how fast
 > and from where_ outbound mail leaves once its destination is known (MX-site grouping, egress IP pools, shaping,
 > backoff, campaign/tenant fairness, million-message queues). They stack: a lane's outbound recipients are grouped by
-> (lane, key, egress pool, MX site), and shaping applies per (pool, site). v4's position on lanes is in
-> the [recipient lanes plan](recipient-lanes.md).
+> (lane, key, egress pool, MX site), and shaping applies per (pool, site). v4's lanes are described in
+> [routing lanes](../reference/routing-lanes.md).
 
 Plan for adding ESP / bulk-sender outbound capabilities to Haraka v4, written against `main` (`15a9eef7`, 2026-12-02).
 File paths and types below are as read from that `main`.

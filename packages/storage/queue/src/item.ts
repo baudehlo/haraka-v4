@@ -28,11 +28,12 @@ export interface Destination {
   /** Smarthost or LMTP target from routing; null = MX lookup. */
   readonly relay: { readonly host: string; readonly port: number } | null
   /**
-   * The recipients' lane: its owner's `get_mx` resolves the hop on every attempt, and nothing else does. Only the lane
-   * and its key are stored, never the hop, so a config change reaches queued mail.
+   * The recipients' lane: its owner's `get_mx` resolves the hop on every attempt, and nothing else does (`outbound`:
+   * routed as without a lane). Only the lane and its key are stored, never the hop, so a config change reaches queued
+   * mail.
    */
   readonly lane?: string
-  /** The lane owner's token (`Accept.laneKey`), never a host or a credential: queue items are readable by the admin API. */
+  /** The lane owner's token (`Accept.key`), never a host or a credential: queue items are readable by the admin API. */
   readonly laneKey?: string
 }
 

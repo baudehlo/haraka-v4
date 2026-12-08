@@ -30,18 +30,13 @@ POP3, JMAP, DAV, webmail, admin UI) is [haraka-suite](../suite/README.md), which
   local recipients as class `local`, others as `remote`), queue_ok, RSET, NOOP, VRFY, QUIT, `unrecognized_command`,
   STARTTLS, AUTH through `saslServiceRef` and the `auth` hook, submission `auth=required`, XCLIENT from trusted peers,
   PROXY v1/v2, implicit TLS, SRS bounce reversal, the ban check at connect (421 4.7.0).
-- Recipient lanes (haraka/Haraka#3706): a plugin with `lane: { name?, consumer?, exclusive? }` (a v3 plugin:
-  `this.register_lane(spec)` in `register()`) owns a lane; a recipient its `rcpt` hook accepts is in that lane, with
-  the optional `laneKey` of the accept, a token only the owner reads. Any accept may name a lane (`lane: 'discard'`
-  drops the recipient; `lane: null` gives none). A v3 `queue.wants`, `queue.next_hop`, `notes.discard` or relaying flip
-  written while one recipient's `rcpt` hooks ran routes that recipient; an explicit lane beats them. A message whose
-  recipients are in one lane (or none) is queued as before. Otherwise each share runs the `queue` chain alone, with
-  only its recipients and its `queue.wants` (the lane); consumer lanes first, and one that takes no share leaves it to
-  the default queue. The default queue stores a non-consumer lane and its key on the queue item, never the hop: on
-  every attempt only the owner's `get_mx` answers for it, and with no answer (an orphaned lane) the item is deferred,
-  never routed by DNS. An exclusive lane (an in-session forward) holds no recipient of another lane or key: a later
-  one is deferred at RCPT (450 4.4.0), and recipients added at DATA are queued apart. Two owners of one lane stop the
-  boot.
+- Recipient lanes, as v3's haraka/Haraka#3709 ([routing lanes](../../../docs/reference/routing-lanes.md)): a plugin
+  with `lane: {}` or `lane: { exclusive: true }` (a v3 plugin: `this.register_lane()` in `register()`) owns the lane
+  named after it. A recipient its `rcpt` hook accepts is in that lane; an accept may name another (`discard`,
+  `outbound`) and a `key`.
+- Alias targets, as v3's haraka/Haraka#3710: a `rcpt` accept with `targets` (v3: `next(OK, [Address, ...])`) accepts
+  the recipient as those addresses, each checked by the `rcpt` hooks; at most `connection.ini [max] rcpt_targets` (5)
+  per recipient, nested aliases counted, else 451.
 - Reply mapping: v3 verdicts through `@haraka/smtp`'s v3 reply table, native decisions with their own codes.
 - Compat `Connection`/`Transaction` as a view over the v4 session for v3 plugins (shared notes and results, the v3
   header API and `message_stream`), and `outbound.send_email` for v3 plugins into the v4 queue.
@@ -119,7 +114,7 @@ haraka-suite adds `haraka mcp`, `auth`, `blob`, `store verify` and `quickstart`.
 | `smtp.ini [headers]` | `add_received` (true), `clean_auth_results` (true) |
 | `smtp.ini [xclient]` | `hosts` (CIDRs); also v3's `config/xclient.hosts` |
 | `connection.ini [main]` | v3's `spool_after` (25 MiB; -1 never): past it a body moves to a spool file, encrypted (AES-256-GCM, a key per transaction held only in memory) and unlinked as soon as it is open; `spool_dir` (the OS temp directory; also where LMTP-in spools and deliver copies a body it cannot re-read). While the spool is more than 1 MiB behind the client, the session stops reading its socket; a spool write failure gets 452 4.3.1 |
-| `connection.ini` (v3) | `[max] line_length` (512; 512 to 65536: longer command lines get 521 and a close), `data_line_length` (992: longer DATA lines are wrapped), `[message] helo`, `close` (the EHLO and QUIT texts), `[uuid] banner_chars` (0: characters of the session id after the banner); `[max] bytes`, `[message] greeting[]` and `[headers]` `add_received`, `clean_auth_results`, `max_received`, `show_version` stand for the smtp.ini keys they map to |
+| `connection.ini` (v3) | `[max] line_length` (512; 512 to 65536: longer command lines get 521 and a close), `data_line_length` (992: longer DATA lines are wrapped), `rcpt_targets` (5: alias targets per recipient, 0 off), `[message] helo`, `close` (the EHLO and QUIT texts), `[uuid] banner_chars` (0: characters of the session id after the banner); `[max] bytes`, `[message] greeting[]` and `[headers]` `add_received`, `clean_auth_results`, `max_received`, `show_version` stand for the smtp.ini keys they map to |
 | `tls.ini [main]` | `key` (`tls_key.pem`), `cert` (`tls_cert.pem`), `min_version` (`TLSv1.2`), `ocsp_stapling` (false: staple the OCSP response of a certificate that names a responder, on every TLS listener and HTTPS; v3 `requestOCSP`) |
 | `http.ini` | `[main] enabled` (true; false in a v3 install, a daemon without `config/services`), `host` (`127.0.0.1`; a list as for listeners), `port` (8080), `tls` (false), `access_log` (false: one line per request under its connection id), `max_connections` (2000), `max_connections_per_ip` (500, IPv6 by /64; over it the connection is closed; trusted proxies are exempt), `trusted_proxies` (empty: proxy headers ignored; CIDRs of reverse proxies whose header names the client, read right to left, one hop per trusted proxy: auth throttling, bans, rate limits, logs and the TLS state use that client), `proxy_header` (`x-forwarded-for` with `X-Forwarded-Proto`, or `forwarded`, RFC 7239; the other is ignored); request bodies above a mount's `maxBodyBytes` (1 MiB default) get 413; `[admin] token` (empty: the daemon keeps one in `<root>/admin.token`, mode 0600, made at first start; the CLI reads it; library mode makes one per process, `Server.adminToken`); every response carries `nosniff` and `X-Frame-Options: DENY` unless the mount sets its own |
 | `queue.ini [main]` | `store` (`fs`; `sqlite`: `@haraka/queue-sqlite`, warns at start when the file queue `dir` still holds mail), `dir` (`queue`: the file queue), `fsync` (true; false logs a warning at start, docs/guide Durability) |

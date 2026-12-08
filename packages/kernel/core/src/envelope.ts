@@ -36,9 +36,9 @@ export interface Recipient {
   readonly dsn?: RecipientDsn
   /** The hosted recipient domain whose scope applies (00 §9.6), or null for a relay recipient. */
   readonly scopeDomain: DomainName | null
-  /** The lane a `rcpt` accept put the recipient in; unset for a recipient without one (alias targets added at DATA). */
+  /** The lane a `rcpt` accept put the recipient in; unset for a recipient without one. */
   readonly lane?: string
-  /** The lane owner's token for this recipient (`Accept.laneKey`). */
+  /** The lane owner's token for this recipient (`Accept.key`). */
   readonly laneKey?: string
 }
 

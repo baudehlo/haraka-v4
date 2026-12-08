@@ -1,3 +1,4 @@
+import type { Address } from './envelope.ts'
 import type { PluginName } from './ids.ts'
 import type { HookKind } from './hooks.ts'
 import type { ScopeRef } from './scope.ts'
@@ -29,12 +30,17 @@ export interface Accept {
   readonly enhanced?: EnhancedStatus
   readonly text?: ReplyText
   /**
-   * `rcpt` only: the lane (the plugin that delivers the recipient) to put the recipient in, e.g. `discard`. Unset: the
-   * accepting plugin's own lane when it owns one; null: no lane, even from a lane owner.
+   * `rcpt` only: the lane to put the recipient in, a lane owner's name or core's `discard` or `outbound`. Unset: the
+   * accepting plugin's own lane when it owns one.
    */
-  readonly lane?: string | null
-  /** `rcpt` only: a token only the lane's owner reads (a route name), never a host or a credential. */
-  readonly laneKey?: string
+  readonly lane?: string
+  /** `rcpt` only: a token the lane's owner reads in `get_mx` (a route name), never a host or a credential. */
+  readonly key?: string
+  /**
+   * `rcpt` only: accepts the recipient as these addresses (an alias, a tap), each checked by the `rcpt` hooks as if the
+   * client had sent it. The client gets 250 only if every target is accepted.
+   */
+  readonly targets?: readonly Address[]
 }
 
 export interface Reject {
