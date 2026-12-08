@@ -4,6 +4,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix: DATA line limit 1000, stuffed dot free
+- fix: accept SMTP replies without text
+- fix(outbound): defer, not bounce, 552 to RCPT
+- fix(outbound): skip MXs not preferred over self
+- fix(smtp_proxy): release on transaction reset
+- fix: accept a MAIL param named for its keyword
+- fix: blank plugin message sends bare code
+- fix: RFC 5321 reply codes
+- fix: MAIL FROM requires a domain
+- fix: refuse PROXY after the header is applied
 - feat: v3 routing lanes (haraka/Haraka#3709)
 - feat: rcpt OK with targets checks each
 - feat: connection.ini max.rcpt_targets
