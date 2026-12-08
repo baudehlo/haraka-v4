@@ -6,6 +6,7 @@ import { DEFAULT_GROUPWARE_DEFAULTS } from '@haraka/store'
 import { createPostgresDriver } from '@haraka/store-postgres'
 import { closedPort } from '@haraka/testing'
 import { groupwareTests } from '../../../../conformance/store/groupware-kit.ts'
+import { groupwareHoldTests } from '../../../../conformance/store/hold-kit.ts'
 import { postgresGroupwareHarness } from '../../../../conformance/store/groupware-postgres.ts'
 import { collect } from '../../../../conformance/store/kit.ts'
 import { dropSchema, freshSchema, lazyPostgres } from '../../../../conformance/store/postgres.ts'
@@ -14,6 +15,7 @@ const server = lazyPostgres()
 after(() => server.stop())
 
 groupwareTests(postgresGroupwareHarness(server.url))
+groupwareHoldTests(postgresGroupwareHarness(server.url))
 
 const code = (c: string) => (err: unknown) => err instanceof GroupwareError && err.code === c
 

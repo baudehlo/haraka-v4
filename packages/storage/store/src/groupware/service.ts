@@ -1,14 +1,16 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { AccountId, Cancellable, MailboxId } from '@haraka/core'
-import type {
-  CollectionKind,
-  GroupwareBeacon,
-  GroupwareService,
-  GroupwareStore,
-  GroupwareVerifyReport,
-  ParsedObject,
-  Span,
-  SyncToken,
+import {
+  type CollectionId,
+  type CollectionKind,
+  GroupwareError,
+  type GroupwareBeacon,
+  type GroupwareService,
+  type GroupwareStore,
+  type GroupwareVerifyReport,
+  type ParsedObject,
+  type Span,
+  type SyncToken,
 } from '@haraka/groupware'
 import type { ChangeBeacon } from '../changes.ts'
 import { isResyncBeacon } from '../beacon.ts'
@@ -21,6 +23,7 @@ import {
   type WriteLimits,
 } from './engine.ts'
 import type { GroupwareAccountDriver, GroupwareDriver } from './driver.ts'
+import type { LegalHold } from '../hold.ts'
 
 export interface GroupwareServiceOptions {
   readonly driver: GroupwareDriver
@@ -43,6 +46,8 @@ export interface GroupwareServiceOptions {
    * for cards) and reports a difference. Without it, verify checks the rows only.
    */
   readonly parse?: (kind: CollectionKind, bytes: Uint8Array, name: string, window: Span | null) => ParsedObject
+  /** Legal hold: deleting an object or a collection of a held account keeps the objects first. */
+  readonly hold?: LegalHold
 }
 
 /** The notifier account key of an account's groupware beacons: never a mail account's key. */
@@ -89,6 +94,24 @@ export function createGroupwareService(opts: GroupwareServiceOptions): StoreGrou
     }
     const kindOf = async (collection: Parameters<typeof d.collection>[0], signal?: Cancellable) =>
       (await d.collection(collection, signal)).kind
+    /** On hold: hands the objects (`names`, null = all) of `collection` to the hold before they go. */
+    const keep = async (collection: CollectionId, names: readonly string[] | null, signal?: Cancellable) => {
+      const hold = opts.hold
+      if (!hold || !(await hold.held(account, signal))) return
+      const c = await d.collection(collection, signal)
+      for await (const page of d.get(collection, names, { data: true }, signal))
+        await hold.keepObjects(
+          account,
+          page.map((o) => ({
+            kind: c.kind,
+            collection: c.name,
+            name: o.name,
+            contentType: o.contentType,
+            data: o.data as Uint8Array,
+          })),
+          signal,
+        )
+    }
     return {
       account,
       collections: (kind, signal) => d.collections(kind, signal),
@@ -107,6 +130,7 @@ export function createGroupwareService(opts: GroupwareServiceOptions): StoreGrou
       },
       async deleteCollection(id, _origin, signal) {
         const kind = await kindOf(id, signal)
+        await keep(id, null, signal)
         return publish(await d.deleteCollection(id, signal), [kind])
       },
       async put(collection, name, bytes, parsed, { origin: _origin, ...o }, signal) {
@@ -118,6 +142,7 @@ export function createGroupwareService(opts: GroupwareServiceOptions): StoreGrou
       getById: (ids, fields, signal) => d.getById(ids, fields, signal),
       async delete(collection, name, precondition, _origin, signal) {
         const kind = await kindOf(collection, signal)
+        await keep(collection, [name], signal)
         return publish(await d.delete(collection, name, precondition, signal), [kind])
       },
       async move(from, name, to, toName, { origin: _origin, ...o }, signal) {
@@ -162,7 +187,11 @@ export function createGroupwareService(opts: GroupwareServiceOptions): StoreGrou
       await opts.ensureAccount?.(account, signal)
       return accountStore(account, await driver.open(account, defaults, signal))
     },
-    deleteAccount: (account, signal) => driver.deleteAccount(account, signal),
+    async deleteAccount(account, signal) {
+      if (await opts.hold?.held(account, signal))
+        throw new GroupwareError('GW_FORBIDDEN', `account ${account} is on legal hold`)
+      await driver.deleteAccount(account, signal)
+    },
     async verify(account, signal): Promise<GroupwareVerifyReport> {
       const ids: AccountId[] = []
       if (account) ids.push(account)

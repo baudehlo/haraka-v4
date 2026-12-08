@@ -12,6 +12,7 @@ import { DEFAULT_GROUPWARE_DEFAULTS, StoreError } from '@haraka/store'
 import { createSqliteDriver, createStoreClient, fromWire, SQLITE_CAPABILITIES, toWire } from '@haraka/store-sqlite'
 import { bounded } from '@haraka/testing'
 import { groupwareTests } from '../../../../conformance/store/groupware-kit.ts'
+import { groupwareHoldTests } from '../../../../conformance/store/hold-kit.ts'
 import {
   sqliteGroupwareHarness,
   sqliteProcessGroupwareHarness,
@@ -23,6 +24,8 @@ const PROCESS = path.join(import.meta.dirname, '..', 'src', 'process.ts')
 
 groupwareTests(sqliteGroupwareHarness)
 groupwareTests(sqliteProcessGroupwareHarness)
+groupwareHoldTests(sqliteGroupwareHarness)
+groupwareHoldTests(sqliteProcessGroupwareHarness)
 
 const code = (c: string) => (err: unknown) => err instanceof GroupwareError && err.code === c
 

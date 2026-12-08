@@ -30,6 +30,7 @@ export * from './thread.ts'
 export * from './decode.ts'
 export * from './service.ts'
 export * from './backup.ts'
+export * from './hold.ts'
 export {
   changeSeenAs,
   type EngineOptions,

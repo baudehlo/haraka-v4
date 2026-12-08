@@ -26,6 +26,11 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
 - `StoreEngine`: the 08 §6.1 semantics (UID/MODSEQ rules, tombstones, quota counters) once, over synchronous tables;
   in-memory and SQLite drivers implement the tables.
 - `verify` (driver and referenced blobs) and `gc` (mark, then `BlobStore.sweep` with a grace period).
+- Legal hold (`hold`, a `LegalHold`): before EXPUNGE, REPLACE or a mailbox delete removes messages of a held account,
+  and before a groupware object or collection delete, the service hands the messages (with their bytes) or objects to
+  the hold; a failed copy fails the removal. A held account cannot be deleted. Without `hold` nothing is asked.
+- `purgeOlder` (retention): expunges a mailbox's messages saved before a time (SAVEDATE, else INTERNALDATE), a page
+  per commit, with a dry run and a hook per page for archiving.
 - Driver-neutral `backupAccount`/`restoreAccount` (`AccountDump`; restored mailboxes get new UIDVALIDITYs).
 - Sharing: `createSharingService` checks every call of a `MailView`/`GroupwareView` against the owner's ACLs (the
   owner's own account too), applies account templates, writes ShareEvents and the share index, and keeps a sharee's
@@ -38,14 +43,16 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
 - Refs: `storeServiceRef` (`store.service`, a `StoreService`); `storeDriversExtensionPoint` (`store.drivers`:
   `mailStore`, `blobStore`, `searchIndex`, `notifier` registration by name).
 - `createStoreService(options)`: `driver`, `blobs`, `notifier`, `indexer`, `onEvent`, `search`,
-  `indexInBackground`, `onSearchError`, `pageSize`, `maxMessageSize`, `defaultMailboxes`, `gcGraceMs`.
+  `indexInBackground`, `onSearchError`, `pageSize`, `maxMessageSize`, `defaultMailboxes`, `gcGraceMs`, `hold`.
 - In-memory drivers: `createMemoryDriver`, `createMemoryBlobStore`, `createInProcessNotifier`, the memory search
   index, `MemoryTables`, `createMemoryGroupwareDriver`, `MemoryGroupwareTables`.
 - Engine: `StoreEngine`, `engineDriver`, `GroupwareEngine`, `engineGroupwareDriver`, `createGroupwareService`.
 - Search: `createSearchIndexer`, `searchWithIndex`, `foldText` and the planner helpers.
 - Helpers: `UidSet` codecs, flag normal form, mailbox names, the `SearchQuery` evaluator, `orderedSubject`,
   `references`, `threadIdFor`, `ThreadAssigner`, `sectionRange`, `resyncBeacon`/`isResyncBeacon`, `beaconMatches`,
-  `backupAccount`, `restoreAccount`, `DEFAULT_MAILBOXES`, `OWNER_RIGHTS`.
+  `backupAccount`, `restoreAccount`, `DEFAULT_MAILBOXES`, `OWNER_RIGHTS`, `purgeOlder`, `PURGE_FIELDS`.
+- Legal hold: `LegalHold`, `HeldMessage`, `HeldObject` (`createStoreService` and `createGroupwareService` option
+  `hold`).
 - Errors: `StoreError` with codes mapped to RFC 5530 response codes.
 - Types: `AccountStore`, `StoreService`, `MailStoreDriver`, `AccountDriver`, `BlobStore`, `SearchIndex`,
   `Notifier`, `MailboxSet`, `ChangeBeacon`, `Change`, `ChangesResult`, `StoreHooks`.
@@ -109,7 +116,7 @@ PROPERTY_RUNS=200 node --test packages/storage/store/test/memory-model.test.ts
 
 On the 100% coverage list. `conformance/sharing/` (`matrixTests`, `sharingTests`, `shareIndexTests`) and
 `conformance/store/per-user-kit.ts` (`perUserTests`) run against every driver. The conformance kit in `conformance/store/` (`contractTests`, `runStoreModel`,
-`backupTests`, `upgradeTests`, `storeCrashTest`, `blobStoreConformance`, `notifierConformance`, `groupwareTests`)
+`backupTests`, `upgradeTests`, `holdTests`, `groupwareHoldTests`, `storeCrashTest`, `blobStoreConformance`, `notifierConformance`, `groupwareTests`)
 runs against every driver.
 
 ## Limits and gaps
