@@ -26,6 +26,8 @@ service.
 - Relaying and authenticated sessions (submission, a relay ACL) get none of the checks and neither header: `[skip]` in
   each ini file, `relaying` and `auth` true by default. SPF, DKIM and DMARC on a user's submission only report the
   user's home IP and their unsigned MUA, and a `dmarc=fail` would file their outgoing mail in Junk.
+- A private client IP (RFC 1918, loopback, link-local) gets no SPF check, as in v3: an internal host is in no SPF
+  record. DMARC judges its mail on DKIM alone.
 - `junk` policy and `junk_classify` (`deliver_classify`): rules over findings (default: DMARC `quarantine`, Rspamd
   `add_header`/`rewrite_subject`) mark the transaction; the delivery step files each local copy in the Junk mailbox.
 

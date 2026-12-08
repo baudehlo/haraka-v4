@@ -333,6 +333,20 @@ describe('the [skip] section: relaying and authenticated sessions', () => {
     assert.equal(r.body.headers.has('Received-SPF'), false)
   })
 
+  it('skips SPF for a private client address, as v3 did: an internal server is not in any SPF record', async () => {
+    const k = kit(zone, all)
+    const r = await deliver(k, {
+      ip: '10.1.2.3',
+      from: 'bob@example.test',
+      raw: message('a@example.test'),
+      isPrivate: true,
+    })
+    assert.deepEqual(r.txn.results.get('spf')?.skip, ['when'])
+    assert.equal(r.dataPost.findings.of('spf'), undefined)
+    assert.doesNotMatch(r.body.headers.first('Authentication-Results') as string, /spf=/)
+    assert.equal(r.body.headers.has('Received-SPF'), false)
+  })
+
   it('a relaying session still loses a forged Authentication-Results field with our authserv-id (RFC 8601 §5)', async () => {
     const k = kit(zone, all)
     const forged = `Authentication-Results: mx.test; dmarc=pass header.from=example.test\r\n${message('a@example.test')}`

@@ -93,22 +93,26 @@ export function verifyArc(txn: object, body: MessageBody, ip: string, opts: Veri
 
 /**
  * DMARC (RFC 9989) over the SPF and DKIM results, with mailauth's DNS Tree Walk for the policy record and the
- * Organizational Domains. ARC is passed along for its result only; it never overrides a DMARC fail here.
+ * Organizational Domains. ARC is passed along for its result only; it never overrides a DMARC fail here. A null
+ * `spfInput` (SPF not evaluated for this client) leaves DKIM as the only identifier.
  */
 export function verifyDmarc(
   txn: object,
   body: MessageBody,
-  spfInput: SpfInput,
+  spfInput: SpfInput | null,
   opts: VerifyOptions,
 ): Promise<DmarcOutcome> {
   const v = verificationsOf(txn)
   v.dmarc ??= (async () => {
-    const [dkim, spfResult] = await Promise.all([verifyDkim(txn, body, opts), verifySpf(txn, spfInput, opts)])
+    const [dkim, spfResult] = await Promise.all([
+      verifyDkim(txn, body, opts),
+      spfInput === null ? null : verifySpf(txn, spfInput, opts),
+    ])
     const r = await evaluateDmarc({
       headerFrom: dkim.headerFrom,
       fromFields: dkim.fromFields,
       fromSyntax: dkim.fromSyntax,
-      spfDomains: spfResult.status.result === 'pass' && spfResult.domain ? [spfResult.domain] : [],
+      spfDomains: spfResult?.status.result === 'pass' && spfResult.domain ? [spfResult.domain] : [],
       dkimDomains: dkim.results
         .filter((r) => r.status.result === 'pass' && r.signingDomain)
         .map((r) => ({
