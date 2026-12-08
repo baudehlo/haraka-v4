@@ -23,6 +23,7 @@
     "@haraka/blob-pack": "*",
     "@haraka/blob-s3": "*",
     "@haraka/bulk-events": "*",
+    "@haraka/bulk-inject": "*",
     "@haraka/bundle": "*",
     "@haraka/config": "^2.1.0",
     "@haraka/core": "*",
@@ -55,6 +56,8 @@
     "haraka": "*"
   },
   "devDependencies": {
-    "@haraka/testing": "*"
+    "@haraka/ban": "*",
+    "@haraka/testing": "*",
+    "mailauth": "^8.1.0"
   }
 }
