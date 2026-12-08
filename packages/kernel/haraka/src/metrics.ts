@@ -358,6 +358,11 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
     'Credential checks over every protocol (SMTP, IMAP, POP3, web), by result',
     ['protocol', 'mechanism', 'result'],
   )
+  const impersonations = registry.counter(
+    'auth_impersonations_total',
+    'Logins as another user (auth.ini impersonation), also counted as ok attempts',
+    ['protocol'],
+  )
   const bans = registry.counter('bans_total', 'Address bans and account locks placed', ['scope', 'origin'])
   const lifts = registry.counter('bans_lifted_total', 'Address bans and account locks lifted', ['scope'])
   const hits = registry.counter('ban_hits_total', 'Connections and logins refused by an active ban or lock', ['scope'])
@@ -556,6 +561,10 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
         const { protocol, mechanism, result } = m as AuthChannels['haraka:auth']
         authAttempts.inc({ protocol, mechanism, result })
       },
+    ],
+    [
+      'haraka:auth:impersonation',
+      (m) => impersonations.inc({ protocol: (m as AuthChannels['haraka:auth:impersonation']).protocol }),
     ],
     [
       'haraka:check',

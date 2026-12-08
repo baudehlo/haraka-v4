@@ -31,6 +31,7 @@ histogram buckets per label set at scrape, except a gauge declared `merge: max` 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
 | `haraka_auth_attempts_total` | counter | `protocol`, `mechanism`, `result` | Every credential check of the shared authenticator (SMTP AUTH, IMAP LOGIN/AUTHENTICATE, POP3, ManageSieve, web and JMAP HTTP logins). `result` is `ok` or the failure reason: `bad-credentials`, `unknown-user`, `disabled`, `malformed`, `temporary`, `aborted`, `too-many-attempts` (a ban or lock). |
+| `haraka_auth_impersonations_total` | counter | `protocol` | Logins as another user (`auth.ini [main] impersonation`, SASL PLAIN authzid); each also counts as an `ok` attempt. |
 | `haraka_bans_total` | counter | `scope`, `origin` | Address bans and account locks placed: `scope` is `ip`, `range` or `account`; `origin` is `auto` (the failure count) or `manual` (an operator). |
 | `haraka_bans_lifted_total` | counter | `scope` | Bans and locks lifted (an operator, or the admin API). |
 | `haraka_ban_hits_total` | counter | `scope` | Connections and logins refused by an active ban (`ip`) or lock (`account`). |

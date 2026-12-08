@@ -16,6 +16,11 @@ export const authConfigShape = {
     plaintext_without_tls: 'bool=false',
     /** An account with TOTP enrolled uses app passwords for IMAP/SMTP/POP3. */
     totp_blocks_passwords: 'bool=true',
+    /**
+     * A SASL PLAIN authzid may name another user on IMAP, POP3 and ManageSieve: operators any user, a tenant-admin
+     * its tenant's users (mailbox migration with imapsync). Never SMTP.
+     */
+    impersonation: 'bool=false',
     /** Keys SCRAM decoy salts for unknown users; generated and kept in the KV store when unset. */
     server_secret: 'secret?',
     scram_iterations: { type: 'int', default: 16384, min: 4096 },

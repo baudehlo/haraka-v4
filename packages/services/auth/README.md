@@ -10,7 +10,7 @@ the directory interface live in `@haraka/sasl`, which this package re-exports.
 - SASL mechanisms PLAIN, LOGIN, SCRAM-SHA-256, SCRAM-SHA-256-PLUS (`tls-exporter`, `tls-server-end-point`),
   OAUTHBEARER, XOAUTH2, CRAM-MD5 (off unless `cram_md5`), EXTERNAL (verified TLS client certificates only).
 - One `Authenticator` for every protocol: ban throttle, disabled principals, app-password scopes, the TOTP rule
-  (accounts with TOTP use app passwords for IMAP/SMTP/POP3), authzid (same principal only), failure sinks. A login,
+  (accounts with TOTP use app passwords for IMAP/SMTP/POP3), authzid (same principal only, unless `impersonation`), failure sinks. A login,
   password or authzid with a control character (RFC 4013 §2.3: C0, DEL, C1) fails as `malformed` with every
   mechanism and protocol, counted against the IP.
   Plaintext mechanisms need TLS unless `plaintext_without_tls`.
@@ -60,6 +60,11 @@ the directory interface live in `@haraka/sasl`, which this package re-exports.
 - Directory CLI.
 - Every credential check publishes `haraka:auth` (protocol, mechanism, `ok` or the failure reason; never the user)
   for the metrics (docs/METRICS.md).
+- Impersonation (`[main] impersonation = true`, off by default; for mailbox migration with imapsync): a SASL PLAIN
+  authzid may name another user on IMAP, POP3 and ManageSieve, never SMTP or HTTP. An operator may act as any user,
+  a tenant-admin as its own tenant's users except operators. The session is the target's (mailbox, Sieve scripts);
+  each such login logs one notice line (`impersonating=`, protocol, IP) and publishes `haraka:auth:impersonation`. It
+  holds while the operator's login holds and the operator may still act as the user.
 
 ## Public API
 
@@ -101,7 +106,7 @@ node packages/services/auth/src/cli.ts -c <config-dir> user role bob@example.com
 
 | Section | Keys (defaults) |
 | --- | --- |
-| `[main]` | `mechanisms` (`SCRAM-SHA-256-PLUS SCRAM-SHA-256 PLAIN LOGIN OAUTHBEARER XOAUTH2`), `secret_key`, `cram_md5` (false), `plaintext_without_tls` (false), `totp_blocks_passwords` (true), `server_secret`, `scram_iterations` (16384), `scrypt_cost` (15), `separators` (`+`) |
+| `[main]` | `mechanisms` (`SCRAM-SHA-256-PLUS SCRAM-SHA-256 PLAIN LOGIN OAUTHBEARER XOAUTH2`), `secret_key`, `cram_md5` (false), `plaintext_without_tls` (false), `totp_blocks_passwords` (true), `impersonation` (false), `server_secret`, `scram_iterations` (16384), `scrypt_cost` (15), `separators` (`+`) |
 | `[directory]` | `backend` (`sqlite`, or `postgres`, `ldap`), `path` (`data/directory.sqlite`), `url`, `schema` (`haraka_directory`) |
 | `[ldap]` | `url`, `start_tls` (false), `ca`, `bind_dn`, `bind_password`, `base_dn`, `domains`, `user_filter`, `address_filter`, `group_filter`, `principal_filter`, `disabled_filter`, `email_attributes`, `timeout` (5s), `cache_ttl` (60s) |
 | `[kv]` | `backend` (`auto`, or `sql`, `memory`, `redis`), `redis_url` |
@@ -136,7 +141,7 @@ on SQLite and Postgres; `server.test.ts` composes the real server.
 ## Limits and gaps
 
 - TOTP secrets are sealed only when `[main] secret_key` is set; passkey attestation statements are not verified.
-- No impersonation; the admin audit trail is log lines only.
+- The admin audit trail is log lines only.
 - `auth.ini` changes need a restart.
 - Web login over plain HTTP is not refused (Basic is, except from a loopback peer).
 

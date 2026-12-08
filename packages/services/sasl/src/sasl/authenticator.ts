@@ -28,9 +28,15 @@ export interface AuthPolicy {
   readonly plaintextWithoutTls: boolean
   /** An account with TOTP enrolled logs in to IMAP/SMTP/POP3 with app passwords only (its password needs the code). */
   readonly totpBlocksPasswords: boolean
+  /** A PLAIN authzid may name another user (`mayImpersonate`) on IMAP, POP3 and ManageSieve. */
+  readonly impersonation: boolean
 }
 
-export const DEFAULT_POLICY: AuthPolicy = { plaintextWithoutTls: false, totpBlocksPasswords: true }
+export const DEFAULT_POLICY: AuthPolicy = {
+  plaintextWithoutTls: false,
+  totpBlocksPasswords: true,
+  impersonation: false,
+}
 
 export interface AuthenticatorOptions {
   readonly directory: DirectoryBackend
@@ -47,6 +53,8 @@ export interface AuthenticatorOptions {
 /** What a successful login rests on, for `Authenticator.current`. */
 export interface LoginBasis {
   readonly authzid?: string | null
+  /** The principal the authzid named, when it is not the one that authenticated (impersonation). */
+  readonly as?: Principal
   /** The app password it used. */
   readonly credentialId?: string
   /** The token's own check (a web session token). */
@@ -54,6 +62,8 @@ export interface LoginBasis {
 }
 
 interface Login {
+  /** The principal whose credential this login rests on, when it is not the identity's (impersonation). */
+  readonly actor: PrincipalId | null
   readonly generation: Promise<number> | null
   readonly credentialId: string | null
   readonly live: TokenLiveness['live'] | null
@@ -75,9 +85,32 @@ export interface AuthChannels {
     readonly mechanism: string
     readonly result: 'ok' | AuthFailureReason
   }
+  /** A login as another user (`AuthPolicy.impersonation`), also counted in `haraka:auth` as `ok`. */
+  'haraka:auth:impersonation': {
+    readonly session: SessionId | null
+    readonly protocol: Protocol
+  }
 }
 
 const authChannel = diagnostics_channel.channel('haraka:auth')
+const impersonationChannel = diagnostics_channel.channel('haraka:auth:impersonation')
+
+// SMTP and HTTP are left out: an impersonated submission would send as anyone, an HTTP login would get the admin
+// API and the web settings. A mailbox copy (imapsync) needs only these.
+const IMPERSONATION_PROTOCOLS: ReadonlySet<Protocol> = new Set(['imap', 'pop3', 'managesieve'])
+
+/** An operator may act as any user; a tenant-admin as a user of its own tenant who is not an operator (as in the admin API). */
+function mayImpersonate(actor: Principal, target: Principal): boolean {
+  if (target.kind !== 'individual' || target.disabled || actor.disabled) return false
+  const roles = actor.roles ?? []
+  if (roles.includes('operator')) return true
+  return (
+    roles.includes('tenant-admin') &&
+    actor.tenant !== null &&
+    target.tenant === actor.tenant &&
+    !target.roles?.includes('operator')
+  )
+}
 
 const domainOf = (p: Principal): DomainName | null => {
   const email = p.emails[0]
@@ -159,14 +192,12 @@ export class Authenticator {
     return { ok: false, reason: 'too-many-attempts' }
   }
 
+  #session(ctx: SaslContext): AuthChannels['haraka:auth:impersonation'] {
+    return { session: ctx.sessionId ? (ctx.sessionId as SessionId) : null, protocol: ctx.protocol }
+  }
+
   #publish(ctx: SaslContext, mechanism: string, result: AuthChannels['haraka:auth']['result']): void {
-    if (!authChannel.hasSubscribers) return
-    authChannel.publish({
-      session: ctx.sessionId ? (ctx.sessionId as SessionId) : null,
-      protocol: ctx.protocol,
-      mechanism,
-      result,
-    })
+    if (authChannel.hasSubscribers) authChannel.publish({ ...this.#session(ctx), mechanism, result })
   }
 
   /**
@@ -198,14 +229,23 @@ export class Authenticator {
     basis: LoginBasis = {},
   ): AuthResult & { ok: true } {
     this.#throttle?.success({ ip: ctx.remoteIp, username, protocol: ctx.protocol, at: this.#now() })
-    this.log(ctx).info(`auth ok mech=${mechanism} user=${JSON.stringify(username)} principal=${principal.id}`)
+    const line = `auth ok mech=${mechanism} user=${JSON.stringify(username)} principal=${principal.id}`
+    const as = basis.as
+    if (as) {
+      this.log(ctx).notice(
+        `${line} impersonating=${JSON.stringify(as.name)} protocol=${ctx.protocol} ip=${ctx.remoteIp}`,
+      )
+      if (impersonationChannel.hasSubscribers) impersonationChannel.publish(this.#session(ctx))
+    } else this.log(ctx).info(line)
     this.#publish(ctx, mechanism, 'ok')
-    const base = identityOf(principal, username, mechanism, credential)
-    const identity = basis.authzid ? { ...base, authzid: basis.authzid } : base
+    // An impersonated login is the target's own: mailbox, Sieve scripts and log lines downstream all use its login.
+    const base = identityOf(as ?? principal, as ? as.name : username, mechanism, credential)
+    const identity = !as && basis.authzid ? { ...base, authzid: basis.authzid } : base
     // An app password or a token has its own check; anything else holds until the next credential change. A failed
     // read counts as a change.
     const own = basis.credentialId !== undefined || basis.live !== undefined
     this.#logins.set(identity, {
+      actor: as ? principal.id : null,
       generation: own || !this.#generation ? null : this.#generation(principal.id).catch(() => -1),
       credentialId: basis.credentialId ?? null,
       live: basis.live ?? null,
@@ -228,13 +268,15 @@ export class Authenticator {
     if (!principal || principal.disabled) return null
     const login = this.#logins.get(identity)
     if (!login) return principal
+    const actor = login.actor ? await this.directory.principal(login.actor, signal) : principal
+    if (!actor || (actor !== principal && !mayImpersonate(actor, principal))) return null
     let holds = true
     if (login.live) holds = await login.live(signal)
     else if (login.credentialId) {
-      const credentials = (await this.directory.credentials?.(principal.id, signal)) ?? []
+      const credentials = (await this.directory.credentials?.(actor.id, signal)) ?? []
       holds = credentials.some((c) => c.id === login.credentialId)
     } else if (login.generation && this.#generation)
-      holds = (await login.generation) === (await this.#generation(principal.id, signal))
+      holds = (await login.generation) === (await this.#generation(actor.id, signal))
     return holds ? principal : null
   }
 
@@ -252,6 +294,23 @@ export class Authenticator {
     if (authzid === null) return true
     const target = await this.directory.lookup(authzid, signal)
     return target?.id === principalId
+  }
+
+  /**
+   * The principal a PLAIN authzid names: `actor` itself, or with `impersonation` on another user `actor` may act as
+   * (`mayImpersonate`) on a mailbox protocol. Null: refused.
+   */
+  async #actingAs(
+    ctx: SaslContext,
+    actor: Principal,
+    authzid: string | null,
+    signal?: Cancellable,
+  ): Promise<Principal | null> {
+    if (authzid === null) return actor
+    const target = await this.directory.lookup(authzid, signal)
+    if (target?.id === actor.id) return actor
+    if (!target || !this.policy.impersonation || !IMPERSONATION_PROTOCOLS.has(ctx.protocol)) return null
+    return mayImpersonate(actor, target) ? target : null
   }
 
   async password(
@@ -290,10 +349,11 @@ export class Authenticator {
       ) {
         return this.fail(ctx, username, mechanism, 'bad-credentials')
       }
-      if (!(await this.authorize(principal.id, authzid, signal)))
-        return this.fail(ctx, username, mechanism, 'bad-credentials')
+      const as = await this.#actingAs(ctx, principal, authzid, signal)
+      if (!as) return this.fail(ctx, username, mechanism, 'bad-credentials')
       return this.succeed(ctx, principal, username, mechanism, credential, {
         authzid,
+        ...(as === principal ? {} : { as }),
         ...(check.credentialId && credential === 'app-password' ? { credentialId: check.credentialId } : {}),
       })
     } catch (err) {
