@@ -131,7 +131,7 @@ describe('recipient lanes from v3 plugins', () => {
       ['queue', ['friend@remote.test'], 'outbound', null],
     ])
     assert.deepEqual(queued(), [
-      { rcpts: ['u@mbox.test'], transport: 'lmtp', lane: undefined, queue: undefined },
+      { rcpts: ['u@mbox.test'], transport: 'lmtp', lane: 'lmtp', queue: undefined },
       { rcpts: ['friend@remote.test'], transport: 'smtp', lane: undefined, queue: { wants: 'outbound' } },
     ])
   })
@@ -173,7 +173,8 @@ describe('recipient lanes from v3 plugins', () => {
       queued().map((q) => [q.rcpts, q.lane]),
       [
         [['v@vault.test'], 'vault_v3'],
-        [['me@example.com'], undefined],
+        // queue/lmtp takes mail with no queue.wants, as in v3: this install's default
+        [['me@example.com'], 'lmtp'],
       ],
     )
   })

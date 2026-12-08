@@ -100,7 +100,10 @@ each share runs through the `queue` hooks on its own, with only its recipients i
 and `queue.next_hop`, as if the client had sent it alone; a v3 queue plugin picks its share by `queue.wants`, as
 before. A value written outside the `rcpt` hooks still covers the whole message. When every recipient goes one way,
 nothing changes. What v3 got wrong with mixed recipients now works: aliases `drop` drops one recipient even beside a
-`queue.wants`, and LMTP for one recipient no longer takes the others. A v3 plugin can own a lane with
+`queue.wants`, and LMTP for one recipient no longer takes the others. With `check_recipient`, smtp_forward defers a
+recipient another plugin accepts beside its own (450 4.4.0, as for a recipient on another route) instead of forwarding
+it to the first recipient's host, and alias targets added at DATA are queued rather than forwarded. Mail queue/lmtp
+queued reads lmtp.ini again on each attempt. A v3 plugin can own a lane with
 `this.register_lane({ name, consumer, exclusive })` in `register()` (packages/kernel/haraka/README.md).
 
 **IMAP URLAUTH is off and BURL is not offered**: `imap.ini [extensions] urlauth=true` turns URLAUTH on.
