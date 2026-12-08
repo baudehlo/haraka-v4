@@ -52,7 +52,7 @@ export const formatRate = (r: Rate): string => {
 /** `90m`, `2 hours`, `30 minutes`, `1 day`, `250ms`, or bare seconds. */
 export function parseSpan(text: string | number): number {
   if (typeof text === 'number') return text * 1000
-  const m = /^\s*(\d+(?:\.\d+)?)\s*([a-z]*)\s*$/i.exec(text)
+  const m = /^(\d+(?:\.\d+)?) *([a-z]*)$/i.exec(text.trim())
   const unit = m ? (m[2] ? UNITS[(m[2] as string).toLowerCase()] : 1000) : undefined
   if (unit === undefined) throw new Error(`bad duration '${text}'`)
   return Number(m?.[1]) * unit

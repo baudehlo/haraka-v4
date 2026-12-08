@@ -242,11 +242,22 @@ describe('TrafficShaper', () => {
     for (let k = 0; k < 50; k++) await live.connect(j)
     await live.connect(j)
     assert.ok(Date.now() - t0 >= 15)
+    live.close()
+    // one connection a minute: the second waits until aborted, however slow this machine is
+    const slow = new TrafficShaper({
+      dns: zoneResolver({}),
+      shaping: compileShaping([{ version: 1, default: { max_connection_rate: '1/min' } }]),
+      backend: manual(),
+      log,
+    })
+    const k = item()
+    reserved(slow.reserve(site, k, 'default'))
+    await slow.connect(k)
     const ac = new AbortController()
-    const waiting = live.connect(j, ac.signal)
+    const waiting = slow.connect(k, ac.signal)
     ac.abort(new Error('stop'))
     await assert.rejects(waiting, /stop/)
-    live.close()
+    slow.close()
     s.close()
   })
 

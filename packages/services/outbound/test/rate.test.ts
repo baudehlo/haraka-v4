@@ -24,6 +24,8 @@ describe('rates', () => {
     assert.equal(parseSpan('250ms'), 250)
     assert.equal(parseSpan('45'), 45_000)
     assert.equal(parseSpan(10), 10_000)
+    assert.equal(parseSpan(' 2 h '), 7_200_000)
+    assert.throws(() => parseSpan(`0${'\t'.repeat(50_000)}0`), /bad duration/)
     assert.throws(() => parseSpan('soon'), /bad duration/)
     assert.throws(() => parseSpan('3 weeks'), /bad duration/)
   })
