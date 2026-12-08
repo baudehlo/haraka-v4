@@ -1,0 +1,29 @@
+{
+  "name": "@haraka/retention",
+  "version": "4.0.0-dev.0",
+  "private": true,
+  "description": "Retention policies, legal holds, archiving and mailbox exports for the Haraka mail store",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.22"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@haraka/blob-s3": "*",
+    "@haraka/config": "^2.1.0",
+    "@haraka/core": "*",
+    "@haraka/groupware": "*",
+    "@haraka/store": "*"
+  },
+  "files": [
+    "src",
+    "dist"
+  ],
+  "devDependencies": {
+    "@haraka/message-index": "*",
+    "@haraka/testing": "*"
+  }
+}
