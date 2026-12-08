@@ -693,8 +693,8 @@ describe('metrics, dns, notes, routes, config helpers', () => {
     assert.deepEqual(targetContext.view({ id: 'c1' }).logContext, { conn_id: 'c1' })
     const table = createHookTable(() => undefined as never, {
       imap_connect: { kind: 'decide', context: targetContext } as never,
-    })
-    assert.equal(table.imap_connect.kind, 'decide')
+    }) as unknown as Record<string, { kind: string }>
+    assert.equal(table.imap_connect?.kind, 'decide')
     const m = (prefix: string) => ({ prefix, auth: 'none' as const, handle: async () => new Response() })
     const mounts = [m('/'), m('/jmap'), m('/api/v1/')]
     assert.equal(matchMount(mounts, '/jmap/x')?.prefix, '/jmap')

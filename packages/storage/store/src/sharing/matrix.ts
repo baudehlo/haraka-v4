@@ -1,5 +1,5 @@
 import { hasAnyRight, KNOWN_RIGHTS, minusRights, normalizeRights, type Rights, type ShareKind } from '@haraka/core'
-import type { SendRight } from './contract.ts'
+import type { SendRight } from '@haraka/core/submission'
 
 /**
  * # The sharing enforcement matrix (docs/s0-share/DESIGN.md §6)

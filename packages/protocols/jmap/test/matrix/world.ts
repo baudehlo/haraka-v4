@@ -9,7 +9,8 @@ import {
 } from '@haraka/core'
 import { queueStoreRef } from '@haraka/queue'
 import { sharingServiceRef, type SharingService, storeServiceRef, type StoreService } from '@haraka/store'
-import { createServer, type Server } from 'haraka'
+import type { Server } from 'haraka'
+import { createServer } from 'haraka-suite'
 import { type JmapServer, jmapServerRef } from '../../src/index.ts'
 import { memoryQueue } from '../support.ts'
 

@@ -5,7 +5,8 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { createServer, type Server } from 'haraka'
+import type { Server } from 'haraka'
+import { createServer } from 'haraka-suite'
 import plist from 'plist'
 import {
   autoconfigMounts,

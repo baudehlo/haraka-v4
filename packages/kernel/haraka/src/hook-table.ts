@@ -12,13 +12,12 @@ import {
   type Transaction,
   transactionContext,
 } from '@haraka/core'
-import { type DeliverHooks, deliverHookTable } from '@haraka/deliver'
 import { outboundHookTable } from '@haraka/outbound'
 import type { OutboundHooks } from '@haraka/queue'
 import type { HarakaHooks } from './hooks.ts'
 
-const VERDICT: readonly Action[] = ['accept', 'reject', 'tempfail', 'disconnect']
-const REFUSE: readonly Action[] = ['reject', 'tempfail', 'disconnect']
+export const VERDICT: readonly Action[] = ['accept', 'reject', 'tempfail', 'disconnect']
+export const REFUSE: readonly Action[] = ['reject', 'tempfail', 'disconnect']
 
 /**
  * A context for hooks whose target is not an SMTP session (IMAP, store events, delivery): the ids come from the
@@ -46,13 +45,17 @@ export const targetContext: ContextSpec<unknown> = {
   },
 }
 
-const generic = (kind: HookInfo['kind'], decisions?: readonly Action[]): HookInfo<never> =>
+/** A hook whose target is not an SMTP session, for an extension's hook-table entries. */
+export const targetHook = (kind: HookInfo['kind'], decisions?: readonly Action[]): HookInfo<never> =>
   ({ kind, context: targetContext, ...(decisions && { decisions }) }) as HookInfo<never>
 
-/** Runtime facts of every hook in `HarakaHooks`; `sessionOf` finds a transaction's session (the kernel's view needs it). */
+/**
+ * Runtime facts of every hook in `HarakaHooks`, and an extension's hooks; `sessionOf` finds a transaction's
+ * session (the kernel's view needs it).
+ */
 export function createHookTable(
   sessionOf: (txn: Transaction) => Session,
-  overrides: Partial<Record<keyof HarakaHooks, HookInfo<never>>> = {},
+  extensionHooks: Readonly<Record<string, HookInfo<never>>> = {},
 ): HookTable<HarakaHooks> {
   const txn = transactionContext(sessionOf)
   const s = (kind: HookInfo['kind'], decisions?: readonly Action[], extra: Partial<HookInfo<Session>> = {}) =>
@@ -93,25 +96,8 @@ export function createHookTable(
     reset_transaction: s('lifecycle'),
     disconnect: s('observe'),
     deny: s('decide', ['accept']),
-    imap_connect: generic('decide', VERDICT),
-    imap_auth: generic('decide', VERDICT),
-    imap_capabilities: generic('transform', []),
-    imap_command: generic('decide', [...REFUSE, 'reply']),
-    imap_append: generic('decide', ['reject', 'tempfail']),
-    imap_disconnect: generic('observe'),
-    message_appended: generic('observe'),
-    flags_changed: generic('observe'),
-    message_moved: generic('observe'),
-    message_expunged: generic('observe'),
-    mailbox_changed: generic('observe'),
-    ...(deliverHookTable as unknown as Record<keyof DeliverHooks, HookInfo<never>>),
     pre_send_trans_email: t('lifecycle'),
     ...(outboundHookTable as unknown as Record<Exclude<keyof OutboundHooks, 'pre_send_trans_email'>, HookInfo<never>>),
-    // the scheduling service's hooks (d0-dav D21): the target is an ImipEvent, whose `account` the log lines carry
-    imip_send: generic('transform', ['discard', 'reject']),
-    imip_sent: generic('observe'),
-    imip_receive: generic('decide', ['accept', 'discard']),
-    imip_received: generic('observe'),
   }
-  return { ...table, ...overrides } as HookTable<HarakaHooks>
+  return { ...table, ...extensionHooks } as HookTable<HarakaHooks>
 }

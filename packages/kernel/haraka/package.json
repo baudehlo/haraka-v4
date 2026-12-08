@@ -9,53 +9,38 @@
     "node": ">=24.22"
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./extension": "./src/extension.ts"
   },
   "dependencies": {
-    "@haraka/auth": "*",
     "@haraka/ban": "*",
-    "@haraka/blob-fs": "*",
-    "@haraka/blob-pack": "*",
-    "@haraka/blob-s3": "*",
-    "@haraka/bundle": "*",
     "@haraka/clamav": "*",
     "@haraka/config": "^2.1.0",
     "@haraka/constants": "2.0.0",
     "@haraka/core": "*",
-    "@haraka/dav": "*",
-    "@haraka/deliver": "*",
     "@haraka/email-address": "^3.1.7",
     "@haraka/external": "*",
-    "@haraka/groupware": "*",
-    "@haraka/imap": "*",
     "@haraka/legacy": "*",
     "@haraka/mailauth": "*",
-    "@haraka/mcp": "*",
     "@haraka/message-index": "*",
     "@haraka/net-utils": "2.1.1",
     "@haraka/notes": "2.0.1",
-    "@haraka/notify": "*",
     "@haraka/outbound": "*",
     "@haraka/plugin-bundled": "*",
     "@haraka/queue": "*",
     "@haraka/results": "3.0.1",
     "@haraka/rspamd": "*",
     "@haraka/sasl": "*",
-    "@haraka/search-fts5": "*",
-    "@haraka/search-postgres": "*",
-    "@haraka/sieve": "*",
     "@haraka/smtp": "*",
-    "@haraka/store": "*",
-    "@haraka/store-postgres": "*",
-    "@haraka/store-sqlite": "*",
     "@haraka/utils": "3.0.1",
     "@haraka/wire": "*",
     "libmime": "5.6.5"
   },
   "bin": {
-    "haraka": "./src/cli.ts"
+    "haraka": "./src/bin.ts"
   },
   "devDependencies": {
-    "@haraka/testing": "*"
+    "@haraka/testing": "*",
+    "haraka-suite": "*"
   }
 }

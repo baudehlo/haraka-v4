@@ -1,8 +1,9 @@
 # haraka
 
-The Haraka v4 server: the `haraka` CLI daemon, the `createServer()` library entry, and the plugin-author entry point
-(`import { definePlugin, reject } from 'haraka'`). It composes every other package into one server process (or a
-supervisor plus `nodes` workers) and runs the SMTP session itself.
+The Haraka v4 mail server (MTA): the `haraka` CLI daemon, the `createServer()` library entry, and the plugin-author
+entry point (`import { definePlugin, reject } from 'haraka'`). It composes the services into one server process (or a
+supervisor plus `nodes` workers) and runs the SMTP session itself. The mailbox suite (store, local delivery, IMAP,
+POP3, JMAP, DAV, webmail, admin UI) is [haraka-suite](../suite/README.md), which extends this package (decision N45).
 
 ## What it does
 
@@ -12,9 +13,15 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
   `init_master`/`init_child`, then the services listed in `config/services`, in order. A plugin's config is its
   definition's file through its schema plus the ini's `[policy]` rules (`pluginConfig` in `src/plugin-config.ts`);
   `followConfig` keeps a kernel binding on the file's latest snapshot.
-- Built-in services: `smtp` (the SMTP listeners), `store` (`store.ini`: mail store, blob store, search index,
-  change notifier, groupware store and the sharing service `sharingServiceRef` (`haraka store verify [--repair]` checks accounts and the share index over `POST /api/v1/store/verify`) with `store.ini [sharing]`, its share index in `sharing.sqlite` on SQLite; Postgres + S3 for a cluster), `deliver` (the local delivery step, optional LMTP-in) and `outbound` (`@haraka/outbound`). Any other
-  `config/services` line names a package whose `service` (or default) export is a `ServiceFactory`.
+- Built-in services: `smtp` (the SMTP listeners) and `outbound` (`@haraka/outbound`); an extension adds its own
+  (haraka-suite: `store`, `deliver`). Any other `config/services` line names a package whose `service` (or default)
+  export is a `ServiceFactory`. A line naming `store` or `deliver` without haraka-suite, or a package that is not
+  installed, fails the boot: `config/services names store: install haraka-suite`.
+- Extensions (`HarakaExtension`, `haraka/extension`): a package passes itself to `createServer({ extensions })` and the
+  CLI's `main(argv, io, extensions)` to add service factories by `config/services` name, hook-table entries, built-in
+  plugins (imported only when `config/plugins` names them), CLI subcommands and a step the supervisor runs before its
+  workers. haraka imports no extension; its `haraka` bin (`src/bin.ts`) hands over to haraka-suite's CLI when that is
+  installed.
 - SMTP session over `@haraka/smtp`, `@haraka/wire` and the kernel: connect_init → lookup_rdns → connect → banner,
   HELO/EHLO and `capabilities`, MAIL, RCPT, rcpt_ok, DATA/BDAT, data_post, `queue`/`queue_outbound` (default: enqueue
   local recipients as class `local`, others as `remote`), queue_ok, RSET, NOOP, VRFY, QUIT, `unrecognized_command`,
@@ -23,17 +30,20 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
 - Reply mapping: v3 verdicts through `@haraka/smtp`'s v3 reply table, native decisions with their own codes.
 - Compat `Connection`/`Transaction` as a view over the v4 session for v3 plugins (shared notes and results, the v3
   header API and `message_stream`), and `outbound.send_email` for v3 plugins into the v4 queue.
-- Relay rules from the directory (`directoryServiceRef`) or `smtp.ini [main] host_list`; authenticated sessions relay.
+- Relay rules from the directory (`directoryServiceRef`, provided by haraka-suite's `@haraka/auth`) or `smtp.ini [main]
+  host_list`; authenticated sessions relay. Without the suite, local mail goes to a `queue` plugin (LMTP, `smtp_forward`)
+  or gets 451, as in v3.
 - Backscatter rule (docs/x-backscatter): on sessions that do not relay, RCPT to a local address is refused when the
-  delivery step's check (`recipientCheckRef`) says delivery would refuse it (disabled mailbox, alias loop, full
+  delivery step's check (`@haraka/queue` `recipientCheckRef`, provided by haraka-suite's `deliver`) says delivery would refuse it (disabled mailbox, alias loop, full
   mailbox), and the end of DATA of a one-recipient local message is refused for the message size against the quota and
   the recipient's Sieve `reject`/`ereject`. After data_post the sender verdict (`sender_auth` note: authenticated,
   relaying, SPF pass or aligned DKIM pass) goes into the transaction notes; for an unverified sender `NOTIFY=SUCCESS`
   is removed and `RET=FULL` becomes `HDRS`. A bounce to an SRS address made for an unverified sender is refused (550
   5.7.1) unless `outbound.ini [dsn] unverified = send`.
-- Submission sender check (SH35, `@haraka/store` `checkSubmission`, the rule JMAP uses): on listeners with
+- Submission sender check (SH35, `@haraka/core/submission` `checkSubmission`, the rule JMAP uses): on listeners with
   `sender_check`, an authenticated session's MAIL FROM, From and Sender must be its own addresses or those of accounts
-  it holds a send right for (550 5.7.1); sending on behalf adds `Sender:` naming the user when absent.
+  it holds a send right for (550 5.7.1, the send rights through `sendRightsRef`, which haraka-suite's store provides);
+  sending on behalf adds `Sender:` naming the user when absent.
 - Adds Received and Authentication-Results headers; every session line carries `[conn]`/`[conn.n]`.
 - The shared HTTP(S) listener: WHATWG Request/Response, longest-prefix mounts, WebSocket upgrades, the operator token
   for `operator` mounts.
@@ -42,9 +52,8 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
 - Supervisor for `nodes` > 0: SO_REUSEPORT workers on Linux, cluster round-robin elsewhere, restart with backoff,
   SIGTERM drain, SIGHUP reload (held for a starting worker until it reports ready), SIGUSR2 rolling restart. Every TCP
   listener (the protocol listeners and the shared HTTP listener) binds through `@haraka/wire` `listenTcp`, so each
-  worker binds every port. With `store` in `services`, the supervisor runs the SQLite store processes and the hub of
-  the `in-process` notifier once; the workers connect to them (`startSharedStore`). `driver = memory` and
-  `[processes] count = 0` are refused with `nodes` > 0. Each worker's FS queue is a partition: it leases and watches
+  worker binds every port. An extension's `beforeWorkers` step runs in the supervisor (haraka-suite: the shared store
+  processes). Each worker's FS queue is a partition: it leases and watches
   only the items whose id hashes to it (`@haraka/queue` `partition`). Workers run with `--max-semi-space-size=8`
   unless the operator's flags or `NODE_OPTIONS` set it (docs/p-perf/DECISIONS.md P17).
 - Crash containment: a plugin crash is a 4xx; an unhandled rejection is logged at crit and counted
@@ -52,14 +61,14 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
 - Drain order: protocol services drain beside their listeners (SMTP 421, IMAP/ManageSieve BYE), the rest in reverse
   start order.
 - Built-in native plugins, loaded when `config/plugins` names them: `dkim_sign`, the `@haraka/mailauth` checks,
-  `rspamd`, `rspamd_learn`, `clamav`, `milter`, `policy`, `mtahooks`, and `@haraka/plugin-bundled`.
-  `@haraka/mailauth` is imported only when one of its plugins is named.
+  `rspamd`, `clamav`, `milter`, `policy`, `mtahooks`, and `@haraka/plugin-bundled`; haraka-suite adds `junk_classify`,
+  `imip` and `rspamd_learn`. `@haraka/mailauth` is imported only when one of its plugins is named.
 
 ## Public API
 
 - `createServer(options)` → `Server` (`listen`, `listeners`, `http`, `services`, `inject`, `reload`, `health`,
-  `explain`, `drain`, `close`). Options: `config`, `plugins`, `external`, `services`, `env`, `log`, `queue`, `store`,
-  `signal`.
+  `explain`, `drain`, `close`). Options: `config`, `plugins`, `external`, `services`, `env`, `log`, `queue`,
+  `extensions`, `signal` (haraka-suite's `createServer` adds `store`).
 - Plugin authoring: `definePlugin`, `defineCheck`, `definePolicy` bound to `HarakaHooks`/`HarakaNeeds` (config as a
   bare shape or any Standard Schema), `schema`, and everything from `@haraka/core` re-exported.
 - Service contract (`service.ts`): `ServiceFactory`, `ServiceContext`, `HarakaService`, `TcpMount`, `ListenSpec`,
@@ -68,21 +77,20 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
   `HttpMount.exact` mount matches only its own path (the webmail's `/`).
 - `httpDispatchRef` (`haraka.http`, `HttpDispatch`): a request through the shared listener's routing and credential
   checks without a socket (the MCP operator tools call the admin API with it).
-- `adminRoutesExtensionPoint`, `AdminRoute`; the server publishes `storeDriversExtensionPoint` (`@haraka/store`) for
-  plugins (`extends: ['haraka']`) adding store drivers; `systemResolver`, and the types `CreateServerOptions`, `Server`,
+- Seams the suite provides: `operatorAuthRef` (a web sign-in with the `operator` role for the admin API) and
+  `sendRightsRef` (send rights for the sender check).
+- `adminRoutesExtensionPoint`, `AdminRoute`; `systemResolver`, and the types `CreateServerOptions`, `Server`,
   `HealthReport`, `Explanation`, `InjectedConnection`, `HarakaHooks`, `HarakaNeeds`.
-- CLI (`src/cli.ts`, bin `haraka`):
+- CLI (`src/cli.ts`; bin `haraka` is `src/bin.ts`, which runs haraka-suite's CLI when installed):
 
 ```
 haraka -c <dir>                 run the server (config in <dir>/config, else <dir>; a missing <dir> is an error)
 haraka config check [-c <dir>]  validate the configuration (a missing directory, or one without config files, fails)
 haraka explain <id> [-c <dir>]  every decision and change for a transaction or queue id
-haraka mcp [-c <dir>]           MCP operator tools over stdio (HARAKA_TOKEN, or HARAKA_USER/HARAKA_PASSWORD)
-haraka auth -c <dir> <command>  users, domains, aliases, passwords (a bad command opens nothing)
-haraka blob verify|repair|rebuild <dir>
-haraka quickstart <domain>      write a working suite install (@haraka/bundle)
 haraka -l | -o | -p <name> | -t <plugin|all> | --qlist | --qstat | --qunstick [domain]   v3 compatibility
 ```
+
+haraka-suite adds `haraka mcp`, `auth`, `blob`, `store verify` and `quickstart`.
 
 ## Configuration
 
@@ -102,11 +110,6 @@ haraka -l | -o | -p <name> | -t <plugin|all> | --qlist | --qstat | --qunstick [d
 | `queue.ini [main]` | `dir` (`queue`), `fsync` (true; false logs a warning at start, docs/guide Durability) |
 | `otel.ini` | Only read by the opt-in `@haraka/otel` service (`config/services`; docs/METRICS.md lists the native metrics): `[main] sample_ratio` (1) |
 | `log.ini [main]` | `level` (`info`), `format` (`text`; `json`, `logfmt`; v3's `default` is `text`; v3 values in any case), `timestamps` (false; text lines start with the ISO time) |
-| `store.ini [main]` | see `@haraka/store`. `driver`: `sqlite`, `postgres`, `memory`; `blob`: `fs`, `pack`, `s3`, `memory`; `search`: `fts5`, `fts5-inline`, `postgres`, `none`; `notifier`: `in-process`, `postgres`; any other name: a driver a plugin registered through `storeDriversExtensionPoint`, given its own `[<name>]` section |
-| `store.ini` driver sections | `[sqlite] dir` (`store/accounts`), `fullfsync`; `[fs] dir` (`store/blobs`); `[pack]`; `[search] dir` (`store/search`), `url` (default `[postgres] url`), `schema` (`haraka_search`), `ranking` (`tsvector`; `bm25`); `[postgres] url`, `schema` (`haraka_store`), `pool_max` (10), `channel` (`haraka_store`); `[s3] endpoint`, `bucket`, `region` (`us-east-1`), `access_key_id`, `secret_access_key`, `session_token`, `prefix`, `force_path_style` (false), `spool_dir` |
-| `deliver.ini` | `[main] concurrency` (32), `direct_local` (false), `max_in_memory` (1MB: messages up to it are held in memory and stored in one RPC; larger ones are streamed from the queue file or spool, and Sieve reads them through that stream), `max_expansion` (10000), `[srs] secret`, `[vacation] unverified` (`inherit`\|`drop`\|`send`), optional `[listener:lmtp]` |
-| `arc.ini [seal]` | `enabled` (true), `domain` (unset: nothing is sealed), `authserv_id` (`config/me`), `timeout` (`20s`): the deliver service seals every alias, list and Sieve redirect copy with ARC as `domain`, signed with its first DKIM key (`@haraka/mailauth` `createArcSealer`; the `[main]`/`[skip]` keys are the `arc` check's) |
-| `dav.ini` | groupware limits and default collection names (see `@haraka/dav`) |
 
 Keys loaded through a schema can be overridden by `HARAKA_<FILE>__<SECTION>__<KEY>` (daemon; library mode with
 `env: true`). `[listener:*]` sections and `config/services`, `plugins`, `me` are read raw. Every service's
@@ -121,12 +124,12 @@ HTTP listener.
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `settings`, `wire`, `smtp`, `queue`, `store`, `store-sqlite`, `store-postgres`, `blob-fs`,
-  `blob-pack`, `blob-s3`, `search-fts5`, `search-postgres`, `message-index`, `groupware`, `dav`, `deliver`, `outbound`, `auth`, `ban`, `sieve`, `legacy`,
-  `mailauth`, `rspamd`, `clamav`, `external`, `plugin-bundled`, `imap` (hook types), `bundle` (quickstart); the 2.x
-  line of v3's libraries: `@haraka/constants`, `@haraka/net-utils`, `@haraka/notes`, `@haraka/results`, `@haraka/utils`.
-- Used by: every service package imports its service types (`imap`, `pop3`, `managesieve`, `jmap`, `dav`, `webmail`,
-  `outbound`, `autoconfig`, `onboard`, `admin-ui`, `bundle`).
+- Depends on: `@haraka/core`, `@haraka/config`, `wire`, `smtp`, `queue`, `message-index` (the MIME parser), `sasl`,
+  `outbound`, `ban`, `legacy`, `mailauth`, `rspamd`, `clamav`, `external`, `plugin-bundled`; the 2.x line of v3's
+  libraries: `@haraka/constants`, `@haraka/net-utils`, `@haraka/notes`, `@haraka/results`, `@haraka/utils`. No package
+  of the suite (`test/package-split.test.ts`).
+- Used by: haraka-suite; every service package imports its service types (`imap`, `pop3`, `managesieve`, `jmap`,
+  `dav`, `webmail`, `outbound`, `autoconfig`, `onboard`, `admin-ui`, `bundle`).
 
 ## Tests
 
@@ -134,7 +137,7 @@ HTTP listener.
 node --test 'packages/kernel/haraka/test/**/*.test.ts'
 npm run conformance:server-crash   # plugin crashes against the real CLI process
 npm run bench:v4                   # v4/v3 ratios against Haraka v3.4.2 (bench/v3)
-npm run dev:suite                  # run examples/suite
+npm run dev:suite                  # run examples/suite (haraka-suite)
 ```
 
 ## Limits and gaps

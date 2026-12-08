@@ -2,7 +2,14 @@ import path from 'node:path'
 import { createFsBlobStore } from '@haraka/blob-fs'
 import { createPackBlobStore, packConfigShape, packOptions } from '@haraka/blob-pack'
 import { type ConfigLoader, type Infer, schema } from '@haraka/config/schema'
-import { type AccountId, type Cancellable, clockServiceRef, HarakaError, type Logger } from '@haraka/core'
+import {
+  type AccountId,
+  type Cancellable,
+  clockServiceRef,
+  HarakaError,
+  type HookKernel,
+  type Logger,
+} from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import { directoryPrincipals, directoryServiceRef } from '@haraka/auth'
 import { davConfigShape } from '@haraka/dav/config'
@@ -45,8 +52,10 @@ import {
 } from '@haraka/store-sqlite'
 import { createIpcNotifier, createIpcNotifierHub } from '@haraka/notify'
 import { createFts5SearchIndex, startFts5Process } from '@haraka/search-fts5'
-import type { HarakaService, ServiceContext } from './service.ts'
-import { firstProcess, supervisedWorker } from './supervisor.ts'
+import { type HarakaService, type ServiceContext, sendRightsRef } from 'haraka'
+import { firstProcess, supervisedWorker } from 'haraka/extension'
+import type { SuiteHooks } from './hooks.ts'
+import { type Factory, type StoreDriverRegistry, storeDriverRegistry } from './store-drivers.ts'
 
 // blob-s3, store-postgres and search-postgres are imported only when store.ini selects them: a worker without them
 // does not load their code (docs/p-perf/DECISIONS.md P22)
@@ -88,23 +97,6 @@ const storeShape = {
 } as const
 const storeSchema = schema(storeShape)
 type StoreSettings = Infer<typeof storeShape>
-
-type Factory<T> = (options: Readonly<Record<string, unknown>>) => T | Promise<T>
-
-/** Drivers plugins add through `storeDriversExtensionPoint`, by the name store.ini `[main]` selects. */
-export interface StoreDriverRegistry {
-  readonly mailStore: Map<string, Factory<MailStoreDriver>>
-  readonly blobStore: Map<string, Factory<BlobStore>>
-  readonly searchIndex: Map<string, Factory<SearchIndex>>
-  readonly notifier: Map<string, Factory<Notifier>>
-}
-
-export const storeDriverRegistry = (): StoreDriverRegistry => ({
-  mailStore: new Map(),
-  blobStore: new Map(),
-  searchIndex: new Map(),
-  notifier: new Map(),
-})
 
 const invalid = (message: string) => new HarakaError('CONFIG_INVALID', `store.ini ${message}`)
 
@@ -468,7 +460,11 @@ export async function storeService(
         )
         ? {
             onEvent: (e: StoreEvent) =>
-              ctx.kernel.observe(e.hook, e.event as never, ...(e.args as [never, never, never])),
+              (ctx.kernel as unknown as HookKernel<SuiteHooks>).observe(
+                e.hook,
+                e.event as never,
+                ...(e.args as [never, never, never]),
+              ),
           }
         : {}),
     })
@@ -538,6 +534,7 @@ export async function storeService(
         { ref: storeServiceRef, impl: service },
         { ref: groupwareServiceRef, impl: groupware },
         { ref: sharingServiceRef, impl: sharing },
+        { ref: sendRightsRef, impl: sharing },
       ],
       async drain() {
         for (const close of [...closers].reverse()) await close()

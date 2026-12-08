@@ -1,7 +1,8 @@
-import { directoryServiceRef } from '@haraka/sasl'
 import type { AccountId, AuthIdentity, Cancellable, Reply, Services } from '@haraka/core'
+import { checkSubmission, type SendAs, submissionRight } from '@haraka/core/submission'
 import { type Group, parseFrom, parseSender } from '@haraka/email-address'
-import { type Actor, checkSubmission, type SharingService, sharingServiceRef, submissionRight } from '@haraka/store'
+import { directoryServiceRef } from '@haraka/sasl'
+import { type SubmissionActor, sendRightsRef } from '../server.ts'
 import type { Headers } from './headers.ts'
 
 /**
@@ -9,8 +10,8 @@ import type { Headers } from './headers.ts'
  * right for (`checkSubmission`, the rule JMAP EmailSubmission uses too).
  */
 export interface Submitter {
-  readonly sharing: Pick<SharingService, 'sendAs'>
-  readonly actor: Actor
+  readonly sharing: SendAs<SubmissionActor>
+  readonly actor: SubmissionActor
   /** The principal's directory addresses. */
   readonly emails: readonly string[]
 }
@@ -21,16 +22,16 @@ const refuse = (text: string): Reply => ({ code: 550, enhanced: '5.7.1', lines: 
 export async function submitter(services: Services, identity: AuthIdentity, signal: Cancellable): Promise<Submitter> {
   const directory = services.find(directoryServiceRef)
   const emails = (await directory?.principal(identity.principal, signal))?.emails ?? []
-  const sharing = services.find(sharingServiceRef)
+  const sharing = services.find(sendRightsRef)
   if (sharing) return { sharing, actor: await sharing.actor(identity.principal, signal), emails }
   const account = identity.account ?? (identity.principal as string as AccountId)
   return {
-    actor: { principal: identity.principal, account, tenant: identity.tenant, admin: null },
+    actor: { account },
     emails,
     sharing: {
-      async sendAs(actor, address, signal) {
+      async sendAs(_actor, address, signal) {
         const r = await directory?.resolveAddress(address, signal)
-        return r?.type === 'principal' && r.principal.id === actor.principal
+        return r?.type === 'principal' && r.principal.id === identity.principal
           ? { allowed: true, account, mode: 'own' }
           : { allowed: false }
       },

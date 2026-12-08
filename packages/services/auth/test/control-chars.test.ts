@@ -4,7 +4,8 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
-import { createServer, type LogRecord, type Server } from 'haraka'
+import type { LogRecord, Server } from 'haraka'
+import { createServer } from 'haraka-suite'
 import { waitFor, waitForEvent } from '@haraka/testing'
 
 // RFC 4013 §2.3: a login or password with a control character is malformed for every protocol, and it counts towards

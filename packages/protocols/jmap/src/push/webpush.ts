@@ -79,7 +79,14 @@ export async function sendPush(
   }
 
   const signal = opts.signal ?? AbortSignal.timeout(DEFAULT_PUSH_TIMEOUT_MS)
-  const init: RequestInit = { method: 'POST', headers, body, redirect: 'error', signal }
+  // the DOM lib (the webmail's e2e typecheck) types a fetch body as ArrayBuffer-backed views only; fetch takes any
+  const init: RequestInit = {
+    method: 'POST',
+    headers,
+    body: body as Uint8Array<ArrayBuffer>,
+    redirect: 'error',
+    signal,
+  }
   const res = await (opts.fetch
     ? opts.fetch(target.url, init)
     : publicFetch(target.url, { method: 'POST', headers, body, signal }, { allow: opts.allow }))

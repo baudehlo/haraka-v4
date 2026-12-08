@@ -5,9 +5,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { LogRecord, LogSink, QueueId } from '@haraka/core'
 import type { EnqueueRequest, Lease, QueueItem, QueueStore } from '@haraka/queue'
-import { createServer } from '../src/create-server.ts'
+import { createServer, type SuiteServerOptions } from 'haraka-suite'
 import { definePlugin } from '../src/define.ts'
-import type { CreateServerOptions, Server } from '../src/server.ts'
+import type { Server } from '../src/server.ts'
 
 const fixtures = path.join(import.meta.dirname, '..', '..', '..', '..', 'test', 'fixtures', 'tls')
 export const tlsKey = fs.readFileSync(path.join(fixtures, 'key.pem'))
@@ -139,7 +139,7 @@ export interface Started {
 /** A library-mode server on ephemeral ports: smtp listener `mx` and the HTTP listener. */
 export async function start(
   config: Record<string, unknown> = {},
-  options: Partial<CreateServerOptions> = {},
+  options: Partial<SuiteServerOptions> = {},
 ): Promise<Started> {
   const log = recordSink()
   const smtp = (config.smtp ?? {}) as Record<string, unknown>

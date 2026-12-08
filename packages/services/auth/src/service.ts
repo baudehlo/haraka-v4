@@ -52,6 +52,7 @@ import type { SaslMechanism } from '@haraka/sasl'
 import { authFailureSinkRef, directoryServiceRef, saslServiceRef } from '@haraka/sasl'
 import { AdminApi } from './web/admin.ts'
 import { sharingServiceRef } from '@haraka/store'
+import { operatorAuthRef } from 'haraka'
 import { type ClientInfo, MAX_BODY } from './web/http.ts'
 import { SessionStore } from './web/sessions.ts'
 import { WebAuth } from './web/web-auth.ts'
@@ -340,7 +341,8 @@ async function bootstrap(cfg: AuthConfig, directory: DirectoryBackend, root: str
 /**
  * The auth service (docs/overnight/PLAN.md, s-auth): the directory, the shared SASL service, web sessions (`/auth`),
  * the directory admin API (`/api/v1/directory`, `/api/v1/me`, `/api/v1/bans`, `/api/v1/accounts` shares) and auto-ban. Provides
- * `saslServiceRef`, `directoryServiceRef`, `authFailureSinkRef`, `banServiceRef` and `webAuthServiceRef`.
+ * `saslServiceRef`, `directoryServiceRef`, `authFailureSinkRef`, `banServiceRef`, `webAuthServiceRef` and haraka's
+ * `operatorAuthRef` (the admin API's web sign-in).
  */
 export async function createAuthService(ctx: AuthServiceContext, given: AuthServiceSeams = {}): Promise<AuthService> {
   const clock = ctx.services.find(clockServiceRef)
@@ -512,6 +514,7 @@ export async function createAuthService(ctx: AuthServiceContext, given: AuthServ
       { ref: saslServiceRef as ServiceRef<unknown>, impl: sasl },
       { ref: directoryServiceRef as ServiceRef<unknown>, impl: directory },
       { ref: webAuthServiceRef as ServiceRef<unknown>, impl: webAuth },
+      { ref: operatorAuthRef as ServiceRef<unknown>, impl: webAuth },
       { ref: credentialEventsRef as ServiceRef<unknown>, impl: credentials },
       ...(oauth ? [{ ref: oauthServiceRef as ServiceRef<unknown>, impl: oauth }] : []),
       ...(ban

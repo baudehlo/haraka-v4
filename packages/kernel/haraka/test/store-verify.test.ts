@@ -7,7 +7,7 @@ import { after, before, describe, it } from 'node:test'
 import type { AccountId } from '@haraka/core'
 import { storeServiceRef } from '@haraka/store'
 import { main } from '../src/cli.ts'
-import { createServer } from '../src/create-server.ts'
+import { createServer, suite } from 'haraka-suite'
 import type { Server } from '../src/server.ts'
 import { recordSink } from './support.ts'
 
@@ -17,11 +17,11 @@ const cfg = () => path.join(root, 'config')
 
 async function run(args: string[]) {
   const out: string[] = []
-  const code = await main(args, {
-    out: (t) => void out.push(t),
-    err: (t) => void out.push(t),
-    fetch: (...a) => fetch(...a),
-  })
+  const code = await main(
+    args,
+    { out: (t) => void out.push(t), err: (t) => void out.push(t), fetch: (...a) => fetch(...a) },
+    [suite],
+  )
   return { code, out: out.join('') }
 }
 

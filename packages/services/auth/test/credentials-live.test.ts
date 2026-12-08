@@ -6,7 +6,8 @@ import path from 'node:path'
 import { after, before, describe, mock, test } from 'node:test'
 import { openSqliteDb, SessionStore, SqlKeyValueStore } from '@haraka/auth'
 import type { PrincipalId } from '@haraka/core'
-import { createServer, type Server } from 'haraka'
+import type { Server } from 'haraka'
+import { createServer } from 'haraka-suite'
 import { bounded, waitFor } from '@haraka/testing'
 
 // sec-auth2 C1: open IMAP sessions (IDLE too), JMAP EventSource streams and JMAP WebSockets end when the credentials

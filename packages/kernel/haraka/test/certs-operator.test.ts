@@ -7,8 +7,8 @@ import path from 'node:path'
 import tls from 'node:tls'
 import { after, before, describe, it } from 'node:test'
 import { definePlugin } from 'haraka'
+import { createServer, suite } from 'haraka-suite'
 import { main } from '../src/cli.ts'
-import { createServer } from '../src/create-server.ts'
 import type { Server } from '../src/server.ts'
 import { memoryQueue, tlsCert, tlsKey } from './support.ts'
 
@@ -246,15 +246,19 @@ describe('dkim_sign', () => {
 })
 
 describe('haraka quickstart', () => {
-  it('dispatches to @haraka/bundle', async () => {
+  it("dispatches to @haraka/bundle through haraka-suite's commands", async () => {
     let out = ''
-    const code = await main(['quickstart', '--help'], {
-      out: (t) => {
-        out += t
+    const code = await main(
+      ['quickstart', '--help'],
+      {
+        out: (t) => {
+          out += t
+        },
+        err: () => {},
+        fetch,
       },
-      err: () => {},
-      fetch,
-    })
+      [suite],
+    )
     assert.equal(code, 0)
     assert.match(out, /usage: haraka quickstart <domain>/)
   })

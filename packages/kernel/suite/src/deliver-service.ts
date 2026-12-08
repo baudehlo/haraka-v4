@@ -11,8 +11,8 @@ import { dkimKeyStoreRef, dkimSignConfigShape, dsnReporterRef, fileKeyStore } fr
 import { type ForwardSeal, sieveDeliverySeams } from '@haraka/sieve'
 import { queueStoreRef } from '@haraka/queue'
 import { sharingServiceRef, storeServiceRef } from '@haraka/store'
-import { configDirOf, connectionSchema } from './config.ts'
-import type { HarakaService, ServiceContext, TcpMount } from './service.ts'
+import { configDirOf, type HarakaService, type ServiceContext, type TcpMount } from 'haraka'
+import { connectionSchema } from 'haraka/extension'
 
 const deliverSchema = schema({
   main: {

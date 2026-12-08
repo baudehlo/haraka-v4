@@ -17,6 +17,7 @@
     "@haraka/core": "*",
     "@haraka/sasl": "*",
     "@haraka/store": "*",
+    "haraka": "*",
     "jose": "^6.2.18",
     "ldapts": "^9.3.6",
     "pg": "^8.23.1"

@@ -5,7 +5,6 @@ import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { webAuthServiceRef } from '@haraka/auth'
 import { directoryServiceRef, saslServiceRef } from '@haraka/sasl'
 import { type ConfigLoader, createConfigLoader, schema } from '@haraka/config/schema'
 import {
@@ -59,8 +58,6 @@ import {
   smtpUtf8,
   starttls,
 } from '@haraka/smtp'
-import { createStoreService, storeDriversExtensionPoint, storeServiceRef } from '@haraka/store'
-import { messageIndexer } from '@haraka/message-index'
 import { createWireDriver, offersPqKeyExchange, type RunningListener, workerReusePort } from '@haraka/wire'
 import { adminCoreRoutes, adminMount, PROBES } from './admin.ts'
 import { ensureAdminToken } from './admin-token.ts'
@@ -80,6 +77,7 @@ import {
   tlsSchema,
 } from './config.ts'
 import { systemResolver } from './dns.ts'
+import { type HarakaExtension, SUITE_SERVICES } from './extension.ts'
 import { createHookTable } from './hook-table.ts'
 import type { HarakaHooks } from './hooks.ts'
 import { proxyTrust } from './client-address.ts'
@@ -96,6 +94,7 @@ import {
   adminTokenRef,
   type AdminRoute,
   httpDispatchRef,
+  operatorAuthRef,
   type CreateServerOptions,
   type Explanation,
   type HealthReport,
@@ -115,11 +114,9 @@ import {
 } from './service.ts'
 import { BodyBudget } from './smtp/body.ts'
 import { createSmtpHandler } from './smtp/handler.ts'
-import { storeDriverRegistry, storeService } from './store-service.ts'
 import { createWorkerMetricsBridge, firstProcess, supervisedWorker } from './supervisor.ts'
-import { deliverService } from './deliver-service.ts'
 import { dkimSignPlugin, outboundService } from '@haraka/outbound'
-import { rspamdCheck, rspamdLearn } from '@haraka/rspamd'
+import { rspamdCheck } from '@haraka/rspamd'
 import { clamavCheck } from '@haraka/clamav'
 import { externalPlugins } from '@haraka/external'
 import type { DeliveryRules, ExplainRecord, SmtpRuntime } from './smtp/session.ts'
@@ -259,28 +256,14 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     if (queue) registry.provide(queueStoreRef, queue)
   }
   teardown.push(() => registry.find(queueStoreRef)?.close())
-  if (options.store && !injected.has(storeServiceRef.id)) {
-    registry.provide(
-      storeServiceRef,
-      createStoreService({
-        driver: options.store.mailStore,
-        blobs: options.store.blobs,
-        notifier: options.store.notifier,
-        indexer: messageIndexer,
-        ...(options.store.search ? { search: options.store.search } : {}),
-      }),
-    )
-  }
   const adminRoutes: AdminRoute[] = []
   registry.publish('haraka', adminRoutesExtensionPoint, { add: (route) => void adminRoutes.push(route) })
   registry.publish('haraka', certStoresExtensionPoint, { add: (store) => void certStores.push(store) })
-  const storeDrivers = storeDriverRegistry()
-  registry.publish('haraka', storeDriversExtensionPoint, {
-    mailStore: (name, create) => void storeDrivers.mailStore.set(name, create),
-    blobStore: (name, create) => void storeDrivers.blobStore.set(name, create),
-    searchIndex: (name, create) => void storeDrivers.searchIndex.set(name, create),
-    notifier: (name, create) => void storeDrivers.notifier.set(name, create),
-  })
+  const extensions = options.extensions ?? []
+  const extensionServices = Object.assign({}, ...extensions.map((e) => e.boot?.(registry) ?? {})) as Record<
+    string,
+    ServiceFactory
+  >
 
   // --- plugins
   if (root !== null) {
@@ -302,7 +285,10 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   legacyLogger.add_log_methods(legacyServer, 'server')
   bindLegacy(server, { connection: legacyServer as never })
   const sessionOf = new WeakMap<object, SmtpSession>()
-  const table = createHookTable((txn) => sessionOf.get(txn) as never)
+  const table = createHookTable(
+    (txn) => sessionOf.get(txn) as never,
+    Object.assign({}, ...extensions.map((e) => e.hooks ?? {})),
+  )
   const pluginsText = await rawText(loader, 'plugins')
   // v3 kept the XCLIENT peers in config/xclient.hosts (xclient plugin); the session's built-in XCLIENT honours both
   const v3XclientHosts = ((await loader.raw('xclient.hosts', 'list')) ?? []) as readonly string[]
@@ -322,7 +308,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     root: pluginRoot,
     byValue: options.plugins ?? [],
     // built-in native plugins load only when config/plugins names them; the install's own file or npm package wins
-    builtins: await builtinPlugins(configDir, new Set(file.bindings.map((b) => b.plugin))),
+    builtins: await builtinPlugins(configDir, new Set(file.bindings.map((b) => b.plugin)), extensions),
     fallbackDirs: [bundledPluginsDir],
     config: (def, binding) => configOf(def, binding),
     legacy: async (_source, binding) => {
@@ -432,17 +418,8 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   let smtpDrivers = 0
   const builtin: Record<string, ServiceFactory> = {
     smtp: smtpService,
-    store: (c) => storeService(c, storeDrivers),
-    deliver: deliverService,
     outbound: outboundService(),
-    // CalDAV with D2's expander (expand, free-busy, time ranges beyond the index window); @haraka/jmap defaults to it
-    '@haraka/dav': async (c) => {
-      const [{ davService }, { recurrenceExpander }] = await Promise.all([
-        import('@haraka/dav'),
-        import('@haraka/groupware'),
-      ])
-      return davService({ expander: recurrenceExpander })(c)
-    },
+    ...extensionServices,
   }
   try {
     for (const name of serviceNames) {
@@ -587,7 +564,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     const given = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? ''
     if (sameSecret(given, adminToken)) return null
     // an s-auth web session (cookie with CSRF, or a session Bearer token) of a principal with the operator role
-    const web = registry.find(webAuthServiceRef)
+    const web = registry.find(operatorAuthRef)
     if (web) {
       const verified = await web.verifyRequest(request, client)
       if (verified.ok) return verified.principal.roles?.includes('operator') ? null : forbidden()
@@ -809,7 +786,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
 
 /**
  * Built-ins whose package is imported only when config/plugins names them: @haraka/mailauth adds ~25 MB to every
- * process that loads it, @haraka/dav the whole CalDAV/CardDAV server.
+ * process that loads it.
  */
 const lazyPlugins: Readonly<Record<string, () => Promise<AnyPluginDefinition>>> = {
   spf: async () => (await import('@haraka/mailauth')).spfCheck,
@@ -818,41 +795,53 @@ const lazyPlugins: Readonly<Record<string, () => Promise<AnyPluginDefinition>>> 
   dmarc: async () => (await import('@haraka/mailauth')).dmarcCheck,
   auth_results: async () => (await import('@haraka/mailauth')).authResultsPolicy,
   junk: async () => (await import('@haraka/mailauth')).junkPolicy,
-  junk_classify: async () => (await import('@haraka/deliver')).junkClassify,
-  imip: async () => (await import('@haraka/dav')).imipPlugin,
 }
 
 /**
- * Native plugins that ship with the server; each runs only when config/plugins names it. `names` (the plugins file's)
- * also limits which `lazyPlugins` are imported; without it every built-in is returned.
+ * Native plugins that ship with the server and its extensions; each runs only when config/plugins names it. `names`
+ * (the plugins file's) also limits which lazy built-ins are imported; without it every built-in is returned.
  */
 export const builtinPlugins = async (
   configDir: string | null,
   names?: ReadonlySet<string>,
+  extensions: readonly HarakaExtension[] = [],
 ): Promise<AnyPluginDefinition[]> => [
   // dkim_sign.ini keys_dir is relative to the config directory (library mode: ./config)
   dkimSignPlugin(configDir === null ? {} : { configDir }),
   ...(await Promise.all(
-    Object.entries(lazyPlugins)
+    [...Object.entries(lazyPlugins), ...extensions.flatMap((e) => Object.entries(e.plugins ?? {}))]
       .filter(([name]) => names?.has(name) ?? true)
       .map(([, load]) => load()),
   )),
   rspamdCheck,
-  rspamdLearn,
   clamavCheck,
   ...externalPlugins,
   ...bundledPlugins(),
 ]
 
-/** `config/services` lines name packages: their `service` export (or default export) is the factory. */
+/**
+ * `config/services` lines name packages: their `service` export (or default export) is the factory. A name the
+ * install cannot load is a suite service without haraka-suite, or a package to install.
+ */
 async function resolveFactory(name: string, root: string | null): Promise<ServiceFactory> {
+  if (SUITE_SERVICES.has(name))
+    throw new HarakaError('CONFIG_INVALID', `config/services names ${name}: install haraka-suite`)
   let url: string
   try {
     url = pathToFileURL(createRequire(path.join(root ?? process.cwd(), 'package.json')).resolve(name)).href
   } catch {
     url = name
   }
-  const mod = (await import(url)) as { service?: unknown; default?: unknown }
+  let mod: { service?: unknown; default?: unknown }
+  try {
+    mod = await import(url)
+  } catch (err) {
+    if ((err as { code?: string }).code !== 'ERR_MODULE_NOT_FOUND') throw err
+    throw new HarakaError(
+      'CONFIG_INVALID',
+      `config/services names ${name}, which is not installed: install haraka-suite (or ${name})`,
+    )
+  }
   const factory = mod.service ?? mod.default
   if (typeof factory !== 'function') throw new HarakaError('SERVICE_INVALID', `${name} exports no service factory`)
   return factory as ServiceFactory

@@ -9,7 +9,7 @@ import { type ChangeBeacon, type StoreService, storeServiceRef } from '@haraka/s
 import { createFts5SearchIndex, searchShardOf } from '@haraka/search-fts5'
 import { bounded, waitFor } from '@haraka/testing'
 import { startSharedStore, unixSocketPathMax } from '../src/store-service.ts'
-import { start } from './support.ts'
+import { start } from '../../haraka/test/support.ts'
 
 const quiet = createLogger({ sinks: [] }, { scope: 'supervisor' })
 const pipes = () => process.getActiveResourcesInfo().filter((r) => r === 'PipeWrap').length

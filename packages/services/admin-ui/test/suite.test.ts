@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createServer, type Server } from 'haraka'
+import type { Server } from 'haraka'
+import { createServer } from 'haraka-suite'
 
 // examples/suite serves the admin UI, the onboard API and autoconfig (a copy on OS-chosen ports, data in its temp dir).
 const repo = fileURLToPath(new URL('../../../../', import.meta.url))

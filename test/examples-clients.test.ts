@@ -40,7 +40,7 @@ test('the generated tailnet config carries the given name and addresses and pass
   assert.match(read('autoconfig.ini'), new RegExp(`^url=https://${NET.host}:58443/dav/$`, 'm'))
   assert.match(read('tls.ini'), new RegExp(`^cert=.*/\\.work/clients/tls/${NET.host}\\.crt$`, 'm'))
   const { stdout } = await run(process.execPath, [
-    path.join(repo, 'packages/kernel/haraka/src/cli.ts'),
+    path.join(repo, 'packages/kernel/suite/src/cli.ts'),
     'config',
     'check',
     '-c',

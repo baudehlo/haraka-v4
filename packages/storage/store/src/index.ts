@@ -60,7 +60,7 @@ export * from './sharing/memory-index.ts'
 export * from './sharing/driver.ts'
 export { DEFAULT_SHARING_CONFIG, type SharingConfig, accessKey } from './sharing/core.ts'
 export * from './sharing/service.ts'
-export * from './sharing/submission.ts'
+export * from '@haraka/core/submission'
 export { ACCOUNT_OPENS, onlyReplies } from './sharing/groupware-view.ts'
 export { mayFlag } from './sharing/mail-view.ts'
 

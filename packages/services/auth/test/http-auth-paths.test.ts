@@ -5,7 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import tls from 'node:tls'
 import { after, before, describe, test } from 'node:test'
-import { createServer, type LogRecord, type Server } from 'haraka'
+import type { LogRecord, Server } from 'haraka'
+import { createServer } from 'haraka-suite'
 
 // The HTTP auth paths of a composed server over TLS: JMAP's HTTP Basic (FINDINGS.md A4) and its WebSocket upgrade
 // (A5). 127.0.0.1 is not allowlisted here, so auto-ban counts it.

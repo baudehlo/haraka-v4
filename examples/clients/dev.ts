@@ -145,7 +145,7 @@ async function mailpitBanner(): Promise<string> {
 function startServer(t: Target, env: Record<string, string>): Promise<ReturnType<typeof spawn>> {
   fs.mkdirSync(t.work, { recursive: true })
   const log = fs.createWriteStream(t.logFile, { flags: 'a' })
-  const child = spawn(process.execPath, [path.join(repo, 'packages/kernel/haraka/src/cli.ts'), '-c', t.configDir], {
+  const child = spawn(process.execPath, [path.join(repo, 'packages/kernel/suite/src/cli.ts'), '-c', t.configDir], {
     cwd: repo,
     env: { ...process.env, ...env },
     stdio: ['ignore', 'pipe', 'pipe'],

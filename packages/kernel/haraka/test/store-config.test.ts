@@ -13,7 +13,7 @@ import {
   storeServiceRef,
 } from '@haraka/store'
 import { definePlugin } from 'haraka'
-import { createServer } from '../src/create-server.ts'
+import { createServer } from 'haraka-suite'
 import { firstProcess } from '../src/supervisor.ts'
 import { recordSink } from './support.ts'
 

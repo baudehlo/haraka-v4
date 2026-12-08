@@ -11,4 +11,4 @@ if [ ! -f /data/config/services ]; then
   for ip in ${HARAKA_PUBLIC_IPS:-}; do set -- "$@" --ip "$ip"; done
   node /app/packages/kernel/bundle/dist/cli.js quickstart "$HARAKA_DOMAIN" "$@"
 fi
-exec node /app/packages/kernel/haraka/dist/cli.js -c /data
+exec node /app/packages/kernel/suite/dist/cli.js -c /data
