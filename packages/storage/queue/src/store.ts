@@ -23,6 +23,9 @@ export interface QueueFilter {
 
 export type QueueState = 'ready' | 'deferred' | 'leased' | 'quarantined'
 
+/** A destination of a shared store: its id in that store, its key, or `'*'` for every destination. */
+export type QueueHintTarget = number | string
+
 export interface QueueStats {
   readonly items: number
   readonly bytes: number
@@ -83,6 +86,11 @@ export interface QueueStore {
   stats(signal?: Cancellable): Promise<QueueStats>
   /** Wake-ups when items become ready, so schedulers do not poll. */
   onReady(listener: (destination: Destination) => void): () => void
+  /**
+   * A wake-up from outside this process (a change feed): fires `onReady` for `target` when it has ready items. Stores
+   * shared by several processes implement it; `hintQueue` reaches every worker.
+   */
+  hint?(target: QueueHintTarget): Promise<void>
   close(): Promise<void>
 }
 

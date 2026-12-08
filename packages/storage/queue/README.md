@@ -10,6 +10,9 @@ deliver step lease from it.
   `release`/`quarantine`, the admin calls (`get`, `list`, `retryNow`, `remove`, `suspend`, `stats`) and `onReady`
   wake-ups. The contract (durability, leases, terminal events, no loss and no duplicates across crashes) is TSDoc on
   the interface.
+- Optional `hint(target)` for stores several processes share: a wake-up from outside (a change feed). `hintQueue(store,
+  target)` reaches every worker: a supervised worker sends a `QUEUE_HINT` message, which the supervisor passes to
+  every worker.
 - Terminal-event rule (`AttemptEnd`): every attempt reports each recipient once as `delivered`, `bounced` or
   `deferred`, or the item once as `delayed` after a `send_email` DELAY.
 - `createFsQueueStore`: one file per item and destination, state in the file name, a rename of the exact name read as
@@ -51,6 +54,7 @@ Each file is a 4-byte big-endian header length, a JSON header, then the raw mess
 ## Public API
 
 - `queueStoreRef` (`queue.store`): the `ServiceRef` the server provides.
+- `hintQueue(store, target)`, `QUEUE_HINT`, `isQueueHint`, `QueueHintMessage`, `QueueHintTarget`.
 - `queueStoresExtensionPoint` (`queue.stores`): register another queue store driver by name.
 - `outboundTransportsExtensionPoint` (`queue.outboundTransports`): register an `OutboundTransport`.
 - `createFsQueueStore(options)`, `FsQueueStore`, `FsQueueStoreOptions` (`dir`, `host`, `clock`, `log`, `fsync`,
