@@ -4,6 +4,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(lists): mailing lists service
+- feat(deliver): hand mailing lists their mail
+- feat(mailauth): reseal changed copies; DMARC lookup
+- feat(admin-ui): mailing list screens
+- feat(webmail): unsubscribe from list mail
+- feat(bundle): quickstart enables lists
 - feat: give each recipient a lane at RCPT
 - feat: split the queue step by recipient lane
 - feat: resolve lane hops via owner get_mx
