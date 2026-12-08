@@ -10,15 +10,16 @@ import {
   tempfail,
 } from '@haraka/core'
 import type { SmtpHooks } from '@haraka/smtp'
-import { SmtpClient } from '@haraka/outbound'
-import { failed, type Outcome, openDownstream } from './downstream.ts'
+import { hostList, type HostList, SmtpClient } from '@haraka/outbound'
+import { failed, type Outcome, openDownstream, TLS_MODES, type TlsMode } from './downstream.ts'
 import type { MxHost, OutboundHooks } from '@haraka/queue'
 
 /** One route: `[main]`, or a `[domain]` / `[user@domain]` section with `[main]` filling the keys it leaves out. */
 export interface ForwardRoute {
   readonly host: string
   readonly port: number
-  readonly enable_tls: boolean
+  /** v3 `tls`, else `enable_tls` (`true` opportunistic); unset in a route section, `[main]`'s applies. */
+  readonly tls?: TlsMode
   readonly enable_outbound: boolean
   readonly auth_user: string
   readonly auth_pass: string
@@ -26,6 +27,7 @@ export interface ForwardRoute {
 
 export interface ForwardConfig {
   readonly main: ForwardRoute & {
+    readonly tls: TlsMode
     readonly check_sender: boolean
     readonly check_recipient: boolean
     readonly one_message_per_rcpt: boolean
@@ -35,8 +37,8 @@ export interface ForwardConfig {
   readonly tls: {
     readonly rejectUnauthorized: boolean
     readonly minVersion?: 'TLSv1.2' | 'TLSv1.3'
-    readonly no_tls_hosts: readonly string[]
-    readonly force_tls_hosts: readonly string[]
+    readonly no_tls_hosts: HostList
+    readonly force_tls_hosts: HostList
   }
   readonly routes: ReadonlyMap<string, ForwardRoute>
 }
@@ -46,11 +48,20 @@ const bool = (v: unknown, fallback: boolean) =>
 const str = (v: unknown) => (v === undefined || v === '' ? undefined : String(v))
 const list = (v: unknown): readonly string[] => (Array.isArray(v) ? v.map(String) : v === undefined ? [] : [String(v)])
 
+/** v3 tls_socket.get_tls_mode: `tls` wins over the deprecated `enable_tls`; the schema refuses an unknown `tls`. */
+function tlsOf(section: Record<string, unknown>): TlsMode | undefined {
+  const tls = str(section.tls)
+  if (tls !== undefined) return tls.toLowerCase() as TlsMode
+  if (str(section.enable_tls) === undefined) return undefined
+  return bool(section.enable_tls, false) ? 'opportunistic' : 'none'
+}
+
 function route(section: Record<string, unknown>, base: ForwardRoute): ForwardRoute {
+  const tls = tlsOf(section)
   return {
     host: str(section.host) ?? base.host,
     port: section.port === undefined ? base.port : Number(section.port),
-    enable_tls: bool(section.enable_tls, base.enable_tls),
+    ...(tls && { tls }),
     enable_outbound: bool(section.enable_outbound, base.enable_outbound),
     auth_user: str(section.auth_user) ?? base.auth_user,
     auth_pass: str(section.auth_pass) ?? base.auth_pass,
@@ -71,10 +82,15 @@ export const forwardSchema: StandardSchemaV1<unknown, ForwardConfig> = {
       const t = ini.tls ?? {}
       const port = Number(m.port ?? 25)
       if (!Number.isInteger(port) || port < 1 || port > 65535) return { issues: [{ message: `bad port ${m.port}` }] }
+      for (const [name, section] of Object.entries(ini)) {
+        const tls = str(section.tls)
+        if (name !== 'tls' && tls !== undefined && !TLS_MODES.includes(tls.toLowerCase())) {
+          return { issues: [{ message: `bad tls=${tls} in [${name}]` }] }
+        }
+      }
       const main = route(m, {
         host: '',
         port,
-        enable_tls: false,
         enable_outbound: false,
         auth_user: '',
         auth_pass: '',
@@ -88,6 +104,7 @@ export const forwardSchema: StandardSchemaV1<unknown, ForwardConfig> = {
         value: {
           main: {
             ...main,
+            tls: main.tls ?? 'none',
             check_sender: bool(m.check_sender, false),
             check_recipient: bool(m.check_recipient, false),
             one_message_per_rcpt: bool(m.one_message_per_rcpt, false),
@@ -97,8 +114,8 @@ export const forwardSchema: StandardSchemaV1<unknown, ForwardConfig> = {
           tls: {
             rejectUnauthorized: bool(t.rejectUnauthorized, false),
             ...(minVersion === 'TLSv1.2' || minVersion === 'TLSv1.3' ? { minVersion } : {}),
-            no_tls_hosts: list(t.no_tls_hosts),
-            force_tls_hosts: list(t.force_tls_hosts),
+            no_tls_hosts: hostList(list(t.no_tls_hosts)),
+            force_tls_hosts: hostList(list(t.force_tls_hosts)),
           },
           routes,
         },

@@ -8,7 +8,7 @@ import { createServer, type Server } from 'haraka'
 import { type Sink, startSink, testCerts } from '../../../conformance/outbound/sink.ts'
 import { Client, recordSink } from '../../../packages/kernel/haraka/test/support.ts'
 import { createLogger, textSink } from '@haraka/core'
-import { SmtpClient } from '@haraka/outbound'
+import { hostList, SmtpClient } from '@haraka/outbound'
 import { tlsMode } from '../src/auth-proxy.ts'
 import { openDownstream } from '../src/downstream.ts'
 import { authBridgeSchema, authProxySchema, parseHost, proxyAuth, proxyDirectory } from '../src/index.ts'
@@ -193,11 +193,11 @@ describe('auth_proxy tls= (credentials only over TLS)', () => {
   it('goes on in cleartext when the peer refuses STARTTLS, without AUTH; required defers', async () => {
     const peer = await refusingPeer('454 4.7.0 TLS not available')
     try {
-      const route = { host: '127.0.0.1', port: peer.port, enable_tls: true, enable_outbound: false }
+      const route = { host: '127.0.0.1', port: peer.port, tls: 'opportunistic' as const, enable_outbound: false }
       const cfg = (force: string[]) =>
         ({
           main: { ...route, auth_user: '', auth_pass: '', connect_timeout: 5 },
-          tls: { rejectUnauthorized: false, no_tls_hosts: [], force_tls_hosts: force },
+          tls: { rejectUnauthorized: false, no_tls_hosts: hostList([]), force_tls_hosts: hostList(force) },
           routes: new Map(),
         }) as never
       const open = (force: string[], user = '') =>
