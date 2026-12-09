@@ -61,6 +61,8 @@ test('DKIM rotation: generate pending, activation refused until published, activ
   page,
 }) => {
   const domain = `${unique('rot')}.test`
+  // activation asks the zone's name servers, so the zone must exist
+  await publish([{ name: domain, type: 'SOA', value: 'ns1.example.test hostmaster.example.test 1 900' }])
   await page.goto('/admin/#/domains/new')
   await page.getByLabel('Domain name').fill(domain)
   await page.getByRole('button', { name: 'Create domain' }).click()

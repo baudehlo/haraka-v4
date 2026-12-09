@@ -635,6 +635,8 @@ describe('onboarding', () => {
     const s = await signedIn()
     const domain = `${unique('k')}.test`
     await s.directory.putDomain({ name: domain, tenant: null, kind: 'local' })
+    // activation asks the zone's name servers, so the zone must exist
+    suite.zone.publish(domain, 'SOA', 'ns1.example.test hostmaster.example.test 1 900')
     const first = await s.onboard.generateDkim(domain)
     assert.equal(first.state, 'active')
     assert.equal(first.bits, 2048)
