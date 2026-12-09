@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(cli): use https for the admin API with tls=true
+- fix(mcp): verify the local cert for config/me
 - fix(imap): imap.ini limits and IDLE timeout apply
 - fix: scaffolded native plugin test runs
 - fix: install plugins import haraka from server
