@@ -286,7 +286,20 @@ describe('bench/bulk inject', () => {
       const n = b.recipients.length
       // the first batch answers last, so concurrent batches' counts overlap
       if (b.recipients[0]?.email.startsWith('u0@')) await new Promise((r) => setTimeout(r, 50))
-      res.writeHead(200).end(JSON.stringify(req.url?.includes('inject/v1') ? { success_count: n } : { queued: n }))
+      // u4 and u12 are refused inside a 200 answer
+      const no = b.recipients.filter((r) => /^u(4|12)@/.test(r.email)).length
+      res.writeHead(200).end(
+        JSON.stringify(
+          req.url?.includes('inject/v1')
+            ? { success_count: n - no, errors: no ? ['bad recipient'] : [] }
+            : {
+                queued: n - no,
+                recipients: b.recipients.map((r) =>
+                  /^u4@/.test(r.email) ? { status: 'failed', error: 'queue busy' } : { status: 'queued' },
+                ),
+              },
+        ),
+      )
     })
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
     url = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`
@@ -304,7 +317,9 @@ describe('bench/bulk inject', () => {
       batch: 2,
       concurrency: 2,
     })
-    assert.equal(r.queued, 5)
+    assert.equal(r.queued, 4)
+    assert.equal(r.refused, 1)
+    assert.deepEqual(r.refusals, ['failed: queue busy'])
     assert.equal(r.retries, 2)
     assert.deepEqual(r.errors, [])
     assert.equal(seen[0]?.auth, 'Bearer tok')
@@ -345,8 +360,9 @@ describe('bench/bulk inject', () => {
       ],
       out,
     )
-    assert.deepEqual(JSON.parse(out.text).queued, 2)
+    assert.deepEqual(JSON.parse(out.text).queued, 1)
     assert.deepEqual(r.errors, ['500 no'])
+    assert.deepEqual(r.refusals, ['failed: bad recipient'])
     assert.deepEqual(seen[0]?.body.recipients, [{ email: 'u11@d5.outlook.example', name: 'u11' }])
     assert.equal(seen[0]?.body.content.text_body, inject.TEXT)
     assert.equal(seen[0]?.auth, undefined)

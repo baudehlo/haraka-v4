@@ -32,11 +32,21 @@ export function queued(server: Server, body: unknown): number {
   return (server === 'kumomta' ? b.success_count : b.queued) ?? 0
 }
 
+/** The recipients a response did not queue, as `status: error` lines (KumoMTA reports only its errors). */
+export function refusals(server: Server, body: unknown): string[] {
+  if (server === 'kumomta') return ((body as { errors?: unknown[] }).errors ?? []).map((e) => `failed: ${String(e)}`)
+  const rcpts = (body as { recipients?: { status: string; reason?: string; error?: string }[] }).recipients ?? []
+  return rcpts.filter((r) => r.status !== 'queued').map((r) => `${r.status}: ${r.error ?? r.reason ?? ''}`)
+}
+
 export interface InjectResult {
   readonly recipients: number
   readonly queued: number
   readonly retries: number
   readonly errors: readonly string[]
+  /** Recipients a 200 response did not queue: how many, and the first few reasons. */
+  readonly refused: number
+  readonly refusals: readonly string[]
   /** Epoch ms of the first request and after the last response. */
   readonly start: number
   readonly end: number
@@ -65,6 +75,7 @@ export async function inject(o: {
   let done = 0
   let retries = 0
   const errors: string[] = []
+  const refused: string[] = []
   const start = Date.now()
   const worker = async () => {
     while (next < end) {
@@ -83,8 +94,9 @@ export async function inject(o: {
         if (res instanceof Error) errors.push(res.message)
         else if (!res.ok) errors.push(`${res.status} ${await res.text()}`)
         else {
-          const n = queued(o.server, await res.json())
-          done += n
+          const body = await res.json()
+          done += queued(o.server, body)
+          refused.push(...refusals(o.server, body))
         }
         break
       }
@@ -97,6 +109,8 @@ export async function inject(o: {
     queued: done,
     retries,
     errors: errors.slice(0, 10),
+    refused: refused.length,
+    refusals: refused.slice(0, 10),
     start,
     end: stop,
     per_s: done / ((stop - start) / 1000),
