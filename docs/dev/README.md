@@ -30,8 +30,9 @@ directories; the directories group packages and do not change their names.
 
 Root tooling: `tools/` (gates), `bench/`, `conformance/`, `test/`, `examples/`, `docs/`.
 
-`docs/` holds the user guide (`guide/`), `METRICS.md`, `BENCHMARKS.md`, reference pages (`reference/`), plans for
-unbuilt work (`plans/`) and `OPEN-QUESTIONS.md`. A question that needs someone's decision goes in
+`docs/` holds the user guide (`guide/`), `METRICS.md`, `BENCHMARKS.md` and `BENCHMARKS-BULK.md`, reference pages
+(`reference/`), plans for unbuilt work (`plans/`) and `OPEN-QUESTIONS.md`. `npm run bench:html` writes each benchmark
+page's `.html` twin with charts (`tools/bench-html/`); `test/tools/bench-html.test.ts` fails when one is stale. A question that needs someone's decision goes in
 `OPEN-QUESTIONS.md`; when it is settled, delete the entry and write the reason as a code comment where the behaviour is.
 Behaviour belongs in the owning package's README; `test/doc-links.test.ts` checks every `docs/` path and relative
 Markdown link.
