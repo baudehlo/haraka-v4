@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- perf(bulk-inject): queue a request in one commit
+- feat(queue): add QueueStore.enqueueMany
+- fix(shaping): burst 50 ms of a rate, not 1 s
 - test(redis): pin the refused-AUTH read path
 - perf(queue-sqlite): wait for write lock off loop
 - perf(queue-sqlite): one write txn per round
