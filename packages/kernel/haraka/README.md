@@ -128,6 +128,10 @@ haraka -l | -o | -p <name> | -t <plugin|all> | --qlist | --qstat | --qunstick [d
 
 haraka-suite adds `haraka mcp`, `auth`, `blob`, `store verify` and `quickstart`.
 
+A command's stdout carries only what it prints, so JSON output (`--qstat`, `explain`, `-t --json`, `auth`, `mcp`)
+parses: the bins send `console` output of libraries (`@haraka/tld`, `@haraka/email-message` log at import) to stderr.
+The server (`-c <dir>` alone) keeps `console.log` on stdout, as v3 did.
+
 ## Configuration
 
 | File                         | Keys (defaults)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
