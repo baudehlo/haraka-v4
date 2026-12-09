@@ -106,15 +106,22 @@ const REFUSED_LOG_EVERY_MS = 60_000
 
 /**
  * A pool that waits while the server refuses connections. The pools of every process of every host add up, and above
- * `max_connections` the server refuses new ones while the others are busy; one frees within milliseconds. `query()`
- * connects through `connect()`, so every statement of the store waits here.
+ * `max_connections` the server refuses new ones until another process closes one: an idle client closes after
+ * `idleTimeoutMillis` (10 s). `query()` connects through `connect()`, so every statement of the store waits here.
  */
 class PatientPool extends pg.Pool {
   readonly #refused: (err: Error) => void
+  readonly #waiting = new Set<() => void>()
 
   constructor(config: pg.PoolConfig, refused: (err: Error) => void) {
     super(config)
     this.#refused = refused
+    // one waiter per released client, the longest waiting: each other one woken would ask the server for a
+    // connection it refuses
+    this.on('release', () => {
+      const [longest] = this.#waiting
+      longest?.()
+    })
   }
 
   override connect(): Promise<pg.PoolClient>
@@ -141,7 +148,18 @@ class PatientPool extends pg.Pool {
       } catch (err) {
         if (!REFUSED.has(String((err as { code?: unknown }).code)) || performance.now() + wait > deadline) throw err
         this.#refused(err as Error)
-        await new Promise((r) => setTimeout(r, wait * (0.5 + Math.random())))
+        // A client this pool releases holds a slot the server already gave: ask again at once. Callers that check
+        // out back to back (the outbound pollers) take a released client before any timer runs, so a caller
+        // retrying only on its timer asks the server, is refused, and never gets one.
+        await new Promise<void>((resolve) => {
+          const wake = () => {
+            clearTimeout(timer)
+            this.#waiting.delete(wake)
+            resolve()
+          }
+          const timer = setTimeout(wake, wait * (0.5 + Math.random()))
+          this.#waiting.add(wake)
+        })
       }
     }
   }

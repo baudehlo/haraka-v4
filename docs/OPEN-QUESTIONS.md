@@ -118,3 +118,14 @@ them "Not read yet".
 - Options: wire them through, with bounds so a setting cannot lift a parser limit without one; drop them from the
   schema.
 - Decides: Matt.
+
+### Postgres queue pools above max_connections
+
+The queue's pools of every process wait up to 30 s for a slot when the server refuses one (53300). A process holds an
+idle client for 10 s (pg's `idleTimeoutMillis`), so when the pools add up to more than `max_connections`, a process
+without a client can wait 10 s or more while others keep theirs: delivery slows, and a call that waits 30 s fails
+(a bulk-inject recipient answers `failed`, a queue scan retries). The README says to size the pools below the limit.
+
+- Options: keep (sizing is documented); a shorter idle timeout, or one a pool shortens after a refusal; a `[postgres]`
+  setting for it.
+- Decides: Matt.

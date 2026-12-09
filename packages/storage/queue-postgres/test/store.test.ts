@@ -92,6 +92,35 @@ test('a server out of connection slots makes the store wait for one, not fail', 
     }
   }))
 
+test('a call refused a connection takes the next one the store releases', async () =>
+  withQueue(async (ref) => {
+    // one connection allowed, and a caller that checks it out again the moment it is back, as the outbound pollers of
+    // a busy process do: the refused call must get it between two of those checkouts
+    const role = ref.schema.replace(/^/, 'r_')
+    await sql(ref, `CREATE ROLE ${role} LOGIN PASSWORD 'pw' CONNECTION LIMIT 1`)
+    await sql(ref, `GRANT CREATE ON DATABASE ${new URL(ref.url).pathname.slice(1) || 'postgres'} TO ${role}`)
+    const url = new URL(ref.url)
+    url.username = role
+    url.password = 'pw'
+    const store = await open({ ...ref, url: url.href }, { pool: { max: 4 }, log: logTo([]) })
+    let polling = true
+    const poller = (async () => {
+      while (polling) await store.stats()
+    })()
+    try {
+      const started = performance.now()
+      assert.equal((await store.enqueue(request({ rcpts: ['a@x.example'] }))).length, 1)
+      assert.ok(performance.now() - started < 10_000, 'waited for a slot of another process')
+    } finally {
+      polling = false
+      await poller
+      await store.close()
+      await sql(ref, `DROP SCHEMA ${ref.schema} CASCADE`)
+      await sql(ref, `DROP OWNED BY ${role}`)
+      await sql(ref, `DROP ROLE ${role}`)
+    }
+  }))
+
 test('a call whose transaction committed resolves even when its wake-up after the commit fails', async () =>
   withQueue(async (ref) => {
     const lines: string[] = []

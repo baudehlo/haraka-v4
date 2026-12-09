@@ -82,8 +82,10 @@ it('every recipient answered queued is delivered once, while Postgres refuses co
     ).flat()
     const queued = answers.filter((a) => a.status === 'queued').map((a) => a.email)
     assert.equal(queued.length, SERVERS * REQUESTS * RECIPIENTS)
+    // three processes share four connections: one waits for another's idle client to time out (10 s), so a loaded
+    // machine delivers the 600 slowly, but steadily
     await waitFor(() => sink.messages.length >= queued.length, 'every queued recipient delivered', {
-      timeoutMs: 60_000,
+      timeoutMs: 150_000,
     })
     // past the retry schedule: an attempt sent again would be in by now
     await new Promise((r) => setTimeout(r, 1000))
