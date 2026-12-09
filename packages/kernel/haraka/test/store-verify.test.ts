@@ -63,6 +63,19 @@ describe('haraka store verify', () => {
     assert.equal((await run(['store', 'verify', '-c', root])).code, 0)
   })
 
+  it('answers 404 naming an unknown account', async () => {
+    const res = await fetch(`http://127.0.0.1:${server.http?.port}/api/v1/store/verify?account=alice&account=ghost`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer t0k3n' },
+    })
+    assert.equal(res.status, 404)
+    assert.deepEqual(await res.json(), { type: 'not-found', detail: 'no account ghost' })
+    await assert.rejects(
+      run(['store', 'verify', 'ghost', '-c', root]),
+      /^Error: admin API answered 404: no account ghost$/,
+    )
+  })
+
   it('answers 404 and 405 off its one route', async () => {
     const base = `http://127.0.0.1:${server.http?.port}/api/v1/store`
     const auth = { authorization: 'Bearer t0k3n' }

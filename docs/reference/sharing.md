@@ -401,6 +401,7 @@ Invariants the suite checks besides the rows (one test each):
    ones.
 8. A grant to an individual creates a ShareNotification (JMAP) for it; a revocation too.
 9. Deleting a principal removes its entries everywhere (`forgetPrincipal`); its id never regains access.
+   `deletePrincipal` also deletes its account with the shares it granted; a legal hold refuses first.
 10. Messages a sharee appends count against the owner's quota; a cross-account copy stores no new blob.
 11. An admin who sets grants through the admin API still cannot open the account's data.
 12. Removing B from a group revokes B's access within `membership_ttl` with no ACL change.

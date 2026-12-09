@@ -36,8 +36,11 @@ export async function admin(dir: string, io: V3Io, route: string, method = 'GET'
       const cause = err.cause instanceof Error ? ` (${err.cause.message})` : ''
       throw new Error(`cannot reach the admin API at ${url}: ${err.message}${cause}`)
     })
-    if (!res.ok) throw new Error(`admin API answered ${res.status}`)
-    return await res.json()
+    if (!res.ok) {
+      const detail = ((await res.json().catch(() => null)) as { detail?: unknown } | null)?.detail
+      throw new Error(`admin API answered ${res.status}${typeof detail === 'string' ? `: ${detail}` : ''}`)
+    }
+    return res.status === 204 ? null : await res.json()
   } finally {
     await client.close()
   }

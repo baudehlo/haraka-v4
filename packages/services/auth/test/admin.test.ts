@@ -3,7 +3,10 @@ import { after, before, describe, test } from 'node:test'
 import { AdminApi, type BanAdmin, SessionStore, SqlKeyValueStore, WebAuth } from '@haraka/auth'
 import type { AccountId, DomainName, PrincipalId, TenantId } from '@haraka/core'
 import { createInProcessNotifier, createMemoryBlobStore, createMemoryDriver, createStoreService } from '@haraka/store'
+import { CAST } from '../../../../conformance/sharing/principals.ts'
+import { memorySharingHarness, openWorld } from '../../../../conformance/sharing/world.ts'
 import { fixtureIndexer } from '../../../../conformance/store/fixture-index.ts'
+import { collect } from '../../../../conformance/store/kit.ts'
 import { authenticator, type Fixture, fixture, testLog, view } from './support.ts'
 
 let f: Fixture
@@ -496,5 +499,89 @@ describe('with the store composed', () => {
       await mail.close()
     }
     assert.equal((await post({ name: 'crew', kind: 'group', tenant: 'acme' })).account, null)
+  })
+  test('deleting a principal deletes its account and its shares; a legal hold refuses with 409', async () => {
+    let held = true
+    const w = await openWorld(
+      memorySharingHarness,
+      {},
+      {
+        held: async () => held,
+        keepMessages: async () => {},
+        keepObjects: async () => {},
+      },
+    )
+    const kv = new SqlKeyValueStore(f.db)
+    const { auth } = authenticator(f.dir, { tokens: [sessions.verifier()] })
+    const webAuth = new WebAuth({ authenticator: auth, sessions, kv, cookieMaxAgeSeconds: 3600 })
+    const withStore = new AdminApi({ directory: f.dir, webAuth, store: () => w.store, sharing: () => w.sharing })
+    const send = async (method: string, path: string, body?: unknown) => {
+      const res = await withStore.handle(
+        new Request(`${ORIGIN}/api/v1/directory/${path}`, {
+          method,
+          headers: { authorization: `Bearer ${tokens.root}`, 'content-type': 'application/json' },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        }),
+      )
+      return { status: res.status, json: res.status === 204 ? null : ((await res.json()) as Record<string, unknown>) }
+    }
+    try {
+      const created = await send('POST', 'principals', { name: 'gwen', emails: ['gwen@acme.example'], tenant: 'acme' })
+      assert.equal(created.status, 201, JSON.stringify(created.json))
+      const gwen = created.json as { id: string; account: AccountId }
+      const mail = await w.store.open(gwen.account)
+      await mail.setAcl((await mail.mailboxes())[0]?.id as never, { identifier: CAST.bob.id, rights: 'lr' })
+      await mail.close()
+      const inBob = await w.store.open('bob' as AccountId)
+      await inBob.setAcl((await inBob.mailboxes())[0]?.id as never, { identifier: gwen.id, rights: 'lr' })
+      await inBob.close()
+
+      assert.deepEqual(await send('DELETE', `principals/${gwen.id}`), {
+        status: 409,
+        json: { type: 'conflict', status: 409, detail: `cannot delete gwen: account ${gwen.account} is on legal hold` },
+      })
+      assert.equal((await send('GET', `principals/${gwen.id}`)).status, 200)
+      assert.ok((await collect(w.parts.driver.accounts())).includes(gwen.account))
+
+      held = false
+      assert.equal((await send('DELETE', `principals/${gwen.id}`)).status, 204)
+      assert.equal((await send('GET', `principals/${gwen.id}`)).status, 404)
+      assert.ok(!(await collect(w.parts.driver.accounts())).includes(gwen.account))
+      assert.deepEqual(await w.parts.index.entriesOf(gwen.account), [])
+      assert.deepEqual(await w.parts.index.find([gwen.id as PrincipalId], null), [])
+    } finally {
+      await w.close()
+    }
+  })
+  test('a principal the writable directory does not hold keeps its store data', async () => {
+    const w = await openWorld(memorySharingHarness)
+    const ldap = {
+      id: 'ldap:42' as PrincipalId,
+      kind: 'individual',
+      name: 'lee@acme.example',
+      tenant: 'acme' as TenantId,
+      account: 'ldap-42' as AccountId,
+      emails: ['lee@acme.example'],
+      disabled: false,
+    }
+    // a routed directory returns its LDAP principals, but only its SQL directory takes writes
+    const routed = view(f.dir, { principal: async (id: PrincipalId) => (id === ldap.id ? ldap : f.dir.principal(id)) })
+    const kv = new SqlKeyValueStore(f.db)
+    const { auth } = authenticator(f.dir, { tokens: [sessions.verifier()] })
+    const webAuth = new WebAuth({ authenticator: auth, sessions, kv, cookieMaxAgeSeconds: 3600 })
+    const withStore = new AdminApi({ directory: routed, webAuth, sharing: () => w.sharing })
+    try {
+      await w.store.ensureAccount(ldap.account)
+      const res = await withStore.handle(
+        new Request(`${ORIGIN}/api/v1/directory/principals/${encodeURIComponent(ldap.id)}`, {
+          method: 'DELETE',
+          headers: { authorization: `Bearer ${tokens.root}` },
+        }),
+      )
+      assert.deepEqual([res.status, ((await res.json()) as { type: string }).type], [405, 'read-only-directory'])
+      assert.ok((await collect(w.parts.driver.accounts())).includes(ldap.account))
+    } finally {
+      await w.close()
+    }
   })
 })

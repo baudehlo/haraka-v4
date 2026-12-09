@@ -481,6 +481,16 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
       }
       await core.index.removeGrantee(principal, signal)
     },
+
+    async deletePrincipal(principal, account, signal) {
+      if (account) {
+        // the mail store asks the legal hold first; the index rows go last so a refusal leaves every share listed
+        await store.deleteAccount(account, signal)
+        await groupware.deleteAccount(account, signal)
+        await core.index.removeAccount(account, signal)
+      }
+      await service.forgetPrincipal(principal, signal)
+    },
   }
   return service
 }
