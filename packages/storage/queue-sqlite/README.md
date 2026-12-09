@@ -16,7 +16,9 @@ server uses it when `queue.ini [main] store = sqlite`; the file queue stays the 
   outcomes) run as one transaction once it has the lock, each in a savepoint, so one that fails undoes only itself.
 - Leases carry a token, an expiry and their holder (`pid@process start`). An expired lease ends as one `deferred` for
   the lost attempt; at open, the leases of a process that is gone (a crashed worker, an earlier run of a container's
-  pid 1) are taken back at once instead of after their expiry.
+  pid 1) are taken back at once instead of after their expiry. `lease` looks for expired leases when one of the
+  process's own is due and otherwise at most once a second, so another process's expired lease may wait up to a
+  second for it (the timers and `ready()` take it back when due).
 - `onReady` fires for enqueues, releases, retries, resumes, and items that become due. No polling: each process arms
   one timer on the next due time in the file (next attempt, lease expiry, suspension end). Changes another process
   makes are seen at its next wake or at the next `ready()`, which the schedulers call on their poll.

@@ -71,6 +71,12 @@ const CHECKPOINT_COMMITS = 200
 /** A body blob without a row this old is an orphan of a crash between the blob commit and the row commit. */
 const SWEEP_GRACE_MS = 3_600_000
 const SWEEP_EVERY_MS = 6 * 3_600_000
+/**
+ * How long `lease` goes without looking for expired leases, unless one of this process's own is due. Every read of the
+ * shared file starts a read transaction that reloads pages another process changed; a look per lease cost about 5 %
+ * of a busy worker's CPU. The timers (`#wake`) and `ready()` still expire leases when they are due.
+ */
+const EXPIRE_EVERY_MS = 1000
 const MAX_TIMER_MS = 2 ** 31 - 1
 const SAFE_ID = /^[A-Za-z0-9.-]+$/
 const SQLITE_BUSY = 5
@@ -349,6 +355,8 @@ export class SqliteQueueStore implements QueueStore {
   #timerAt = Number.POSITIVE_INFINITY
   #sweep: Promise<void> | undefined
   #commits = 0
+  /** When `lease` next looks for expired leases. */
+  #expireAt = 0
   readonly #writes: Write[] = []
   #writing: Promise<void> | undefined
   #closed = false
@@ -633,6 +641,7 @@ export class SqliteQueueStore implements QueueStore {
   async #expire(now: number, a: After): Promise<boolean> {
     const s = this.#stmts
     const rows = s.expired.all(now, BATCH) as unknown as ItemRow[]
+    this.#expireAt = rows.length === BATCH ? now : now + EXPIRE_EVERY_MS
     if (rows.length === 0) return false
     await this.#tx(() => {
       for (const row of rows) {
@@ -839,7 +848,7 @@ export class SqliteQueueStore implements QueueStore {
       const now = this.#clock.now()
       const a = after()
       const s = this.#stmts
-      await this.#expire(now, a)
+      if (now >= this.#expireAt) await this.#expire(now, a)
       const dest = s.destByKey.get(destKey(destination)) as { id: number; wait_next: number | null } | undefined
       const leases: Lease[] = []
       if (dest && limit > 0 && this.#suspendedUntil(destination, now) === undefined) {
@@ -854,7 +863,10 @@ export class SqliteQueueStore implements QueueStore {
           leases.push({ item, token: row.lease_token as string, expiresAt })
           this.#itemLog(item).debug(`leased for attempt ${item.attempts + 1}`, { expiresAt })
         }
-        if (rows.length) this.#armAt(expiresAt)
+        if (rows.length) {
+          this.#armAt(expiresAt)
+          this.#expireAt = Math.min(this.#expireAt, expiresAt)
+        }
         a.announce.delete(dest.id)
       }
       await this.#settle(a)

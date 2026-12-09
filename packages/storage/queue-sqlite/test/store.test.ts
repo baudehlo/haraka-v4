@@ -193,6 +193,32 @@ test('enqueueMany writes one body blob for the batch, removed with its last item
     }
   }))
 
+test("lease() takes back another process's expired lease within a second of its expiry", async () =>
+  withDir(async (dir) => {
+    const clock = testClock()
+    const log = new EventLog()
+    const store = await open({ dir, clock, onAttemptEnd: log.onAttemptEnd })
+    const peer = await open({ dir, clock })
+    try {
+      const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+      await peer.lease(remote('x.example'), 1, 60_000)
+      clock.advance(59_500)
+      assert.deepEqual(await store.lease(remote('y.example'), 1, 60_000), [])
+      clock.advance(501)
+      assert.deepEqual(await store.lease(remote('x.example'), 1, 60_000), [], 'looked less than a second ago')
+      clock.advance(500)
+      const [again] = await store.lease(remote('x.example'), 1, 60_000)
+      assert.equal(again?.item.attempts, 1)
+      assert.deepEqual(
+        log.of((item as QueueItem).id).map((e) => [e.event, e.attempt]),
+        [['deferred', 1]],
+      )
+    } finally {
+      await peer.close()
+      await store.close()
+    }
+  }))
+
 test('a newer schema is refused', async () =>
   withDir(async (dir) => {
     const db = new DatabaseSync(path.join(dir, 'queue.sqlite'))
