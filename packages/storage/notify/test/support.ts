@@ -1,10 +1,17 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import path from 'node:path'
+import { after } from 'node:test'
 import { waitFor } from '@haraka/testing'
 import { withoutCoverage } from '../../../../conformance/lib/spawn.ts'
 import type { WireBeacon } from '../src/subscriptions.ts'
 
 const fixture = (name: string) => path.join(import.meta.dirname, 'fixtures', name)
+
+// a test that failed before closing its peers leaves them running, and their IPC channels keep this runner alive
+const running = new Set<ChildProcess>()
+after(() => {
+  for (const child of running) child.kill('SIGKILL')
+})
 
 export interface Peer {
   readonly child: ChildProcess
@@ -19,6 +26,8 @@ export async function startPeer(script: string, config: unknown): Promise<Peer> 
     // the hub is killed -9 in the IPC test
     env: withoutCoverage(process.env),
   })
+  running.add(child)
+  child.once('exit', () => running.delete(child))
   const got: WireBeacon[] = []
   let ready = false
   child.on('message', (m: { ready?: boolean; got?: WireBeacon }) => {

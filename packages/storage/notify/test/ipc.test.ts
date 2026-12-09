@@ -137,6 +137,17 @@ describe('ipc notifier', () => {
 })
 
 describe('ipc notifier across processes', () => {
+  it('a hub and a peer exit when the test process goes away', async () => {
+    const sock = await socketPath()
+    const hub = await startPeer('hub.ts', { socketPath: sock })
+    const peer = await startPeer('peer.ts', { driver: 'ipc', options: { socketPath: sock } })
+    for (const p of [peer, hub]) {
+      // what a child sees when a failed or killed test run ends without closing it
+      p.child.disconnect()
+      await waitFor(() => p.child.exitCode !== null, 'exit')
+    }
+  })
+
   it('delivers between processes and across a kill -9 of the hub', async () => {
     const sock = await socketPath()
     const config = { driver: 'ipc', options: { socketPath: sock } }

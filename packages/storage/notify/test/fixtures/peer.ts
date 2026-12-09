@@ -18,5 +18,7 @@ if (import.meta.main) {
       process.disconnect()
     }
   })
+  // a test that failed before `close` leaves its peers behind; the redis driver would reconnect forever
+  process.on('disconnect', () => process.exit())
   process.send?.({ ready: true })
 }
