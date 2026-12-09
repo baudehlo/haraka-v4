@@ -417,6 +417,16 @@ describe('list bounces', () => {
 })
 
 describe('list engine seams', () => {
+  it('tells members, subscribers, owners and moderators from others (members-only archives)', async () => {
+    const s = await open({ moderators: ['mod@example.com'] })
+    await s.store.setStatus(LIST.id, 'sub@remote.test', 'active')
+    await s.store.setStatus(LIST.id, 'alice@example.com', 'unsubscribed')
+    for (const a of ['Bob@remote.test', 'sub@remote.test', 'owner@example.com', 'mod@example.com'])
+      assert.equal(await s.engine.member(LIST.id, ['x@else.test', a]), true, a)
+    for (const a of ['alice@example.com', 'x@else.test']) assert.equal(await s.engine.member(LIST.id, [a]), false, a)
+    assert.equal(await s.engine.member('p-other' as PrincipalId, ['owner@example.com']), false)
+  })
+
   it('knows its lists, and drops mail for one that stopped being a mailing list', async () => {
     const s = await open()
     assert.equal(await s.engine.has(LIST.id), true)

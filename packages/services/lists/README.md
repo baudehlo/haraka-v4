@@ -32,9 +32,18 @@ before.
 - Bounces: an RFC 3464 report with `Action: failed` and a 5.x.x status to a member's VERP address counts a hard bounce;
   `bounce_limit` of them within `bounce_window` disable the member. Delay notices and auto-replies count nothing.
 - Archive: with `archive` set to a shared mailbox's address, each post is stored there too; share that mailbox with
-  the list principal so members read it over IMAP, JMAP or webmail.
+  the list principal so members read it over IMAP, JMAP or webmail. A post with `X-No-Archive: yes` is not stored.
+- Web archive (`archiveAccess`: `off`, `members` or `public`): server-rendered pages at
+  `/lists/<list address>/archive/` read that mailbox's INBOX: months, a month's threads (RFC 5256 REFERENCES), a
+  thread, a message at `msg/<Message-ID>`, search through the store's search index, and `<YYYY-MM>.mbox` (mboxrd).
+  `members` takes the `/auth` session cookie (the webmail sign-in) of a member, subscriber, owner or moderator.
+  Addresses are shortened (`al…@example.com`) on every page and, for a public archive, in the mbox too (Message-ID
+  fields excepted). HTML posts go through the webmail's sanitiser into a sandboxed frame: no scripts, no remote images.
+  Pages carry an ETag from the mailbox's MODSEQ and no scripts. Posts stored with `X-No-Archive: yes` are not shown.
+  With the web archive on, `List-Archive` points to it and each post gets an RFC 5064 `Archived-At` permalink (a post
+  without a Message-ID gets one); with it off, `List-Archive` points to the webmail.
 - HTTP: `/lists/unsubscribe` (one-click `POST`), `/lists/confirm`, `/lists/subscribe` (public; a `GET` never changes
-  anything), and the operator API `/api/v1/lists` (settings, subscribers, held posts) for the admin UI. The pages set
+  anything), `/lists/<list address>/archive/` (`GET` only), and the operator API `/api/v1/lists` (settings, subscribers, held posts) for the admin UI. The pages set
   no cookie, so they carry no CSRF token; a `POST` to `/lists/confirm` or `/lists/subscribe` with another site's
   `Origin` or `Sec-Fetch-Site` gets 403, as the sign-in form does. One-click unsubscribe takes any origin (RFC 8058).
 
@@ -45,6 +54,8 @@ before.
 - `createRequestLimiter({ kv, log, limits })` → `RequestLimiter`; pass the same one to the engine and the public pages.
 - `ListStore` on an `@haraka/auth` `SqlDb` (`migrateLists` first): its own `list_*` tables and version.
 - `listSettings(input, base)`, `listsPublicHandler`, `listsAdminHandler`, `ListMessage`, `hardBounce`, `listMac`.
+- `listsArchiveHandler({ engine, store, directory, mail, viewer })` → the `archive` option of `listsPublicHandler`;
+  `viewer` returns the signed-in reader's addresses. `ArchiveMailbox` reads an archive from a `StoreService`.
 
 ## Configuration
 
@@ -53,7 +64,7 @@ before.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `[main] url` | `https://<me>` | HTTPS origin of the unsubscribe and confirmation pages |
+| `[main] url` | `https://<me>` | HTTPS origin of the unsubscribe, confirmation and archive pages |
 | `[main] bounce_limit` | `3` | Hard bounces that disable a member |
 | `[main] bounce_window` | `30d` | The count starts over after this long without a bounce |
 | `[main] max_held` | `1000` | Held posts per list |
@@ -67,10 +78,15 @@ before.
 
 ## Standards
 
-RFC 2369, RFC 2919, RFC 8058, RFC 3834, RFC 3464, RFC 8617 (ARC), RFC 9989 (DMARC), RFC 5233.
+RFC 2369, RFC 2919, RFC 8058, RFC 3834, RFC 3464, RFC 8617 (ARC), RFC 9989 (DMARC), RFC 5233, RFC 5064
+(Archived-At), RFC 5256 (threads), RFC 4155 (mbox).
 
 ## Limits and gaps
 
 - Settings and moderation in the API are for operators; tenant admins do not reach them yet.
 - Each member's copy is its own queue item (VERP), signed and sealed on its own.
 - A mailing list nested in a group expands as a plain list through the group.
+- The web archive groups posts by the UTC month they reached the archive. It lists attachments without serving them,
+  and shows no `cid:` images. A part over 1 MiB is shown cut; the mbox has all of it.
+- The session cookie is `SameSite=Strict`: a members-only archive link opened from a mail app asks to sign in once;
+  the page links back to itself, and that click carries the cookie.

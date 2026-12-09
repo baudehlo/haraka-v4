@@ -17,7 +17,11 @@
     "@haraka/core": "*",
     "@haraka/deliver": "*",
     "@haraka/message-index": "*",
-    "@haraka/queue": "*"
+    "@haraka/queue": "*",
+    "@haraka/store": "*",
+    "@haraka/webmail": "*",
+    "dompurify": "^3.5.0",
+    "jsdom": "^31.0.1"
   },
   "files": [
     "src",

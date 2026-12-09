@@ -9,7 +9,8 @@
     "node": ">=24.22"
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./sanitise": "./src/sanitise.ts"
   },
   "scripts": {
     "build:ui": "node src/build.ts",

@@ -82,6 +82,8 @@ export interface ListEngine extends MailingLists {
   ): Promise<{ readonly list: PrincipalId; readonly address: string; readonly action: ConfirmAction } | null>
   /** RFC 8058 one-click: unsubscribes `address` when `mac` is the one its copies carried. */
   unsubscribe(list: PrincipalId, address: string, mac: string, signal?: Cancellable): Promise<boolean>
+  /** One of `addresses` gets the list's posts, or owns or moderates it: who reads a members-only archive. */
+  member(list: PrincipalId, addresses: readonly string[], signal?: Cancellable): Promise<boolean>
 }
 
 const DAY = 86_400_000
@@ -602,6 +604,15 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
       await o.store.setStatus(list, a, 'unsubscribed', signal)
       o.log.info(`${a}: unsubscribed from ${list} (one-click)`)
       return true
+    },
+
+    async member(list, addresses, signal) {
+      const s = await o.store.settings(list, signal)
+      if (!s) return false
+      const wanted = addresses.map((a) => a.toLowerCase())
+      if (wanted.some((a) => s.owners.includes(a) || s.moderators.includes(a))) return true
+      const all = await roster(await principalOf(list, signal), s, null, signal)
+      return wanted.some((a) => all.includes(a))
     },
   }
 

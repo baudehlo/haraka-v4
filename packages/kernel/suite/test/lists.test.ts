@@ -64,6 +64,7 @@ before(async () => {
     })
   const alice = await person('alice')
   await person('owner')
+  await person('archive')
   const list = await directory.admin.upsertPrincipal({
     kind: 'list',
     name: 'team',
@@ -79,7 +80,10 @@ before(async () => {
   await migrateLists(listsDb)
   const store = new ListStore(listsDb)
   await store.putSettings(
-    listSettings({ owners: ['owner@local.test'], subjectPrefix: '[team]' }, listSettingsDefaults(team)),
+    listSettings(
+      { owners: ['owner@local.test'], subjectPrefix: '[team]', archive: 'archive@local.test', archiveAccess: 'public' },
+      listSettingsDefaults(team),
+    ),
   )
   await store.setStatus(team, 'far@remote.test', 'active')
   await listsDb.close()
@@ -220,6 +224,33 @@ describe('mailing lists end to end (SMTP in, queue out)', () => {
     await send('alice@local.test', 'team@local.test', 'From: alice@local.test\nSubject: Fourth\n\nHello.')
     await waitFor(async () => (await inbox('alice')).includes('Fourth'), 'the fourth post')
     assert.equal((await remote('far@remote.test')).length, before)
+  })
+  it('archive: a post is read on the web at its Archived-At permalink, and listed in its month', async () => {
+    await send(
+      'alice@local.test',
+      'team@local.test',
+      'From: Alice <alice@local.test>\nSubject: Archived\nMessage-ID: <arch1@local.test>\n\nKeep this one.',
+    )
+    const copy = await waitFor(async () => {
+      const t = await inbox('alice')
+      return t.includes('Archived') && t
+    }, 'the member copy')
+    const link =
+      /\nArchived-At: <https:\/\/mail\.local\.test(\/lists\/team@local\.test\/archive\/msg\/arch1@local\.test)>/.exec(
+        copy as string,
+      )?.[1] as string
+    assert.ok(link, copy as string)
+    const page = await waitFor(async () => {
+      const res = await fetch(`http://127.0.0.1:${s.http}${link}`)
+      const text = await res.text()
+      return res.status === 200 && text
+    }, 'the archived post')
+    assert.match(page as string, /<h1>\[team\] Archived<\/h1>/)
+    assert.match(page as string, /Keep this one\./)
+    assert.match(page as string, /Alice &lt;al…@local\.test&gt;/)
+    const month = new Date().toISOString().slice(0, 7)
+    const index = await fetch(`http://127.0.0.1:${s.http}/lists/team@local.test/archive/${month}`)
+    assert.match(await index.text(), /\/msg\/arch1@local\.test">\[team\] Archived<\/a>/)
   })
 })
 

@@ -10,6 +10,6 @@ export { MISSING_DOMAIN, MISSING_MAILBOX, parseAddresses, SYNTAX_ERROR } from '.
 export { baseSubject } from './subject.ts'
 export { casemap, asciiCasemap } from './collation.ts'
 export { decodeWords } from './encoded-word.ts'
-export { htmlToText } from './text.ts'
+export { decodeText, htmlToText } from './text.ts'
 export { dateZone, parseDate } from './date.ts'
 export { messageIds } from './keys.ts'
