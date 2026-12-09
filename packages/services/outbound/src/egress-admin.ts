@@ -1,4 +1,4 @@
-import { createServiceRef } from '@haraka/core'
+import { type Cancellable, createServiceRef } from '@haraka/core'
 import type { Destination } from '@haraka/queue'
 import { ShapingError } from './shaping.ts'
 import type { TrafficShaper } from './traffic.ts'
@@ -23,8 +23,11 @@ export type ShapingView = ReturnType<TrafficShaper['snapshot']>
 export interface EgressAdmin {
   /** Null while traffic shaping is off (`outbound.ini [shaping] enabled`). */
   view(): ShapingView | null
-  /** The MX site of a remote destination, when this process has resolved it already. */
-  siteOf(destination: Destination): string | null
+  /**
+   * The MX site of a remote destination, looked up through outbound's site cache when this process has not resolved it
+   * yet (as delivery would), so every worker answers the same; null while traffic shaping is off.
+   */
+  siteOf(destination: Destination, signal?: Cancellable): Promise<string | null>
   /** An override from the request body (`parseOverrideRequest`); throws `ShapingError` on a bad one. */
   setOverride(body: unknown): Promise<ShapingOverride>
   clearOverride(id: string): Promise<boolean>
@@ -63,7 +66,10 @@ export function egressAdmin(o: {
   }
   return {
     view: () => o.shaper()?.snapshot() ?? null,
-    siteOf: (d) => o.shaper()?.siteOf(o.relay(d)) ?? null,
+    async siteOf(d, signal) {
+      const shaper = o.shaper()
+      return shaper ? (await shaper.sites.resolve(o.relay(d), signal)).id : null
+    },
     async setOverride(body) {
       const r = parseOverrideRequest(body)
       known(r.source)

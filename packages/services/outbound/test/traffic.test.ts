@@ -407,18 +407,4 @@ describe('TrafficShaper', () => {
     assert.equal(b?.quarantined, null, 'an ended quarantine is not shown')
     s.close()
   })
-
-  it('knows the site of a resolved destination without a lookup', async () => {
-    const s = new TrafficShaper({
-      dns: zoneResolver({ 'g.test': { MX: [{ exchange: 'mx.g.test', priority: 10 }] } }),
-      shaping: compileShaping([]),
-      backend: manual(),
-      log,
-    })
-    const d = { class: 'remote', domain: 'g.test', transport: 'smtp', relay: null }
-    assert.equal(s.siteOf(d), null)
-    await s.sites.resolve(d)
-    assert.equal(s.siteOf(d), 'mx:mx.g.test')
-    s.close()
-  })
 })

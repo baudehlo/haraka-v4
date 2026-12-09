@@ -2,7 +2,6 @@ import { BOUNCE_CATEGORIES, type BounceCategory, type TenantId } from '@haraka/c
 import { type EgressAdmin, ShapingError } from '@haraka/outbound'
 import {
   checkBounceReason,
-  type Destination,
   GROUP_BY,
   type QueueFilter,
   type QueueGroup,
@@ -95,11 +94,30 @@ interface SiteGroup extends QueueGroup {
   readonly domains: readonly string[]
 }
 
+/** MX lookups one site view runs at once: a cold cache over thousands of domains must not flood the resolver. */
+export const SITE_LOOKUPS = 16
+
+/** `fn` over `items`, at most `limit` at a time, the results in order. */
+async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = []
+  let next = 0
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++
+      out[i] = await fn(items[i] as T)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  return out
+}
+
 /**
- * The remote domain groups of `filter` folded into MX sites, as this worker resolved them (a domain it has not
- * looked up yet is under the null site). Reads at most SITE_SCAN domain groups; `truncated` says there were more.
+ * The remote domain groups of `filter` folded into MX sites. A domain outbound has not resolved yet is looked up
+ * through its site cache (SITE_LOOKUPS at a time), so the view does not depend on which worker answers, and a site
+ * action takes exactly the domains the view shows. Reads at most SITE_SCAN domain groups; `truncated` says there
+ * were more.
  */
-async function siteGroups(
+export async function siteGroups(
   q: QueueStore,
   egress: EgressAdmin,
   t: QueueTarget,
@@ -115,9 +133,11 @@ async function siteGroups(
       categories,
       ...(cursor && { cursor }),
     })
-    for (const g of page.groups) {
-      const d: Destination = { class: 'remote', domain: g.key as string, transport: 'smtp', relay: null }
-      const key = egress.siteOf(d)
+    const keys = await mapLimit(page.groups, SITE_LOOKUPS, (g) =>
+      egress.siteOf({ class: 'remote', domain: g.key as string, transport: 'smtp', relay: null }),
+    )
+    for (const [i, g] of page.groups.entries()) {
+      const key = keys[i] as string | null
       const s = sites.get(key) ?? { ...g, key, domains: [] }
       if (sites.has(key)) {
         s.ready += g.ready
@@ -141,8 +161,8 @@ async function siteGroups(
 /**
  * The bulk queue routes under /api/v1/queue: a summary by MX site, domain, tenant, campaign or egress pool, and
  * suspend, resume, retry now, rebind and bounce by those selectors. Each change is audited with the number of items it
- * matched. A site action works on the site's domains as this worker resolved them (`siteGroups`); suspending a site is
- * a `suspend_site` shaping override, so it reaches every worker and host.
+ * matched. A site action works on the domains the site view shows (`siteGroups`); suspending a site is a
+ * `suspend_site` shaping override, so it reaches every worker and host.
  */
 export function queueBulkRoutes(core: QueueAdminCore): AdminRoute[] {
   const run =

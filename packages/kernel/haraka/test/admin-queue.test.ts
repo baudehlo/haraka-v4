@@ -9,6 +9,7 @@ import { createServer, dnsServiceRef, type Server } from 'haraka'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
 import { type MemoryQueue, memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
 import { request } from '../../../../conformance/server/queue/kit.ts'
+import { SITE_LOOKUPS, siteGroups } from '../src/admin-queue.ts'
 import { recordSink } from './support.ts'
 
 const google = { MX: [{ exchange: 'aspmx.l.google.com', priority: 1 }] }
@@ -40,6 +41,8 @@ describe('admin API: the queue by site, domain, tenant, campaign and pool (/api/
             'g1.example': google,
             'g2.example': google,
             'o.example': { MX: [{ exchange: 'mx.o.example', priority: 1 }] },
+            'h.example': google,
+            'gone.example': {},
             // a temporary failure: the items stay queued, deferred
             'aspmx.l.google.com': { fail: { code: 'DNS_SERVFAIL' } },
             'mx.o.example': { fail: { code: 'DNS_SERVFAIL' } },
@@ -211,5 +214,54 @@ describe('admin API: the queue by site, domain, tenant, campaign and pool (/api/
     const metrics = await (await fetch(`http://127.0.0.1:${server.http?.port}/api/v1/metrics`)).text()
     assert.match(metrics, /admin_action_items_total\{action="queue.bounce"\} 1/)
     assert.match(metrics, /admin_actions_total\{action="queue.rebind"\} 2/)
+  })
+
+  it('by site, resolves the domains this worker has not looked up yet, and acts on the same set it shows', async () => {
+    // held: outbound never attempts them, so no lookup has put their domains in this worker's site cache
+    const held = (rcpt: string) =>
+      queue.enqueue({ ...request({ rcpts: [rcpt], campaign: 'held' }), holdUntil: Date.now() + 3_600_000 })
+    await held('x@h.example')
+    await held('y@gone.example')
+    const { body } = await call('/queue/summary?by=site&campaign=held')
+    assert.deepEqual(
+      (body.groups as Group[]).map((g) => [g.key, g.ready + g.deferred, g.domains]).sort(),
+      [
+        ['domain:gone.example', 1, 1],
+        ['google', 1, 1],
+      ],
+      'nothing under null: a domain without MX hosts is a site of its own',
+    )
+    assert.deepEqual((await call('/queue/rebind', { json: { site: 'google', campaign: 'held', to: 'warm' } })).body, {
+      rebound: 1,
+    })
+    assert.deepEqual(groups((await call('/queue/summary?by=pool&campaign=held')).body), [
+      [null, 1],
+      ['warm', 1],
+    ])
+  })
+})
+
+describe('siteGroups', () => {
+  it('looks sites up a bounded number at a time, and reads at most SITE_SCAN domains', async () => {
+    const q = memoryQueue()
+    for (let i = 0; i < 40; i++) await q.enqueue(request({ rcpts: [`a@d${i}.example`] }))
+    let now = 0
+    let most = 0
+    const egress = {
+      async siteOf(d: { domain: string }) {
+        most = Math.max(most, ++now)
+        await new Promise((r) => setTimeout(r, 2))
+        now--
+        return d.domain.startsWith('d1') ? 'one' : 'other'
+      },
+    } as unknown as Parameters<typeof siteGroups>[1]
+    const { groups, truncated } = await siteGroups(q, egress, {})
+    assert.equal(most, SITE_LOOKUPS)
+    assert.equal(truncated, false)
+    assert.deepEqual(groups.map((g) => [g.key, g.domains.length]).sort(), [
+      ['one', 11],
+      ['other', 29],
+    ])
+    await q.close()
   })
 })

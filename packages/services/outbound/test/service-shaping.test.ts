@@ -89,7 +89,7 @@ describe('outbound service with traffic shaping', () => {
       [`relay:relay.test:${s.port}`],
     )
     const d = { class: 'remote', domain: 'x.example.test', transport: 'smtp', relay: null }
-    assert.equal(egress.siteOf(d), `relay:relay.test:${s.port}`, 'remote mail goes through the smarthost')
+    assert.equal(await egress.siteOf(d), `relay:relay.test:${s.port}`, 'remote mail goes through the smarthost')
 
     const q = await egress.quarantine('a', { reason: 'listed on SBL', duration: '1h' })
     assert.equal(egress.view()?.sources[0]?.quarantined?.reason, 'listed on SBL')
@@ -137,7 +137,7 @@ describe('outbound service with traffic shaping', () => {
     const svc = await outboundService({ shaping: { backend: new MemoryShapingCoordinator(), workers: 2 } })(off.ctx)
     const egress = egressOf(svc)
     assert.equal(egress.view(), null)
-    assert.equal(egress.siteOf({ class: 'remote', domain: 'x.test', transport: 'smtp', relay: null }), null)
+    assert.equal(await egress.siteOf({ class: 'remote', domain: 'x.test', transport: 'smtp', relay: null }), null)
     await assert.rejects(egress.quarantine('default', {}), /traffic shaping is off/)
     await svc.drain?.(10)
     await off.config.close()

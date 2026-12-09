@@ -694,7 +694,7 @@ test('bulk queue: names, counts, actions and confirmations', () => {
     (['suspend', 'retry', 'rebind', 'bounce'] as const).map((a) => affected(a, g)),
     [10, 2, 3, 3],
   )
-  assert.equal(groupName('site', null), '(not looked up yet)')
+  assert.equal(groupName('site', null), '(no MX site)')
   assert.equal(groupName('pool', null), '(no egress pool)')
   assert.equal(groupName('campaign', 'promo'), 'promo')
   assert.deepEqual(actionsFor('campaign', null), [])

@@ -1,5 +1,5 @@
 import type { BounceCategory, Cancellable, Counter, DnsResolver, Gauge, Logger, Metrics, Reply } from '@haraka/core'
-import type { Destination, QueueItem } from '@haraka/queue'
+import type { QueueItem } from '@haraka/queue'
 import { choosePool, SendCounter, WeightedRotation, warmupCaps, warmupStage } from './egress.ts'
 import { formatRate, type Rate, slower, TokenBucket } from './rate.ts'
 import {
@@ -440,11 +440,6 @@ export class TrafficShaper implements EgressShaping {
 
   #wakeAll(): void {
     for (const site of [...this.#waiters.keys()]) this.#wake(site, true)
-  }
-
-  /** The site of a destination when it is resolved already, without a lookup. */
-  siteOf(d: Destination): string | null {
-    return this.sites.peek(d)?.id ?? null
   }
 
   /** What the admin API shows: sources, pools, busy sites and live overrides. */
