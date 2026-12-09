@@ -87,6 +87,25 @@ These defaults were built as proposed and flagged for review; none was explicitl
 
 - Decides: Matt.
 
+### Mixed versions in a cluster
+
+During a rolling upgrade the first upgraded node migrates the shared Postgres schemas. An older node then refuses to
+restart; whether an older node that keeps running works correctly on the migrated schema is not tested or promised.
+[guide/upgrading.md](guide/upgrading.md) tells operators to finish a rollout and to roll back only from backups.
+
+- Options: promise expand-only migrations for one release and test an old node on the new schema; require stopping
+  every node for a release with a schema change.
+- Decides: Matt.
+
+### `config check` covers only part of the config
+
+`haraka config check` validates smtp.ini, http.ini, the listeners, `config/services` and `config/plugins`. Every
+other file (outbound.ini, store.ini, onboard.ini, …) is first checked when its service starts, and an unknown key
+(`[retry] max_agee`) is ignored without a warning.
+
+- Options: have `config check` load each listed service's schema; warn on unknown keys at start; keep as is.
+- Decides: Matt.
+
 ### Multi-host cluster test
 
 The cluster test runs two servers in one process sharing Postgres and S3-compatible storage. No test runs several hosts

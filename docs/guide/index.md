@@ -19,7 +19,7 @@ The [user guide](README.md) covers each topic:
   [AI assistants](ai-assistants.md), [testing with real clients](real-clients.md)
 - [Admin UI and API](README.md#admin), [metrics](../METRICS.md)
 - [Backups](README.md#backups), [durability](README.md#durability-fsync), [cluster](README.md#cluster)
-- [Upgrading from v3](../../packages/kernel/haraka/v3-to-v4.md)
+- [Upgrading v4](upgrading.md), [upgrading from v3](../../packages/kernel/haraka/v3-to-v4.md)
 
 ## Plugins
 
