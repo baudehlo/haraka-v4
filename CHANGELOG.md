@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(outbound): fair shares per MX site
+- feat(outbound): suspended pools hold routed mail
+- feat(queue): add QueueStore.suspension
 - fix(admin): resolve MX sites in by-site views
 - fix(admin-ui): Queue Filter reloads unchanged filter
 - feat(admin): shaping overrides, IP quarantine
