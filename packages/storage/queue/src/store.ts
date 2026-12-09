@@ -19,6 +19,30 @@ export interface QueueFilter {
   readonly rcpt?: string
   readonly state?: 'ready' | 'deferred' | 'leased' | 'quarantined'
   readonly olderThan?: number
+  readonly campaign?: string
+  /** Items bound to this egress pool (`Destination.pool`). */
+  readonly pool?: string
+}
+
+/** What `suspend` holds: a destination domain, one tenant's campaign, or the items bound to an egress pool. */
+export type SuspendTarget =
+  | Pick<Destination, 'class' | 'domain'>
+  | { readonly tenant: TenantId | null; readonly campaign: string }
+  | { readonly pool: string }
+
+/** The key a store keeps a suspension of `t` under; a domain's is `<class>|<domain>`, as `.suspended.json` has it. */
+export function suspendKey(t: SuspendTarget): string {
+  if ('class' in t) return `${t.class}|${t.domain.toLowerCase()}`
+  if ('campaign' in t) return JSON.stringify(['campaign', t.tenant, t.campaign])
+  return JSON.stringify(['pool', t.pool])
+}
+
+/** The keys of the suspensions that hold the items of `d`: its domain's, its campaign's and its pool's. */
+export function suspendKeysOf(d: Destination): string[] {
+  const keys = [suspendKey({ class: d.class, domain: d.domain })]
+  if (d.campaign !== undefined) keys.push(suspendKey({ tenant: d.tenant ?? null, campaign: d.campaign }))
+  if (d.pool !== undefined) keys.push(suspendKey({ pool: d.pool }))
+  return keys
 }
 
 export type QueueState = 'ready' | 'deferred' | 'leased' | 'quarantined'
@@ -82,7 +106,20 @@ export interface QueueStore {
   ): Promise<{ readonly items: readonly QueueItem[]; readonly cursor: string | null }>
   retryNow(filter: QueueFilter, signal?: Cancellable): Promise<number>
   remove(id: QueueId, signal?: Cancellable): Promise<boolean>
-  suspend(destination: Pick<Destination, 'class' | 'domain'>, until: number | null): Promise<void>
+  /** Holds the target's items until `until` (null: until resumed); an `until` in the past resumes them. */
+  suspend(target: SuspendTarget, until: number | null): Promise<void>
+  /**
+   * Binds the matching items to egress pool `pool` (null unbinds them), each moving to the ready queue of its new
+   * destination. Leased and quarantined items are left as they are. Resolves to the number of items moved.
+   */
+  rebind(filter: QueueFilter, pool: string | null, signal?: Cancellable): Promise<number>
+  /**
+   * Fails the matching items as an operator's bounce: each moves to the bounce lane with `reason`
+   * (`bounceDestination`) and is due now, so its next attempt bounces every pending recipient as a permanent failure
+   * does, with the `bounce` hook, DSNs and events. Leased and quarantined items are left as they are, and a suspension
+   * holds the bounce until it ends. Resolves to the number of items moved.
+   */
+  bounceMatching(filter: QueueFilter, reason: string, signal?: Cancellable): Promise<number>
   stats(signal?: Cancellable): Promise<QueueStats>
   /** Wake-ups when items become ready, so schedulers do not poll. */
   onReady(listener: (destination: Destination) => void): () => void

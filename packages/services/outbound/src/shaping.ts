@@ -82,6 +82,7 @@ export interface PoolMember {
 export interface PoolSelection {
   /** A header naming the pool, read for mail from authenticated senders only. */
   readonly header: string | null
+  readonly campaigns: ReadonlyMap<string, string>
   readonly tenants: ReadonlyMap<string, string>
   readonly senderDomains: ReadonlyMap<string, string>
   readonly domains: ReadonlyMap<string, string>
@@ -340,9 +341,10 @@ function stringMap(v: unknown, path: readonly string[], lower = false): Map<stri
 
 function selection(v: unknown, path: readonly string[]): PoolSelection {
   const o = obj(v, path)
-  known(o, ['header', 'tenants', 'sender_domains', 'domains', 'default'], path)
+  known(o, ['header', 'campaigns', 'tenants', 'sender_domains', 'domains', 'default'], path)
   return {
     header: o.header == null ? null : str(o.header, [...path, 'header']),
+    campaigns: stringMap(o.campaigns, [...path, 'campaigns']),
     tenants: stringMap(o.tenants, [...path, 'tenants']),
     senderDomains: stringMap(o.sender_domains, [...path, 'sender_domains'], true),
     domains: stringMap(o.domains, [...path, 'domains'], true),
@@ -389,7 +391,7 @@ export function mergeLayers(layers: readonly ShapingLayer[]): ShapingLayer {
       pool_selection: {
         ...sel,
         ...over,
-        ...(['tenants', 'sender_domains', 'domains'] as const).reduce(
+        ...(['campaigns', 'tenants', 'sender_domains', 'domains'] as const).reduce(
           (acc, k) => Object.assign(acc, { [k]: { ...obj(sel[k], []), ...obj(over[k], []) } }),
           {},
         ),
@@ -420,6 +422,7 @@ export function compileShaping(layers: readonly ShapingLayer[]): Shaping {
   const poolSelection = selection(m.pool_selection, ['pool_selection'])
   const refs: [string[], string][] = [
     [['pool_selection', 'default'], poolSelection.default],
+    ...[...poolSelection.campaigns].map(([k, p]): [string[], string] => [['pool_selection', 'campaigns', k], p]),
     ...[...poolSelection.tenants].map(([k, p]): [string[], string] => [['pool_selection', 'tenants', k], p]),
     ...[...poolSelection.senderDomains].map(([k, p]): [string[], string] => [
       ['pool_selection', 'sender_domains', k],
