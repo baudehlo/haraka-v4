@@ -4,6 +4,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(shaping-cluster): keep warm-up counts past skew
+- fix(blob-s3): keep a read stream through GC
+- fix(shaping-cluster): count Postgres matches exactly
+- fix(bulk-events): send no batch once close stops
+- test: fix nine load-dependent test races
 - fix(outbound): fill of a deleted site scope
 - fix(shaping): fire a rule once per burst
 - fix(shaping): worker shares add up to the limit
