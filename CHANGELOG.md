@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- perf(queue-postgres): end batch items without a row lock
 - fix(outbound): retry an outcome write, never resend
 - fix(queue-postgres): wait for a refused connection
 - fix(queue-postgres): resolve a committed call
