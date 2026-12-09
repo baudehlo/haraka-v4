@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { usageFor } from './usage.ts'
+import { usageFor, wantsHelp } from './usage.ts'
 import type { V3Io } from './v3-cli.ts'
 
 const PLUGIN_USAGE = `usage: haraka -p <name> [options]
@@ -290,7 +290,10 @@ export function runPluginCli(argv: readonly string[], io: Pick<V3Io, 'command' |
     force?: boolean
     legacy?: boolean
     check?: boolean
-    help?: boolean
+  }
+  if (wantsHelp(argv)) {
+    io.out(`${usageFor(io, PLUGIN_USAGE)}\n`)
+    return 0
   }
   try {
     const parsed = parseArgs({
@@ -303,17 +306,12 @@ export function runPluginCli(argv: readonly string[], io: Pick<V3Io, 'command' |
         force: { type: 'boolean', short: 'f', default: false },
         legacy: { type: 'boolean', default: false },
         check: { type: 'boolean', default: false },
-        help: { type: 'boolean', short: 'h', default: false },
       },
     })
     values = parsed.values
   } catch (err) {
     io.err(`error: ${(err as Error).message}\n${usageFor(io, PLUGIN_USAGE)}\n`)
     return 2
-  }
-  if (values.help) {
-    io.out(`${usageFor(io, PLUGIN_USAGE)}\n`)
-    return 0
   }
   const names = values.plugin ?? []
   if (names.length === 0) {

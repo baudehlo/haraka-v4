@@ -51,7 +51,7 @@ describe('the haraka CLI', () => {
   it("hands the suite's auth and blob subcommands to their packages", async () => {
     const a = io()
     assert.equal(await main(['blob', 'nope'], a.io, [suite]), 2)
-    assert.match(a.err.join(''), /usage: blob-pack/)
+    assert.match(a.err.join(''), /usage: haraka blob /)
     const pack = fs.mkdtempSync(path.join(work, 'pack-'))
     try {
       assert.equal(await main(['blob', 'verify', pack], a.io, [suite]), 0)
@@ -60,7 +60,7 @@ describe('the haraka CLI', () => {
       fs.rmSync(pack, { recursive: true, force: true })
     }
     assert.equal(await main(['auth', 'frobnicate'], a.io, [suite]), 2)
-    assert.match(a.err.join(''), /usage: haraka-auth/)
+    assert.match(a.err.join(''), /usage: haraka auth /)
     // without the suite each names what runs it
     for (const command of SUITE_COMMANDS) {
       const mta = io()

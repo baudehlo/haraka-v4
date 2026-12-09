@@ -11,6 +11,7 @@ import {
   httpSchema,
   type SuiteCommand,
   usageFor,
+  wantsHelp,
 } from 'haraka/extension'
 
 export const SUITE_USAGE = `  haraka mcp [-c <dir>]           MCP operator tools over stdio for the running server (HARAKA_TOKEN, or
@@ -21,6 +22,13 @@ export const SUITE_USAGE = `  haraka mcp [-c <dir>]           MCP operator tools
   haraka store retention [--dry-run] [-c <dir>]   run the retention policies now (retention.ini enabled)
   haraka store export <login> [-c <dir>]   export a principal's mail, calendars and contacts to the archive
   haraka quickstart <domain>      write a working suite install (haraka quickstart --help)`
+
+const MCP_USAGE = `usage: haraka mcp [-c <dir>]
+
+MCP operator tools over stdio for the running server named by <dir>/http.ini (HARAKA_URL overrides it).
+Credentials: HARAKA_TOKEN, else a session from HARAKA_USER and HARAKA_PASSWORD of an operator, else the admin
+token (queue, health and explain only).
+`
 
 const quietLog = (): Logger => createLogger({ sinks: [], level: 'emerg' }, { scope: 'config' })
 
@@ -36,6 +44,10 @@ export interface McpIo extends CliIo {
  * (http.ini or `admin.token`; queue, health and explain only: the directory API needs an operator's session).
  */
 export async function mcpCommand(args: readonly string[], io: McpIo): Promise<number> {
+  if (wantsHelp(args)) {
+    io.out(usageFor(io, MCP_USAGE))
+    return 0
+  }
   const { values } = parseArgs({ args: [...args], options: { config: { type: 'string', short: 'c', default: '.' } } })
   const loader = createConfigLoader(
     { kind: 'directory', dir: configDir(path.resolve(values.config)), watch: false },
@@ -131,6 +143,10 @@ const STORE_USAGE =
 
 /** `haraka store verify|retention|export`. */
 const storeCommand: CliCommand = async (args, io) => {
+  if (wantsHelp(args)) {
+    io.out(usageFor(io, STORE_USAGE))
+    return 0
+  }
   const { values, positionals } = parseArgs({
     args: [...args],
     allowPositionals: true,
@@ -152,7 +168,8 @@ const storeCommand: CliCommand = async (args, io) => {
 /** The suite's subcommands of `haraka`. */
 export const suiteCommands: Readonly<Record<SuiteCommand, CliCommand>> = {
   // each command loads its package on demand: `haraka --version` and the daemon load none of them
-  auth: async (args, io) => (await import('@haraka/auth')).runAuthCli(args, { out: io.out, err: io.err }),
+  auth: async (args, io) =>
+    (await import('@haraka/auth')).runAuthCli(args, { command: io.command ?? 'haraka', out: io.out, err: io.err }),
   quickstart: async (args, io) => (await import('@haraka/bundle')).runQuickstartCli(args, io),
   mcp: (args, io) => mcpCommand(args, { ...io, input: process.stdin, output: process.stdout, env: process.env }),
   blob: async (args, io) => {

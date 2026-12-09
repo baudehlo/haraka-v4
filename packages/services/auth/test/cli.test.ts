@@ -91,7 +91,7 @@ test('usage errors exit 2', async () => {
   ]) {
     const r = await cli(bad)
     assert.equal(r.code, 2, bad)
-    assert.match(r.err, /usage: haraka-auth/)
+    assert.match(r.err, /usage: haraka auth /)
   }
 })
 
@@ -116,7 +116,7 @@ test('a bad command prints the usage before the directory is opened or made', as
         stdin: async () => '',
       })
       assert.equal(code, 2, bad)
-      assert.match(errs.join(''), /usage: haraka-auth/, bad)
+      assert.match(errs.join(''), /usage: haraka auth /, bad)
       assert.deepEqual(fs.readdirSync(fresh), [], bad)
     }
   } finally {

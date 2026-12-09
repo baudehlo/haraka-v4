@@ -40,7 +40,7 @@ export { adminTokenOf, type CliIo, configDir, main, runCli } from './cli.ts'
 export { connectionSchema, httpSchema } from './config.ts'
 export { REFUSE, targetHook, VERDICT } from './hook-table.ts'
 export { firstProcess, supervisedWorker } from './supervisor.ts'
-export { usageFor } from './usage.ts'
+export { usageFor, wantsHelp } from './usage.ts'
 export { admin } from './v3-cli.ts'
 
 export {

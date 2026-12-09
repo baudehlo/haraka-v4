@@ -9,7 +9,7 @@ import { type CredentialChange, Credentials } from './credentials.ts'
 import { openDirectory, openKv } from './service.ts'
 import { SessionStore } from './web/sessions.ts'
 
-export const AUTH_USAGE = `usage: haraka-auth -c <dir> <command>
+export const AUTH_USAGE = `usage: haraka auth -c <dir> <command>
   user add <login> [--email <addr>]... [--password-stdin] [--display-name <n>] [--tenant <t>] [--operator|--tenant-admin]
   user passwd <login> --password-stdin
   user role <login> (--add <role>)... (--remove <role>)...   roles: operator, tenant-admin
@@ -24,6 +24,8 @@ export const AUTH_USAGE = `usage: haraka-auth -c <dir> <command>
   resolve <address>`
 
 export interface AuthCliIo {
+  /** The bin the user ran, named in the usage text; default `haraka`. */
+  readonly command?: string
   readonly out: (text: string) => void
   readonly err: (text: string) => void
   /** The password for `--password-stdin`; default: the process's stdin. */
@@ -49,6 +51,11 @@ const defaultIo: AuthCliIo = {
  * and Postgres are safe next to a running server) and runs one command. Returns the exit code.
  */
 export async function runAuthCli(argv: readonly string[], io: AuthCliIo = defaultIo): Promise<number> {
+  const usage = AUTH_USAGE.replace(/^usage: haraka/, `usage: ${io.command ?? 'haraka'}`)
+  if (argv.includes('-h') || argv.includes('--help')) {
+    io.out(`${usage}\n`)
+    return 0
+  }
   const { values, positionals } = parseArgs({
     args: [...argv],
     allowPositionals: true,
@@ -68,9 +75,13 @@ export async function runAuthCli(argv: readonly string[], io: AuthCliIo = defaul
     },
   })
   // checked before anything is opened: a bad command touches no config, directory or database
+  if (positionals[0] === 'help') {
+    io.out(`${usage}\n`)
+    return 0
+  }
   const problem = usageProblem(positionals, values)
   if (problem !== null) {
-    io.err(`${problem}\n${AUTH_USAGE}`)
+    io.err(`${problem}\n${usage}`)
     return 2
   }
   const dir = fs.existsSync(path.join(values.config, 'config')) ? path.join(values.config, 'config') : values.config

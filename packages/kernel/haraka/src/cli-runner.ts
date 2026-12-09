@@ -16,7 +16,7 @@ import type { MimeBody, MimePart, MimeTree } from '@haraka/message-index'
 import { date_to_str } from '@haraka/utils'
 import { createServer } from './create-server.ts'
 import { definePlugin } from './define.ts'
-import { usageFor } from './usage.ts'
+import { usageFor, wantsHelp } from './usage.ts'
 import type { V3Io } from './v3-cli.ts'
 
 const BEFORE_PLUGIN = '__haraka_test_before'
@@ -786,7 +786,10 @@ export async function runTestCli(argv: readonly string[], io: TestCliIo): Promis
     'dump-stream'?: boolean
     showformat?: string
     json?: boolean
-    help?: boolean
+  }
+  if (wantsHelp(argv)) {
+    io.out(`${usageFor(io, TEST_USAGE)}\n`)
+    return 0
   }
   try {
     const parsed = parseArgs({
@@ -809,17 +812,12 @@ export async function runTestCli(argv: readonly string[], io: TestCliIo): Promis
         'dump-stream': { type: 'boolean', default: false },
         showformat: { type: 'string' },
         json: { type: 'boolean', default: false },
-        help: { type: 'boolean', short: 'h', default: false },
       },
     })
     values = parsed.values
   } catch (err) {
     io.err(`error: ${(err as Error).message}\n${usageFor(io, TEST_USAGE)}\n`)
     return 2
-  }
-  if (values.help) {
-    io.out(`${usageFor(io, TEST_USAGE)}\n`)
-    return 0
   }
   const plugins = splitList(values.test)
   if (plugins.length === 0) {
