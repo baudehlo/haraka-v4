@@ -18,6 +18,7 @@ usage:
   haraka auth -c <dir> <command>  users, domains, aliases, passwords (haraka auth help)
   haraka blob verify|repair|rebuild <dir>   the blob pack store
   haraka store verify [--repair] [account...] [-c <dir>]   accounts and the share index of the running server
+  haraka store orphans [--delete [--yes]] [-c <dir>]   store accounts without a principal; --delete removes them
   haraka store retention [--dry-run] [-c <dir>]   run the retention policies now (retention.ini enabled)
   haraka store export <login> [-c <dir>]   export a principal's mail, calendars and contacts to the archive
   haraka quickstart <domain>      write a working suite install (haraka quickstart --help)
@@ -138,5 +139,5 @@ verify is read-only; repair and rebuild need every other process using the direc
 ## haraka store
 
 ```text
-usage: haraka store verify [--repair] [account...] | retention [--dry-run] | export <login> [-c <dir>]
+usage: haraka store verify [--repair] [account...] | orphans [--delete [--yes]] | retention [--dry-run] | export <login> [-c <dir>]
 ```

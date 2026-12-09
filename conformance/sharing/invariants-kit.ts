@@ -464,6 +464,9 @@ export function sharingTests(h: SharingHarness): void {
         assert.equal((await collect(d.parts.blobs.list())).length, 1)
         // a principal without an account (a group) is only forgotten
         await d.sharing.deletePrincipal(CAST.team.id, null)
+        // an account whose principal is already gone (an orphan) has nobody to forget
+        await d.sharing.deletePrincipal(null, 'dave' as AccountId)
+        assert.ok(!(await collect(d.parts.driver.accounts())).includes('dave' as AccountId))
         // a retry after a partial failure finds the account gone and finishes
         await d.sharing.deletePrincipal(CAST.carol.id, CAROL)
       } finally {

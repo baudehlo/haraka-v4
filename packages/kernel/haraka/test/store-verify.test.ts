@@ -76,6 +76,23 @@ describe('haraka store verify', () => {
     )
   })
 
+  it('without a directory, cannot tell which accounts are orphans', async () => {
+    const res = await fetch(`http://127.0.0.1:${server.http?.port}/api/v1/store/orphans`, {
+      headers: { authorization: 'Bearer t0k3n' },
+    })
+    assert.deepEqual(await res.json(), { type: 'conflict', detail: 'no directory service: account owners are unknown' })
+    await assert.rejects(
+      run(['store', 'orphans', '--delete', '-c', root]),
+      /^Error: admin API answered 409: no directory service: account owners are unknown$/,
+    )
+    const del = await fetch(`http://127.0.0.1:${server.http?.port}/api/v1/store/orphans/alice`, {
+      method: 'DELETE',
+      headers: { authorization: 'Bearer t0k3n' },
+    })
+    assert.equal(del.status, 409)
+    await del.body?.cancel()
+  })
+
   it('answers 404 and 405 off its one route', async () => {
     const base = `http://127.0.0.1:${server.http?.port}/api/v1/store`
     const auth = { authorization: 'Bearer t0k3n' }
