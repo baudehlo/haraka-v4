@@ -118,11 +118,15 @@ class PatientPool extends pg.Pool {
   readonly #waiting = new Set<() => void>()
   readonly #max: number
   #crowdedUntil = Number.NEGATIVE_INFINITY
+  /** Clients with a server connection: pg-pool's `totalCount` also counts those still connecting. */
+  readonly #connected = new Set<pg.Client>()
 
   constructor(config: pg.PoolConfig, refused: (err: Error) => void) {
     super(config)
     this.#refused = refused
     this.#max = this.options.max
+    this.on('connect', (client) => this.#connected.add(client))
+    this.on('remove', (client) => this.#connected.delete(client))
     // one waiter per released client, the longest waiting: each other one woken would ask the server for a
     // connection it refuses
     this.on('release', () => {
@@ -142,7 +146,12 @@ class PatientPool extends pg.Pool {
     const connected = this.#patiently().then((client) => {
       // pg-pool sets `release` at each checkout; above the cap, the client closes instead of going idle
       const release = client.release
-      client.release = (err) => release.call(client, err || this.totalCount > this.options.max)
+      client.release = (err) => {
+        const close = err || this.#connected.size > this.options.max
+        // 'remove' comes only once the connection has ended: the next release must not count this client
+        if (close) this.#connected.delete(client)
+        release.call(client, close)
+      }
       return client
     })
     if (!callback) return connected
@@ -161,8 +170,9 @@ class PatientPool extends pg.Pool {
       } catch (err) {
         if (!REFUSED.has(String((err as { code?: unknown }).code)) || performance.now() + wait > deadline) throw err
         this.#refused(err as Error)
-        // pg-pool queues callers of a pool at its max: they wait for a client this pool releases
-        this.options.max = Math.min(this.options.max, Math.max(1, Math.floor(this.totalCount / 2)))
+        // pg-pool queues callers of a pool at its max: they wait for a client this pool releases. Half of the clients
+        // still connecting would be a cap they fill, and the pool would keep every slot it has.
+        this.options.max = Math.min(this.options.max, Math.max(1, Math.floor(this.#connected.size / 2)))
         this.#crowdedUntil = performance.now() + CROWDED_FOR_MS
         this.#trim()
         // A client this pool releases holds a slot the server already gave: ask again at once. Callers that check
@@ -183,8 +193,11 @@ class PatientPool extends pg.Pool {
 
   /** Closes idle clients above the cap: one released before the cap is reused last, and keeps its slot until then. */
   #trim(): void {
-    for (let n = this.idleCount; n > 0 && this.totalCount > this.options.max; n--)
-      super.connect().then((client) => client.release(true), ignore)
+    for (let n = Math.min(this.idleCount, this.#connected.size - this.options.max); n > 0; n--)
+      super.connect().then((client) => {
+        this.#connected.delete(client)
+        client.release(true)
+      }, ignore)
   }
 }
 
