@@ -131,14 +131,3 @@ certificate. Without it iOS Mail fetches on a schedule.
 
 - Options: get a certificate and build it; leave it out.
 - Decides: Matt.
-
-### Bulk sending: worker count on the SQLite queue
-
-The EC2 bulk runs (docs/BENCHMARKS-BULK.md) ran v4 from `dist` (`USE_DIST=1`) at `nodes` 16 and 4. With
-`queue.ini store = sqlite`, 4 workers beat 16 on every metric: 1,155 vs 838 msg/s unshaped, 0.99× vs 0.88× of a
-site's rate limit, 1.19 vs 2.09 ms CPU per message, 761 vs 1,475 MB. Every worker writes the one queue file, and each
-holds 1/N of every site limit. Should bulk installs run fewer delivering workers, should site limits be shared instead
-of split, or is a note in the guide enough?
-
-- Options: document a small `nodes` for bulk on SQLite; share site limits through the supervisor; leave it.
-- Decides: Matt.
