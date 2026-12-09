@@ -15,6 +15,10 @@ describe('build', () => {
       'packages/g/README.md': '',
       'packages/g/ok/package.json': '{}',
       'packages/g/ok/tsconfig.build.json': '{}',
+      'packages/g/app/package.json': JSON.stringify({ scripts: { 'build:ui': 'node build-ui.js' } }),
+      'packages/g/app/tsconfig.build.json': '{}',
+      'packages/g/badui/package.json': JSON.stringify({ scripts: { 'build:ui': 'exit 1' } }),
+      'packages/g/badui/tsconfig.build.json': '{}',
       'packages/g/broken/package.json': '{}',
       'packages/g/broken/tsconfig.build.json': '{}',
       'plugins/unloadable/package.json': '{}',
@@ -23,12 +27,30 @@ describe('build', () => {
       'plugins/no-config/src/index.ts': '',
       'plugins/no-manifest/tsconfig.build.json': '{}',
     })
-    const emitted: Record<string, string> = { ok: 'export const a = 1\n', unloadable: 'throw new Error("boom")\n' }
+    const emitted: Record<string, string> = {
+      ok: 'export const a = 1\n',
+      app: 'export {}\n',
+      badui: 'export {}\n',
+      unloadable: 'throw new Error("boom")\n',
+    }
     const dirs = workspaceDirs(dir)
-    assert.deepEqual(dirs, ['packages/g/broken', 'packages/g/ok', 'plugins/no-config', 'plugins/unloadable'])
+    assert.deepEqual(dirs, [
+      'packages/g/app',
+      'packages/g/badui',
+      'packages/g/broken',
+      'packages/g/ok',
+      'plugins/no-config',
+      'plugins/unloadable',
+    ])
     const failures = await build(
       dirs.map((d) => path.join(dir, d)),
-      async (_cmd, args) => {
+      async (cmd, args) => {
+        if (cmd === 'npm') {
+          const pkg = args.at(-1) as string
+          if (pkg.endsWith('badui')) return 1
+          writeTree(pkg, { 'ui-dist/index.html': '<!doctype html>\n' })
+          return 0
+        }
         const pkg = path.dirname(args.at(-1) as string)
         const name = path.basename(pkg)
         if (name === 'broken') return 2
@@ -36,7 +58,12 @@ describe('build', () => {
         return 0
       },
     )
-    assert.deepEqual(failures, ['broken: tsc failed', 'unloadable: dist/index.js does not load: boom'])
+    assert.deepEqual(failures, [
+      'badui: build:ui failed',
+      'broken: tsc failed',
+      'unloadable: dist/index.js does not load: boom',
+    ])
+    assert.ok(fs.existsSync(path.join(dir, 'packages/g/app/ui-dist/index.html')))
   })
 })
 

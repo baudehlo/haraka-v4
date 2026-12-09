@@ -16,7 +16,8 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
   `X-Frame-Options: DENY`, nosniff, no-referrer, COOP/CORP; serves `/admin/config.json` from `admin.ini`; in a
   checkout builds `ui-dist/` at start when it is missing (into a sibling directory swapped in by rename); when that
   build fails (the server cannot write to the checkout) the health detail and the 503 say what to run as which user
-  (`haraka quickstart` builds the apps beforehand for the user running it).
+  (`haraka quickstart` builds the apps beforehand for the user running it). The published package ships the app
+  built (`npm run build` runs `build:ui`).
 - Sign-in through `/auth` (cookie and in-memory CSRF token), TOTP step, passkey sign-in, sign-out, session expiry.
   The webmail signs in through the same `/auth` cookie, so either app opens the other already signed in.
 - "Back to webmail" in the header when the webmail answers at `webmail_url` (its `config.json`).
