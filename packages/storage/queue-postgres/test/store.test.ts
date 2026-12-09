@@ -283,6 +283,66 @@ test('orphaned bodies are swept once per period, by one process', async () =>
     }
   }))
 
+test('the items of one enqueueMany end at once; the body goes with the last, never before', async () =>
+  withQueue(async (ref) => {
+    const a = await open(ref)
+    const b = await open(ref)
+    try {
+      const items = (
+        await a.enqueueMany(
+          Array.from({ length: 40 }, (_, i) => request({ rcpts: [`u${i}@x.example`], body: `b${i}` })),
+        )
+      ).flat()
+      const body = (await sql<{ body: string }>(ref, 'SELECT DISTINCT body FROM items'))[0]?.body as string
+      const leases = [...(await a.lease(remote('x.example'), 40, 60_000))]
+      assert.equal(leases.length, 40)
+      // two processes end all but one at once; the last still reads its body
+      const last = leases.pop() as Lease
+      await Promise.all(leases.map((l, i) => (i % 2 ? a : b).complete(l, l.item.rcpts.map(delivered))))
+      assert.equal(await readBody(await a.body(last.item.id)), `b${items.findIndex((x) => x.id === last.item.id)}`)
+      await b.complete(last, last.item.rcpts.map(delivered))
+      assert.deepEqual(await sql(ref, 'SELECT id FROM bodies'), [])
+      assert.equal(await fs.stat(path.join(ref.dir, 'bodies', body.slice(0, 2), body)).catch(() => null), null)
+    } finally {
+      await b.close()
+      await a.close()
+    }
+  }))
+
+test('a body left behind by its last item goes at the next sweep', async () =>
+  withQueue(async (ref) => {
+    const lines: string[] = []
+    // the drop after the commit cannot reach `bodies` while it is locked: it times out, as a crash there would leave it
+    const store = await open(ref, { pool: { statement_timeout: 300 }, log: logTo(lines) })
+    const locker = new pg.Client({ connectionString: ref.url, options: `-c search_path=${ref.schema}` })
+    await locker.connect()
+    try {
+      const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+      const [l] = await store.lease(remote('x.example'), 1, 60_000)
+      await locker.query('BEGIN')
+      await locker.query('LOCK TABLE bodies IN ACCESS EXCLUSIVE MODE')
+      await store.complete(l as Lease, (item as QueueItem).rcpts.map(delivered))
+      await locker.query('COMMIT')
+      assert.ok(lines.some((x) => x.startsWith('warn cannot drop unused bodies')))
+      assert.equal((await sql(ref, 'SELECT id FROM bodies')).length, 1)
+    } finally {
+      await locker.end()
+      await store.close()
+    }
+    await sql(ref, `UPDATE meta SET value = 0 WHERE key = 'sweep'`)
+    const next = await open(ref)
+    try {
+      await waitFor(async () => (await sql(ref, 'SELECT id FROM bodies')).length === 0, 'the sweep')
+      const files = await fs.readdir(path.join(ref.dir, 'bodies'), { recursive: true })
+      assert.deepEqual(
+        files.filter((f) => /[0-9a-f]{64}$/.test(f)),
+        [],
+      )
+    } finally {
+      await next.close()
+    }
+  }))
+
 async function scratchBlobs() {
   const { createFsBlobStore } = await import('@haraka/blob-fs')
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-queue-pg-blobs-'))

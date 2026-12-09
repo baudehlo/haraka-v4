@@ -103,7 +103,16 @@ export const SCHEMA_V3 = `
 ALTER TABLE items ADD COLUMN body_at bigint NOT NULL DEFAULT 0;
 `
 
-export const MIGRATIONS: readonly string[] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3]
+/**
+ * A body goes when no item uses it (`items_body` finds that), not when a count reaches zero: decrementing one
+ * `bodies.refs` row made the items of an `enqueueMany` end one at a time behind its row lock. `refs` keeps the count at
+ * enqueue for a process of an earlier version, which only reaches zero when it ended every item itself.
+ */
+export const SCHEMA_V4 = `
+CREATE INDEX items_body ON items (body ASC);
+`
+
+export const MIGRATIONS: readonly string[] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4]
 export const SCHEMA_VERSION = MIGRATIONS.length
 
 /** A schema name that needs no quoting: it comes from config. */
