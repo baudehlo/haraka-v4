@@ -44,9 +44,15 @@ start_bulk() {
   cp "$EC2_DIR/kumomta/tsa_init.lua" "$policy/tsa_init.lua"
   if [[ -n "${RESOLV_CONF:-}" ]]; then resolv=(-v "$RESOLV_CONF:/etc/resolv.conf:ro"); fi
   # as the single-node-docker example of the KumoMTA repository runs it
-  docker run -d --name "$NAME-tsa" --network host -e TSA_PORT="$TSA_PORT" ${resolv[@]+"${resolv[@]}"} \
-    -v "$policy:/opt/kumomta/etc/policy:ro" -v "$data/spool:/var/spool/kumomta" "$IMAGE" \
+  docker run -d --name "$NAME-tsa" --network host --restart unless-stopped -e TSA_PORT="$TSA_PORT" \
+    ${resolv[@]+"${resolv[@]}"} -v "$policy:/opt/kumomta/etc/policy:ro" -v "$data/spool:/var/spool/kumomta" "$IMAGE" \
     runuser -u kumod -- /opt/kumomta/sbin/tsa-daemon --policy /opt/kumomta/etc/policy/tsa_init.lua >/dev/null
+  # a request that reaches the daemon before it has loaded its state panics it ("tsa_state missing"): kumod starts after
+  local deadline=$((SECONDS + 60))
+  until docker logs "$NAME-tsa" 2>&1 | grep -q 'initialization complete'; do
+    ((SECONDS < deadline)) || { echo "tsa-daemon did not start" >&2; docker logs --tail 30 "$NAME-tsa" >&2; return 1; }
+    sleep 0.2
+  done
   docker run -d --name "$NAME" --network host --ulimit nofile=65536:65536 ${resolv[@]+"${resolv[@]}"} \
     -e BIND="$BIND" -e HTTP_PORT="$HTTP_PORT" -e TSA_PORT="$TSA_PORT" -e RETRY_INTERVAL="$retry" \
     -e TRUSTED_HOSTS="${TRUSTED_HOSTS:-127.0.0.1}" -e MIN_FREE_SPACE="${MIN_FREE_SPACE:-10%}" \

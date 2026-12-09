@@ -212,8 +212,10 @@ warm_up() { # <server>
 
 campaign_row() { # <server> <scenario>
   local server=$1 row=$2 cpu0 cpu1 mem total events0=0
-  if [[ -n "$EVENTS" ]]; then events0=$(wait_count events_count $((2 * WARMUP))); fi
+  if [[ -n "$EVENTS" ]]; then wait_count events_count $((2 * WARMUP)) >/dev/null; fi
   isp_for "$row"
+  # the ISP's reset zeroed the webhook's count; the file keeps the warm-up's events
+  if [[ -n "$EVENTS" ]]; then events0=$(events_count); fi
   cpu0=$(cpu_usec)
   mem_start
   inject "$server" inject --scenario "$row" ${RECIPIENTS:+--recipients "$RECIPIENTS"}
