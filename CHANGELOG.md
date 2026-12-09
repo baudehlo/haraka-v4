@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(onboard): confirm records on the zone's NS
+- feat(onboard): order client host certs after check
+- feat(admin-ui): wait for published DNS records
+- docs: explain pending DNS records
 - test: keep quickstart tests off the real ui-dist
 - fix(webmail,admin-ui): swap rebuilt app in safely
 - test(wire): close a failed test's handles
