@@ -61,3 +61,24 @@ test('queue: real deferred items listed, filtered, explained, retried and delete
   await expect(page.locator('[data-metric=messages-in]')).not.toHaveText('0')
   expect(errors).toEqual([])
 })
+
+test('queue: Filter reads the queue again when the filter is unchanged', async ({ page }) => {
+  const errors = watchErrors(page)
+  const sender = await newUser('refilter')
+  await signIn(page, OPERATOR.username, OPERATOR.password)
+  await page.getByRole('link', { name: 'Queue', exact: true }).click()
+  const filter = page.getByRole('search', { name: 'Queue filter' })
+  await filter.getByLabel('Sender').fill(sender.name)
+  await filter.getByRole('button', { name: 'Filter' }).click()
+  await expect(page.getByText('The queue has no matching items.')).toBeVisible()
+  // the 250 comes once the message is queued
+  await sendMail({
+    port: Number(process.env.ADMIN_E2E_SUBMISSION),
+    from: sender.name,
+    to: [`rcpt@${unique('r')}.defer.test`],
+    auth: { username: sender.name, password: sender.password },
+  })
+  await filter.getByRole('button', { name: 'Filter' }).click()
+  await expect(page.getByRole('table', { name: 'Queue items' }).locator('tbody tr')).toHaveCount(1)
+  expect(errors).toEqual([])
+})
