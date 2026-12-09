@@ -100,6 +100,7 @@ import {
   adminTokenRef,
   type AdminRoute,
   httpDispatchRef,
+  plainHttpRef,
   operatorAuthRef,
   type CreateServerOptions,
   type Explanation,
@@ -263,6 +264,8 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   if (!injected.has(dnsServiceRef.id)) registry.provide(dnsServiceRef, systemResolver())
   if (!injected.has(clockServiceRef.id))
     registry.provide(clockServiceRef, { now: Date.now, monotonic: () => performance.now() })
+  const redirectOn = httpOn && (httpCfg.redirect.enabled ?? (httpCfg.static.root !== '' && httpCfg.main.tls))
+  if (redirectOn) registry.provide(plainHttpRef, { port: httpCfg.redirect.port })
   // every worker may lease every item of the SQLite queue and is told of new ready mail: a site's limits can go to a
   // few workers (the file queue gives each worker its own items, and the Postgres queue tells no other worker)
   let sharedQueue = false
@@ -735,6 +738,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   const wire = createWireDriver()
   const running: Running[] = []
   let http: RunningHttp | null = null
+  let httpRedirect: RunningHttp | null = null
   let state: 'booted' | 'listening' | 'draining' | 'closed' = 'booted'
 
   const listenerFor = async (service: HarakaService, mount: TcpMount): Promise<ListenSpec> => {
@@ -795,6 +799,29 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
       return running.map((r) => r.listener.info)
     },
     async listen() {
+      // before the services start, so the ACME order a service starts finds its challenge answered
+      if (redirectOn) {
+        httpRedirect = await startHttp({
+          host: httpCfg.main.host,
+          port: httpCfg.redirect.port,
+          mounts,
+          authorize,
+          log,
+          accessLog: httpCfg.main.access_log,
+          maxConnections: httpCfg.main.max_connections,
+          maxConnectionsPerIp: httpCfg.main.max_connections_per_ip,
+          redirect: {
+            // the https listener opens later; with `port = 0` only it knows its port
+            get port() {
+              return http?.port ?? httpCfg.main.port
+            },
+            host: (name) => {
+              const site = httpConfig.current().value.static
+              return site.canonical_host && site.hosts.includes(name) ? site.canonical_host : name
+            },
+          },
+        })
+      }
       for (const service of services) await service.start?.()
       for (const service of services) {
         for (const mount of service.tcp ?? []) {
@@ -877,12 +904,15 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
       }
       state = 'listening'
       boot.notice(
-        `listening: ${running.map((r) => `${r.listener.info.name}=${r.listener.info.host}:${r.listener.info.port}`).join(' ')}${http ? ` http=${http.host}:${http.port}` : ''}`,
+        `listening: ${running.map((r) => `${r.listener.info.name}=${r.listener.info.host}:${r.listener.info.port}`).join(' ')}${http ? ` http=${http.host}:${http.port}` : ''}${httpRedirect ? ` http-redirect=${httpRedirect.host}:${httpRedirect.port}` : ''}`,
       )
       return running.map((r) => r.listener)
     },
     get http() {
       return http
+    },
+    get httpRedirect() {
+      return httpRedirect
     },
     adminToken,
     services: registry,
@@ -922,6 +952,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
       await result.drain(0)
       state = 'closed'
       await http?.close()
+      await httpRedirect?.close()
       await release(teardown)
     },
   }

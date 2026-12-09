@@ -79,6 +79,8 @@ export interface Server {
   readonly listeners: readonly ListenerInfo[]
   /** The shared HTTP listener once `listen()` opened it; null when http.ini disables it. */
   readonly http: { readonly host: string; readonly port: number } | null
+  /** The plain-HTTP redirect listener (`http.ini [redirect]`) once `listen()` opened it; null when off. */
+  readonly httpRedirect: { readonly host: string; readonly port: number } | null
   /**
    * The bearer token of `operator` routes: http.ini `[admin] token`, else `<root>/admin.token` (created at first
    * start), else (library mode) one made for this process.
@@ -114,6 +116,12 @@ export const adminRoutesExtensionPoint = createExtensionPoint<{ add(route: Admin
  */
 export type HttpDispatch = (request: Request, signal?: Cancellable) => Promise<Response>
 export const httpDispatchRef = createServiceRef<HttpDispatch>('haraka.http')
+
+/**
+ * The plain-HTTP redirect listener (`http.ini [redirect]`) will own this port and serve the `plain` mounts, so a
+ * service must not open its own listener there (onboard's `[acme] listen`).
+ */
+export const plainHttpRef = createServiceRef<{ readonly port: number }>('haraka.plainHttp')
 
 /**
  * The Bearer token `operator` routes accept (`Server.adminToken`), for a mount that checks credentials itself

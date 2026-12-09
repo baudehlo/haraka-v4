@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
@@ -194,8 +195,11 @@ async function startWith(
     kernel: undefined,
     signal: new AbortController().signal,
   } as unknown as ServiceContext)
-  await svc.start?.()
-  await svc.drain?.(0)
+  try {
+    await svc.start?.()
+  } finally {
+    await svc.drain?.(0)
+  }
   return fake
 }
 
@@ -315,4 +319,21 @@ test('records and ACME behind an operator session', async () => {
     without.filter((r) => r.id.startsWith('tlsa:')).map((r) => r.id),
     ['tlsa:mx2.example.test'],
   )
+})
+
+test('leaves port 80 to the http.ini [redirect] listener when the server opens one', async () => {
+  const held = net.createServer()
+  await new Promise<void>((resolve) => held.listen(0, '127.0.0.1', resolve))
+  const port = (held.address() as net.AddressInfo).port
+  const ini = path.join(conf, 'onboard.ini')
+  const before = fs.readFileSync(ini, 'utf8')
+  fs.writeFileSync(ini, `${before}listen=127.0.0.1:${port}\n`)
+  try {
+    // the port is taken: the standalone responder would fight for it
+    await assert.rejects(startWith({}, null), /EADDRINUSE/)
+    await startWith({ 'haraka.plainHttp': { port } }, null)
+  } finally {
+    fs.writeFileSync(ini, before)
+    await new Promise((resolve) => held.close(resolve))
+  }
 })

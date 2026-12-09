@@ -36,6 +36,11 @@ export interface HttpListenerOptions {
   readonly maxConnectionsPerIp?: number
   /** http.ini `trusted_proxies`: whose forwarding header names the client (`clientAddress`). */
   readonly proxies?: ProxyTrust | null
+  /**
+   * A plain-HTTP listener that answers every request with a 301 to https on `port`, except `plain` mounts; `host` maps
+   * the request's host name to the target's (the static site's canonical host).
+   */
+  readonly redirect?: { readonly port: number; host(name: string): string }
 }
 
 export interface RunningHttp {
@@ -216,6 +221,15 @@ function basicUser(header: string | undefined): string | null {
   return colon < 0 ? null : decoded.slice(0, colon)
 }
 
+/** `url` on https at the redirect's port, under the host name `redirect.host` gives. */
+function toHttps(url: URL, redirect: NonNullable<HttpListenerOptions['redirect']>): string {
+  const to = new URL(url)
+  to.protocol = 'https:'
+  to.hostname = redirect.host(url.hostname)
+  to.port = redirect.port === 443 ? '' : String(redirect.port)
+  return to.href
+}
+
 /** The one shared HTTP(S) listener: JMAP, webmail, admin API and autoconfig by prefix (PLAN §Contracts). */
 export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp> {
   const log = opts.log.child({ scope: 'admin', origin: 'http' })
@@ -254,6 +268,13 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
       const url = parseRequestUrl(req.url, req.headers.host, client.secure)
       if (url === null) return sendResponse(res, text(400, 'bad request\n'))
       mount = matchMount(opts.mounts(), url.pathname, url.hostname)
+      if (opts.redirect && !mount?.plain) {
+        mount = undefined
+        return sendResponse(
+          res,
+          new Response(null, { status: 301, headers: { location: toHttps(url, opts.redirect) } }),
+        )
+      }
       if (mount === undefined) return sendResponse(res, text(404, 'not found\n'))
       const maxBody = mount.maxBodyBytes ?? DEFAULT_MAX_BODY
       if (Number(req.headers['content-length'] ?? 0) > maxBody) {
@@ -330,7 +351,7 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
         return
       }
       const mount = matchMount(opts.mounts(), url.pathname, url.hostname)
-      if (!mount?.upgrade) {
+      if (!mount?.upgrade || (opts.redirect && !mount.plain)) {
         socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
         return
       }
@@ -347,7 +368,9 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
     port = await listenTcp(server, { host: host.trim(), port })
     servers.push(server)
   }
-  log.info(`http listening on ${opts.host}:${port}`)
+  log.info(
+    `http listening on ${opts.host}:${port}${opts.redirect ? `, redirecting to https port ${opts.redirect.port}` : ''}`,
+  )
   return {
     host: opts.host,
     port,

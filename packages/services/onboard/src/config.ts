@@ -70,7 +70,10 @@ export const onboardConfigShape = {
     email: 'string=',
     /** Certificates and the account key; empty = `<config>/acme`. */
     dir: 'string=',
-    /** A standalone HTTP-01 responder (`0.0.0.0:80`) when the shared listener is not on port 80; empty = none. */
+    /**
+     * A standalone HTTP-01 responder (`0.0.0.0:80`) when the shared listener is not on port 80; empty = none. Unused
+     * when haraka's `http.ini [redirect]` listener is on: it serves the challenges.
+     */
     listen: 'string=',
     /** Renew a certificate this many days before it expires. */
     renew_before_days: { type: 'int', default: 30, min: 1, max: 60 },

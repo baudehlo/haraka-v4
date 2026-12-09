@@ -87,6 +87,8 @@ export interface HttpMount {
   readonly exact?: boolean
   /** Match only requests for these Host names (lowercase, no port); unset: every host. */
   readonly hosts?: readonly string[]
+  /** Also served on the plain-HTTP redirect listener (`http.ini [redirect]`): ACME HTTP-01 (RFC 8555 §8.3). */
+  readonly plain?: boolean
   /**
    * The largest request body this mount reads, in bytes; `DEFAULT_MAX_BODY` (1 MiB) when unset. The listener answers
    * 413 to a larger Content-Length and fails the body stream past it, so no mount buffers an unbounded body.

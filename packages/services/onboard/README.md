@@ -98,7 +98,7 @@ own.
 | `[doctor]` | `timeout` (5s), `port25_probe` (`gmail-smtp-in.l.google.com:25`; empty = no probe) |
 | `[monitor]` | `enabled` (true), `interval` (1h, at least 5m) |
 | `[publish]` | `dir` (empty = `<config>/dns`: sealed credentials and the ledger of published records) |
-| `[acme]` | `enabled` (false), `directory_url` (Let's Encrypt production), `email`, `dir` (empty = `<config>/acme`), `listen` (empty = no standalone responder), `renew_before_days` (30) |
+| `[acme]` | `enabled` (false), `directory_url` (Let's Encrypt production), `email`, `dir` (empty = `<config>/acme`), `listen` (empty = no standalone responder; unused when haraka's `http.ini [redirect]` listener is on, which serves the challenges), `renew_before_days` (30) |
 
 ## Standards
 
