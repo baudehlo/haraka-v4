@@ -383,7 +383,10 @@ export class OutboundRunner {
    */
   async #fill(key: string): Promise<void> {
     const s = this.#o.settings()
-    const scope = this.#scopes.get(key) as Scope
+    // a shaper waiter or a re-entrant kick may call after the fill that emptied the scope deleted it: nothing is ready
+    // then, and the next kick makes a new scope
+    const scope = this.#scopes.get(key)
+    if (!scope) return
     for (;;) {
       let n = s.maxConnections - this.#total
       if (n <= 0 || !this.#running) return

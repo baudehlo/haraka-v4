@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { createRedisClient, type RedisClient, type RedisEndpointOptions } from '@haraka/redis'
 import {
+  alreadyFired,
   fireOverride,
   forgotten,
   overrideId,
@@ -84,13 +85,18 @@ class RedisShapingStore implements ShapingStore {
 
   async report(e: ShapingEvent, now: number): Promise<boolean> {
     const id = overrideId(e)
+    const parse = (held: string | null) => (held ? (JSON.parse(held) as ShapingOverride) : undefined)
+    if (alreadyFired(e, parse((await this.#client.command(['HGET', this.#overrides, id])) as string | null), now))
+      return false
     const member = `${now}:${randomBytes(6).toString('hex')}`
     const args = [String(now - e.windowMs), String(now), member, String(Math.max(1, e.windowMs)), String(e.threshold)]
     const hits = `${this.#prefix}hits:${id}`
     let held = (await this.#client.command(['EVAL', COUNT, '2', hits, this.#overrides, ...args, id])) as string | null
     if (held === null) return false
     for (let attempt = 1; ; attempt++) {
-      const before = held ? (JSON.parse(held) as ShapingOverride) : undefined
+      const before = parse(held)
+      // another host fired the rule since the check above
+      if (alreadyFired(e, before, now)) return false
       const swapped = await this.#swap(id, held, JSON.stringify(fireOverride(e, before, now)))
       if (swapped === 1) return true
       if (attempt >= MAX_SWAPS) throw new Error(`override ${id} changed ${attempt} times while being written`)

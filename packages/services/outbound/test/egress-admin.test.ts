@@ -40,6 +40,7 @@ describe('egressAdmin', () => {
       durationMs: 1000,
       set: {},
       text: '554 listed',
+      startedAt: Date.now(),
     })
     assert.equal(await e.clearOverride('admin:suspend|a|s1'), true)
     await e.quarantine('a', { reason: 'SBL' })

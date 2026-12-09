@@ -1,4 +1,5 @@
 import {
+  alreadyFired,
   fireOverride,
   forgotten,
   overrideId,
@@ -108,6 +109,11 @@ class PostgresShapingStore implements ShapingStore {
   async report(e: ShapingEvent, now: number): Promise<boolean> {
     await this.#tables()
     const key = overrideId(e)
+    const held = async (q: pg.Pool | pg.PoolClient, lock = '') => {
+      const { rows } = await q.query<{ data: string }>(`SELECT data FROM overrides WHERE id = $1${lock}`, [key])
+      return rows[0] ? (JSON.parse(rows[0].data) as ShapingOverride) : undefined
+    }
+    if (alreadyFired(e, await held(this.#pool), now)) return false
     const client = await this.#pool.connect()
     let fired = false
     try {
@@ -117,16 +123,17 @@ class PostgresShapingStore implements ShapingStore {
       const { rows } = await client.query<{ n: number }>('SELECT count(*) AS n FROM hits WHERE key = $1', [key])
       if (Number(rows[0]?.n) >= e.threshold) {
         await client.query('DELETE FROM hits WHERE key = $1', [key])
-        // the row lock serialises two hosts firing the same rule, so escalation counts each firing once
-        const prev = await client.query<{ data: string }>('SELECT data FROM overrides WHERE id = $1 FOR UPDATE', [key])
-        const before = prev.rows[0] ? (JSON.parse(prev.rows[0].data) as ShapingOverride) : undefined
-        const o = fireOverride(e, before, now)
-        await client.query(
-          `INSERT INTO overrides (id, data, expires_at) VALUES ($1, $2, $3)
-           ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, expires_at = EXCLUDED.expires_at`,
-          [o.id, JSON.stringify(o), o.expiresAt],
-        )
-        fired = true
+        // the row lock serialises two hosts firing the same rule: the second sees the first's override
+        const before = await held(client, ' FOR UPDATE')
+        if (!alreadyFired(e, before, now)) {
+          const o = fireOverride(e, before, now)
+          await client.query(
+            `INSERT INTO overrides (id, data, expires_at) VALUES ($1, $2, $3)
+             ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, expires_at = EXCLUDED.expires_at`,
+            [o.id, JSON.stringify(o), o.expiresAt],
+          )
+          fired = true
+        }
       }
       await client.query('COMMIT')
     } catch (err) {

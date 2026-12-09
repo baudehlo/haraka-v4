@@ -10,8 +10,9 @@ PostgreSQL or YugabyteDB, or on Redis or Valkey, so an automated backoff one hos
 - Each host's coordinator (the supervisor with `smtp.ini nodes > 0`, else the process itself) reports rule matches
   into the store and reads the live overrides from it; its workers get them over IPC as before.
 - Matches are counted per rule, source and site in the rule's window across all hosts. When a rule fires, the override
-  is written with the same escalation as the in-memory coordinator (a repeat while the last is live doubles its
-  duration, up to 8 times); two hosts firing the same rule together count as two firings.
+  is written with the same rules as the in-memory coordinator: matches while it is live, or from attempts started
+  before it, do not count, and a repeat within one duration after it ended doubles its duration, up to 8 times. Two
+  hosts firing the same rule together fire it once.
 - `suspend_source` (source quarantine) counts a source's matches at every site together and suspends it everywhere.
 - Overrides are read every `pollMs` (1 s): the store holds a handful of them. An override is deleted one duration
   after it ended (until then a repeat escalates).
@@ -67,6 +68,6 @@ node --test packages/services/shaping-cluster/test/*.test.ts     # postgres:17 a
 ```
 
 `shapingStoreConformance` (`conformance/outbound/shaping-kit.ts`) runs against both stores: hosts counting together,
-escalation and expiry, concurrent firings, the window, quarantine, shared warm-up caps, a second OS process, separate
+escalation and expiry, one firing per burst over every host, the window, quarantine, shared warm-up caps, a second OS process, separate
 clusters, dropped connections and an unreachable server. Postgres adds a refused report, a refused warm-up count and
 tables made after a failed start; Redis adds key expiry and compare-and-swaps that keep losing.

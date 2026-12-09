@@ -32,6 +32,7 @@ const event = (o: Partial<ShapingEvent> = {}): ShapingEvent => ({
   durationMs: 600_000,
   set: { maxConnections: 1 },
   text: '421 4.7.28 slow down',
+  startedAt: 0,
   ...o,
 })
 
@@ -116,19 +117,43 @@ describe('MemoryShapingCoordinator', () => {
     c.close()
   })
 
-  it('doubles the duration of a repeat while the last one is live or just ended, up to a cap', () => {
+  it('fires once per burst: matches while its override is live, or from attempts started before it, do not count', () => {
+    const now = { t: 1000 }
+    const c = new MemoryShapingCoordinator(() => now.t)
+    const seen: number[] = []
+    c.subscribe((o) => seen.push(o.length))
+    for (let i = 0; i < 70; i++) c.report(event({ startedAt: 500 }))
+    assert.deepEqual(seen, [1])
+    assert.deepEqual(
+      c.overrides().map((o) => [o.triggers, o.createdAt, o.expiresAt]),
+      [[1, 1000, 601_000]],
+    )
+    now.t = 601_001
+    for (let i = 0; i < 3; i++) c.report(event({ startedAt: 900 }))
+    assert.deepEqual(c.overrides(), [], 'replies of attempts that started before the override')
+    for (let i = 0; i < 3; i++) c.report(event({ startedAt: 601_000 }))
+    assert.deepEqual(
+      c.overrides().map((o) => [o.triggers, o.expiresAt - o.createdAt]),
+      [[2, 1_200_000]],
+      'the replies recur after the override took effect: back off longer',
+    )
+    c.close()
+  })
+
+  it('doubles the duration of a repeat soon after the last one ended, up to a cap', () => {
     const now = { t: 0 }
     const c = new MemoryShapingCoordinator(() => now.t)
     const fire = () => {
-      c.report(event({ threshold: 1 }))
-      return (c.overrides()[0] as ShapingOverride).expiresAt - now.t
+      c.report(event({ threshold: 1, startedAt: now.t }))
+      const o = c.overrides()[0] as ShapingOverride
+      now.t = o.expiresAt
+      return o.expiresAt - o.createdAt
     }
     assert.equal(fire(), 600_000)
-    now.t = 100_000
     assert.equal(fire(), 1_200_000)
     for (let i = 0; i < 5; i++) fire()
     assert.equal(fire(), 600_000 * MAX_ESCALATION)
-    now.t += 600_000 * MAX_ESCALATION + 600_001
+    now.t += 600_000
     assert.equal(fire(), 600_000)
     c.close()
   })
@@ -143,7 +168,7 @@ describe('MemoryShapingCoordinator', () => {
     assert.deepEqual(seen, [1, 0])
     assert.deepEqual(c.overrides(), [])
     await new Promise((r) => setTimeout(r, 30))
-    c.report(event({ threshold: 1, durationMs: 20 }))
+    c.report(event({ threshold: 1, durationMs: 20, startedAt: Date.now() }))
     assert.equal(c.overrides()[0]?.triggers, 1)
     c.close()
   })

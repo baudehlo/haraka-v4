@@ -34,6 +34,7 @@ export const shapingEvent = (o: Partial<ShapingEvent> = {}): ShapingEvent => ({
   durationMs: 600_000,
   set: { maxConnections: 1 },
   text: '421 4.7.28 slow down',
+  startedAt: 0,
   ...o,
 })
 
@@ -88,7 +89,7 @@ export function shapingStoreConformance(name: string, target: ShapingStoreTarget
         assert.deepEqual(scopes(seen.at(-1) ?? []), [['google', 'ip1', 1]])
       }))
 
-    it('a repeat escalates; an ended override is dropped, and forgotten after one more duration', async () =>
+    it('a repeat after the override ended escalates; an ended override is dropped, and forgotten after one more duration', async () =>
       withBackends(1, async ([a], cluster, clock) => {
         const b = a as ClusterShapingBackend
         const lists: (readonly ShapingOverride[])[] = []
@@ -97,7 +98,9 @@ export function shapingStoreConformance(name: string, target: ShapingStoreTarget
         b.report(once)
         await waitFor(() => held(b), 'the first override')
         assert.deepEqual(scopes(b.overrides()), [['google', null, 1]])
-        b.report(once)
+        clock.t += 1000
+        await waitFor(() => (lists.at(-1)?.length === 0 ? true : undefined), 'the first override ended')
+        b.report({ ...once, startedAt: clock.t })
         await waitFor(() => (b.overrides()[0]?.triggers === 2 ? true : undefined), 'the escalated override')
         const o = b.overrides()[0] as ShapingOverride
         assert.equal(o.expiresAt - o.createdAt, 2000)
@@ -113,14 +116,25 @@ export function shapingStoreConformance(name: string, target: ShapingStoreTarget
         off()
       }))
 
-    it('hosts firing a live rule at once each count as a firing', async () =>
-      withBackends(3, async (hosts) => {
-        const e = shapingEvent({ threshold: 1 })
+    it('a burst from every host fires a rule once; replies of attempts started before it do not fire it again', async () =>
+      withBackends(3, async (hosts, _cluster, clock) => {
+        const e = shapingEvent({ threshold: 2, durationMs: 1000 })
         const first = hosts[0] as ClusterShapingBackend
-        first.report(e)
-        await waitFor(() => held(first), 'the first override')
+        for (let i = 0; i < 6; i++) for (const h of hosts) h.report(e)
+        await waitFor(() => held(first), 'the override')
+        await sleep(150)
+        const o = first.overrides()[0] as ShapingOverride
+        assert.deepEqual([o.triggers, o.expiresAt - o.createdAt], [1, 1000])
+        clock.t = o.expiresAt
         for (const h of hosts) h.report(e)
-        await waitFor(() => (first.overrides()[0]?.triggers === 4 ? true : undefined), 'four firings')
+        await sleep(150)
+        assert.deepEqual(first.overrides(), [])
+        for (const h of hosts) {
+          h.report({ ...e, startedAt: clock.t })
+          // Postgres counting is approximate: a match reported at the same moment can miss the other's
+          await sleep(100)
+        }
+        await waitFor(() => (first.overrides()[0]?.triggers === 2 ? true : undefined), 'fired again, escalated')
       }))
 
     it('matches outside the window do not count', async () =>
