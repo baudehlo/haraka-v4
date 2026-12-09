@@ -56,6 +56,8 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
   when several processes open one new file together.
 - Line safety (`line-safe.ts`): `hasControl`, `assertLineSafe` (untrusted text in a line protocol) and
   `assertHeaderField` (a header field stays one field: folding only); both throw `UNSAFE_VALUE`.
+- `publicBase(request, publicUrl?, ownHost?)`: the base of a response's absolute URLs, the request's own origin on one
+  of the server's names (`OwnHost`, `ServiceContext.ownHost`), else `publicUrl`.
 - Outbound requests to URLs others chose (`@haraka/core/public-net`): `publicFetch` (http(s) to public addresses only,
   checked on the address the socket connects to, so DNS rebinding cannot pass; redirects returned, never followed),
   `publicAgent` (keep-alive connections for repeated requests to one origin, each checked as it opens), `publicLookup`, `publicOnly`, `isPublicAddress` (IANA special-purpose blocks, embedded IPv4 included) and

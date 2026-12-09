@@ -67,7 +67,7 @@ and Sieve filters, and operators run the server, through MCP tools. The `mcp` se
 
 | Section | Keys (defaults) |
 | --- | --- |
-| `[main]` | `enabled` (false; quickstart and the suite set true), `public_url` (empty = each request's origin), `scopes` (all), `default_scopes` (`mail:read,mail:write,calendar:read,contacts:read`), `origins` (browser origins allowed besides the server's own), `state_secret` (empty = a new key per start) |
+| `[main]` | `enabled` (false; quickstart and the suite set true), `public_url` (the resource for a Host that is not one of the server's names; empty = each request's origin), `scopes` (all), `default_scopes` (`mail:read,mail:write,calendar:read,contacts:read`), `origins` (browser origins allowed besides the server's own), `state_secret` (empty = a new key per start) |
 | `[limits]` | `calls_per_minute` (60, per token; 0 = off), `max_results` (50), `max_body_chars` (20000), `max_request` (1MB) |
 | `[send]` | `confirm` (true) |
 

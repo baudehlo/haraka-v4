@@ -3,7 +3,11 @@ import type { Infer, Shape } from '@haraka/config/schema'
 /** `jmap.ini`. Limits are the RFC 8620 §2 core capability values. */
 export const jmapConfigShape = {
   main: {
-    /** Absolute base URL clients reach (`https://mail.example.com`); empty = taken from each request. */
+    /**
+     * Base URL for the session's URLs (`https://mail.example.com`) when a request's Host is not one of this server's
+     * names (config/me, the static site's hosts, a name on its certificates), e.g. behind a reverse proxy that rewrites
+     * Host. A request on one of its names gets URLs on its own origin. Empty = each request's origin.
+     */
     public_url: 'string=',
     /** Hostname for generated Message-IDs. */
     hostname: 'string=localhost',

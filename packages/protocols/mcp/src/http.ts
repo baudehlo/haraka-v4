@@ -1,4 +1,4 @@
-import type { Cancellable } from '@haraka/core'
+import { type Cancellable, type OwnHost, publicBase } from '@haraka/core'
 import {
   ErrorCode,
   errorResponse,
@@ -23,8 +23,10 @@ export type BearerVerifier = (token: string, resource: string, signal?: Cancella
 export interface McpHttpOptions {
   readonly server: McpServer
   readonly verify: BearerVerifier
-  /** Absolute base URL (`https://mail.example.com`); default each request's origin. */
+  /** Absolute base URL (`https://mail.example.com`) on a Host that is not `ownHost`; default each request's origin. */
   readonly publicUrl?: string
+  /** The server's own host names: a request on one is its own resource, on its own origin (`publicBase`). */
+  readonly ownHost?: OwnHost
   /** The authorization server's issuer; default the base URL. */
   readonly issuer?: string
   /** Scopes the 401 challenge asks for and the resource metadata lists (MCP §Scope Selection Strategy). */
@@ -84,14 +86,12 @@ export interface McpHttp {
   /** The MCP endpoint (`/mcp`). */
   handle(request: Request, signal?: Cancellable): Promise<Response>
   /** RFC 9728 metadata, at `/.well-known/oauth-protected-resource` and `…/mcp`. */
-  metadata(request: Request): Response
+  metadata(request: Request): Promise<Response>
 }
 
 export function createMcpHttp(opts: McpHttpOptions): McpHttp {
   const allowed = new Set(opts.origins ?? [])
-  const baseOf = (request: Request) => opts.publicUrl?.replace(/\/$/, '') || new URL(request.url).origin
-  const resourceOf = (request: Request) => `${baseOf(request)}${MCP_PATH}`
-  const metadataUrl = (request: Request) => `${baseOf(request)}${RESOURCE_METADATA_PATH}${MCP_PATH}`
+  const baseOf = (request: Request) => publicBase(request, opts.publicUrl, opts.ownHost)
 
   const corsFor = (request: Request): Record<string, string> => {
     const origin = request.headers.get('origin')
@@ -107,17 +107,18 @@ export function createMcpHttp(opts: McpHttpOptions): McpHttp {
       : {}
   }
 
-  const challenge = (request: Request, extra: Record<string, string>) => {
-    const params = { resource_metadata: metadataUrl(request), ...extra }
+  const challenge = (base: string, extra: Record<string, string>) => {
+    const params = { resource_metadata: `${base}${RESOURCE_METADATA_PATH}${MCP_PATH}`, ...extra }
     return `Bearer ${Object.entries(params)
       .map(([k, v]) => `${k}="${v.replaceAll('"', "'")}"`)
       .join(', ')}`
   }
 
   async function handle(request: Request, signal?: Cancellable): Promise<Response> {
+    const base = await baseOf(request)
     const origin = request.headers.get('origin')
     const cors = corsFor(request)
-    if (origin !== null && origin !== new URL(baseOf(request)).origin && !allowed.has(origin))
+    if (origin !== null && origin !== new URL(base).origin && !allowed.has(origin))
       return jsonResponse(errorResponse(null, new McpError(ErrorCode.invalidRequest, 'origin not allowed')), 403)
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors })
     if (request.method !== 'POST')
@@ -125,11 +126,11 @@ export function createMcpHttp(opts: McpHttpOptions): McpHttp {
 
     const authorization = request.headers.get('authorization') ?? ''
     const token = /^Bearer\s+(\S+)$/i.exec(authorization)?.[1]
-    const caller = token ? await opts.verify(token, resourceOf(request), signal) : null
+    const caller = token ? await opts.verify(token, `${base}${MCP_PATH}`, signal) : null
     if (!caller) {
       const scope = { scope: opts.defaultScopes.join(' ') }
       return jsonResponse({ error: token ? 'invalid_token' : 'unauthorized' }, 401, {
-        'www-authenticate': challenge(request, token ? { error: 'invalid_token', ...scope } : scope),
+        'www-authenticate': challenge(base, token ? { error: 'invalid_token', ...scope } : scope),
         ...cors,
       })
     }
@@ -169,7 +170,7 @@ export function createMcpHttp(opts: McpHttpOptions): McpHttp {
     } catch (err) {
       if (err instanceof ScopeError)
         return fail(403, err, id, {
-          'www-authenticate': challenge(request, {
+          'www-authenticate': challenge(base, {
             error: 'insufficient_scope',
             scope: err.scope,
             error_description: err.message,
@@ -182,11 +183,12 @@ export function createMcpHttp(opts: McpHttpOptions): McpHttp {
     }
   }
 
-  function metadata(request: Request): Response {
+  async function metadata(request: Request): Promise<Response> {
+    const base = await baseOf(request)
     return jsonResponse(
       {
-        resource: resourceOf(request),
-        authorization_servers: [opts.issuer?.replace(/\/$/, '') || baseOf(request)],
+        resource: `${base}${MCP_PATH}`,
+        authorization_servers: [opts.issuer?.replace(/\/$/, '') || base],
         scopes_supported: opts.defaultScopes,
         bearer_methods_supported: ['header'],
         resource_name: 'Haraka MCP',

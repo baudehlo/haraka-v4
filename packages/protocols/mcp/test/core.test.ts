@@ -332,9 +332,9 @@ describe('Streamable HTTP edges', () => {
     )
 
   it('uses public_url and issuer in metadata and challenges', async () => {
-    const m = (await http
-      .metadata(new Request('http://internal/.well-known/oauth-protected-resource'))
-      .json()) as Record<string, unknown>
+    const m = (await (
+      await http.metadata(new Request('http://internal/.well-known/oauth-protected-resource'))
+    ).json()) as Record<string, unknown>
     assert.equal(m.resource, 'https://mail.example.com/mcp')
     assert.deepEqual(m.authorization_servers, ['https://id.example.com'])
     const r = await http.handle(new Request('http://internal/mcp', { method: 'POST' }))
@@ -342,6 +342,42 @@ describe('Streamable HTTP edges', () => {
       r.headers.get('www-authenticate') ?? '',
       /resource_metadata="https:\/\/mail\.example\.com\/\.well-known\/oauth-protected-resource\/mcp"/,
     )
+  })
+
+  it('follows a request on one of the server’s own names, and gives public_url to any other Host', async () => {
+    const audiences: string[] = []
+    const own = createMcpHttp({
+      server: s,
+      verify: async (token, resource) => {
+        audiences.push(resource)
+        return token === 'good' ? caller(['mail:read']) : null
+      },
+      publicUrl: 'https://mail.example.com/',
+      ownHost: async (host) => host === 'mail.b.test',
+      defaultScopes: ['mail:read'],
+      maxBodyBytes: 10_000,
+    })
+    const meta = async (url: string) =>
+      (await (await own.metadata(new Request(url))).json()) as { resource: string; authorization_servers: string[] }
+    const onB = await meta('https://mail.b.test/.well-known/oauth-protected-resource/mcp')
+    assert.equal(onB.resource, 'https://mail.b.test/mcp')
+    assert.deepEqual(onB.authorization_servers, ['https://mail.b.test'])
+    assert.equal(
+      (await meta('https://evil.test/.well-known/oauth-protected-resource')).resource,
+      'https://mail.example.com/mcp',
+    )
+    const call = (url: string, origin: string) =>
+      own.handle(
+        new Request(url, {
+          method: 'POST',
+          headers: { authorization: 'Bearer good', origin },
+          body: JSON.stringify(req('tools/list')),
+        }),
+      )
+    assert.equal((await call('https://mail.b.test/mcp', 'https://mail.b.test')).status, 200)
+    assert.deepEqual(audiences, ['https://mail.b.test/mcp'])
+    // DNS rebinding: a page on a name the server does not serve meets public_url's origin
+    assert.equal((await call('https://evil.test/mcp', 'https://evil.test')).status, 403)
   })
 
   it('allows configured browser origins with CORS, and refuses others', async () => {

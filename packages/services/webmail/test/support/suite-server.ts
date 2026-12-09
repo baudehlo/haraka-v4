@@ -31,16 +31,38 @@ export async function jmap(base: string, calls: unknown[]): Promise<[string, Rec
  * token); the seeding below uses HTTP Basic, which s-auth also accepts.
  */
 export async function startSuite(): Promise<() => Promise<void>> {
+  const suite = await startSuiteServer()
+  try {
+    process.env.WEBMAIL_SUITE_URL = suite.base
+    process.env.WEBMAIL_SMIME_DIR = path.join(suite.root, 'smime')
+    await seed(suite.base)
+    await connectApp(suite.base, ALICE, 'Assistant Desktop', ['mail:read', 'mail:send', 'calendar:read'])
+  } catch (err) {
+    await suite.stop()
+    throw err
+  }
+  return suite.stop
+}
+
+export interface SuiteServer {
+  /** `http://127.0.0.1:<port>`. */
+  readonly base: string
+  readonly root: string
+  stop(): Promise<void>
+}
+
+/** The suite, unseeded; `files` (name → content) replace the copy's config files. */
+export async function startSuiteServer(files: Readonly<Record<string, string>> = {}): Promise<SuiteServer> {
   const root = await mkdtemp(path.join(tmpdir(), 'webmail-suite-'))
   try {
-    return await start(root)
+    return await start(root, files)
   } catch (err) {
     await rm(root, { recursive: true, force: true })
     throw err
   }
 }
 
-async function start(root: string): Promise<() => Promise<void>> {
+async function start(root: string, files: Readonly<Record<string, string>>): Promise<SuiteServer> {
   await cp(path.join(repo, 'examples/suite'), root, { recursive: true })
   await symlink(path.join(repo, 'node_modules'), path.join(root, 'node_modules'))
   const dir = path.join(root, 'config')
@@ -78,17 +100,23 @@ async function start(root: string): Promise<() => Promise<void>> {
   )
   await writeFile(path.join(dir, 'webmail.ini'), '[smime]\nenabled=true\n')
   await smimeFiles(path.join(root, 'smime'))
+  for (const [name, content] of Object.entries(files)) await writeFile(path.join(dir, name), content)
   const server: Server = await createServer({ config: { dir } })
-  await server.listen()
-  const http = server.http
-  if (http === null) throw new Error('no HTTP listener')
-  const base = `http://127.0.0.1:${http.port}`
-  process.env.WEBMAIL_SUITE_URL = base
-  await seed(base)
-  await connectApp(base, ALICE, 'Assistant Desktop', ['mail:read', 'mail:send', 'calendar:read'])
-  return async () => {
+  try {
+    await server.listen()
+    const http = server.http
+    if (http === null) throw new Error('no HTTP listener')
+    return {
+      base: `http://127.0.0.1:${http.port}`,
+      root,
+      stop: async () => {
+        await server.close()
+        await rm(root, { recursive: true, force: true })
+      },
+    }
+  } catch (err) {
     await server.close()
-    await rm(root, { recursive: true, force: true })
+    throw err
   }
 }
 
@@ -103,7 +131,6 @@ async function smimeFiles(dir: string): Promise<void> {
   await writeFile(path.join(dir, 'root.pem'), ca.pem)
   for (const user of ['alice', 'bob'])
     await writeFile(path.join(dir, `${user}.p12`), p12(await makeUser(ca, `${user}@suite.test`), [ca], 'p12-pass'))
-  process.env.WEBMAIL_SMIME_DIR = dir
 }
 
 /** An iMIP message from an external organizer (RFC 6047): the invitation, an update, the cancellation. */
