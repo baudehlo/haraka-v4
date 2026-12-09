@@ -4,6 +4,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(redis): bound RESP replies to 16 MiB
+- fix(redis): hold commands until AUTH and SELECT
+- feat(redis): add reconnect, quit and logging
+- refactor(ban): use @haraka/redis
+- fix(ban): refuse rediss:// redis_url
 - test(wire): drain a failed test's listeners
 - fix(shaping-cluster): keep warm-up counts past skew
 - fix(blob-s3): keep a read stream through GC
