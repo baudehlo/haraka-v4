@@ -56,6 +56,9 @@ node bench/suite.ts [--reps 5] [--areas smtp,outbound,mailbox,imap,imaptest] [--
   `@haraka/queue-sqlite` with deferred items, then a fresh process reports its RSS and the latency of `ready`, `lease`,
   `complete`, `enqueue`, `list`, `retryNow` and `stats`, against the budgets of plans/bulk-outbound.md §8.2 (RSS
   beyond the loaded modules < 150 MB, `lease` p99 < 10 ms, `ready` p99 < 20 ms).
+- `node bench/queue/inject.ts [--processes 1] [--messages 20000] [--concurrency 64] [--fsync true]` — injection into
+  one `@haraka/queue-sqlite` file from several processes, as the workers of `smtp.ini nodes` do: messages per second
+  and CPU ms per message over every process, and enqueues that failed.
 - `npm run bench:micro`, `npm run bench:kernel`, `npm run bench:smtp`, `npm run bench:store` — micro and component
   benchmarks.
 
