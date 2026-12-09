@@ -11,11 +11,15 @@ import { generatedPassword, ini, portsOf, QUICKSTART_USAGE, runQuickstartCli } f
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-quickstart-cli-'))
 after(() => fs.rmSync(tmp, { recursive: true, force: true }))
 
+// the browser apps of this checkout are built once by the test setup; a rebuild swaps them under other tests' servers
+const buildUi = async () => ({ built: [], notices: [] })
+
 const io = () => {
   const o = { out: '', err: '' }
   return {
     o,
     io: {
+      buildUi,
       out: (t: string) => {
         o.out += t
       },
@@ -137,16 +141,10 @@ test('the CLI entry point (as `haraka quickstart` and bare)', async () => {
   const run = promisify(execFile)
   const ok = await run(process.execPath, [cli, 'quickstart', '--help'])
   assert.match(ok.stdout, /usage: haraka quickstart/)
-  const made = await run(process.execPath, [
-    cli,
-    'example.test',
-    '--dir',
-    path.join(tmp, 'cli'),
-    '--no-doctor',
-    '--port-offset',
-    '20000',
-  ])
-  assert.match(made.stdout, /Haraka is set up/)
+  await assert.rejects(
+    run(process.execPath, [cli, 'example.test', '--port-offset', 'x']),
+    (e: { code: number; stderr: string }) => e.code === 2 && /--port-offset must be a number/.test(e.stderr),
+  )
   await assert.rejects(
     run(process.execPath, [cli, 'quickstart']),
     (e: { code: number; stderr: string }) => e.code === 2 && /usage/.test(e.stderr),

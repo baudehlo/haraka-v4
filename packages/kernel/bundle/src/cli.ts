@@ -4,7 +4,7 @@ import type { DnsResolver } from '@haraka/core'
 import { selfSignedCertificate } from '@haraka/onboard'
 import { systemResolver } from 'haraka'
 import { usageFor } from 'haraka/extension'
-import { type PortPlan, quickstart } from './quickstart.ts'
+import { type PortPlan, type QuickstartSeams, quickstart } from './quickstart.ts'
 
 export const QUICKSTART_USAGE = `usage: haraka quickstart <domain> [options]
 
@@ -28,6 +28,8 @@ export interface QuickstartIo {
   readonly err: (text: string) => void
   /** The doctor's DNS; default the system resolver. */
   readonly dns?: DnsResolver
+  /** Builds the browser apps of this checkout; default `buildUiPackages()`. */
+  readonly buildUi?: QuickstartSeams['buildUi']
 }
 
 /** `haraka quickstart …`; returns the exit code. */
@@ -75,7 +77,12 @@ export async function runQuickstartCli(argv: readonly string[], io: QuickstartIo
         ...(values.listen ? { listen: values.listen } : {}),
         ...(values.force ? { force: true } : {}),
       },
-      { certificate: (names) => selfSignedCertificate(names), dns, out: io.out },
+      {
+        certificate: (names) => selfSignedCertificate(names),
+        dns,
+        out: io.out,
+        buildUi: io.buildUi,
+      },
     )
     return 0
   } catch (err) {

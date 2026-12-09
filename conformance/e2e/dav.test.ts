@@ -136,7 +136,12 @@ before(async () => {
   installed = await quickstart(
     { domain: DOMAIN, dir: root, ports: 'ephemeral', ipv4: ['127.0.0.1'], password: ADMIN.pass },
     // the domain's own name too: without SRV records clients connect to https://<domain>/ (RFC 6764 §6 step 2)
-    { certificate: (names) => selfSignedCertificate([...names, DOMAIN]), dns: null, out: () => {} },
+    {
+      certificate: (names) => selfSignedCertificate([...names, DOMAIN]),
+      dns: null,
+      out: () => {},
+      buildUi: async () => ({ built: [], notices: [] }),
+    },
   )
   ca = fs.readFileSync(path.join(root, 'config', 'tls_cert.pem'), 'utf8')
   dns = zoneResolver(zoneOf(installed))

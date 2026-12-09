@@ -95,7 +95,12 @@ before(async () => {
   })
   installed = await quickstart(
     { domain: DOMAIN, dir: root, ports: 'ephemeral', ipv4: ['127.0.0.1'], password: ADMIN.pass },
-    { certificate: (names) => selfSignedCertificate(names), dns: null, out: () => {} },
+    {
+      certificate: (names) => selfSignedCertificate(names),
+      dns: null,
+      out: () => {},
+      buildUi: async () => ({ built: [], notices: [] }),
+    },
   )
   ca = fs.readFileSync(path.join(root, 'config', 'tls_cert.pem'), 'utf8')
   // The internet stands in as one smart host (the sink); loopback is allowlisted from bans by default.
