@@ -1,7 +1,7 @@
 # Haraka v4 user guide
 
 Haraka v4 is one server for a mail domain: SMTP in and out, IMAP, POP3, JMAP, ManageSieve, a webmail at `/webmail`
-and an admin UI at `/admin`.
+and an admin UI at `/admin`. Step-by-step guides are in [index.md](index.md).
 
 ## Install
 
@@ -248,8 +248,8 @@ Behind a reverse proxy, set `http.ini [main] trusted_proxies` to the proxy's add
 if it sends RFC 7239 `Forwarded`); otherwise bans and rate limits see every visitor as the proxy.
 
 "Sign out everywhere" ends every web session, OAuth grant and app password of an account: in webmail Settings, in the
-admin UI (My account, or an account's page for operators), or `haraka-auth user sign-out-everywhere`. A password change
-does the same except for the current session and app passwords.
+admin UI (My account, or an account's page for operators), or `haraka auth -c <dir> user sign-out-everywhere <login>`.
+A password change does the same except for the current session and app passwords.
 
 ## Durability (fsync)
 
