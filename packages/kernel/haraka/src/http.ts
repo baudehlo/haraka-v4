@@ -139,6 +139,18 @@ export function toRequest(
  */
 const BASELINE: Readonly<Record<string, string>> = { 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY' }
 
+/** A closed connection never drains. */
+const drained = (res: http.ServerResponse) =>
+  new Promise<void>((resolve) => {
+    const done = () => {
+      res.off('drain', done)
+      res.off('close', done)
+      resolve()
+    }
+    res.on('drain', done)
+    res.on('close', done)
+  })
+
 /** WHATWG Response → node:http response, streaming the body. */
 export async function sendResponse(res: http.ServerResponse, response: Response): Promise<void> {
   const headers: Record<string, string | string[]> = { ...BASELINE }
@@ -154,7 +166,9 @@ export async function sendResponse(res: http.ServerResponse, response: Response)
     return
   }
   for await (const chunk of response.body) {
-    if (!res.write(chunk)) await new Promise((resolve) => res.once('drain', resolve))
+    if (!res.write(chunk)) await drained(res)
+    // leaving the loop cancels the body, so a mount's file or stream closes when its client goes away
+    if (res.destroyed) return
   }
   res.end()
 }

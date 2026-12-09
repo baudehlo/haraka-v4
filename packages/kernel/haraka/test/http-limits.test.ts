@@ -173,3 +173,42 @@ describe('HTTP request-target and Host validation', () => {
     }
   })
 })
+
+describe('HTTP response bodies', () => {
+  it('cancels a streamed body when the client leaves while the server waits for the socket to drain', async () => {
+    let cancelled = false
+    const server = await startHttp({
+      host: '127.0.0.1',
+      port: 0,
+      mounts: () => [
+        {
+          prefix: '/stream',
+          auth: 'none',
+          handle: async () =>
+            new Response(
+              new ReadableStream({
+                pull: (c) => c.enqueue(new Uint8Array(64 * 1024)),
+                cancel: () => {
+                  cancelled = true
+                },
+              }),
+            ),
+        },
+      ],
+      authorize: async () => null,
+      log,
+    })
+    try {
+      const s = net.connect(server.port, '127.0.0.1')
+      await new Promise((resolve) => s.once('connect', resolve))
+      s.write('GET /stream HTTP/1.1\r\nHost: x\r\n\r\n')
+      await new Promise((resolve) => s.once('data', resolve))
+      s.pause()
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      s.destroy()
+      await waitFor(() => cancelled, 'the body to be cancelled', { timeoutMs: 3000 })
+    } finally {
+      await server.close()
+    }
+  })
+})
