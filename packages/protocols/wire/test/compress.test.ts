@@ -6,7 +6,16 @@ import { describe, it } from 'node:test'
 import zlib from 'node:zlib'
 import { waitFor } from '@haraka/testing'
 import { createWireDriver, type DriverConnection, type DriverOptions, type ProtocolHandler } from '../src/index.ts'
-import { captureLog, cert, driverOptions, type LineEvent, LineEngine, tick } from './support.ts'
+import {
+  captureLog,
+  cert,
+  destroyedAfter,
+  drainedAfter,
+  driverOptions,
+  type LineEvent,
+  LineEngine,
+  tick,
+} from './support.ts'
 
 interface Server {
   readonly port: number
@@ -44,6 +53,7 @@ async function serve(
     { options: driverOptions(over, tlsMode), handler, reusePort: false, backlog: 16 },
     log,
   )
+  drainedAfter(listener)
   return { port: listener.info.port, events, engines, conns, lines, close: () => listener.drain(100) }
 }
 
@@ -60,7 +70,7 @@ class Peer {
   #z: { inflate: zlib.InflateRaw; deflate: zlib.DeflateRaw } | null = null
 
   constructor(socket: net.Socket) {
-    this.socket = socket
+    this.socket = destroyedAfter(socket)
     this.closed = this.#listen(socket)
   }
 
@@ -91,7 +101,7 @@ class Peer {
   async starttls(): Promise<void> {
     const secure = tls.connect({ socket: this.socket, servername: 'localhost', ca: [cert], rejectUnauthorized: false })
     await new Promise((resolve) => secure.once('secureConnect', resolve))
-    this.socket = secure
+    this.socket = destroyedAfter(secure)
     this.closed = this.#listen(secure)
   }
 

@@ -167,6 +167,7 @@ describe('run', () => {
     assert.ok(!args.some((a) => a.startsWith('--test-timeout')))
     assert.ok(!args.includes('--test-force-exit'))
     assert.ok(args.some((a) => /^--import=.*blocking-stdio\.ts$/.test(a)))
+    assert.ok(args.some((a) => /^--test-global-setup=.*test-setup\.ts$/.test(a)))
     assert.ok(nodeTestArgs({ ...config, testTimeoutMs: 1000 }, 'cov/lcov.info').includes('--test-timeout=1000'))
   })
 

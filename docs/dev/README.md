@@ -5,7 +5,7 @@ test:coverage, build.
 
 | Script                                                          | What                                                                 |
 | --------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `test`                                                          | `*.test.ts` in each package's `test/` and in root `test/`            |
+| `test`                                                          | `*.test.ts` in each package's `test/` and in root `test/`; first builds a missing or stale `ui-dist/` (`tools/test-setup.ts`), so no test rebuilds it while another reads it |
 | `test:coverage`, `test:coverage:lcov`                           | the coverage gate (below); both write `coverage/lcov.info`           |
 | `lint`, `format:check`, `format`                                | Biome lint, Biome format check, fix both                             |
 | `typecheck`                                                     | `tsc --noEmit`                                                       |
