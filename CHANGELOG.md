@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(store): report and delete orphaned accounts
 - fix(store): verify answers 404 for unknown account
 - fix(auth): deleting a principal deletes its data
 - fix(auth): create the store account with the principal
