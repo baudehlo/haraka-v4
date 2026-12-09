@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import fsp, { type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -12,7 +13,8 @@ export interface WalOptions {
   readonly fsyncMs: number
   /**
    * Appends wait up to this long to share one write; 0 writes on the next turn. A write costs a system call and a
-   * thread-pool round trip, more than building the events, so one per message is most of the cost of export.
+   * thread-pool round trip, more than building the events, so one per message is most of the cost of export. What
+   * is still waiting when the process exits (an uncaught exception) is written on the way out; a SIGKILL loses it.
    */
   readonly writeMs?: number
   /** The readers (sinks), each with its own acknowledged position. */
@@ -77,7 +79,13 @@ export class EventWal {
   static async open(o: WalOptions): Promise<EventWal> {
     const wal = new EventWal(o)
     await wal.#load()
+    process.on('exit', wal.#writeOnExit)
     return wal
+  }
+
+  readonly #writeOnExit = (): void => {
+    if (this.#pendingBytes > 0)
+      fs.writeSync((this.#fh as FileHandle).fd, Buffer.concat(this.#pending, this.#pendingBytes))
   }
 
   async #load(): Promise<void> {
@@ -321,6 +329,7 @@ export class EventWal {
   /** Writes what is queued, fsyncs and closes the log. */
   async close(): Promise<void> {
     await this.#chain
+    process.off('exit', this.#writeOnExit)
     if (this.#timer) clearTimeout(this.#timer)
     this.#timer = null
     await this.#syncing

@@ -15,9 +15,10 @@ config/services and bulk-events.ini sets a sink; an install without it runs exac
   publishing builds nothing.
 - Appends each channel message's events to a write-ahead log in `<[main] dir>/<worker>` (one per process; the first
   process also ships the logs of worker indexes no longer running, after a change of `smtp.ini nodes`). Appending only queues the
-  lines; one write every 10 ms at most takes everything queued, so delivery never waits on the disk and an event is in
-  the file within about 10 ms (a process crash in that window loses it, not the delivery). Fsyncs are batched every
-  `fsync_interval`, so a power loss loses at most that much more. The log is cut into `segment_bytes` files; a file
+  lines; one write every 100 ms at most takes everything queued, so delivery never waits on the disk and an event is in
+  the file within about 100 ms. A process that exits (an uncaught exception) writes what is queued on the way out; a
+  SIGKILL loses it, not the delivery. Fsyncs are batched every `fsync_interval`, so a power loss loses at most that
+  much more. The log is cut into `segment_bytes` files; a file
   goes once every sink has passed it.
 - Ships each sink its events in order, one batch at a time (up to `batch_max` events or `batch_bytes`; a batch
   that is not full waits `batch_wait` for company, so a steady flow ships one batch per `batch_wait`). A batch counts as sent only when the sink acknowledges it; a failure

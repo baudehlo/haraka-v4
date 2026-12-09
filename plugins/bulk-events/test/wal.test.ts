@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import fsp, { type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
@@ -154,6 +156,23 @@ describe('event WAL', () => {
     assert.equal(writes, 1)
     assert.equal((await wal.read('a', 10, 100))?.ndjson, lines(0, 3))
     await wal.close()
+  })
+
+  it('lines still queued when the process dies of an exception are written as it exits', async () => {
+    const { o, wal } = await open()
+    await wal.close()
+    const child = spawn(
+      process.execPath,
+      [path.join(import.meta.dirname, 'fixtures', 'wal-crash-child.ts'), o.dir, '3'],
+      {
+        stdio: 'ignore',
+      },
+    )
+    const [code] = (await once(child, 'exit')) as [number]
+    assert.equal(code, 1)
+    const again = await EventWal.open(o)
+    assert.equal((await again.read('a', 10, 1024))?.ndjson, lines(0, 3))
+    await again.close()
   })
 
   it('a failed write leaves no torn line and reports the lines it lost', async () => {

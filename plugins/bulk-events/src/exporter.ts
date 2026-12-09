@@ -45,8 +45,11 @@ export interface EventExporter {
 }
 
 const SINK_NAME = /^[A-Za-z0-9_-]{1,64}$/
-/** The log's `writeMs`: a process crash loses at most this much more, a power loss at most `fsyncMs`. */
-const WRITE_MS = 10
+/**
+ * The log's `writeMs`. Every worker writes its own log, so each write per interval is paid once per worker; a SIGKILL
+ * loses at most this much more, a power loss at most `fsyncMs` more.
+ */
+const WRITE_MS = 100
 
 /**
  * Event export: subscribes to the delivery channels of the chosen `types`, appends their events to the local WAL, and
