@@ -92,7 +92,8 @@ isp_deferred() { isp_stats | json 'Object.values(o.sites).reduce((n, s) => n + s
 # Events v4 exported (EVENTS): the webhook's lines, or the NDJSON file's.
 events_count() {
   if [[ "$EVENTS" == webhook ]]; then isp_stats | json o.events.lines; else
-    cat "$WORK/$SERVER/haraka/data/events.ndjson"* 2>/dev/null | wc -l | tr -d ' '
+    # no file before the sink's first batch: under pipefail a failed cat would end the run
+    { cat "$WORK/$SERVER/haraka/data/events.ndjson"* 2>/dev/null || true; } | wc -l | tr -d ' '
   fi
 }
 
