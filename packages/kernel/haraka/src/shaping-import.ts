@@ -4,6 +4,7 @@ import { compileShaping, mergeLayers, parseRate, parseSpan, type ShapingLayer, S
 import { RE2JS } from 're2js'
 import type { CliIo } from './cli.ts'
 import { classifyCommand } from './shaping-classify.ts'
+import { usageFor } from './usage.ts'
 
 /**
  * `haraka shaping import kumo <shaping.toml>...`: KumoMTA's traffic shaping files (its shipped one and the community
@@ -204,7 +205,7 @@ export async function shapingCommand(args: readonly string[], io: CliIo): Promis
   if (args[0] === 'classify') return classifyCommand(args.slice(1), io)
   const [verb, format, ...files] = args
   if (verb !== 'import' || format !== 'kumo' || files.length === 0) {
-    io.err('usage: haraka shaping import kumo <shaping.toml>... > config/shaping.yaml\n')
+    io.err(usageFor(io, 'usage: haraka shaping import kumo <shaping.toml>... > config/shaping.yaml\n'))
     return 2
   }
   try {

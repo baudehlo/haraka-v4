@@ -13,6 +13,7 @@ import { suitePluginMissing } from './suite-names.ts'
 
 /** What the v3 compat commands need from the CLI. */
 export interface V3Io {
+  readonly command?: string
   readonly out: (text: string) => void
   readonly err: (text: string) => void
   readonly fetch: typeof fetch

@@ -18,6 +18,7 @@ import { httpSchema, readListeners, readServices, readSmtpConfig, workerCount } 
 import { builtinPlugins, createServer } from './create-server.ts'
 import type { HarakaExtension } from './extension.ts'
 import { SUITE_COMMANDS, SUITE_HINT, suitePluginMissing } from './suite-names.ts'
+import { usageFor } from './usage.ts'
 import type { Server } from './server.ts'
 import { clusterShaping } from './shaping-backend.ts'
 import { supervise, supervisedWorker, WORKER_READY } from './supervisor.ts'
@@ -43,6 +44,8 @@ const usage = (extensions: readonly HarakaExtension[]) =>
   [USAGE_HEAD, ...extensions.flatMap((e) => (e.usage ? [e.usage] : [])), USAGE_TAIL].join('\n')
 
 export interface CliIo {
+  /** The bin the user ran, named in usage texts; default `haraka`. */
+  readonly command?: string
   readonly out: (text: string) => void
   readonly err: (text: string) => void
   readonly fetch: typeof fetch
@@ -262,7 +265,7 @@ export async function main(
     return 0
   }
   if (values.help) {
-    io.out(`${usage(extensions)}\n`)
+    io.out(`${usageFor(io, usage(extensions))}\n`)
     return 0
   }
   // v3 bin/haraka: the install root is HARAKA for every command; v3 plugins and the legacy loader read it
@@ -281,12 +284,12 @@ export async function main(
   }
   if (cmd === 'explain' && sub !== undefined) return explainId(dir, sub, io)
   if (cmd !== undefined) {
-    io.err(`unknown command ${[cmd, sub, arg].filter(Boolean).join(' ')}\n${usage(extensions)}\n`)
+    io.err(`unknown command ${[cmd, sub, arg].filter(Boolean).join(' ')}\n${usageFor(io, usage(extensions))}\n`)
     return 2
   }
   // as v3: the server starts only with -c; no arguments print the usage
   if (values.config === undefined) {
-    io.err(`${usage(extensions)}\n`)
+    io.err(`${usageFor(io, usage(extensions))}\n`)
     return 2
   }
   // a missing directory would boot on defaults and die at its first file (the admin token), after making the queue
@@ -310,8 +313,8 @@ export function stopOnSignals(daemon: Daemon, exit: (code: number) => void = (co
 }
 
 /** Runs the CLI as its process: exits with a command's code, or keeps the daemon running until a signal. */
-export function runCli(extensions: readonly HarakaExtension[] = []): void {
-  main(process.argv.slice(2), defaultIo, extensions).then(
+export function runCli(extensions: readonly HarakaExtension[] = [], command = 'haraka'): void {
+  main(process.argv.slice(2), { ...defaultIo, command }, extensions).then(
     (r) => (typeof r === 'number' ? process.exit(r) : stopOnSignals(r)),
     (err: unknown) => {
       process.stderr.write(`[boot] ${(err as Error).stack ?? err}\n`)

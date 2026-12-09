@@ -72,6 +72,17 @@ describe('the haraka CLI', () => {
     }
   })
 
+  it('usage texts name the command that ran', async () => {
+    const usages = [['--help'], ['nope'], ['-p', '--help'], ['-t', '--help'], ['shaping'], ['shaping', 'classify']]
+    for (const argv of [...usages, ['store'], ['quickstart', '--help']]) {
+      const a = io()
+      await main(argv, { ...a.io, command: 'haraka-suite' }, [suite])
+      const text = a.out.join('') + a.err.join('')
+      assert.match(text, /usage:( |\n {2})haraka-suite /, argv.join(' '))
+      assert.doesNotMatch(text, /\bharaka /, argv.join(' '))
+    }
+  })
+
   it('--version, --help, unknown commands', async () => {
     const a = io()
     assert.equal(await main(['--version'], a.io), 0)

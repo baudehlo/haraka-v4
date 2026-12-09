@@ -13,6 +13,6 @@ if (import.meta.main) {
     if (err.code === 'ERR_MODULE_NOT_FOUND') return null
     throw err
   })
-  if (suite) suite.run()
+  if (suite) suite.run('haraka')
   else (await import('./cli.ts')).runCli()
 }

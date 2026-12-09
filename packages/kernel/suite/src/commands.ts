@@ -10,6 +10,7 @@ import {
   configDir,
   httpSchema,
   type SuiteCommand,
+  usageFor,
 } from 'haraka/extension'
 
 export const SUITE_USAGE = `  haraka mcp [-c <dir>]           MCP operator tools over stdio for the running server (HARAKA_TOKEN, or
@@ -144,7 +145,7 @@ const storeCommand: CliCommand = async (args, io) => {
   if (sub === 'verify') return storeVerify(dir, rest, values.repair === true, io)
   if (sub === 'retention' && rest.length === 0) return storeRetention(dir, values['dry-run'] === true, io)
   if (sub === 'export' && rest.length === 1) return storeExport(dir, rest[0] as string, io)
-  io.err(STORE_USAGE)
+  io.err(usageFor(io, STORE_USAGE))
   return 2
 }
 
@@ -152,7 +153,7 @@ const storeCommand: CliCommand = async (args, io) => {
 export const suiteCommands: Readonly<Record<SuiteCommand, CliCommand>> = {
   // each command loads its package on demand: `haraka --version` and the daemon load none of them
   auth: async (args, io) => (await import('@haraka/auth')).runAuthCli(args, { out: io.out, err: io.err }),
-  quickstart: async (args, io) => (await import('@haraka/bundle')).runQuickstartCli(args, { out: io.out, err: io.err }),
+  quickstart: async (args, io) => (await import('@haraka/bundle')).runQuickstartCli(args, io),
   mcp: (args, io) => mcpCommand(args, { ...io, input: process.stdin, output: process.stdout, env: process.env }),
   blob: async (args, io) => {
     const r = await (await import('@haraka/blob-pack')).packCli(args)

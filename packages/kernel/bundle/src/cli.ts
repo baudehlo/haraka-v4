@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util'
 import type { DnsResolver } from '@haraka/core'
 import { selfSignedCertificate } from '@haraka/onboard'
 import { systemResolver } from 'haraka'
+import { usageFor } from 'haraka/extension'
 import { type PortPlan, quickstart } from './quickstart.ts'
 
 export const QUICKSTART_USAGE = `usage: haraka quickstart <domain> [options]
@@ -21,6 +22,8 @@ export const QUICKSTART_USAGE = `usage: haraka quickstart <domain> [options]
   --force              overwrite an existing install`
 
 export interface QuickstartIo {
+  /** The bin the user ran, named in the usage text; default `haraka`. */
+  readonly command?: string
   readonly out: (text: string) => void
   readonly err: (text: string) => void
   /** The doctor's DNS; default the system resolver. */
@@ -33,13 +36,13 @@ export async function runQuickstartCli(argv: readonly string[], io: QuickstartIo
   try {
     parsed = parse(argv)
   } catch (err) {
-    io.err(`${(err as Error).message}\n${QUICKSTART_USAGE}\n`)
+    io.err(`${(err as Error).message}\n${usageFor(io, QUICKSTART_USAGE)}\n`)
     return 2
   }
   const { values, positionals } = parsed
   const domain = positionals[0]
   if (values.help || !domain || positionals.length > 1) {
-    ;(values.help ? io.out : io.err)(`${QUICKSTART_USAGE}\n`)
+    ;(values.help ? io.out : io.err)(`${usageFor(io, QUICKSTART_USAGE)}\n`)
     return values.help ? 0 : 2
   }
   const offset = values['port-offset']

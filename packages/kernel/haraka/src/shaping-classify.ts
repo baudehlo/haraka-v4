@@ -5,6 +5,7 @@ import { BOUNCE_CATEGORIES, createLogger } from '@haraka/core'
 import { classifyReply, loadBounceRules, parseReplyText } from '@haraka/outbound'
 import type { CliIo } from './cli.ts'
 import { configDirOf } from './config.ts'
+import { usageFor } from './usage.ts'
 
 const USAGE = 'usage: haraka shaping classify [-c <dir>] <reply text>\n'
 
@@ -19,7 +20,7 @@ export async function classifyCommand(args: readonly string[], io: CliIo): Promi
     options: { config: { type: 'string', short: 'c' } },
   })
   if (positionals.length === 0) {
-    io.err(USAGE)
+    io.err(usageFor(io, USAGE))
     return 2
   }
   const dir = configDirOf(path.resolve(values.config ?? '.'))
