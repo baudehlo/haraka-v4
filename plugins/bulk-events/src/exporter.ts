@@ -10,9 +10,9 @@ import {
   type Metrics,
 } from '@haraka/core'
 import type { DsnChannels, RecipientsEnded } from '@haraka/outbound'
-import type { QueueChannels } from '@haraka/queue'
+import type { LocalRecipientsEnded, QueueChannels } from '@haraka/queue'
 import type { FblChannels } from '@haraka/suppression'
-import { dsnEvents, type EndedType, endedEvents, fblEvents, queuedEvents } from './schema.ts'
+import { dsnEvents, type EndedType, endedEvents, fblEvents, localEvents, queuedEvents } from './schema.ts'
 import { EventWal } from './wal.ts'
 
 export interface EventExporterOptions {
@@ -109,13 +109,21 @@ export async function startEventExporter(o: EventExporterOptions): Promise<Event
       'haraka:queue:queued',
       (m) => record(() => queuedEvents(m as QueueChannels['haraka:queue:queued'], now())),
     ])
-  for (const type of ['delivered', 'deferred', 'bounced', 'expired'] as const satisfies readonly EndedType[]) {
+  const ended = ['delivered', 'deferred', 'bounced', 'expired'] as const satisfies readonly EndedType[]
+  for (const type of ended) {
     if (o.types.has(type))
       subscriptions.push([
         `haraka:delivery:${type}`,
         (m) => record(() => endedEvents(type, m as RecipientsEnded, now())),
       ])
   }
+  if (ended.some((t) => o.types.has(t)))
+    subscriptions.push([
+      'haraka:delivery:local',
+      (m) => {
+        if (o.types.has((m as LocalRecipientsEnded).type)) record(() => localEvents(m as LocalRecipientsEnded, now()))
+      },
+    ])
   if (o.types.has('dsn'))
     subscriptions.push([
       'haraka:dsn:queued',

@@ -35,6 +35,7 @@ deliver step lease from it.
 - `holdUntil` on an item keeps it from being leased before that time.
 - `haraka:queue:queued` (`QueueChannels`): every store publishes the items of an `enqueue` once durable, with the
   message's `Message-ID` (`queuedEvents`, `messageIdOf`); without a subscriber the body is not watched.
+  `readMessageId(stream)` reads it from the start of a message.
 
 ## On-disk format
 
@@ -65,7 +66,8 @@ Each file is a 4-byte big-endian header length, a JSON header, then the raw mess
   `TlsFailureType`, `MxHost`, `DeliveryReport`, `AttemptEnd`, `OutboundTransport`, `OutboundOptions`,
   `V3QueueFileName`.
 - Local delivery seam: `recipientCheckRef`, `directDeliverRef` (`DirectDeliverHandle`),
-  `PendingMessage`, `MessageSource`, `RefusalRequest`, `LocalOutcome`, `LocalDeliveryChannels`; `@haraka/deliver`
+  `PendingMessage`, `MessageSource`, `RefusalRequest`, `LocalOutcome`, `LocalDeliveryChannels`,
+  `LocalRecipientsEnded`; `@haraka/deliver`
   provides them, the SMTP session uses them when present.
 - Sender verdict the session notes and outbound and deliver read: `SENDER_AUTH_NOTE` (`sender_auth`), `SenderAuth`,
   `senderAuth`, `senderVerified`, `mayReply`, `dkimAligned`, `unverifiedReason`, `UnverifiedPolicy`; `junkNote`;

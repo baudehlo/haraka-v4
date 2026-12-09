@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { QueueId, SessionId, TenantId, TransactionId } from '@haraka/core'
-import { dsnEvents, endedEvents, eventId, fblEvents, queuedEvents } from '../src/index.ts'
+import { dsnEvents, endedEvents, eventId, fblEvents, localEvents, queuedEvents } from '../src/index.ts'
 import { item } from './support/index.ts'
 
 const NOW = Date.UTC(2026, 11, 8, 12, 0, 0, 5)
 
-test('queued: one event per recipient, local items left out', () => {
+test('queued: one event per recipient, local items too', () => {
   const remote = item(
     {
       tenant: 'acme' as never,
@@ -37,8 +37,73 @@ test('queued: one event per recipient, local items left out', () => {
     reply: null,
   })
   assert.deepEqual(
-    events.map((e) => e.recipient),
-    ['b@example.net', 'c@example.net'],
+    events.map((e) => [e.recipient, e.destination.class]),
+    [
+      ['b@example.net', 'remote'],
+      ['c@example.net', 'remote'],
+      ['b@example.net', 'local'],
+    ],
+  )
+})
+
+test('local: the outbound event shape, with the mailbox of the copy and the recipient domain', () => {
+  const lmtp = item({ destination: { class: 'local', domain: 'lmtp', transport: 'lmtp-in', relay: null } })
+  const [stored, forwarded] = localEvents(
+    {
+      type: 'delivered',
+      item: lmtp,
+      attempt: 1,
+      messageId: '<m@x>',
+      recipients: [
+        {
+          address: 'b@here.test',
+          reply: { code: 250, enhanced: '2.0.0', lines: ['Delivered to the mail store'] },
+          account: 'acc1',
+          mailbox: 'INBOX',
+        },
+        {
+          address: 'c@here.test',
+          reply: { code: 250, enhanced: '2.0.0', lines: ['Forwarded'] },
+          account: null,
+          mailbox: null,
+        },
+      ],
+    },
+    NOW,
+  )
+  assert.deepEqual(stored, {
+    v: 1,
+    id: eventId('delivered', 'Q1', 1, 'b@here.test'),
+    time: '2026-12-08T12:00:00.005Z',
+    type: 'delivered',
+    queueId: 'Q1',
+    messageId: '<m@x>',
+    traceId: 't1',
+    tenant: null,
+    sender: 'a@example.org',
+    recipient: 'b@here.test',
+    attempt: 1,
+    destination: { domain: 'here.test', class: 'local', mx: null, ip: null, site: null },
+    source: null,
+    lane: null,
+    reply: { code: 250, enhanced: '2.0.0', text: 'Delivered to the mail store' },
+    local: { account: 'acc1', mailbox: 'INBOX' },
+  })
+  assert.deepEqual(forwarded?.local, { account: null, mailbox: null })
+  const [deferred] = localEvents(
+    {
+      type: 'deferred',
+      item: lmtp,
+      attempt: 2,
+      messageId: null,
+      recipients: [{ address: 'b@here.test', reply: { code: 451, lines: ['busy'] }, account: null, mailbox: null }],
+      nextAttemptAt: NOW + 60_000,
+    },
+    NOW,
+  )
+  assert.deepEqual(
+    [deferred?.type, deferred?.id, deferred?.nextAttempt],
+    ['deferred', eventId('deferred', 'Q1', 2, 'b@here.test'), '2026-12-08T12:01:00.005Z'],
   )
 })
 

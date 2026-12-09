@@ -9,7 +9,8 @@ config/services and bulk-events.ini sets a sink; an install without it runs exac
 
 - Subscribes to the `node:diagnostics_channel` channels core publishes: `haraka:queue:queued` (every queue store, once
   the items are durable), `haraka:delivery:delivered`, `:deferred`, `:bounced`, `:expired` (the outbound runner, once
-  the queue recorded the outcome), `haraka:dsn:queued` (every DSN) and `haraka:fbl:report` (every feedback-loop report
+  the queue recorded the outcome), `haraka:delivery:local` (the delivery step of `@haraka/deliver`: queue, `direct_local`
+  and LMTP-in), `haraka:dsn:queued` (every DSN) and `haraka:fbl:report` (every feedback-loop report
   the `fbl` plugin of `@haraka/suppression` takes). Without this service nobody subscribes, and
   publishing builds nothing.
 - Appends each channel message's events to a write-ahead log in `<[main] dir>/<worker>` (one per process; the first
@@ -27,8 +28,12 @@ config/services and bulk-events.ini sets a sink; an install without it runs exac
 - **At least once.** A batch whose acknowledgement was lost (a crash between the sink's answer and the saved position,
   a timeout after the receiver stored it) is sent again. Each event's `id` is a hash of what makes it that event, so a
   repeat has the same `id`: consumers drop duplicates by `id`.
-- Events cover mail the outbound runner delivers. Items for the delivery step (class `local`) are left out. A
-  `send_email` DELAY or a traffic-shaping delay makes no attempt and no event.
+- Local delivery (`destination.class` `local`) has the same events with `local` set: a stored, forwarded or
+  discarded copy is `delivered` (on every path), a refusal `bounced`, a temporary failure `deferred` and, from the
+  queue, `expired` past the retry schedule. A `direct_local` delivery that falls back to the queue, or is refused before
+  the SMTP session accepts it, has no failure event: the queue's attempts, or the SMTP reply, take over. LMTP-in's
+  `deferred` has no `nextAttempt` (the LMTP client retries).
+- A `send_email` DELAY or a traffic-shaping delay makes no attempt and no event.
 
 ## Event schema (version 1)
 
@@ -48,7 +53,7 @@ One JSON object per recipient and event; `v` changes only when a field is rename
 | `recipient` | string | Envelope recipient |
 | `attempt` | number | The attempt that ended in this event, from 1; `0` for `queued` |
 | `destination.domain` | string | Recipient domain |
-| `destination.class` | string | Traffic class: `remote`, `dsn`, `report`, an operator's |
+| `destination.class` | string | Traffic class: `remote`, `local`, `dsn`, `report`, an operator's |
 | `destination.mx` | string \| null | The host that gave the reply; null when none was reached |
 | `destination.ip` | string \| null | Its address, when the attempt delivered to it |
 | `destination.site` | string \| null | The MX site traffic shaping grouped the domain into (`mx:…`, `site:google`); null without shaping |
@@ -56,6 +61,7 @@ One JSON object per recipient and event; `v` changes only when a field is rename
 | `lane` | string \| null | The recipient lane |
 | `reply` | object \| null | `{ code, enhanced, text }`: the reply that decided the outcome (text at most 4096 characters); null for `queued` and `dsn` |
 | `nextAttempt` | string | `deferred` only: when the next attempt is due |
+| `local` | object | Local delivery only: `{ account, mailbox }`, where a `delivered` copy was stored; both null for a forwarded or discarded copy and for failures |
 | `dsn` | object | `dsn` only: `{ action, queueId }`, the notification's action (`failed`, `delayed`, `delivered`, `relayed`) and its own queue item |
 | `fbl` | object | `fbl` only: `{ feedbackType, userAgent, arrivalDate, reportingMta, sourceIp }` from the RFC 5965 report. `recipient` is `""` when the reporter redacted it, `sender` is the report's `Original-Mail-From` |
 

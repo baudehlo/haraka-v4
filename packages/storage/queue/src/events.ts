@@ -26,6 +26,24 @@ export function messageIdOf(head: string): string | null {
   return value === '' ? null : value.slice(0, MESSAGE_ID_MAX)
 }
 
+/** The `Message-ID` of the message `stream` starts with; reads the header block only. */
+export async function readMessageId(stream: ReadableStream<Uint8Array>): Promise<string | null> {
+  let head = ''
+  const reader = stream.getReader()
+  try {
+    while (head.length < HEAD_MAX) {
+      const { value, done } = await reader.read()
+      if (done) break
+      head += Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('latin1')
+      const end = head.search(/\r?\n\r?\n/)
+      if (end >= 0) return messageIdOf(head.slice(0, end))
+    }
+    return messageIdOf(head.slice(0, HEAD_MAX))
+  } finally {
+    await reader.cancel()
+  }
+}
+
 /**
  * The `haraka:queue:queued` publisher of one `enqueue`: a store reads the message from `body` and calls `publish` once
  * the items are durable. Only with a subscriber does `body` watch the header block go by; without one it is the
