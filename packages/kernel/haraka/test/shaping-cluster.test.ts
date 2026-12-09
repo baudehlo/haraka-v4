@@ -3,9 +3,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
-import { createPostgresShapingBackend } from '@haraka/shaping-cluster'
+import { createPostgresShapingBackend, createRedisShapingBackend } from '@haraka/shaping-cluster'
 import { waitFor } from '@haraka/testing'
 import { createServer as createMta, metricsServiceRef } from 'haraka'
+import { lazyValkey } from '../../../../conformance/lib/valkey.ts'
 import { dropSchema, freshSchema, lazyPostgres } from '../../../../conformance/store/postgres.ts'
 import { createLogger, textSink } from '@haraka/core'
 import type { Registry } from '../src/metrics.ts'
@@ -13,7 +14,8 @@ import { supervise } from '../src/supervisor.ts'
 import { recordSink } from './support.ts'
 
 const db = lazyPostgres()
-after(() => db.stop())
+const valkey = lazyValkey('haraka-v4-t2s-valkey-mta')
+after(() => Promise.all([db.stop(), valkey.stop()]))
 
 describe('outbound.ini [shaping] backend = postgres', () => {
   it('needs url', async () => {
@@ -136,6 +138,65 @@ describe('outbound.ini [shaping] backend = postgres', () => {
       other.close()
       await other.ended
       await dropSchema(url, schema)
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('outbound.ini [shaping] backend = redis', () => {
+  it('needs url', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-shaping-redis-'))
+    try {
+      fs.writeFileSync(path.join(dir, 'services'), 'outbound\n')
+      fs.writeFileSync(path.join(dir, 'http.ini'), '[main]\nenabled=false\n')
+      fs.writeFileSync(path.join(dir, 'outbound.ini'), '[shaping]\nenabled=true\nbackend=redis\n')
+      await assert.rejects(createMta({ config: { dir }, log: { sinks: [recordSink()] } }), {
+        code: 'CONFIG_INVALID',
+        message: /backend = redis needs url/,
+      })
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("applies another host's backoff", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-shaping-redis-'))
+    const { port, password } = await valkey.get()
+    const url = `redis://default:${password}@127.0.0.1:${port}`
+    const prefix = `mta:${process.pid}:`
+    const other = createRedisShapingBackend({ url, prefix })
+    let server: Awaited<ReturnType<typeof createMta>> | undefined
+    try {
+      fs.writeFileSync(path.join(dir, 'services'), 'outbound\n')
+      fs.writeFileSync(path.join(dir, 'http.ini'), '[main]\nenabled=false\n')
+      fs.writeFileSync(
+        path.join(dir, 'outbound.ini'),
+        `[shaping]\nenabled=true\nbackend=redis\nurl=${url}\nprefix=${prefix}\npoll=30ms\n`,
+      )
+      server = await createMta({ config: { dir }, log: { sinks: [recordSink()] } })
+      await server.listen()
+      await other.ready
+      other.report({
+        rule: 'site:google/0',
+        action: 'suspend_source',
+        source: 'default',
+        site: 'google',
+        threshold: 1,
+        windowMs: 60_000,
+        durationMs: 600_000,
+        set: {},
+        text: '421 4.7.28 slow down',
+      })
+      const metrics = server.services.find(metricsServiceRef) as Registry
+      await waitFor(
+        async () =>
+          (await metrics.render()).includes('outbound_shaping_overrides{action="suspend_source"} 1') ? true : undefined,
+        'the override in this host',
+      )
+    } finally {
+      await server?.close()
+      other.close()
+      await other.ended
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })

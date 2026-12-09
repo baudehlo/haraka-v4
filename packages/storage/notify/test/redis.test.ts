@@ -5,8 +5,9 @@ import type { AccountId } from '@haraka/core'
 import type { ChangeBeacon } from '@haraka/store'
 import { waitFor } from '@haraka/testing'
 import { notifierConformance } from '../../../../conformance/store/notifier-kit.ts'
-import { createRedisNotifier, isResyncBeacon, redisEndpoint } from '../src/index.ts'
-import { startPeer, startValkey, type Valkey } from './support.ts'
+import { createRedisNotifier, isResyncBeacon } from '../src/index.ts'
+import { startValkey, type Valkey } from '../../../../conformance/lib/valkey.ts'
+import { startPeer } from './support.ts'
 
 let started: Promise<Valkey> | undefined
 const valkey = () => {
@@ -28,22 +29,6 @@ notifierConformance('redis (valkey)', async () => {
 })
 
 describe('redis notifier', () => {
-  it('reads the endpoint from a URL or from host/port, with defaults', () => {
-    assert.deepEqual(redisEndpoint({ url: 'redis://us%40r:p%3Ass@redis.example:6380/2' }), {
-      host: 'redis.example',
-      port: 6380,
-      username: 'us@r',
-      password: 'p:ss',
-    })
-    assert.deepEqual(redisEndpoint({ url: 'redis://redis.example', password: 'x', username: 'u' }), {
-      host: 'redis.example',
-      port: 6379,
-      username: 'u',
-      password: 'x',
-    })
-    assert.deepEqual(redisEndpoint({}), { host: '127.0.0.1', port: 6379, username: undefined, password: undefined })
-  })
-
   it('reports error replies: a wrong password, a missing one', async () => {
     const { port } = await valkey()
     const errors: Error[] = []

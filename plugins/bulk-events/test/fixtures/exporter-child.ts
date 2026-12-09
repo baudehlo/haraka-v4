@@ -31,6 +31,7 @@ for (let n = 0; n < Number(count); n++) {
     ip: null,
     site: null,
     source: null,
+    pool: null,
   })
 }
 process.send?.({ ready: true })

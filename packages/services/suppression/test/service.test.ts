@@ -5,11 +5,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
-import type { TenantId } from '@haraka/core'
+import type { BounceCategory, TenantId } from '@haraka/core'
 import { waitFor } from '@haraka/testing'
 import type { FblChannels } from '../src/fbl.ts'
 import { dropSchema, freshSchema, lazyPostgres } from '../../../../conformance/store/postgres.ts'
-import { hardBounce } from '../src/service.ts'
+import { bounceCategories, hardBounce, suppressionSchema } from '../src/service.ts'
 import { type Booted, boot, fixture } from './support.ts'
 
 const DAY = 86_400_000
@@ -17,12 +17,19 @@ const pgServer = lazyPostgres()
 after(() => pgServer.stop())
 const A = 'tenant-a' as TenantId
 
-const bounce = (tenant: TenantId | null, address: string, code: number, enhanced?: string) =>
+const bounce = (tenant: TenantId | null, address: string, code: number, enhanced?: string, category?: BounceCategory) =>
   diagnostics_channel.channel('haraka:delivery:bounced').publish({
     item: { id: 'Q1', tenant, traceId: 't1' },
     attempt: 1,
     messageId: null,
-    recipients: [{ address, reply: { code, ...(enhanced && { enhanced }), lines: ['no such user'] }, host: 'mx' }],
+    recipients: [
+      {
+        address,
+        reply: { code, ...(enhanced && { enhanced }), lines: ['no such user'] },
+        host: 'mx',
+        ...(category && { category }),
+      },
+    ],
     ip: null,
     site: null,
     source: null,
@@ -52,14 +59,15 @@ describe('suppression service', () => {
   it('counts hard bounces per tenant and suppresses at the threshold, for `expire`', async () => {
     const b = await boot(dir, { bounce: { threshold: 2, expire: '7d' } })
     try {
-      bounce(A, 'Bob@x.example', 550, '5.1.1')
-      bounce(A, 'bob@x.example', 550, '5.7.1') // a policy refusal is not about the address
-      bounce(A, 'bob@x.example', 550) // nor is a reply without an enhanced code
-      bounce(A, 'bob@x.example', 452, '4.2.2')
-      bounce(null, 'bob@x.example', 550, '5.1.1')
+      bounce(A, 'Bob@x.example', 550, '5.1.1', 'invalid_recipient')
+      bounce(A, 'bob@x.example', 550, '5.7.1', 'policy') // a policy refusal is not about the address
+      bounce(A, 'bob@x.example', 550, '5.1.1', 'reputation') // the category decides, not the code
+      bounce(A, 'bob@x.example', 550, '5.1.1') // nor is a recipient without a category
+      bounce(A, 'bob@x.example', 452, '4.2.2', 'invalid_recipient')
+      bounce(null, 'bob@x.example', 550, '5.1.1', 'invalid_recipient')
       await new Promise((r) => setTimeout(r, 50))
       assert.deepEqual(await b.list.check(A, ['bob@x.example'], undefined), [null])
-      bounce(A, 'bob@x.example', 550, '5.2.1')
+      bounce(A, 'bob@x.example', 550, '5.2.1', 'invalid_recipient')
       const [entry] = await waitFor(async () => {
         const got = await b.list.check(A, ['bob@x.example'])
         return got[0] ? got : null
@@ -88,7 +96,7 @@ describe('suppression service', () => {
   it('with threshold = 0 ignores bounces; it refuses a bad target', async () => {
     const b = await boot(dir, { bounce: { threshold: 0 } })
     try {
-      bounce(null, 'c@x.example', 550, '5.1.1')
+      bounce(null, 'c@x.example', 550, '5.1.1', 'invalid_recipient')
       await new Promise((r) => setTimeout(r, 50))
       assert.deepEqual(await b.list.check(null, ['c@x.example']), [null])
       await assert.rejects(b.list.add({ tenant: null, target: 'nonsense', reason: 'manual', source: 'x' }), {
@@ -112,7 +120,7 @@ describe('suppression service', () => {
       const other = new DatabaseSync(file)
       other.exec('DROP TABLE suppression_bounces')
       other.close()
-      bounce(null, 'd@x.example', 550, '5.1.1')
+      bounce(null, 'd@x.example', 550, '5.1.1', 'invalid_recipient')
       await waitFor(() => b.records.some((r) => /could not count the bounce of d@x\.example/.test(r.msg)), 'warning')
     } finally {
       await b.server.close()
@@ -157,7 +165,7 @@ describe('suppression service', () => {
       // another address is not the plugin's
       assert.match((await deliver(b, own, 'someone@remote.example'))[3] as string, /^550 /)
       // with the defaults one hard bounce suppresses, for good
-      bounce(null, 'gone@x.example', 550, '5.1.1')
+      bounce(null, 'gone@x.example', 550, '5.1.1', 'invalid_recipient')
       const [gone] = await waitFor(async () => {
         const got = await b.list.check(null, ['gone@x.example'])
         return got[0] ? got : null
@@ -223,12 +231,28 @@ describe('suppression service configuration', () => {
 })
 
 describe('hardBounce', () => {
-  it('counts 5xx replies whose enhanced code is listed', () => {
-    const codes = ['5.1.', '5.2.1']
-    assert.equal(hardBounce({ code: 550, enhanced: '5.1.10', lines: [] }, codes), true)
-    assert.equal(hardBounce({ code: 550, enhanced: '5.2.1', lines: [] }, codes), true)
-    assert.equal(hardBounce({ code: 552, enhanced: '5.2.2', lines: [] }, codes), false)
-    assert.equal(hardBounce({ code: 450, enhanced: '4.1.1', lines: [] }, ['4.']), false)
-    assert.equal(hardBounce({ code: 550, lines: [] }, codes), false)
+  it('counts 5xx replies whose category is listed', () => {
+    const r = (code: number, category?: BounceCategory) => ({
+      reply: { code, lines: [] },
+      ...(category && { category }),
+    })
+    const hard: readonly BounceCategory[] = ['invalid_recipient']
+    assert.equal(hardBounce(r(550, 'invalid_recipient'), hard), true)
+    assert.equal(hardBounce(r(552, 'mailbox_full'), hard), false)
+    assert.equal(hardBounce(r(552, 'mailbox_full'), [...hard, 'mailbox_full']), true)
+    assert.equal(hardBounce(r(450, 'invalid_recipient'), hard), false)
+    assert.equal(hardBounce(r(550), hard), false)
+  })
+})
+
+describe('suppression.ini [bounce] categories', () => {
+  it('is invalid_recipient by default and refuses a name that is no category', async () => {
+    const defaults = await suppressionSchema['~standard'].validate({})
+    assert.deepEqual('value' in defaults && defaults.value.bounce.categories, ['invalid_recipient'])
+    assert.throws(
+      () => bounceCategories(['invalid_recipient', 'bounced']),
+      /\[bounce\] categories: no category 'bounced'/,
+    )
+    assert.deepEqual(bounceCategories(['mailbox_full', 'invalid_recipient']), ['mailbox_full', 'invalid_recipient'])
   })
 })

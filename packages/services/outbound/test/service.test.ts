@@ -106,6 +106,24 @@ describe('outboundService', () => {
     assert.equal(toSettings((r as { value: Parameters<typeof toSettings>[0] }).value).me, os.hostname())
   })
 
+  it('reads [fairness] weights and refuses a malformed one', () => {
+    const settings = (weights: string[]) => {
+      const r = schema(outboundConfigShape)['~standard'].validate({ fairness: { weights } })
+      return toSettings((r as { value: Parameters<typeof toSettings>[0] }).value, 'host.test')
+    }
+    assert.deepEqual(
+      settings(['acme:3', 'acme/promo:1', '/news:2']).fairWeights,
+      new Map([
+        ['acme', 3],
+        ['acme/promo', 1],
+        ['/news', 2],
+      ]),
+    )
+    assert.equal(settings([]).fairWeights?.size, 0)
+    for (const bad of ['acme', ':3', 'acme:0', 'acme:1.5', 'acme:1001', 'acme:x'])
+      assert.throws(() => settings([bad]), { code: 'CONFIG_INVALID' }, bad)
+  })
+
   it("reads v3 outbound.ini keys with v3's meaning; v4's own key wins", async () => {
     const settingsOf = async (ini: string) => {
       const config = createConfigLoader({ kind: 'directory', dir: configDir(ini), watch: false }, quietLog)

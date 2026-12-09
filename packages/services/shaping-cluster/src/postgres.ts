@@ -1,25 +1,14 @@
-import { createLogger, type Logger } from '@haraka/core'
-import {
-  fireOverride,
-  forgotten,
-  overrideId,
-  type ShapingBackend,
-  type ShapingEvent,
-  type ShapingOverride,
-} from '@haraka/outbound'
+import { fireOverride, forgotten, overrideId, type ShapingEvent, type ShapingOverride } from '@haraka/outbound'
 import pg from 'pg'
+import { type ClusterShapingOptions, ClusterShapingBackend, type ShapingStore } from './backend.ts'
 
-export interface PostgresShapingOptions {
+export interface PostgresShapingOptions extends ClusterShapingOptions {
   /** `postgres://user:pass@host:port/db`; or give `pool.connectionString`. */
   readonly url?: string
   /** Passed to `pg.Pool`; `types` and `options` are the backend's. */
   readonly pool?: pg.PoolConfig
   /** The schema of its two tables (default `haraka_shaping`): lower case, no quoting needed. */
   readonly schema?: string
-  /** How often the live overrides are read (default 1 s): how long another host's backoff takes to arrive here. */
-  readonly pollMs?: number
-  readonly now?: () => number
-  readonly log?: Logger
 }
 
 const SAFE_NAME = /^[a-z_][a-z0-9_]{0,62}$/
@@ -53,40 +42,14 @@ CREATE TABLE IF NOT EXISTS overrides (
 );
 `
 
-/**
- * The shaping coordinator for a cluster: every host's supervisor (or single process) reports matches into Postgres or
- * YugabyteDB and reads the live overrides back, so a provider throttling one host's IPs slows the whole cluster.
- *
- * Counting is approximate by design: two hosts reporting at the same moment may each miss the other's uncommitted
- * match, so a rule can fire one match late. Overrides are read by polling (`pollMs`): the table holds a handful of
- * rows, a poll costs one index scan, and it needs no `LISTEN`/`NOTIFY` (one lock for every notifying commit, and
- * missing from YugabyteDB). A host that cannot reach the database keeps its last overrides until they end, and its
- * reports are logged and dropped.
- */
-export class PostgresShapingBackend implements ShapingBackend {
-  /**
-   * Resolves once the tables exist and the first read is done; rejects when the database is unreachable then, and the
-   * backend keeps trying.
-   */
-  readonly ready: Promise<void>
+/** Postgres or YugabyteDB: `hits` and `overrides` tables in one schema. */
+class PostgresShapingStore implements ShapingStore {
   readonly #pool: pg.Pool
-  readonly #now: () => number
-  readonly #log: Logger
-  readonly #subs = new Set<(o: readonly ShapingOverride[]) => void>()
-  readonly #pending = new Set<Promise<void>>()
-  #live: readonly ShapingOverride[] = []
-  #shown = '[]'
-  #timer: NodeJS.Timeout | undefined
-  #closed = false
-  #ended: Promise<void> = Promise.resolve()
   readonly #schema: string
   #made: Promise<void> | undefined
 
-  constructor(options: PostgresShapingOptions) {
-    const schema = options.schema ?? 'haraka_shaping'
-    if (!SAFE_NAME.test(schema)) throw new Error(`shaping schema name ${schema} is not [a-z_0-9]`)
-    this.#now = options.now ?? Date.now
-    this.#log = (options.log ?? createLogger({ sinks: [] }, { scope: 'boot' })).child({ origin: 'shaping' })
+  constructor(options: PostgresShapingOptions, schema: string) {
+    this.#schema = schema
     this.#pool = new pg.Pool({
       max: 2,
       connectionString: options.url,
@@ -95,12 +58,6 @@ export class PostgresShapingBackend implements ShapingBackend {
       options: `-c search_path=${schema}`,
     })
     this.#pool.on('error', ignore)
-    const pollMs = options.pollMs ?? 1000
-    this.#schema = schema
-    this.ready = this.#refresh()
-    this.ready.catch(ignore)
-    this.#timer = setInterval(() => this.#track(this.#refresh()), pollMs)
-    this.#timer.unref()
   }
 
   /** Creates the tables once; after a failure (database away) the next call tries again. */
@@ -129,20 +86,8 @@ export class PostgresShapingBackend implements ShapingBackend {
     return this.#made
   }
 
-  #track(p: Promise<void>): void {
-    const run = p.catch((err: unknown) => this.#log.warn(`shaping database: ${(err as Error).message}`))
-    this.#pending.add(run)
-    void run.finally(() => this.#pending.delete(run))
-  }
-
-  report(e: ShapingEvent): void {
-    if (this.#closed) return
-    this.#track(this.#report(e))
-  }
-
-  async #report(e: ShapingEvent): Promise<void> {
+  async report(e: ShapingEvent, now: number): Promise<boolean> {
     await this.#tables()
-    const now = this.#now()
     const key = overrideId(e)
     const client = await this.#pool.connect()
     let fired = false
@@ -171,83 +116,53 @@ export class PostgresShapingBackend implements ShapingBackend {
     } finally {
       client.release()
     }
-    if (fired) await this.#refresh()
+    return fired
   }
 
-  /** Reads the live overrides, drops forgotten ones and old matches, and tells subscribers when the list changed. */
-  async #refresh(): Promise<void> {
-    if (this.#closed) return
+  async set(o: ShapingOverride): Promise<void> {
     await this.#tables()
-    const now = this.#now()
+    await this.#pool.query(
+      `INSERT INTO overrides (id, data, expires_at) VALUES ($1, $2, $3)
+       ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, expires_at = EXCLUDED.expires_at`,
+      [o.id, JSON.stringify(o), o.expiresAt],
+    )
+  }
+
+  async clear(id: string): Promise<ShapingOverride | null> {
+    await this.#tables()
+    await this.#pool.query('DELETE FROM hits WHERE key = $1', [id])
+    const { rows } = await this.#pool.query<{ data: string }>('DELETE FROM overrides WHERE id = $1 RETURNING data', [
+      id,
+    ])
+    return rows[0] ? (JSON.parse(rows[0].data) as ShapingOverride) : null
+  }
+
+  /** Also deletes matches older than any window. */
+  async poll(now: number): Promise<ShapingOverride[]> {
+    await this.#tables()
     const { rows } = await this.#pool.query<{ data: string }>('SELECT data FROM overrides')
     const all = rows.map((r) => JSON.parse(r.data) as ShapingOverride)
     for (const o of all.filter((x) => forgotten(x, now)))
       await this.#pool.query('DELETE FROM overrides WHERE id = $1 AND expires_at = $2', [o.id, o.expiresAt])
     await this.#pool.query('DELETE FROM hits WHERE at < $1', [now - MAX_WINDOW_MS])
-    const live = all.filter((o) => o.expiresAt > now).sort((a, b) => (a.id < b.id ? -1 : 1))
-    const shown = JSON.stringify(live)
-    this.#live = live
-    if (shown === this.#shown || this.#closed) return
-    this.#shown = shown
-    for (const fn of this.#subs) fn(live)
+    return all
   }
 
-  overrides(): readonly ShapingOverride[] {
-    const now = this.#now()
-    return this.#live.filter((o) => o.expiresAt > now)
+  end(): Promise<void> {
+    return this.#pool.end()
   }
+}
 
-  async set(o: ShapingOverride): Promise<void> {
-    await this.#logged(async () => {
-      await this.#tables()
-      await this.#pool.query(
-        `INSERT INTO overrides (id, data, expires_at) VALUES ($1, $2, $3)
-         ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, expires_at = EXCLUDED.expires_at`,
-        [o.id, JSON.stringify(o), o.expiresAt],
-      )
-      await this.#refresh()
-    })
-  }
-
-  async clear(id: string): Promise<boolean> {
-    return this.#logged(async () => {
-      await this.#tables()
-      await this.#pool.query('DELETE FROM hits WHERE key = $1', [id])
-      const { rows } = await this.#pool.query<{ expires_at: number }>(
-        'DELETE FROM overrides WHERE id = $1 RETURNING expires_at',
-        [id],
-      )
-      await this.#refresh()
-      return (rows[0]?.expires_at ?? 0) > this.#now()
-    })
-  }
-
-  /** An operator's change: the caller hears of a failure, and so does the log (the supervisor's caller does not). */
-  async #logged<T>(fn: () => Promise<T>): Promise<T> {
-    try {
-      return await fn()
-    } catch (err) {
-      this.#log.warn(`shaping database: ${(err as Error).message}`)
-      throw err
-    }
-  }
-
-  subscribe(fn: (o: readonly ShapingOverride[]) => void): () => void {
-    this.#subs.add(fn)
-    return () => this.#subs.delete(fn)
-  }
-
-  /** Stops polling; `ended` resolves once the reports in flight are written and the connections are closed. */
-  close(): void {
-    if (this.#closed) return
-    this.#closed = true
-    clearInterval(this.#timer)
-    this.#subs.clear()
-    this.#ended = Promise.allSettled([this.ready, ...this.#pending]).then(() => this.#pool.end())
-  }
-
-  get ended(): Promise<void> {
-    return this.#ended
+/**
+ * The cluster backend on Postgres or YugabyteDB. Counting is approximate: two hosts reporting at the same moment may
+ * each miss the other's uncommitted match, so a rule can fire one match late. Polling needs no `LISTEN`/`NOTIFY`
+ * (one lock for every notifying commit, and missing from YugabyteDB).
+ */
+export class PostgresShapingBackend extends ClusterShapingBackend {
+  constructor(options: PostgresShapingOptions) {
+    const schema = options.schema ?? 'haraka_shaping'
+    if (!SAFE_NAME.test(schema)) throw new Error(`shaping schema name ${schema} is not [a-z_0-9]`)
+    super(new PostgresShapingStore(options, schema), options)
   }
 }
 

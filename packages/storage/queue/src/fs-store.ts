@@ -1383,7 +1383,8 @@ export class FsQueueStore implements QueueStore {
           ...r,
           status,
           attempts: r.attempts + 1,
-          ...(o?.lastReply ? { lastReply: o.lastReply } : {}),
+          // the category is read from the reply: a new reply replaces both
+          ...(o?.lastReply ? { lastReply: o.lastReply, category: o.category } : {}),
           ...(o?.dsn ? { dsn: o.dsn } : {}),
         }
         groups[status].push(next)

@@ -1,5 +1,9 @@
-import { RE2JS } from 're2js'
+import { BOUNCE_CATEGORIES, type BounceCategory } from '@haraka/core'
+import type { RE2JS } from 're2js'
 import { parseRate, parseSpan, type Rate } from './rate.ts'
+import { compileRegex, int, known, list, type Obj, obj, ShapingError, str, wrap } from './rules-doc.ts'
+
+export { compileRegex, ShapingError } from './rules-doc.ts'
 
 /**
  * Traffic shaping rules: per-site limits, egress sources and pools, and automation rules that turn live replies into
@@ -28,7 +32,10 @@ export type AutomationAction = 'throttle' | 'suspend' | 'suspend_site' | 'suspen
 export interface AutomationRule {
   /** `<scope>/<index>`: `default/0`, `site:google/1`, `domain:comcast.net/0`. */
   readonly id: string
+  /** Regexes on the reply text, any one of which matches; empty: any text. */
   readonly match: readonly RE2JS[]
+  /** Bounce categories (`@haraka/outbound` bounce rule packs), any one of which matches; empty: any. */
+  readonly categories: readonly BounceCategory[]
   readonly action: AutomationAction
   /** Matches within `windowMs` that fire the rule. */
   readonly threshold: number
@@ -101,57 +108,6 @@ export interface Shaping {
 /** The name of the implicit source and pool when the rules define none. */
 export const DEFAULT_SOURCE = 'default'
 
-export class ShapingError extends Error {
-  readonly path: readonly string[]
-  constructor(path: readonly string[], message: string) {
-    super(`${path.length ? `${path.join('.')}: ` : ''}${message}`)
-    this.path = path
-  }
-}
-
-type Obj = Readonly<Record<string, unknown>>
-const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
-
-function obj(v: unknown, path: readonly string[]): Obj {
-  if (v === undefined || v === null) return {}
-  if (!isObj(v)) throw new ShapingError(path, 'expected a mapping')
-  return v
-}
-
-function known(o: Obj, keys: readonly string[], path: readonly string[]): void {
-  for (const k of Object.keys(o)) if (!keys.includes(k)) throw new ShapingError([...path, k], 'unknown key')
-}
-
-function int(v: unknown, path: readonly string[], min = 0): number {
-  const n = typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : v
-  if (typeof n !== 'number' || !Number.isInteger(n) || n < min)
-    throw new ShapingError(path, `expected an integer >= ${min}`)
-  return n
-}
-
-function str(v: unknown, path: readonly string[]): string {
-  if (typeof v !== 'string' || v === '') throw new ShapingError(path, 'expected a string')
-  return v
-}
-
-function list(v: unknown): readonly unknown[] {
-  if (v === undefined || v === null) return []
-  return Array.isArray(v) ? v : [v]
-}
-
-function wrap<T>(path: readonly string[], fn: () => T): T {
-  try {
-    return fn()
-  } catch (err) {
-    if (err instanceof ShapingError) throw err
-    throw new ShapingError(path, (err as Error).message)
-  }
-}
-
-export function compileRegex(source: string, path: readonly string[]): RE2JS {
-  return wrap(path, () => RE2JS.compile(source))
-}
-
 const LIMIT_KEYS = [
   'max_connections',
   'max_site_connections',
@@ -184,10 +140,18 @@ export const ACTIONS: readonly AutomationAction[] = ['throttle', 'suspend', 'sus
 
 function rule(v: unknown, scope: string, i: number, path: readonly string[]): AutomationRule {
   const o = obj(v, path)
-  known(o, ['match', 'action', 'threshold', 'window', 'duration', ...LIMIT_KEYS], path)
+  known(o, ['match', 'category', 'action', 'threshold', 'window', 'duration', ...LIMIT_KEYS], path)
   const at = (k: string) => [...path, k]
   const match = list(o.match).map((m, j) => compileRegex(str(m, [...at('match'), String(j)]), at('match')))
-  if (match.length === 0) throw new ShapingError(at('match'), 'expected at least one regex')
+  const categories = list(o.category).map((c, j) => {
+    if (typeof c !== 'string' || !Object.hasOwn(BOUNCE_CATEGORIES, c))
+      throw new ShapingError(
+        [...at('category'), String(j)],
+        `expected one of ${Object.keys(BOUNCE_CATEGORIES).join(', ')}`,
+      )
+    return c as BounceCategory
+  })
+  if (match.length === 0 && categories.length === 0) throw new ShapingError(path, 'expected match or category')
   const action = o.action as AutomationAction
   if (!ACTIONS.includes(action)) throw new ShapingError(at('action'), `expected one of ${ACTIONS.join(', ')}`)
   const set = parseLimits(o, path)
@@ -205,6 +169,7 @@ function rule(v: unknown, scope: string, i: number, path: readonly string[]): Au
   return {
     id: `${scope}/${i}`,
     match,
+    categories,
     action,
     threshold: o.threshold === undefined ? 1 : int(o.threshold, at('threshold'), 1),
     windowMs: span('window', '1h'),
@@ -473,8 +438,16 @@ export const siteAutomation = (shaping: Shaping, policy: Policy | null): readonl
 export const replyText = (r: { code: number; enhanced?: string; lines: readonly string[] }): string =>
   `${r.code}${r.enhanced ? ` ${r.enhanced}` : ''} ${r.lines.join(' ')}`
 
-/** The first rule one of whose regexes matches `text`. */
-export function matchRule(rules: readonly AutomationRule[], text: string): AutomationRule | null {
-  for (const r of rules) if (r.match.some((re) => re.test(text))) return r
+/** The first rule whose conditions all hold: one of its regexes matches `text`, one of its categories is `category`. */
+export function matchRule(
+  rules: readonly AutomationRule[],
+  text: string,
+  category?: BounceCategory,
+): AutomationRule | null {
+  for (const r of rules) {
+    if (r.categories.length && !(category && r.categories.includes(category))) continue
+    if (r.match.length && !r.match.some((re) => re.test(text))) continue
+    return r
+  }
   return null
 }

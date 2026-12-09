@@ -32,16 +32,6 @@ new), and a date when `latest` moves from v3 to v4. Prereleases go to `next` unt
 - Publishing: npm trusted publishing must be set up for workflows in that repo.
 - Decides: Matt, with Matt Simerson.
 
-### An install's own `haraka-config` 1.x
-
-`projectConfig` gives v3 plugins the install's own `haraka-config` (1.x, e.g. hoisted from a plugin's dependencies)
-before `@haraka/config` 2.2. 1.x re-stats a missing file on every `get()`, so `@haraka/legacy` keeps
-`src/config-memo.ts` for that copy only (the bench's v4 instances use bench/v3's 1.8.0: without the memo, +50-75% CPU
-per message). Using `@haraka/config` for every install would delete the memo, at the cost of v3's read-at-once for a
-file created at run time.
-
-- Decides: Matt.
-
 ### v4 built-ins that duplicate haraka org repos
 
 Before the move to haraka/Haraka, decide per overlap whether v4 keeps its own implementation (an installed
@@ -118,14 +108,15 @@ hook for unlaned mail, but its `get_mx` would no longer route relayed mail from 
 - Options: keep v3's (no lane); own the lane with `check_recipient` and accept the `get_mx` change; wait for v3.
 - Decides: Matt Simerson (v3 first), then Matt.
 
-### Warm-up caps under `nodes = N`
+### Warm-up counts across workers and hosts
 
-Each worker counts its own sends against a source's whole warm-up cap (`[shaping]` `warmup`), while connection and
-rate limits are shared out (1/N each). With N workers a warming source can send up to N times its daily cap, and the
-Egress IPs page shows the answering worker's count only.
+A source's warm-up caps (`per_hour`, `per_day`) are counted by each delivering process: under `smtp.ini nodes = N`
+a source can send up to N times its cap, while connection and rate limits are split 1/N. The cluster shaping backends
+share only automation overrides. Should warm-up counts be split per worker, shared through the shaping backend, or
+stay per process (a source's IP usually belongs to one host)?
 
-- Options: give each worker 1/N of the warm-up caps as of the other limits; count sends in the shaping coordinator
-  (supervisor, or the cluster backend) so the cap and the page are host- or cluster-wide.
+- Options: divide the caps by the worker count, as the rate limits are; count sends in the supervisor (or the cluster
+  store); keep per process and document it.
 - Decides: Matt.
 
 ## Testing

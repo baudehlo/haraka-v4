@@ -101,15 +101,25 @@ export const outboundConfigShape = {
   shaping: {
     enabled: 'bool=false',
     /**
-     * Where automated backoff state lives. `memory`: this host (the supervisor, or the process itself). `postgres`:
-     * shared by every host that names the same database (`@haraka/shaping-cluster`).
+     * Where automated backoff state lives. `memory`: this host (the supervisor, or the process itself). `postgres`,
+     * `redis`: shared by every host that names the same database (`@haraka/shaping-cluster`).
      */
-    backend: 'enum:memory|postgres=memory',
-    /** `postgres://user:pass@host:port/db`; required with `backend = postgres`. */
+    backend: 'enum:memory|postgres|redis=memory',
+    /** `postgres://user:pass@host:port/db` or `redis://user:pass@host:port`; required with a shared backend. */
     url: 'secret?',
+    /** Postgres: the schema of its tables. */
     schema: 'string=haraka_shaping',
+    /** Redis: the prefix of its keys. */
+    prefix: 'string=haraka:shaping:',
     /** How often a host reads the shared overrides: the delay before another host's backoff applies here. */
     poll: 'duration=1s',
+  },
+  /**
+   * Shares of a busy destination when several tenants or campaigns queue for it: `<tenant>/<campaign>:<weight>` or
+   * `<tenant>:<weight>` (`/<campaign>` for mail without a tenant). Unlisted: 1.
+   */
+  fairness: {
+    weights: 'list=',
   },
   /** Smarthost for all remote mail. */
   relay: {
@@ -213,6 +223,24 @@ export function hostPort(text: string, port: number): { readonly host: string; r
   return m ? { host: m[1] as string, port: m[2] ? Number(m[2]) : port } : { host: text, port }
 }
 
+/** A weight is a share, so a bound keeps one queue from claiming the whole destination by a typo. */
+const MAX_WEIGHT = 1000
+
+function fairWeights(list: readonly string[]): ReadonlyMap<string, number> {
+  const out = new Map<string, number>()
+  for (const entry of list) {
+    const at = entry.lastIndexOf(':')
+    const weight = Number(entry.slice(at + 1))
+    if (at < 1 || !Number.isInteger(weight) || weight < 1 || weight > MAX_WEIGHT)
+      throw new HarakaError(
+        'CONFIG_INVALID',
+        `outbound.ini [fairness] weights: '${entry}' is not <tenant>[/<campaign>]:<1-${MAX_WEIGHT}>`,
+      )
+    out.set(entry.slice(0, at).trim(), weight)
+  }
+  return out
+}
+
 function clientCertFiles(key: string | null, cert: string | null): ServiceSettings['clientCert'] {
   if (key === null && cert === null) return null
   if (key === null || cert === null)
@@ -245,6 +273,7 @@ export function toSettings(
     dsnRet: c.dsn.ret,
     dsnMaxFullBytes: c.dsn.max_full,
     dsnUnverified: c.dsn.unverified,
+    fairWeights: fairWeights(c.fairness.weights),
     tls: {
       mode: c.tls.mode,
       verifyDomains: lower(c.tls.verify_domains ?? verify),

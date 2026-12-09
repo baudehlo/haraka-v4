@@ -1,4 +1,5 @@
 export * from './address.ts'
+export * from './bounce.ts'
 export * from './classify.ts'
 export * from './client.ts'
 export * from './config.ts'

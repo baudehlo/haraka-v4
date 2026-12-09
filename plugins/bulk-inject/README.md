@@ -16,7 +16,7 @@ max_body = 10MiB             ; request body (413 past it)
 max_message_size = 10MiB     ; one recipient's rendered message
 rate = 10000                 ; recipients per minute per token
 idempotency_window = 24h
-; pool_header = X-Haraka-Pool  ; shaping.yaml pool_selection.header; unset: requests may not name a pool
+; pool_header = X-Haraka-Pool  ; shaping.yaml pool_selection.header, refused in messages like X-Haraka-Pool
 template_iterations = 10000  ; #each turns per render
 template_depth = 32          ; block nesting
 
@@ -41,10 +41,11 @@ pools = bulk
 - A token sends as its tenant's domains. The nearest of the sender domain and its parents that the directory knows
   decides: it must belong to the token's `tenant`. A domain the directory does not know must be in `domains` (a
   subdomain of a listed domain counts). This applies to `envelope_from` and to every From address.
-- `pools` lists the egress pools a request may name. Outbound honours the pool only when `pool_header` matches shaping's
-  `pool_selection.header`, and strips that header before delivery only while shaping is on. A message that carries the
-  pool header itself (`X-Haraka-Pool` or `pool_header`, in `content.headers` or a raw message) is refused: set
-  `pool_header` whenever shaping names a header, so no message can pick a pool its token may not use.
+- `pools` lists the egress pools a request may name. The pool is the queue item's (`Destination.pool`), which outbound
+  takes before its own pool selection. Outbound also picks a pool by shaping's `pool_selection.header` for
+  authenticated senders, so a message that carries the pool header itself (`X-Haraka-Pool` or `pool_header`, in
+  `content.headers` or a raw message) is refused: set `pool_header` whenever shaping names another header, so no
+  message can pick a pool its token may not use.
 - The rate is a fixed one-minute window per token, shared by every worker through the store. A refused request (429,
   `Retry-After`) still counts.
 
@@ -81,7 +82,7 @@ pools = bulk
 | `content` | structured (above: `text` or `html` or both) or `{ "raw": "<RFC 5322 message>" }` |
 | `recipients` | required; an address, or `{ email, name?, substitutions? }` |
 | `substitutions` | shared template data; a recipient's own win key by key |
-| `campaign`, `pool` | 1–64 of `A-Z a-z 0-9 . _ -`; kept in the queue item's notes (`bulk_inject`) |
+| `campaign`, `pool` | 1–64 of `A-Z a-z 0-9 . _ -`; the queue item's campaign and egress pool |
 | `template_dialect` | `handlebars` (default) or `static` |
 | `idempotency_key` | or the `Idempotency-Key` header; 1–255 printable ASCII |
 | `unsubscribe` | `{ "url": "https://…" }` (a template) or `{ "builtin": true }` (the suppression list's one-click URL) |

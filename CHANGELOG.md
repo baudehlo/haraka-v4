@@ -4,6 +4,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(outbound): bounce classification rule packs
+- feat(outbound): bounce category on results/events
+- feat(outbound): category metric and shaping rules
+- feat(suppression): hard bounces by category
+- feat(haraka): haraka shaping classify command
+- refactor(outbound): retry backoff by bounce category
+- feat(outbound): greylist bounce category
+- feat(shaping): suspend source on reputation blocks
+- feat(queue): add campaign and pool to items
+- feat(queue): suspend by campaign or pool
+- feat(queue): add rebind and bounceMatching
+- feat(outbound): add select_egress hook
+- feat(outbound): share busy destinations fairly
+- feat(bulk-inject): queue campaign/pool as fields
+- feat(bulk-events): campaign and pool on events
+- feat(redis): add @haraka/redis client
+- feat(shaping): add Redis/Valkey shaping backend
+- fix(notify): refuse non-redis:// URLs
+- fix(legacy): v3 plugins always read @haraka/config
+- refactor(legacy): drop config-memo.ts
 - build(deps): @haraka/config ^2.2.0
 - refactor(legacy): drop stopLegacyConfigWatchers
 - perf(legacy): memoise only an install's haraka-config

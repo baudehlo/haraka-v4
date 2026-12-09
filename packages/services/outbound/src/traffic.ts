@@ -1,4 +1,4 @@
-import type { Cancellable, Counter, DnsResolver, Gauge, Logger, Metrics, Reply } from '@haraka/core'
+import type { BounceCategory, Cancellable, Counter, DnsResolver, Gauge, Logger, Metrics, Reply } from '@haraka/core'
 import type { Destination, QueueItem } from '@haraka/queue'
 import { choosePool, SendCounter, WeightedRotation, warmupCaps, warmupStage } from './egress.ts'
 import { formatRate, type Rate, slower, TokenBucket } from './rate.ts'
@@ -374,14 +374,14 @@ export class TrafficShaper implements EgressShaping {
     return undefined
   }
 
-  /** Matches the replies of an attempt against the site's automation rules and reports each match. */
-  observe(item: QueueItem, replies: readonly Reply[]): void {
+  /** Matches the failed replies of an attempt, with their bounce categories, against the site's automation rules. */
+  observe(item: QueueItem, failures: readonly { readonly reply: Reply; readonly category?: BounceCategory }[]): void {
     const r = this.#byItem.get(item)
     if (!r) return
     const rules = siteAutomation(this.#shaping, r.site.policy)
-    for (const reply of replies) {
+    for (const { reply, category } of failures) {
       const text = replyText(reply)
-      const rule = matchRule(rules, text)
+      const rule = matchRule(rules, text, category)
       if (!rule) continue
       this.#triggered?.inc({ action: rule.action })
       this.#o.backend.report({

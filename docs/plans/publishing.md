@@ -32,7 +32,8 @@ The parts are published as `@haraka/*` packages (`@haraka/core`, `@haraka/smtp`,
 without the server. `haraka` depends on `@haraka/core`, `smtp`, `wire`, `queue`, `outbound`, `legacy`, `message-index`
 (the MIME parser), `sasl` (the SASL engine the v3 `auth/*` plugins use, split from `@haraka/auth`), `plugin-bundled`,
 `mailauth`, `rspamd`, `clamav`, `ban`, `external`, `queue-sqlite` with `blob-fs` (`queue.ini store = sqlite`), and
-`queue-postgres` with `blob-s3` and `shaping-cluster` (`store = postgres`, `[shaping] backend = postgres`); every other
+`queue-postgres` with `blob-s3` and `shaping-cluster` with `redis` (`store = postgres`, `[shaping] backend = postgres` or
+`redis`); every other
 package is the suite's. `@haraka/v3-test-fixtures` is the `haraka-test-fixtures` API on the v4 compat layer; a v3
 plugin's suite installs it under that name as an npm alias. All share one version number with `haraka`. v4 uses the
 existing `@haraka/*` 2.x libraries (`@haraka/results`, `@haraka/notes`, `@haraka/net-utils`, …) and publishes none of

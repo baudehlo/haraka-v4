@@ -1,5 +1,6 @@
 import diagnostics_channel from 'node:diagnostics_channel'
 import type {
+  BounceCategory,
   Clock,
   Counter,
   DnsResolver,
@@ -28,7 +29,9 @@ import type {
 } from '@haraka/queue'
 import { headerValue, readHeaderBlock, stripHeader, tlsRequiredNo } from './headers.ts'
 import { messageIdOf } from '@haraka/queue'
-import { classify, type ClassRule, defaultClassRules, planRetry } from './classify.ts'
+import { type BounceRule, classifyReply, shippedBounceRules } from './bounce.ts'
+import { planRetry, retryClass } from './classify.ts'
+import { WeightedRotation } from './egress.ts'
 import { providerOf } from './providers.ts'
 import { isLocal, localReply } from './client.ts'
 import type { DsnAction } from './dsn.ts'
@@ -70,6 +73,11 @@ export interface RunnerSettings {
   /** Smarthost for every remote destination without its own relay. */
   readonly relay: RelaySettings | null
   readonly quarantineAfterCrashes: number
+  /**
+   * Shares of a busy destination by `<tenant>/<campaign>` or `<tenant>` (outbound.ini `[fairness] weights`); 1 when
+   * unlisted.
+   */
+  readonly fairWeights?: ReadonlyMap<string, number>
 }
 
 export interface RunnerOptions {
@@ -84,7 +92,8 @@ export interface RunnerOptions {
   readonly log: Logger
   readonly clock?: Pick<Clock, 'now'>
   readonly random?: () => number
-  readonly classRules?: readonly ClassRule[]
+  /** The bounce rule packs that give each failed recipient its category (and so its retry); unset: the shipped packs. */
+  readonly bounceRules?: () => readonly BounceRule[]
   /** Readies a DSN for the queue: `pre_send_trans_email`, then DKIM for `me`. */
   readonly prepare?: PrepareGenerated
   /** True for a domain with mailboxes here: a DSN to it goes to the delivery step (class `local`), not to an MX. */
@@ -109,10 +118,15 @@ interface Ended {
   readonly host?: string
   /** Dropped by a `deferred` handler's `discard`: no DSN. */
   readonly discarded?: boolean
+  /** A failed recipient's bounce category. */
+  readonly category?: BounceCategory
 }
 
 /** What one attempt did to its recipients, by final outcome (`AttemptEnd`). */
 export type AttemptResults = Readonly<Record<'delivered' | 'bounced' | 'deferred' | 'delayed', number>>
+
+/** The failed recipients of one attempt by bounce category; `bounced` includes those past the queue lifetime. */
+export type AttemptFailures = Readonly<Record<'bounced' | 'deferred', Partial<Record<BounceCategory, number>>>>
 
 /** `node:diagnostics_channel` messages of outbound delivery (core `DiagnosticChannels` style; tools/log-ids marks). */
 export interface OutboundChannels {
@@ -135,6 +149,7 @@ export interface OutboundChannels {
     /** The item's age at the end of the attempt: queue time plus every retry so far. */
     readonly queuedMs: number
     readonly results: AttemptResults
+    readonly failures: AttemptFailures
   }
   'haraka:delivery:delivered': RecipientsEnded
   'haraka:delivery:deferred': RecipientsEnded & { readonly nextAttemptAt: number }
@@ -156,12 +171,15 @@ export interface RecipientsEnded {
     readonly reply: Reply
     /** The host that gave the reply; null when no host was reached. */
     readonly host: string | null
+    /** Deferred, bounced and expired recipients: why (`@haraka/outbound` bounce rule packs). */
+    readonly category?: BounceCategory
   }[]
   /** The address of the host the attempt delivered to; null when it delivered nothing. */
   readonly ip: string | null
-  /** The MX site and egress source of the attempt (traffic shaping); null without shaping. */
+  /** The MX site, egress source and pool of the attempt (traffic shaping); null without shaping. */
   readonly site: string | null
   readonly source: string | null
+  readonly pool: string | null
 }
 
 const startChannel = diagnostics_channel.channel('haraka:delivery:start')
@@ -181,6 +199,17 @@ const endedSubscribed = () =>
 const ok = (r: Reply) => r.code >= 200 && r.code < 300
 const destKey = (d: Destination) =>
   `${d.class}\0${d.domain}\0${d.transport}\0${d.relay?.host ?? ''}:${d.relay?.port ?? ''}\0${d.lane ?? ''}\0${d.laneKey ?? ''}`
+/** A destination's ready queue within it (`Destination.tenant`, `campaign`, `pool`); the runner's `destKey` omits these. */
+const queueKey = (d: Destination) => `${d.tenant ?? ''}\0${d.campaign ?? ''}\0${d.pool ?? ''}`
+const groupKey = (d: Destination) => `${d.tenant ?? ''}/${d.campaign ?? ''}`
+
+/** The share of a tenant's campaign by `<tenant>/<campaign>`, else of the tenant by `<tenant>`, else 1. */
+function weightOf(d: Destination, weights: ReadonlyMap<string, number> | undefined): number {
+  if (!weights?.size) return 1
+  const campaign = d.campaign === undefined ? undefined : weights.get(`${d.tenant ?? ''}/${d.campaign}`)
+  return campaign ?? (d.tenant === undefined ? undefined : weights.get(d.tenant)) ?? 1
+}
+
 const isPending = (r: QueueRecipient) => r.status === 'pending' || r.status === 'deferred'
 
 const replyOf = (d: { code: number; enhanced: EnhancedStatus; text: string | readonly string[] }): Reply => ({
@@ -200,12 +229,20 @@ export class OutboundRunner {
   readonly #active = new Map<string, number>()
   readonly #limits = new Map<string, number>()
   readonly #kicking = new Map<string, boolean>()
+  /** Per destination (`destKey`), its ready queues by tenant, campaign and pool that may have items (`#lease`). */
+  readonly #queues = new Map<string, Map<string, { d: Destination; kicked: number }>>()
+  readonly #rotations = new Map<string, WeightedRotation>()
+  #kicks = 0
   readonly #crashes = new Map<string, number>()
   readonly #inflight = new Set<Promise<void>>()
   /** Each attempt's outcomes by recipient and the host it reached, until its end is published. */
   readonly #tallies = new WeakMap<
     DeliveryAttempt,
-    { results: Record<keyof AttemptResults, number>; mx: string | null }
+    {
+      results: Record<keyof AttemptResults, number>
+      failures: Record<keyof AttemptFailures, Partial<Record<BounceCategory, number>>>
+      mx: string | null
+    }
   >()
   readonly #abort = new AbortController()
   #total = 0
@@ -262,6 +299,12 @@ export class OutboundRunner {
     // `local` items belong to the delivery step (07 §4.2), which leases them itself
     if (!this.#running || d.class === 'local') return
     const key = destKey(d)
+    let queues = this.#queues.get(key)
+    if (!queues) {
+      queues = new Map()
+      this.#queues.set(key, queues)
+    }
+    queues.set(queueKey(d), { d, kicked: ++this.#kicks })
     if (this.#kicking.has(key)) {
       this.#kicking.set(key, true)
       return
@@ -305,15 +348,10 @@ export class OutboundRunner {
       }
       // slots are taken before the lease awaits, so concurrent fills of other destinations see them
       this.#take(key, n)
-      let leases: readonly Lease[] = []
-      try {
-        leases = await this.#o.store.lease(d, n, s.leaseMs, this.#abort.signal)
-      } catch (err) {
-        this.#o.log.warn(`lease for ${d.domain} failed: ${(err as Error).message}`)
-      }
+      const leases = await this.#lease(key, n, s)
       this.#take(key, -n)
       egress?.shaper.hold(egress.site, leases.length - n)
-      for (const lease of leases) this.#start(lease, key, d, egress)
+      for (const lease of leases) this.#start(lease, key, egress)
       if (leases.length < n) {
         egress?.shaper.passOn(egress.site)
         return
@@ -328,7 +366,69 @@ export class OutboundRunner {
     else this.#active.delete(key)
   }
 
-  #start(lease: Lease, key: string, d: Destination, egress: Egress | null): void {
+  /**
+   * Leases up to `n` items of destination `key` from its ready queues. One queue (no tenant, campaign or pool) is
+   * leased as it is; several share `n` in smooth weighted rotation by tenant and campaign (`fairWeights`), a campaign's
+   * share split over its pools, so a large campaign cannot starve a small one at a busy destination. A queue that
+   * gives less than its share is taken as empty until it is kicked again, and the rest goes to the others.
+   */
+  async #lease(key: string, n: number, s: RunnerSettings): Promise<Lease[]> {
+    const queues = this.#queues.get(key) as Map<string, { d: Destination; kicked: number }>
+    const out: Lease[] = []
+    while (out.length < n && queues.size > 0) {
+      const shares = this.#shares(key, queues, n - out.length, s)
+      const got = await Promise.all(
+        [...shares].map(async ([q, want]) => {
+          const { d, kicked } = queues.get(q) as { d: Destination; kicked: number }
+          let leases: readonly Lease[] = []
+          try {
+            leases = await this.#o.store.lease(d, want, s.leaseMs, this.#abort.signal)
+          } catch (err) {
+            this.#o.log.warn(`lease for ${d.domain} failed: ${(err as Error).message}`)
+          }
+          // a kick while the lease ran may have found more: the queue stays
+          if (leases.length < want && queues.get(q)?.kicked === kicked) queues.delete(q)
+          return leases
+        }),
+      )
+      out.push(...got.flat())
+      if (!this.#running) break
+    }
+    if (queues.size === 0) {
+      this.#queues.delete(key)
+      this.#rotations.delete(key)
+    }
+    return out
+  }
+
+  /** How many of `n` each ready queue of destination `key` takes. */
+  #shares(
+    key: string,
+    queues: ReadonlyMap<string, { d: Destination }>,
+    n: number,
+    s: RunnerSettings,
+  ): Map<string, number> {
+    if (queues.size === 1) return new Map([[queues.keys().next().value as string, n]])
+    const pools = new Map<string, number>()
+    for (const { d } of queues.values()) pools.set(groupKey(d), (pools.get(groupKey(d)) ?? 0) + 1)
+    const members = [...queues].map(([q, { d }]) => ({
+      source: q,
+      weight: weightOf(d, s.fairWeights) / (pools.get(groupKey(d)) as number),
+    }))
+    let rotation = this.#rotations.get(key)
+    if (!rotation) {
+      rotation = new WeightedRotation()
+      this.#rotations.set(key, rotation)
+    }
+    const shares = new Map<string, number>()
+    for (let i = 0; i < n; i++) {
+      const q = rotation.pick(members) as string
+      shares.set(q, (shares.get(q) ?? 0) + 1)
+    }
+    return shares
+  }
+
+  #start(lease: Lease, key: string, egress: Egress | null): void {
     this.#take(key, 1)
     const p = this.#attempt(lease, egress)
       .catch((err: unknown) => this.#schedulerFailed('attempt', err))
@@ -336,7 +436,7 @@ export class OutboundRunner {
         this.#inflight.delete(p)
         this.#take(key, -1)
         egress?.shaper.release(lease.item)
-        this.kick(d)
+        this.kick(lease.item.destination)
       })
     this.#inflight.add(p)
   }
@@ -352,7 +452,11 @@ export class OutboundRunner {
       origin: 'outbound',
     })
     this.counts.attempts++
-    this.#tallies.set(attempt, { results: { delivered: 0, bounced: 0, deferred: 0, delayed: 0 }, mx: null })
+    this.#tallies.set(attempt, {
+      results: { delivered: 0, bounced: 0, deferred: 0, delayed: 0 },
+      failures: { bounced: {}, deferred: {} },
+      mx: null,
+    })
     if (startChannel.hasSubscribers) {
       startChannel.publish({
         queue: item.id,
@@ -379,7 +483,11 @@ export class OutboundRunner {
     } finally {
       clearTimeout(timer)
     }
-    const tally = this.#tallies.get(attempt) as { results: AttemptResults; mx: string | null }
+    const tally = this.#tallies.get(attempt) as {
+      results: AttemptResults
+      failures: AttemptFailures
+      mx: string | null
+    }
     if (endChannel.hasSubscribers)
       endChannel.publish({
         queue: item.id,
@@ -389,6 +497,7 @@ export class OutboundRunner {
         durationMs: this.#now - attempt.startedAt,
         queuedMs: this.#now - item.queuedAt,
         results: tally.results,
+        failures: tally.failures,
       })
   }
 
@@ -399,18 +508,20 @@ export class OutboundRunner {
     this.#crashes.set(item.id, crashes)
     log.error(`delivery attempt ${attempt.attempt} crashed`, err instanceof Error ? err : new Error(String(err)))
     const reply = localReply(451, '4.3.0', 'internal error during delivery')
+    const category = this.#categoryOf(reply)
     const rcpts = item.rcpts.filter(isPending)
     try {
       const s = this.#o.settings()
       const next = this.#now + (s.retryScheduleMs[Math.min(attempt.attempt, s.retryScheduleMs.length) - 1] ?? 60_000)
       const updated = item.rcpts.map((r) =>
-        isPending(r) ? { ...r, status: 'deferred' as const, lastReply: reply } : r,
+        isPending(r) ? { ...r, status: 'deferred' as const, lastReply: reply, category } : r,
       )
       await this.#o.store.defer(lease, next, updated)
+      const ended = rcpts.map((rcpt) => ({ rcpt, outcome: 'deferred' as const, reply, category }))
       this.#terminal(attempt, 'deferred', rcpts.length)
+      this.#tallyFailures(attempt, 'deferred', ended)
       if (endedChannels.deferred.hasSubscribers) {
         const msg = { item, attempt: attempt.attempt, messageId: await this.#messageId(item), ip: null }
-        const ended = rcpts.map((rcpt) => ({ rcpt, outcome: 'deferred' as const, reply }))
         this.#publishEnded('deferred', { ...msg, ...this.#path(item), nextAttemptAt: next }, ended, null)
       }
       void this.#o.kernel.decide('deferred', attempt, {
@@ -442,6 +553,17 @@ export class OutboundRunner {
       tally.results[event] += recipients
       if (mx) tally.mx = mx
     }
+  }
+
+  #tallyFailures(attempt: DeliveryAttempt, event: keyof AttemptFailures, ended: readonly Ended[]): void {
+    const by = this.#tallies.get(attempt)?.failures[event]
+    if (!by) return
+    for (const e of ended) if (e.category) by[e.category] = (by[e.category] ?? 0) + 1
+  }
+
+  /** The bounce category of a failed reply. */
+  #categoryOf(reply: Reply): BounceCategory {
+    return classifyReply(this.#o.bounceRules?.() ?? shippedBounceRules(), reply).category
   }
 
   async #run(
@@ -682,25 +804,33 @@ export class OutboundRunner {
     const item = lease.item
     const s = this.#o.settings()
     const now = this.#now
-    let deferred = ended.filter((e) => e.outcome === 'deferred')
-    let bounced = ended.filter((e) => e.outcome === 'bounced')
+    // recipients of one attempt often share a reply (a refused connection, a refused MAIL FROM)
+    const categories = new Map<Reply, BounceCategory>()
+    const categoryOf = (reply: Reply) => {
+      let c = categories.get(reply)
+      if (c === undefined) {
+        c = this.#categoryOf(reply)
+        categories.set(reply, c)
+      }
+      return c
+    }
+    const failedOf = (outcome: Outcome): Ended[] =>
+      ended.filter((e) => e.outcome === outcome).map((e) => ({ ...e, category: categoryOf(e.reply) }))
+    let deferred = failedOf('deferred')
+    let bounced = failedOf('bounced')
     const delivered = ended.filter((e) => e.outcome === 'delivered')
     let nextAt: number | null = null
     let deferInfo: DeferInfo | null = null
     let timedOut: Ended[] = []
     const failed = [deferred[0], bounced[0]].filter((e) => e !== undefined)
-    if (failed.length)
-      this.#o.shaper?.()?.observe(
-        item,
-        failed.map((e) => e.reply),
-      )
+    if (failed.length) this.#o.shaper?.()?.observe(item, failed)
     if (deferred.length) {
       const first = (deferred[0] as Ended).reply
-      const cls = classify(first, this.#o.classRules ?? defaultClassRules)
-      this.#adapt(item.destination, cls === 'throttle')
+      const retry = retryClass((deferred[0] as Ended).category as BounceCategory, first)
+      this.#adapt(item.destination, retry === 'backoff')
       nextAt = planRetry({
         attempt: attempt.attempt,
-        cls,
+        retry,
         scheduleMs: s.retryScheduleMs,
         queuedAt: item.queuedAt,
         maxAgeMs: s.maxAgeMs,
@@ -748,11 +878,15 @@ export class OutboundRunner {
       s.delayNoticeMs > 0 && now - item.queuedAt >= s.delayNoticeMs
         ? deferred.filter((e) => e.rcpt.dsn?.action !== 'delayed' && notifies(e.rcpt, 'DELAY'))
         : []
-    const byAddress = new Map<string, { status: QueueRecipient['status']; reply: Reply; delayed?: boolean }>()
+    const byAddress = new Map<
+      string,
+      { status: QueueRecipient['status']; reply: Reply; category: BounceCategory | undefined; delayed?: boolean }
+    >()
     for (const e of [...delivered, ...bounced, ...deferred]) {
       byAddress.set(e.rcpt.address.address, {
         status: e.outcome === 'delivered' ? 'delivered' : e.outcome === 'bounced' ? 'bounced' : 'deferred',
         reply: e.reply,
+        category: e.category,
       })
     }
     for (const e of delayNotice) (byAddress.get(e.rcpt.address.address) as { delayed?: boolean }).delayed = true
@@ -762,7 +896,14 @@ export class OutboundRunner {
       const delayedDsn = o.delayed
         ? { dsn: { action: 'delayed' as const, status: (o.reply.enhanced ?? '4.0.0') as EnhancedStatus } }
         : {}
-      return { ...r, status: o.status, attempts: r.attempts + 1, lastReply: o.reply, ...delayedDsn }
+      return {
+        ...r,
+        status: o.status,
+        attempts: r.attempts + 1,
+        lastReply: o.reply,
+        category: o.category,
+        ...delayedDsn,
+      }
     })
 
     await this.#notify(item, 'failed', suppressed ? [] : real.filter((e) => notifies(e.rcpt, 'FAILURE')), now)
@@ -801,10 +942,12 @@ export class OutboundRunner {
     }
     if (real.length) {
       this.#terminal(attempt, 'bounced', real.length, mx)
+      this.#tallyFailures(attempt, 'bounced', real)
       log.info(`bounced ${real.length} recipient(s): ${(real[0] as Ended).reply.lines[0]}`)
     }
     if (deferInfo && deferred.length) {
       this.#terminal(attempt, 'deferred', deferred.length, mx)
+      this.#tallyFailures(attempt, 'deferred', deferred)
       log.info(
         `deferred ${deferred.length} recipient(s) for ${Math.round(deferInfo.delayMs / 1000)}s: ${deferInfo.error}`,
       )
@@ -821,10 +964,10 @@ export class OutboundRunner {
     }
   }
 
-  /** The MX site and egress source the attempt was reserved under. */
-  #path(item: QueueItem): { site: string | null; source: string | null } {
+  /** The MX site, egress source and pool the attempt was reserved under. */
+  #path(item: QueueItem): { site: string | null; source: string | null; pool: string | null } {
     const r = this.#o.shaper?.()?.reservation(item)
-    return { site: r?.site.id ?? null, source: r?.source.name ?? null }
+    return { site: r?.site.id ?? null, source: r?.source.name ?? null, pool: r?.pool ?? null }
   }
 
   #publishEnded<N extends keyof typeof endedChannels>(
@@ -838,11 +981,12 @@ export class OutboundRunner {
       address: e.rcpt.address.address,
       reply: e.reply,
       host: e.host || mx || null,
+      ...(e.category && { category: e.category }),
     }))
     endedChannels[name].publish({ ...msg, recipients })
   }
 
-  /** Halves a destination's concurrency on a throttle reply; each success gives one slot back (slow start). */
+  /** Halves a destination's concurrency on a deferral that asks for a backoff; each success gives one back (slow start). */
   #adapt(d: Destination, throttled: boolean): void {
     const key = destKey(d)
     const cur = this.#limit(d)

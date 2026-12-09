@@ -10,7 +10,15 @@ test('queued: one event per recipient, local items left out', () => {
   const remote = item(
     {
       tenant: 'acme' as never,
-      destination: { class: 'remote', domain: 'example.net', transport: 'smtp', relay: null, lane: 'l1' },
+      destination: {
+        class: 'remote',
+        domain: 'example.net',
+        transport: 'smtp',
+        relay: null,
+        lane: 'l1',
+        campaign: 'dec',
+        pool: 'bulk',
+      },
     },
     ['b@example.net', 'c@example.net'],
   )
@@ -34,6 +42,8 @@ test('queued: one event per recipient, local items left out', () => {
     destination: { domain: 'example.net', class: 'remote', mx: null, ip: null, site: null },
     source: null,
     lane: 'l1',
+    campaign: 'dec',
+    pool: 'bulk',
     reply: null,
   })
   assert.deepEqual(
@@ -42,11 +52,14 @@ test('queued: one event per recipient, local items left out', () => {
   )
 })
 
-test('ended: reply, host, site, source and the next attempt; the reply text is capped', () => {
+test('ended: reply, host, site, source, pool, the next attempt and the bounce category; the reply text is capped', () => {
   const [deferred] = endedEvents(
     'deferred',
     {
-      item: item({ mailFrom: { ...item().mailFrom, address: '' } }),
+      item: item({
+        mailFrom: { ...item().mailFrom, address: '' },
+        destination: { ...item().destination, campaign: 'dec', pool: 'bound' },
+      }),
       attempt: 2,
       messageId: null,
       recipients: [
@@ -54,11 +67,13 @@ test('ended: reply, host, site, source and the next attempt; the reply text is c
           address: 'b@example.net',
           reply: { code: 451, enhanced: '4.7.1', lines: ['slow', 'down'] },
           host: 'mx.example.net',
+          category: 'rate_limit',
         },
       ],
       ip: '192.0.2.7',
       site: 'site:google',
       source: 'ip1',
+      pool: 'warm',
       nextAttemptAt: NOW + 60_000,
     },
     NOW,
@@ -70,7 +85,10 @@ test('ended: reply, host, site, source and the next attempt; the reply text is c
       deferred?.reply,
       deferred?.destination,
       deferred?.source,
+      deferred?.campaign,
+      deferred?.pool,
       deferred?.nextAttempt,
+      deferred?.category,
     ],
     [
       '',
@@ -78,26 +96,33 @@ test('ended: reply, host, site, source and the next attempt; the reply text is c
       { code: 451, enhanced: '4.7.1', text: 'slow down' },
       { domain: 'example.net', class: 'remote', mx: 'mx.example.net', ip: '192.0.2.7', site: 'site:google' },
       'ip1',
+      'dec',
+      'warm',
       '2026-12-08T12:01:00.005Z',
+      'rate_limit',
     ],
   )
   const [bounced] = endedEvents(
     'bounced',
     {
-      item: item(),
+      // queued by bulk-inject before campaign and pool were fields; no shaping: the item's own pool
+      item: item({ notes: { bulk_inject: { token: 't', campaign: 'old', pool: 'bulk' } } }),
       attempt: 1,
       messageId: '<m@x>',
       recipients: [{ address: 'b@example.net', reply: { code: 550, lines: ['x'.repeat(10_000)] }, host: null }],
       ip: '192.0.2.7',
       site: null,
       source: null,
+      pool: null,
     },
     NOW,
   )
+  assert.deepEqual([bounced?.campaign, bounced?.pool], ['old', 'bulk'])
   assert.equal(bounced?.reply?.text.length, 4096)
   assert.equal(bounced?.reply?.enhanced, null)
   assert.deepEqual([bounced?.destination.mx, bounced?.destination.ip], [null, null])
   assert.equal('nextAttempt' in (bounced as object), false)
+  assert.equal('category' in (bounced as object), false)
 })
 
 test('ids: the same event always has the same id; any difference gives another', () => {
@@ -112,6 +137,7 @@ test('ids: the same event always has the same id; any difference gives another',
         ip: null,
         site: null,
         source: null,
+        pool: null,
       },
       NOW,
     )[0]?.id
@@ -175,6 +201,8 @@ test('fbl: one event per complaining recipient, traced to the transaction that s
     destination: { domain: 'receiver.example', class: 'remote', mx: null, ip: null, site: null },
     source: null,
     lane: null,
+    campaign: null,
+    pool: null,
     reply: null,
     fbl: {
       feedbackType: 'abuse',

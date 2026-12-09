@@ -6,6 +6,25 @@ import type { EnhancedStatus } from './decision.ts'
  */
 export type DeliveryEventType = 'queued' | 'delivered' | 'deferred' | 'bounced' | 'expired' | 'dsn' | 'fbl'
 
+/** Why a recipient was not delivered, read from the reply by the bounce rule packs (`@haraka/outbound` README). */
+export const BOUNCE_CATEGORIES = {
+  invalid_recipient: 'the mailbox or its domain does not exist, or is disabled',
+  mailbox_full: 'the mailbox is over its quota',
+  spam: 'the message was judged spam or phishing',
+  reputation: 'the sending IP or domain is blocked for its reputation or a blocklist listing',
+  policy: "the receiver's local policy refused the mail",
+  rate_limit: 'too much mail or too many connections, too fast',
+  dns: 'a DNS lookup failed, or a record the receiver requires (PTR, the sender domain) is missing',
+  auth: 'SPF, DKIM or DMARC failed or is missing',
+  greylist: 'the receiver asks for a retry later, as anti-spam (greylisting)',
+  transient: 'a temporary failure at the receiver or on the way to it',
+  content: 'the message itself: its size, format, headers or attachments',
+  virus: 'malware was found in the message',
+  other: 'none of the above',
+} as const
+
+export type BounceCategory = keyof typeof BOUNCE_CATEGORIES
+
 /**
  * One delivery event as exported (version 1; `@haraka/bulk-events` README documents each field). Fields are only ever
  * added within a version; a renamed or removed field bumps `v`.
@@ -40,10 +59,19 @@ export interface DeliveryEvent {
   /** The egress source (outbound.ini `[source:<name>]`) the attempt used; null without shaping. */
   readonly source: string | null
   readonly lane: string | null
+  /** The sending campaign (bulk injection); null without one, and for `fbl` (a report does not say). */
+  readonly campaign: string | null
+  /**
+   * The egress pool: the one an attempt sent from (traffic shaping), else the pool the item is bound to; null without
+   * either, and for `fbl`.
+   */
+  readonly pool: string | null
   /** The reply that decided the outcome; null for `queued` and `dsn`. */
   readonly reply: { readonly code: number; readonly enhanced: EnhancedStatus | null; readonly text: string } | null
   /** `deferred`: when the next attempt is due (ISO 8601). */
   readonly nextAttempt?: string
+  /** `deferred`, `bounced`, `expired`: why the recipient was not delivered, read from `reply`. */
+  readonly category?: BounceCategory
   /** `dsn`: the notification's action and its own queue id. */
   readonly dsn?: { readonly action: 'failed' | 'delayed' | 'delivered' | 'relayed'; readonly queueId: string }
   /** `fbl`: the report's fields. */

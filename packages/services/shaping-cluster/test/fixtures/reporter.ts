@@ -1,10 +1,11 @@
 import type { ShapingEvent } from '@haraka/outbound'
-import { createPostgresShapingBackend } from '../../src/index.ts'
+import { createPostgresShapingBackend, createRedisShapingBackend } from '../../src/index.ts'
 
-/** `node reporter.ts <url> <schema> <event>`: another host, reporting `threshold` matches of one event. */
-async function main(url: string, schema: string, text: string): Promise<void> {
+/** `node reporter.ts <postgres|redis> <options> <event>`: another host, reporting `threshold` matches of one event. */
+async function main(kind: string, options: string, text: string): Promise<void> {
   const e = JSON.parse(text) as ShapingEvent
-  const b = createPostgresShapingBackend({ url, schema })
+  const o = JSON.parse(options)
+  const b = kind === 'redis' ? createRedisShapingBackend(o) : createPostgresShapingBackend(o)
   await b.ready
   for (let i = 0; i < e.threshold; i++) b.report(e)
   b.close()

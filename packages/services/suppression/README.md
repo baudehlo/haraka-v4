@@ -16,9 +16,10 @@ as before.
   that cannot be read answers 451 4.3.0. Inbound mail is not checked.
 - **Injection** checks the list before it queues each recipient (`check`, `action`).
 - **Hard bounces**: the service subscribes to `haraka:delivery:bounced` (`@haraka/outbound`). A 5xx reply whose
-  enhanced status starts with one of `[bounce] codes` counts against the recipient; `threshold` of them within
-  `window` add a `bounce` entry. A reply without an enhanced code, or a policy refusal (5.7.x), does not count: it
-  says nothing certain about the address.
+  bounce category (`@haraka/outbound` README, Bounce classification) is one of `[bounce] categories` counts against
+  the recipient; `threshold` of them within `window` add a `bounce` entry. The default, `invalid_recipient`, is a
+  mailbox or domain that does not exist or is disabled (RFC 3463 X.1.x and 5.2.1, and the providers' wording for
+  them); a refusal for the message, the sender or its IP says nothing certain about the address.
 - **Feedback loops**: the `fbl` plugin (in `config/plugins`) takes mail to `[fbl] addresses` in the session (its own
   exclusive lane), reads the ARF report (also when forwarded inside another message), and adds a `complaint` entry for
   each complaining recipient when the feedback type is in `[fbl] types`. The recipient is `Original-Rcpt-To` or
@@ -54,7 +55,7 @@ Operator credentials (`/api/v1`); `tenant` selects the list (empty: the install'
 | `[main]` | `action` (`reject`; `drop`), `store` (`auto`: Postgres when queue.ini `store = postgres`, else SQLite; `sqlite`; `postgres`) |
 | `[sqlite]` | `path` (`data/suppression.sqlite`, relative to the install root) |
 | `[postgres]` | `url` (queue.ini `[postgres] url`), `schema` (`haraka_suppression`) |
-| `[bounce]` | `threshold` (1; 0 turns bounce suppression off), `window` (`30d`), `codes` (`5.1.,5.2.1`), `expire` (`0`: never) |
+| `[bounce]` | `threshold` (1; 0 turns bounce suppression off), `window` (`30d`), `categories` (`invalid_recipient`; e.g. `invalid_recipient,mailbox_full`), `expire` (`0`: never) |
 | `[fbl]` | `addresses` (none), `types` (`abuse,fraud,virus`) |
 | `[unsubscribe]` | `url` (`https://<me>`) |
 
@@ -69,7 +70,7 @@ addresses = fbl@example.com
 - `suppressionService(ctx)`: the `suppression` service factory; `fblPlugin`.
 - `parseArf(message, me?)` → `ArfReport | null`; `SuppressionStore`, `sqliteDb`, `postgresDb`, `parseTarget`.
 - `unsubscribeToken`, `readUnsubscribeToken`; `suppressionAdminHandler`, `unsubscribeHandler`.
-- `suppressionShape`, `suppressionSchema`, `hardBounce`.
+- `suppressionShape`, `suppressionSchema`, `hardBounce`, `bounceCategories`.
 
 ## Metrics
 
