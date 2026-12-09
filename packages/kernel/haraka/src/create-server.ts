@@ -87,6 +87,7 @@ import type { HarakaHooks } from './hooks.ts'
 import { proxyTrust } from './client-address.ts'
 import { matchMount, type RunningHttp, startHttp } from './http.ts'
 import { staticSiteMounts } from './static-site.ts'
+import { ownHosts } from './own-hosts.ts'
 import { injectConnection } from './inject.ts'
 import { bundledPlugins } from '@haraka/plugin-bundled'
 import { queueSender, sendTransEmail } from './legacy/outbound.ts'
@@ -494,6 +495,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     root,
     certificate: creds !== null,
     certStore,
+    ownHost: ownHosts({ me, mountHosts: () => mounts().flatMap((m) => m.hosts ?? []), certStore }),
     log,
     services: registry,
     kernel,

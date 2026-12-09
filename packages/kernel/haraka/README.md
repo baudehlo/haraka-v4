@@ -112,6 +112,9 @@ host_list`; authenticated sessions relay. Without the suite, local mail goes to 
   (default 1 MiB, `DEFAULT_MAX_BODY` in `http.ts`); above it the client gets 413. The longest matching prefix wins, the
   earlier mount of equally long ones; an `HttpMount.exact` mount matches only its own path (the webmail's `/`), a mount
   with `HttpMount.hosts` only requests for those Host names. A client that leaves mid-response cancels the body stream.
+  `ServiceContext.ownHost` tells whether a request's host is one of the server's names (config/me, a mount's `hosts`,
+  a name on the certificate it presents for that host); JMAP and MCP build their absolute URLs on such a request's
+  own origin.
 - `httpDispatchRef` (`haraka.http`, `HttpDispatch`): a request through the shared listener's routing and credential
   checks without a socket (the MCP operator tools call the admin API with it).
 - Seams the suite provides: `operatorAuthRef` (a web sign-in with the `operator` role for the admin API) and

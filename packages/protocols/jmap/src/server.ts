@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
-import type { AccountId, Cancellable, Logger, SessionId } from '@haraka/core'
-import { publishDiagnostic } from '@haraka/core'
+import type { AccountId, Cancellable, Logger, OwnHost, SessionId } from '@haraka/core'
+import { publicBase, publishDiagnostic } from '@haraka/core'
 import { addressList } from '@haraka/core/public-net'
 import type { QueueStore } from '@haraka/queue'
 import {
@@ -84,8 +84,10 @@ export interface JmapServerOptions {
   readonly queue?: () => QueueStore | undefined
   readonly route?: SubmissionRoute
   readonly limits?: Partial<CoreLimits>
-  /** Absolute base URL for the session's URLs; default: each request's origin. */
+  /** Absolute base URL for the session's URLs on a Host that is not `ownHost`; default: each request's origin. */
   readonly publicUrl?: string
+  /** The server's own host names: a request on one gets session URLs on its own origin (`publicBase`). */
+  readonly ownHost?: OwnHost
   readonly hostname?: string
   readonly maxPingSeconds?: number
   /** `@haraka/auth`'s credential changes: an open push channel re-checks its credentials at once. */
@@ -673,7 +675,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     return { ...body, state }
   }
 
-  const baseOf = (request: Request) => opts.publicUrl?.replace(/\/$/, '') || new URL(request.url).origin
+  const baseOf = (request: Request) => publicBase(request, opts.publicUrl, opts.ownHost)
 
   const requestLog = (principal: JmapPrincipal | null) =>
     opts.log.child({
@@ -705,7 +707,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         const e = err as RequestError
         return problem(e.status, `urn:ietf:params:jmap:error:${e.type}`, e.message, { ...e.extra })
       }
-      const base = baseOf(request)
+      const base = await baseOf(request)
       const response = await dispatch(req, {
         methods,
         capabilities,
@@ -1030,7 +1032,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       const path = url.pathname
       if (path === PATHS.wellKnown || path === `${PATHS.wellKnown}/` || path === PATHS.session) {
         if (request.method !== 'GET') return problem(405, 'about:blank', 'GET only')
-        return json(await sessionObject(principal, baseOf(request), signal))
+        return json(await sessionObject(principal, await baseOf(request), signal))
       }
       if (path === PATHS.api || path === `${PATHS.api}/`) {
         if (request.method !== 'POST') return problem(405, 'about:blank', 'POST only')
@@ -1071,7 +1073,8 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       secure: (req.socket as { encrypted?: boolean }).encrypted === true,
     }
     // the scheme the browser used, so a cookie handshake's Origin can match the request's own origin
-    const base = opts.publicUrl ?? `${client.secure ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}`
+    const own = new Request(`${client.secure ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}${req.url ?? '/'}`)
+    const base = await baseOf(own)
     const handshake = new Request(`${base}${req.url ?? '/'}`, { headers })
     const principal = await opts.authenticate(handshake, undefined, client)
     if (!principal) {

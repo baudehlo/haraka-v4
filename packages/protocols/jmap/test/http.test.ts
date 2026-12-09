@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
+import { createServer, get as httpGet } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import type { DirectoryBackend, Principal } from '@haraka/auth'
@@ -29,6 +29,7 @@ import {
 } from '../src/index.ts'
 import { toBase64url } from '../src/push/base64url.ts'
 import { generateVapidKeys } from '../src/push/vapid.ts'
+import { RawClient } from './push/ws-helpers.ts'
 import { ALICE, type Harness, harness, type Json, memoryQueue, USING } from './support.ts'
 
 const carol: Principal = {
@@ -437,5 +438,49 @@ describe('jmap service factory', () => {
       jmap.close()
       await store.close()
     }
+  })
+})
+
+describe('session URLs with public_url and the server’s own host names', () => {
+  let h: Harness
+  before(async () => {
+    h = await harness({
+      server: {
+        publicUrl: 'https://mail.a.test/',
+        ownHost: async (host) => host === 'mail.b.test',
+        // a cookie handshake passes only when its Origin is the handshake URL's origin, as the web session checks it
+        authenticate: async (request) => (request.headers.get('origin') === new URL(request.url).origin ? ALICE : null),
+      },
+    })
+  })
+  after(() => h.close())
+
+  const session = (host: string) =>
+    new Promise<Json>((resolve, reject) => {
+      const origin = `http://${host}`
+      httpGet(`${h.url}/jmap/session`, { headers: { host, origin } }, (res) => {
+        let body = ''
+        res.setEncoding('utf8')
+        res.on('data', (d: string) => {
+          body += d
+        })
+        res.on('end', () => resolve(JSON.parse(body) as Json))
+      }).on('error', reject)
+    })
+
+  it('follows a request on an own name, and gives public_url to any other Host', async () => {
+    const own = await session('mail.b.test:8080')
+    assert.equal(own.apiUrl, 'http://mail.b.test:8080/jmap/api')
+    assert.equal(own.uploadUrl, 'http://mail.b.test:8080/jmap/upload/{accountId}/')
+    assert.equal(own.capabilities['urn:ietf:params:jmap:websocket'].url, 'ws://mail.b.test:8080/jmap/ws')
+    // the Origin check of a forged Host meets public_url, so its credentials fail
+    const port = Number(new URL(h.url).port)
+    const ws = (host: string) => RawClient.handshake(port, { Host: host, Origin: `http://${host}` })
+    const accepted = await ws('mail.b.test')
+    assert.equal(accepted.status, 'HTTP/1.1 101 Switching Protocols')
+    accepted.socket.destroy()
+    const refused = await ws('evil.test')
+    assert.equal(refused.status, 'HTTP/1.1 401 Unauthorized')
+    refused.socket.destroy()
   })
 })

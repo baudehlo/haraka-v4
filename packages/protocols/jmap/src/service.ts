@@ -151,6 +151,7 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
           return dir === undefined ? null : dir.domain(domain, signal)
         }),
       ...(cfg.main.public_url ? { publicUrl: cfg.main.public_url } : {}),
+      ...(ctx.ownHost ? { ownHost: ctx.ownHost } : {}),
       hostname: cfg.main.hostname,
       maxPingSeconds: cfg.push.max_ping,
       // RFC 9749: without a configured pair, a new one per start (subscriptions made before a restart stop verifying).

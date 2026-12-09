@@ -89,6 +89,7 @@ export function mcpServiceFactory(options: McpServiceOptions = {}): ServiceFacto
     const http = createMcpHttp({
       server,
       ...(cfg.main.public_url ? { publicUrl: cfg.main.public_url } : {}),
+      ...(ctx.ownHost ? { ownHost: ctx.ownHost } : {}),
       defaultScopes: cfg.main.default_scopes.filter((s) => offered.has(s as Scope)),
       origins: cfg.main.origins,
       maxBodyBytes: cfg.limits.max_request,

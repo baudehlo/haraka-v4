@@ -1,4 +1,13 @@
-import type { Cancellable, CertStore, HookKernel, Logger, MaybePromise, Protocol, Services } from '@haraka/core'
+import type {
+  Cancellable,
+  CertStore,
+  HookKernel,
+  Logger,
+  MaybePromise,
+  OwnHost,
+  Protocol,
+  Services,
+} from '@haraka/core'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { ConfigLoader } from '@haraka/config/schema'
@@ -23,6 +32,11 @@ export interface ServiceContext {
    * `lookup(host)` gives what a client connecting as `host` sees, or null without any certificate.
    */
   readonly certStore?: CertStore
+  /**
+   * Whether a request's host is one of this server's names (`ownHosts`): absolute URLs in a response follow such a
+   * request's origin, and a configured public URL answers every other Host (`publicBase`).
+   */
+  readonly ownHost?: OwnHost
   readonly log: Logger
   /** Shared services by ref: the store (`storeServiceRef`), SASL and directory, the queue store, DNS, clock. */
   readonly services: Services
