@@ -4,8 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, test } from 'node:test'
 import { createLogger, type QueueId } from '@haraka/core'
-import type { Destination, QueueItem } from '@haraka/queue'
+import type { Destination, Lease, QueueItem } from '@haraka/queue'
 import { waitFor } from '@haraka/testing'
+import pg from 'pg'
 import {
   delivered,
   EventLog,
@@ -63,6 +64,62 @@ const logTo = (lines: string[]) =>
     { sinks: [{ format: 'json', write: (r) => void lines.push(`${r.level} ${r.msg}`) }], level: 'debug' },
     { scope: 'boot' },
   )
+
+test('a server out of connection slots makes the store wait for one, not fail', async () =>
+  withQueue(async (ref) => {
+    // a role allowed two connections: the third a pool of eight opens is refused with 53300, as a server past
+    // max_connections refuses every process of an install whose pools add up to more
+    const role = ref.schema.replace(/^/, 'r_')
+    await sql(ref, `CREATE ROLE ${role} LOGIN PASSWORD 'pw' CONNECTION LIMIT 2`)
+    await sql(ref, `GRANT CREATE ON DATABASE ${new URL(ref.url).pathname.slice(1) || 'postgres'} TO ${role}`)
+    const url = new URL(ref.url)
+    url.username = role
+    url.password = 'pw'
+    const lines: string[] = []
+    const store = await open({ ...ref, url: url.href }, { pool: { max: 8 }, log: logTo(lines) })
+    try {
+      const items = await Promise.all(
+        Array.from({ length: 24 }, (_, i) => store.enqueue(request({ rcpts: [`u${i}@x.example`] }))),
+      )
+      assert.equal(items.flat().length, 24)
+      assert.equal((await store.stats()).items, 24)
+      assert.equal(lines.filter((l) => /refused a connection/.test(l)).length, 1)
+    } finally {
+      await store.close()
+      await sql(ref, `DROP SCHEMA ${ref.schema} CASCADE`)
+      await sql(ref, `DROP OWNED BY ${role}`)
+      await sql(ref, `DROP ROLE ${role}`)
+    }
+  }))
+
+test('a call whose transaction committed resolves even when its wake-up after the commit fails', async () =>
+  withQueue(async (ref) => {
+    const lines: string[] = []
+    // the wake-up reads `suspended`, which the writes do not touch: locked, it times out after the commit
+    const store = await open(ref, { pool: { statement_timeout: 300 }, log: logTo(lines) })
+    const woke: string[] = []
+    store.onReady((d) => woke.push(d.domain))
+    const locker = new pg.Client({ connectionString: ref.url, options: `-c search_path=${ref.schema}` })
+    await locker.connect()
+    try {
+      await locker.query('BEGIN')
+      await locker.query('LOCK TABLE suspended IN ACCESS EXCLUSIVE MODE')
+      const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+      assert.ok(await store.get(item?.id as QueueId))
+      await locker.query('COMMIT')
+      const [lease] = await store.lease(remote('x.example'), 1, 60_000)
+      await locker.query('BEGIN')
+      await locker.query('LOCK TABLE suspended IN ACCESS EXCLUSIVE MODE')
+      await store.release(lease as Lease)
+      await locker.query('COMMIT')
+      assert.deepEqual(woke, [])
+      assert.equal(lines.filter((l) => /^error wake-up failed/.test(l)).length, 2)
+      assert.equal((await store.lease(remote('x.example'), 1, 60_000)).length, 1)
+    } finally {
+      await locker.end()
+      await store.close()
+    }
+  }))
 
 test('destKey: a field beyond the four of today is part of the identity', () => {
   const base = remote('x.example')
@@ -223,6 +280,66 @@ test('orphaned bodies are swept once per period, by one process', async () =>
       assert.deepEqual(await checkQueuePg(ref), [])
     } finally {
       await third.close()
+    }
+  }))
+
+test('the items of one enqueueMany end at once; the body goes with the last, never before', async () =>
+  withQueue(async (ref) => {
+    const a = await open(ref)
+    const b = await open(ref)
+    try {
+      const items = (
+        await a.enqueueMany(
+          Array.from({ length: 40 }, (_, i) => request({ rcpts: [`u${i}@x.example`], body: `b${i}` })),
+        )
+      ).flat()
+      const body = (await sql<{ body: string }>(ref, 'SELECT DISTINCT body FROM items'))[0]?.body as string
+      const leases = [...(await a.lease(remote('x.example'), 40, 60_000))]
+      assert.equal(leases.length, 40)
+      // two processes end all but one at once; the last still reads its body
+      const last = leases.pop() as Lease
+      await Promise.all(leases.map((l, i) => (i % 2 ? a : b).complete(l, l.item.rcpts.map(delivered))))
+      assert.equal(await readBody(await a.body(last.item.id)), `b${items.findIndex((x) => x.id === last.item.id)}`)
+      await b.complete(last, last.item.rcpts.map(delivered))
+      assert.deepEqual(await sql(ref, 'SELECT id FROM bodies'), [])
+      assert.equal(await fs.stat(path.join(ref.dir, 'bodies', body.slice(0, 2), body)).catch(() => null), null)
+    } finally {
+      await b.close()
+      await a.close()
+    }
+  }))
+
+test('a body left behind by its last item goes at the next sweep', async () =>
+  withQueue(async (ref) => {
+    const lines: string[] = []
+    // the drop after the commit cannot reach `bodies` while it is locked: it times out, as a crash there would leave it
+    const store = await open(ref, { pool: { statement_timeout: 300 }, log: logTo(lines) })
+    const locker = new pg.Client({ connectionString: ref.url, options: `-c search_path=${ref.schema}` })
+    await locker.connect()
+    try {
+      const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+      const [l] = await store.lease(remote('x.example'), 1, 60_000)
+      await locker.query('BEGIN')
+      await locker.query('LOCK TABLE bodies IN ACCESS EXCLUSIVE MODE')
+      await store.complete(l as Lease, (item as QueueItem).rcpts.map(delivered))
+      await locker.query('COMMIT')
+      assert.ok(lines.some((x) => x.startsWith('warn cannot drop unused bodies')))
+      assert.equal((await sql(ref, 'SELECT id FROM bodies')).length, 1)
+    } finally {
+      await locker.end()
+      await store.close()
+    }
+    await sql(ref, `UPDATE meta SET value = 0 WHERE key = 'sweep'`)
+    const next = await open(ref)
+    try {
+      await waitFor(async () => (await sql(ref, 'SELECT id FROM bodies')).length === 0, 'the sweep')
+      const files = await fs.readdir(path.join(ref.dir, 'bodies'), { recursive: true })
+      assert.deepEqual(
+        files.filter((f) => /[0-9a-f]{64}$/.test(f)),
+        [],
+      )
+    } finally {
+      await next.close()
     }
   }))
 

@@ -60,9 +60,11 @@ All tables live in one schema (`haraka_queue` by default), created and migrated 
   reads `limit` rows whatever the backlog. Waiting items have one index by destination and one by due time.
 - `leases`: `item_id`, `token`, `expires_at`, `holder`; deleted with the item.
 - `dests`: one row per destination key (the whole `Destination` as JSON); never pruned, so every process caches ids.
-- `bodies`: how many items share a body blob (the items one enqueue splits per destination, or all the items of an
-  `enqueueMany`). The blob is deleted after the last of them is gone. Each blob starts with 16 random bytes, so no two
-  enqueues share one; `body()` skips them.
+- `bodies`: one row per body blob, which several items share (the items one enqueue splits per destination, or all
+  the items of an `enqueueMany`). After the commit that ends an item, its body row and blob are deleted when no item
+  uses them (`items_body`, schema 4), so the items of a batch end without waiting on each other; a row a crash left
+  there goes at the next sweep. `refs`, the item count at enqueue, is for processes of earlier versions. Each blob
+  starts with 16 random bytes, so no two enqueues share one; `body()` skips them.
 - `items.body_at` (schema 3): where the item's body starts in its blob. `enqueueMany` writes the bodies of a batch one
   after another into one blob; a deferred item keeps the whole blob until the last item of its batch is gone.
 - `dests.campaign` and `dests.pool` (schema 2): the campaign and pool filters match `dests` rows, as the domain
@@ -121,6 +123,18 @@ sync (NTP), and keep the lease time (outbound `lease`) well above the skew.
 
 The role needs `CREATE` on the database for the first open (it creates the schema), then only DML on the schema.
 
+### Connections
+
+Each process opens up to `[postgres] pool` connections: every worker (`smtp.ini nodes`, `cpus` by default) of every
+host that shares the database. Size them so that, with the other pools on the same server (the store's `pool_max`,
+suppression, search) and a few for admin sessions, they stay below the server's `max_connections` (100 by default):
+`hosts × workers × pool + other pools < max_connections`. Sixteen workers at the default 10 need 160; lower `pool` or
+raise `max_connections`.
+
+When the server refuses a connection because every slot is taken (`53300`) or it is starting (`57P03`), the store
+waits and asks again for up to 30 s instead of failing the call, and logs a warning at most once a minute. A call
+whose transaction committed always resolves: a failure after the commit (the wake-up of the scheduler) is logged.
+
 ## Standards
 
 None of its own; the delivery semantics are `@haraka/queue`'s.
@@ -154,8 +168,9 @@ the blobs.
   counts at most 10 000 ready items per destination. `stats()` and `summary()` aggregate every matching item in the
   database (only the page of groups comes back): admin calls, not scheduler ones. A summary's failure categories and a
   `category` filter read the recipients of the matching waiting items.
-- Orphaned bodies (a crash between the blob commit and the row commit) are swept at open, at most every 6 hours over
-  all processes and hosts, once they are an hour old. The sweep holds 8 bytes per live body.
+- Orphaned bodies (a crash between the blob commit and the row commit, or after an item's commit and before its unused
+  body is deleted) are swept at open, at most every 6 hours over all processes and hosts, once they are an hour old.
+  The sweep holds 8 bytes per live body.
 - `dests` keeps every destination key ever queued.
 - A v3 queue directory is not read. To switch, put the new install on the listening address and leave the old one
   running outbound-only until its queue is empty.

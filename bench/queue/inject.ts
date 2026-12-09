@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { statSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,8 +10,8 @@ import { request } from './million.ts'
 /**
  * Injection into one `@haraka/queue-sqlite` file from `processes` processes at once, as `smtp.ini nodes` workers
  * enqueue it: each process enqueues its part of `messages` (one recipient each, over 1000 domains) with `concurrency`
- * enqueues in flight, as bulk-inject does. Reports messages per second over the whole run and CPU ms per message over
- * every process.
+ * enqueues in flight, as bulk-inject does. Reports messages per second over the whole run, CPU ms per message over
+ * every process, and the peak size of the shared WAL.
  */
 
 export interface ChildResult {
@@ -33,6 +34,8 @@ export interface InjectReport {
   readonly errors: readonly string[]
   readonly perSec: number
   readonly cpuMsPerMessage: number
+  /** The largest size of `queue.sqlite-wal` seen during the run, sampled every 20 ms. */
+  readonly walPeakMb: number
 }
 
 /** One process's part: enqueues `messages` from `first` on, `concurrency` at a time. */
@@ -84,7 +87,16 @@ export async function run(o: {
       const args = [import.meta.filename, '--child', dir, String(i * per), String(n), String(o.concurrency)]
       return promisify(execFile)(process.execPath, [...args, String(o.fsync)], { maxBuffer: 1 << 20 })
     })
-    const settled = await Promise.allSettled(parts)
+    let walPeak = 0
+    let running = true
+    const all = Promise.allSettled(parts).finally(() => {
+      running = false
+    })
+    while (running) {
+      walPeak = Math.max(walPeak, statSync(path.join(dir, 'queue.sqlite-wal'), { throwIfNoEntry: false })?.size ?? 0)
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    const settled = await all
     const failed = settled.find((r) => r.status === 'rejected')
     if (failed) throw failed.reason
     const results = settled.map(
@@ -101,6 +113,7 @@ export async function run(o: {
       errors: [...new Set(results.flatMap((r) => r.errors))],
       perSec: Math.round(o.messages / (ms / 1000)),
       cpuMsPerMessage: Number((cpu / o.messages).toFixed(3)),
+      walPeakMb: Math.round(walPeak / 1024 / 1024),
     }
   } finally {
     await fs.rm(dir, { recursive: true, force: true })

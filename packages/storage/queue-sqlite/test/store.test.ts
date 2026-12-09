@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
+import { promisify } from 'node:util'
 import { createLogger, type QueueId } from '@haraka/core'
 import type { Destination, QueueItem } from '@haraka/queue'
 import { waitFor } from '@haraka/testing'
@@ -618,6 +620,34 @@ test('a write gives up on a write lock held for 30 s', async () =>
       await assert.rejects(write, { code: 'QUEUE_IO', message: /database is locked/ })
     } finally {
       release()
+      await store.close()
+    }
+  }))
+
+test('the WAL stays bounded while several processes fill the queue', async () =>
+  withDir(async (dir) => {
+    // made once, so the fillers do not race for the schema
+    await (await open({ dir })).close()
+    const fill = path.join(import.meta.dirname, 'fixtures', 'fill.ts')
+    const fillers = Array.from({ length: 4 }, (_, i) =>
+      promisify(execFile)(process.execPath, [fill, dir, String(i * 5000), '5000']),
+    )
+    let peak = 0
+    let done = false
+    const all = Promise.all(fillers).finally(() => {
+      done = true
+    })
+    while (!done) {
+      const wal = await fs.stat(path.join(dir, 'queue.sqlite-wal')).catch(() => undefined)
+      peak = Math.max(peak, wal?.size ?? 0)
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    await all
+    assert.ok(peak < 48 * 1024 * 1024, `the WAL grew to ${Math.round(peak / 1024 / 1024)} MB`)
+    const store = await open({ dir })
+    try {
+      assert.equal((await store.stats()).items, 20_000)
+    } finally {
       await store.close()
     }
   }))
