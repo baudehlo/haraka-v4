@@ -151,7 +151,7 @@ kinds with typed decisions (`packages/kernel/core/src/hooks.ts`, `decision.ts`).
 | --- | --- | --- |
 | `decide` | series; first decision wins | `connect`, `helo`, `ehlo`, `mail`, `rcpt`, `rcpt_ok`, `data`, `data_post`, `vrfy`, `noop`, `unrecognized_command`, `deny`, outbound `send_email`, `deferred`, `bounce` |
 | `provide` | series; first value or refusal wins | `lookup_rdns`, `queue`, `queue_outbound`, `get_mx` |
-| `transform` | each handler gets the previous value | `capabilities`; new: `rcpt_rewrite`, `body_filter`, outbound `route`, `tls_policy` |
+| `transform` | each handler gets the previous value | `capabilities`; new: `rcpt_rewrite`, `body_filter`, outbound `route`, `tls_policy`, `select_egress` |
 | `check` | parallel inside a decide phase; returns findings, policy decides | new (`defineCheck`) |
 | `lifecycle` | every handler, in order, awaited, no verdict | `connect_init`, `rset`, `quit`, `reset_transaction`, `init_master`, `init_child`, `pre_send_trans_email` |
 | `observe` | after the reply is written; never delays the protocol | `queue_ok`, `disconnect`, `log`, outbound `delivered`; new `delayed` |
@@ -366,6 +366,7 @@ The v3 keys of outbound.ini itself are read for their v4 key when that is unset 
 | none | `route` | transform `Destination` (relay, transport, class) |
 | `get_mx` | `get_mx` | provide `MxHost[]`, or `reject`/`tempfail` |
 | none | `tls_policy` | transform `TlsPolicy` |
+| none | `select_egress` | transform the egress pool name (traffic shaping on) |
 | `deferred` | `deferred` | decide: `discard` drops; `tempfail` with `retryAfter` sets the next attempt |
 | `bounce` | `bounce` | decide: `discard` sends no DSN; runs before the DSN is queued |
 | `delivered` | `delivered` | observe |

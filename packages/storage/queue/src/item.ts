@@ -1,5 +1,6 @@
 import type {
   Address,
+  BounceCategory,
   DsnFields,
   EsmtpParams,
   JsonValue,
@@ -11,6 +12,7 @@ import type {
   TransactionId,
   AuthIdentity,
 } from '@haraka/core'
+import { BOUNCE_LANE } from './lanes.ts'
 import type { TlsAttempt, TlsPolicy } from './tls-policy.ts'
 
 /**
@@ -35,6 +37,15 @@ export interface Destination {
   readonly lane?: string
   /** The lane owner's token (`Accept.key`), never a host or a credential: queue items are readable by the admin API. */
   readonly laneKey?: string
+  /**
+   * The item's tenant, campaign and egress pool, which the queue copies from the EnqueueRequest
+   * (`queuedDestination`). Each tenant, campaign and pool of a domain is then a ready queue of its own: the scheduler
+   * shares a busy domain out between them, and an operator suspends or rebinds one without touching the others.
+   */
+  readonly tenant?: TenantId
+  readonly campaign?: string
+  /** Egress pool (outbound traffic shaping) the item is bound to; unset, outbound's pool selection picks one. */
+  readonly pool?: string
 }
 
 export type QueueRecipientStatus = 'pending' | 'delivered' | 'deferred' | 'bounced'
@@ -45,6 +56,8 @@ export interface QueueRecipient {
   readonly status: QueueRecipientStatus
   readonly attempts: number
   readonly lastReply?: Reply
+  /** Why the last attempt failed for this recipient, read from `lastReply` (`@haraka/outbound` bounce rule packs). */
+  readonly category?: BounceCategory
   readonly dsn?: DsnFields
 }
 
@@ -102,5 +115,67 @@ export interface EnqueueRequest {
    * send. Absent: ready at once.
    */
   readonly holdUntil?: number
+  /** A sending campaign (bulk injection): mail of one campaign is scheduled, suspended and reported together. */
+  readonly campaign?: string
+  /** Egress pool to send from, overriding outbound's pool selection. */
+  readonly pool?: string
   readonly body: ReadableStream<Uint8Array>
+}
+
+/** The destination the items of `req` queue under: the routed one with the request's tenant, campaign and pool. */
+export function queuedDestination(
+  d: Destination,
+  req: Pick<EnqueueRequest, 'tenant' | 'campaign' | 'pool'>,
+): Destination {
+  return {
+    ...d,
+    ...(req.tenant !== null && { tenant: req.tenant }),
+    ...(req.campaign !== undefined && { campaign: req.campaign }),
+    ...(req.pool !== undefined && { pool: req.pool }),
+  }
+}
+
+/** `d` bound to egress pool `pool`; null unbinds it. */
+export function withPool(d: Destination, pool: string | null): Destination {
+  const { pool: _, ...rest } = d
+  return pool === null ? rest : { ...rest, pool }
+}
+
+/** An administrative bounce reason ends up in DSNs and events: one line of printable text. */
+const BOUNCE_REASON_MAX = 512
+
+/** Throws a RangeError unless `reason` is one line of 1 to BOUNCE_REASON_MAX printable characters. */
+export function checkBounceReason(reason: string): void {
+  // a CR or LF would end the reply line in the DSN early and start one of the caller's; no control belongs in a reply
+  const control = [...reason].some((c) => {
+    const code = c.charCodeAt(0)
+    return code < 0x20 || code === 0x7f
+  })
+  if (reason.trim() === '' || reason.length > BOUNCE_REASON_MAX || control)
+    throw new RangeError(`a bounce reason is 1 to ${BOUNCE_REASON_MAX} printable characters on one line`)
+}
+
+/** `d` in the bounce lane: its next attempt fails every pending recipient with `reason` (`QueueStore.bounceMatching`). */
+export function bounceDestination(d: Destination, reason: string): Destination {
+  checkBounceReason(reason)
+  return { ...d, lane: BOUNCE_LANE, laneKey: reason }
+}
+
+/**
+ * An item's campaign and egress pool. Items that bulk-inject queued before these were destination fields keep them in
+ * its notes; those items leave the queue within its lifetime (`[retry] max_age`).
+ */
+export function campaignOf(item: QueueItem): string | null {
+  return item.destination.campaign ?? legacyBulkNote(item, 'campaign')
+}
+
+export function poolOf(item: QueueItem): string | null {
+  return item.destination.pool ?? legacyBulkNote(item, 'pool')
+}
+
+function legacyBulkNote(item: QueueItem, key: 'campaign' | 'pool'): string | null {
+  const note = item.notes.bulk_inject
+  const value =
+    note && typeof note === 'object' && !Array.isArray(note) ? (note as Record<string, JsonValue>)[key] : null
+  return typeof value === 'string' ? value : null
 }

@@ -4,6 +4,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(outbound): fair shares per MX site
+- feat(outbound): suspended pools hold routed mail
+- feat(queue): add QueueStore.suspension
+- fix(admin): resolve MX sites in by-site views
+- fix(admin-ui): Queue Filter reloads unchanged filter
+- feat(admin): shaping overrides, IP quarantine
+- feat(admin): bulk queue summary by site/campaign
+- feat(admin): bulk suspend/retry/rebind/bounce
+- feat(admin): failure categories in bulk queue
+- feat(queue): QueueStore.summary aggregates
+- feat(admin-ui): bulk queue, egress, shaping pages
+- feat(outbound): bounce classification rule packs
+- feat(outbound): bounce category on results/events
+- feat(outbound): category metric and shaping rules
+- feat(suppression): hard bounces by category
+- feat(haraka): haraka shaping classify command
+- refactor(outbound): retry backoff by bounce category
+- feat(outbound): greylist bounce category
+- feat(shaping): suspend source on reputation blocks
+- feat(queue): add campaign and pool to items
+- feat(queue): suspend by campaign or pool
+- feat(queue): add rebind and bounceMatching
+- feat(outbound): add select_egress hook
+- feat(outbound): share busy destinations fairly
+- feat(bulk-inject): queue campaign/pool as fields
+- feat(bulk-events): campaign and pool on events
 - feat(redis): add @haraka/redis client
 - feat(shaping): add Redis/Valkey shaping backend
 - fix(notify): refuse non-redis:// URLs

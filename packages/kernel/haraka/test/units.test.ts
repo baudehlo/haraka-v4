@@ -771,6 +771,8 @@ describe('metrics, dns, notes, routes, config helpers', () => {
       metrics: () => '',
       explain: async () => null,
       queue: () => undefined,
+      egress: () => undefined,
+      audit: () => {},
     })
     const mount = adminMount(() => routes)
     const call = (path: string, method = 'GET') =>
@@ -800,6 +802,8 @@ describe('metrics, dns, notes, routes, config helpers', () => {
             return { items: [], cursor: null }
           },
         }) as never,
+      egress: () => undefined,
+      audit: () => {},
     })
     const m2 = adminMount(() => withQueue)
     await m2.handle(

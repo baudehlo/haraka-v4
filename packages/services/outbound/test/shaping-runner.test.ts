@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
-import type { Cancellable, Logger } from '@haraka/core'
-import type { MxHost, OutboundTransport, QueueItem, TlsPolicy } from '@haraka/queue'
+import { type Cancellable, definePluginFor, type Logger } from '@haraka/core'
+import type { MxHost, OutboundHooks, OutboundTransport, QueueItem, TlsPolicy } from '@haraka/queue'
 import { waitFor } from '@haraka/testing'
 import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
 import { MemoryShapingCoordinator } from '../src/index.ts'
@@ -76,6 +76,50 @@ describe('outbound with traffic shaping', () => {
     assert.equal(h.runner.counts.delivered, 10)
   })
 
+  it("keeps each destination's limit while the campaigns of a site take turns", async () => {
+    let open = 0
+    let sitePeak = 0
+    const peaks = new Map<string, number>()
+    const now = new Map<string, number>()
+    const t: OutboundTransport = {
+      name: 'slow',
+      async deliver(item, _mx, _tls, body) {
+        await body.cancel()
+        const d = item.destination.domain
+        now.set(d, (now.get(d) ?? 0) + 1)
+        peaks.set(d, Math.max(peaks.get(d) ?? 0, now.get(d) as number))
+        sitePeak = Math.max(sitePeak, ++open)
+        await new Promise((r) => setTimeout(r, 15))
+        open--
+        now.set(d, (now.get(d) as number) - 1)
+        return {
+          results: item.rcpts.map((rcpt) => ({
+            rcpt,
+            outcome: 'delivered' as const,
+            reply: { code: 250, lines: ['ok'] },
+          })),
+          report: null,
+        }
+      },
+    }
+    const h = harness({
+      zone,
+      transports: [t],
+      settings: { maxPerDestination: 1, fairWeights: new Map([['/wide', 3]]) },
+      shaping: { default: { max_connections: 3 } },
+    })
+    for (const d of ['d0', 'd1'])
+      for (let i = 0; i < 4; i++)
+        await enqueue(h.store, { to: [`u${i}@${d}.test`], campaign: 'wide', destination: toSlow })
+    for (let i = 0; i < 4; i++)
+      await enqueue(h.store, { to: [`u${i}@d2.test`], campaign: 'narrow', destination: toSlow })
+    h.runner.start()
+    await waitFor(() => h.store.size === 0, 'all delivered')
+    await h.close()
+    assert.deepEqual([...peaks.values()], [1, 1, 1])
+    assert.equal(sitePeak, 3)
+  })
+
   it('keeps per-domain limits only when shaping is off', async () => {
     const t = slow(30)
     const h = harness({ zone, transports: [t], settings: { maxPerDestination: 5 } })
@@ -114,6 +158,71 @@ describe('outbound with traffic shaping', () => {
     await h.close()
     const ehlo = s.commands.filter((c) => / EHLO /.test(c)).map((c) => c.split(' ')[2])
     assert.deepEqual(ehlo.toSorted(), ['a.out.test', 'out.test'])
+  })
+
+  it('select_egress picks the pool; a bound pool is the default it sees, and an undefined name keeps the default', async () => {
+    const t = slow(0)
+    const seen: string[] = []
+    const picker = definePluginFor<OutboundHooks>()({
+      name: 'picker',
+      hooks: {
+        select_egress: (ctx, pool) => {
+          seen.push(pool)
+          const campaign = ctx.delivery.item.destination.campaign
+          return campaign === 'vip-me' ? 'vip' : campaign === 'typo' ? 'nosuch' : pool
+        },
+      },
+    })
+    const h = harness({
+      zone,
+      transports: [t],
+      plugins: [picker],
+      shaping: {
+        sources: { a: { address: '192.0.2.1' }, vip: { address: '192.0.2.9' } },
+        pools: { default: ['a'], vip: ['vip'] },
+      },
+    })
+    await enqueue(h.store, { to: ['u@d1.test'], campaign: 'vip-me', destination: toSlow })
+    await enqueue(h.store, { to: ['u@d2.test'], campaign: 'typo', destination: toSlow })
+    await enqueue(h.store, { to: ['u@d3.test'], pool: 'vip', destination: toSlow })
+    h.runner.start()
+    await waitFor(() => h.store.size === 0, 'all delivered')
+    await h.close()
+    assert.deepEqual(t.binds.toSorted(), ['192.0.2.1', '192.0.2.9', '192.0.2.9'])
+    assert.deepEqual(seen.toSorted(), ['default', 'default', 'vip'])
+    assert.ok(h.kit.lines.some((l) => /select_egress named pool 'nosuch'/.test(l)))
+  })
+
+  it('holds an item whose pool selection picked a suspended pool until it ends, without using an attempt', async () => {
+    const t = slow(0)
+    const shaping = {
+      sources: { a: { address: '192.0.2.1' }, b: { address: '192.0.2.2' } },
+      pools: { default: ['a'], bulk: ['b'] },
+      pool_selection: { tenants: { acme: 'bulk' } },
+    }
+    const h = harness({ zone, transports: [t], shaping })
+    await h.store.suspend({ pool: 'bulk' }, Date.now() + 400)
+    await enqueue(h.store, { to: ['u@d1.test'], tenant: 'acme', destination: toSlow })
+    await enqueue(h.store, { to: ['u@d2.test'], destination: toSlow })
+    const t0 = Date.now()
+    h.runner.start()
+    await waitFor(() => t.binds.length === 1 && h.runner.counts.delayed === 1, 'one sent, one put off')
+    assert.deepEqual(t.binds, ['192.0.2.1'])
+    await waitFor(() => h.store.size === 0, 'sent once the suspension ended', { timeoutMs: 5000 })
+    assert.ok(Date.now() - t0 >= 350, `${Date.now() - t0} ms`)
+    assert.deepEqual(t.binds, ['192.0.2.1', '192.0.2.2'])
+    assert.equal(h.runner.counts.deferred, 0)
+    assert.equal(h.runner.counts.delayed, 1, 'put off once, until the suspension ends')
+    await h.close()
+
+    const until = harness({ zone, transports: [slow(0)], shaping })
+    await until.store.suspend({ pool: 'bulk' }, null)
+    const [item] = await enqueue(until.store, { to: ['u@d1.test'], tenant: 'acme', destination: toSlow })
+    until.runner.start()
+    await waitFor(() => until.runner.counts.delayed === 1, 'put off')
+    const next = ((await until.store.get((item as QueueItem).id)) as QueueItem).nextAttemptAt
+    assert.ok(next - Date.now() > 50_000, 'a suspension until resumed is looked at again a minute later')
+    await until.close()
   })
 
   it("routes an authenticated sender's pool header and removes the header", async () => {

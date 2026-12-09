@@ -3,8 +3,20 @@ import type { OutboundTransport } from './outbound.ts'
 import type { QueueStore } from './store.ts'
 
 export type * from './item.ts'
+export { bounceDestination, campaignOf, checkBounceReason, poolOf, queuedDestination, withPool } from './item.ts'
 export type * from './tls-policy.ts'
 export type * from './store.ts'
+export { suspendKey, suspendKeysOf } from './store.ts'
+export {
+  afterGroup,
+  compareKeys,
+  deferredCategories,
+  GROUP_BY,
+  groupCursor,
+  groupKey,
+  groupMatches,
+  summarize,
+} from './summary.ts'
 export type * from './outbound.ts'
 export { hintQueue, isQueueHint, QUEUE_HINT, type QueueHintMessage } from './hint.ts'
 export { junkNote } from './junk.ts'

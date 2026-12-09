@@ -23,13 +23,14 @@ const item = (o: { tenant?: string } = {}) =>
     tenant: o.tenant ?? null,
     mailFrom: envelopeAddress('a@src.test'),
     destination: { class: 'remote', domain: 'x.test', transport: 'smtp', relay: null },
+    notes: {},
     origin: { session: null, txn: null, remoteIp: null, auth: null },
   }) as unknown as QueueItem
 
 const site: Site = { id: 'mx:mx.test', policy: null }
 
 /** A backend whose override list the test sets. */
-function manual(): ShapingBackend & { set(o: readonly ShapingOverride[]): void; reports: unknown[] } {
+function manual(): ShapingBackend & { publish(o: readonly ShapingOverride[]): void; reports: unknown[] } {
   let live: readonly ShapingOverride[] = []
   const subs = new Set<(o: readonly ShapingOverride[]) => void>()
   const reports: unknown[] = []
@@ -42,9 +43,17 @@ function manual(): ShapingBackend & { set(o: readonly ShapingOverride[]): void; 
       subs.add(fn)
       return () => subs.delete(fn)
     },
-    set(o) {
+    publish(o) {
       live = o
       for (const fn of subs) fn(o)
+    },
+    async set(o) {
+      this.publish([...live.filter((x) => x.id !== o.id), o])
+    },
+    async clear(id) {
+      const had = live.some((x) => x.id === id)
+      this.publish(live.filter((x) => x.id !== id))
+      return had
     },
     close() {},
   }
@@ -206,15 +215,15 @@ describe('TrafficShaper', () => {
     const backend = manual()
     const { metrics, values } = recorder()
     const s = shaper({ default: { max_connections: 4 }, ...two }, { backend, metrics })
-    backend.set([override({ action: 'suspend' })])
+    backend.publish([override({ action: 'suspend' })])
     assert.equal(s.room(site).n, 4, 'a is suspended at this site; b has 4')
     assert.equal(reserved(s.reserve(site, item(), 'default')).source.name, 'b')
-    backend.set([override({ action: 'suspend_source', site: null, source: 'b' })])
+    backend.publish([override({ action: 'suspend_source', site: null, source: 'b' })])
     assert.equal(reserved(s.reserve(site, item(), 'default')).source.name, 'a')
-    backend.set([override({ action: 'suspend_site', source: null })])
+    backend.publish([override({ action: 'suspend_site', source: null })])
     assert.deepEqual(s.reserve(site, item(), 'default'), { waitMs: 1_000_000, reason: 'suspended' })
     assert.deepEqual(s.room({ id: 'other', policy: null }).n, 8)
-    backend.set([
+    backend.publish([
       override({ action: 'throttle', set: { maxConnections: 1 } }),
       override({ action: 'throttle', set: { maxConnections: 2, maxMessageRate: { count: 1, perMs: 1000 } } }),
       override({ action: 'throttle', source: 'b', expiresAt: 0, set: { maxConnections: 1 } }),
@@ -293,35 +302,44 @@ describe('TrafficShaper', () => {
     s.close()
   })
 
-  it('reports replies that match an automation rule', () => {
+  it('reports replies that match an automation rule, by text or bounce category', () => {
     const backend = new MemoryShapingCoordinator(() => 0)
     const s = shaper(
       {
         default: {
           automation: [
             { match: '^421 4\\.7\\.28 ', action: 'throttle', max_connections: 1, duration: '10m', threshold: 2 },
+            { category: 'reputation', action: 'suspend_source', duration: '1h' },
           ],
         },
       },
       { backend },
     )
     const i = item()
-    s.observe(i, [{ code: 421, enhanced: '4.7.28', lines: ['slow'] }])
+    const slow = { reply: { code: 421, enhanced: '4.7.28' as const, lines: ['slow'] }, category: 'rate_limit' as const }
+    s.observe(i, [slow])
     reserved(s.reserve(site, i, 'default'))
-    const reply = { code: 421, enhanced: '4.7.28' as const, lines: ['slow'] }
-    s.observe(i, [reply, { code: 250, lines: ['ok'] }])
+    s.observe(i, [slow, { reply: { code: 451, lines: ['later'] }, category: 'transient' }])
     assert.deepEqual(backend.overrides(), [])
-    s.observe(i, [reply])
+    s.observe(i, [slow])
     assert.deepEqual(
       backend.overrides().map((o) => [o.action, o.source, o.site, o.set.maxConnections]),
       [['throttle', 'default', site.id, 1]],
     )
     assert.equal(s.limits(site, 'default').maxConnections, 1)
+    s.observe(i, [{ reply: { code: 550, lines: ['go away'] }, category: 'reputation' }])
+    assert.deepEqual(
+      backend.overrides().map((o) => [o.action, o.source, o.site]),
+      [
+        ['throttle', 'default', site.id],
+        ['suspend_source', 'default', null],
+      ],
+    )
     s.close()
     backend.close()
   })
 
-  it('wakes one waiter on a release or after its wait, which hands leftover room on, and all on new rules', async () => {
+  it('wakes one waiter on a release or after its wait, and all on new rules', async () => {
     const s = shaper({ default: { max_connections: 1 } })
     const woke: string[] = []
     const i = item()
@@ -331,15 +349,14 @@ describe('TrafficShaper', () => {
     s.wait(site, 'd1', () => woke.push('d1 again'), Number.POSITIVE_INFINITY)
     s.release(i)
     assert.deepEqual(woke, ['d1 again'], 'one entry per key, and one waiter per release')
-    s.passOn(site)
-    assert.deepEqual(woke, ['d1 again', 'd2'])
-    s.passOn(site)
     const j = item()
     reserved(s.reserve(site, j, 'default'))
     s.wait(site, 'd3', () => woke.push('d3'), Number.POSITIVE_INFINITY)
-    s.passOn(site)
-    assert.equal(woke.length, 2, 'no room to hand on')
     s.release(j)
+    assert.deepEqual(woke, ['d1 again', 'd2'], 'in the order they came')
+    const k = item()
+    reserved(s.reserve(site, k, 'default'))
+    s.release(k)
     s.wait(site, 'late', () => woke.push('late'), 10_000)
     s.wait(site, 'timer', () => woke.push('timer'), 5)
     s.wait(site, 'later', () => woke.push('later'), 50)
@@ -373,7 +390,7 @@ describe('TrafficShaper', () => {
       },
       { backend },
     )
-    backend.set([override({ action: 'throttle', set: { maxMessageRate: { count: 1, perMs: 60_000 } } })])
+    backend.publish([override({ action: 'throttle', set: { maxMessageRate: { count: 1, perMs: 60_000 } } })])
     assert.equal(s.room(site).n, 0, 'asking for warm-up sends')
     await new Promise((r) => setImmediate(r))
     const i = item()
@@ -387,10 +404,13 @@ describe('TrafficShaper', () => {
         ehlo: null,
         enabled: true,
         blocked: 'warmup',
-        warmup: { perHour: null, perDay: 9 },
+        quarantined: null,
+        warmup: { day: 1, lastDay: 1, perHour: null, perDay: 9 },
         sent: { hour: 1, day: 1 },
+        allowance: { hour: null, day: 8 },
       },
     ])
+    assert.equal(snap.workers, 1)
     assert.deepEqual(snap.pools, { default: [{ source: 'a', weight: 1 }] })
     assert.deepEqual(snap.sites, [
       {
@@ -404,6 +424,21 @@ describe('TrafficShaper', () => {
     assert.equal(s.reservation(i)?.pool, 'default')
     assert.equal(s.pool(i, null), 'default')
     assert.equal(s.shaping.sources.size, 1)
+    s.close()
+  })
+
+  it('shows why a source is quarantined, the latest-ending quarantine first', () => {
+    const backend = manual()
+    const s = shaper({ sources: { a: {}, b: {} } }, { backend })
+    backend.publish([
+      override({ id: 'q1', action: 'suspend_source', site: null, reason: 'Spamhaus SBL', expiresAt: 500 }),
+      override({ id: 'q2', rule: 'admin', action: 'suspend_source', site: null, reason: 'listed', expiresAt: 900 }),
+      override({ id: 'q3', action: 'suspend_source', site: null, source: 'b', expiresAt: 0 }),
+    ])
+    const [a, b] = s.snapshot().sources
+    assert.deepEqual(a?.quarantined, { id: 'q2', rule: 'admin', reason: 'listed', until: 900 })
+    assert.equal(a?.blocked, 'suspended')
+    assert.equal(b?.quarantined, null, 'an ended quarantine is not shown')
     s.close()
   })
 })

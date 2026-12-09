@@ -19,8 +19,10 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 - Scheduler: per-destination leases, `max_connections`, `max_per_destination`, per-class limits (`dsn`, `report`);
   a throttle reply halves a destination's limit; wakes on `onReady` plus a poll; crash → defer → quarantine after N.
   With traffic shaping on, also limits per (egress source, MX site) (below).
-- Retries: replies classified (greylist, throttle, dns, connection, timeout, tls, protocol, transient, permanent);
-  schedule with `*n` repeats, jitter and class minimums; past `max_age` it bounces 5.4.7 with the last error.
+- Retries: a 5xx reply bounces, a 4xx one is retried on the schedule (`*n` repeats, jitter); the reply's bounce
+  category (below) says how: `rate_limit` and `reputation` (and any 421) back off (the destination's concurrency
+  halves, at least 10 minutes), `greylist` waits at least 5 minutes. Past `max_age` it bounces 5.4.7 with the last
+  error.
 - DSNs: RFC 3464 multipart/report, RET FULL/HDRS, ENVID, ORCPT, NOTIFY; one delay DSN per recipient after
   `delay_notice`; `relayed` DSNs; null-sender mail never bounced; DSNs queued as class `dsn` (class `local` for a
   sender with a mailbox here) and DKIM-signed from the key store (`dkimKeyStoreRef`, e.g. the `@haraka/onboard/dkim`
@@ -34,10 +36,13 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
   resolver), REQUIRETLS (5.7.30), `TLS-Required: No` waiver.
 - TLS-RPT: collects RFC 8460 results and, when enabled, sends daily reports by HTTPS POST or mail (gzip).
 - Smarthost (`[relay]`): host, port, AUTH, LMTP, implicit TLS.
-- Hooks: `send_email`, `route`, `get_mx`, `tls_policy`, `deferred`, `bounce`, `delivered`, `delayed`, with one
-  terminal event per recipient per attempt. `deferred` may `discard`, or `tempfail` with `retryAfter` to set the next
-  attempt; `bounce` runs before the DSN is queued and `discard` sends none. An MX with `lmtp` is delivered by the
-  `lmtp` transport.
+- Hooks: `send_email`, `route`, `get_mx`, `tls_policy`, `select_egress`, `deferred`, `bounce`, `delivered`,
+  `delayed`, with one terminal event per recipient per attempt. `deferred` may `discard`, or `tempfail` with
+  `retryAfter` to set the next attempt; `bounce` runs before the DSN is queued and `discard` sends none. An MX with
+  `lmtp` is delivered by the `lmtp` transport.
+- An item in the bounce lane (an operator's `bounceMatching`, or a share the session declined) bounces every pending
+  recipient with `550 5.3.0 <reason>` before `send_email` or shaping: the `bounce` hook and DSNs run as for any
+  permanent failure.
 - DKIM signing: the native `dkim_sign` plugin on `queue_outbound` signs for the From domain (else the envelope
   sender's) with every key of that domain: RSA-SHA256 and Ed25519-SHA256, simple/relaxed, oversigning, `x=`; keys from
   `dkimKeyStoreRef` or `config/dkim/<domain>/<selector>.pem`.
@@ -56,18 +61,21 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 - Service: `outboundService(options?)` → `ServiceFactory` (options `transports`, `dialer`, `stsFetch`, `ca`,
   `hostname`, `configDir` for dkim_sign.ini `keys_dir`, `beforeQueue` for generated mail). Needs `queueStoreRef` and `dnsServiceRef`; uses `kvServiceRef`, `clockServiceRef`,
   `metricsServiceRef`, `directoryServiceRef` and `dkimKeyStoreRef` when present; `shaping` gives a supervised worker
-  its `ShapingBackend` (`ipcShapingBackend`) and the worker count. Provides `tlsReportsServiceRef` and
-  `dsnReporterRef` (DSNs for the delivery step's final outcomes). `main.me` defaults to the server's name (config/me).
+  its `ShapingBackend` (`ipcShapingBackend`) and the worker count. Provides `tlsReportsServiceRef`,
+  `dsnReporterRef` (DSNs for the delivery step's final outcomes) and `egressAdminRef` (`EgressAdmin`: the shaping view,
+  operator overrides and source quarantine, for the admin API). `main.me` defaults to the server's name (config/me).
 - `dkimSignPlugin(options?)`, `dkimKeyStoreRef`, `dkimSignConfigShape`, `fileKeyStore`, `memoryKeyStore`,
   `signMessage`, `signHeaders`, `BodyHasher`.
 - `queueDsn`, `notifies`, `dsnReporter`, `dsnReporterRef`, `DsnReporter`.
 - Building blocks: `OutboundRunner`, `SmtpTransport`, `ConnectionPool`, `StsResolver`, `httpsStsFetch`,
-  `TlsReportCollector`, `sendTlsReports`, `stubResolver`, `matchTlsa`, the MX resolver, the DSN builder, the reply
-  classifier, `outboundHookTable`, `deliveryContext`.
+  `TlsReportCollector`, `sendTlsReports`, `stubResolver`, `matchTlsa`, the MX resolver, the DSN builder,
+  `retryClass` and `planRetry`, `outboundHookTable`, `deliveryContext`.
 - Traffic shaping: `TrafficShaper`, `SiteResolver`, `compileShaping`, `validateLayer`, `mergeLayers`,
   `MemoryShapingCoordinator`, `ShapingBackend`, `ipcShapingBackend`, `shapingHub`, `overrideId`, `fireOverride`,
-  `forgotten`, `warmupGrant`, `warmupPeriods` (the coordinator's rules, for cluster backends), `TokenBucket`,
-  `parseRate`.
+  `forgotten`, `warmupGrant`, `warmupPeriods` (the coordinator's rules, for cluster backends), `parseOverrideRequest`,
+  `manualOverride`, `egressAdmin`, `TokenBucket`, `parseRate`.
+- Bounce classification: `classifyReply`, `shippedBounceRules`, `loadBounceRules`, `compileBouncePack`,
+  `validateBouncePack`, `parseReplyText` (the categories: `BounceCategory` and `BOUNCE_CATEGORIES` in `@haraka/core`).
 - `outboundConfigShape`, `toSettings`, `hostPort`.
 
 ## Configuration
@@ -85,6 +93,7 @@ timeouts apply at start). `enabled=false` on a reload stops new deliveries; atte
 | `[dsn]` | `ret` (`HDRS`), `max_full` (10MB), `unverified` (`drop`; `send`): automatic mail to an unverified envelope sender, see below |
 | `[tls]` | `mode` (`opportunistic`; `none`, `required`: STARTTLS with any certificate, else the next MX; `verify`), `verify_domains`, `no_tls_domains` (recipient domains), `verify_hosts`, `no_tls_hosts` (MX names, addresses, CIDRs), `key`, `cert` (client certificate PEM files in config/, read at start, sent when an MX asks), `mta_sts` (true), `dane` (false), `dane_resolver`, `min_version` (`TLSv1.2`), `ca` |
 | `[tls_rpt]` | `enabled` (false), `org`, `contact`, `from` |
+| `[fairness]` | `weights` (none): shares of a busy destination, `<tenant>/<campaign>:<n>` or `<tenant>:<n>` (`/<campaign>` without a tenant), 1 to 1000; unlisted 1 |
 | `[relay]` | `host`, `port` (25), `user`, `pass` (sent only over TLS unless `[tls] mode=none`), `lmtp` (false), `implicit_tls` (false) |
 | `[shaping]` | `enabled` (false): traffic shaping, see below; `backend` (`memory`; `postgres` or `redis`: shared by a cluster), `url` (required for `postgres` and `redis`), `schema` (`haraka_shaping`, postgres), `prefix` (`haraka:shaping:`, redis), `poll` (1s) |
 
@@ -97,6 +106,13 @@ the client certificate.
 Per MX address, strictest wins (`hostPolicy`): a `verify_hosts` match raises the policy to at least `verify`; a
 `no_tls_hosts` match, else a `get_mx` answer's `tls` (v3 `mx.tls`), replaces `[tls] mode` for that MX, but never a
 policy a domain list, MTA-STS, REQUIRETLS, DANE or a `tls_policy` plugin set.
+
+**Fair scheduling.** The queue keeps each tenant, campaign and egress pool of a destination as a ready queue of its
+own. Where they share one room, each lease is shared between them in smooth weighted rotation by `[fairness] weights`,
+the queues of one campaign (its domains and pools) taking turns, so a large campaign cannot starve a small one or
+another tenant's mail. With shaping the room is the MX site's: a campaign to fifty Workspace domains and one to a single
+domain of the same site get their weights' shares of the site. Without shaping it is `max_per_destination`. Each
+destination keeps its own limit either way. Mail with no tenant, campaign or pool is one queue, scheduled as before.
 
 **Backscatter rule.** `queueDsn` makes
 every DSN, from this runner and from the delivery step's `DsnReporter`. When the queue item's envelope sender is not
@@ -119,8 +135,12 @@ extra DNS lookup. On, it adds limits per **egress path**, an (egress source, MX 
   failed MX lookup is `domain:<name>`. Sites are cached for the MX TTL (1 min – 1 h, 50k domains).
 - **Egress sources and pools**: a source is a local address with its EHLO name (its PTR), optional warm-up schedule;
   a pool is a weighted list of sources, picked in smooth weighted rotation among those with room now. An item's pool
-  comes from the pool header (authenticated senders only; the header is removed before delivery), its tenant, its
-  sender's domain, its recipient domain, else `default`. Without sources there is one, `default`, with the system's
+  is the one it is bound to (`Destination.pool`: bulk-inject's `pool`, or `rebind`), else the pool header
+  (authenticated senders only; the header is removed before delivery), else `pool_selection` by its campaign, tenant,
+  sender's domain and recipient domain, else `default`. A `select_egress` plugin sees that choice and may name another
+  pool; a name the rules do not define keeps the choice. A suspended pool (`QueueStore.suspend({ pool })`) holds the
+  items so routed too: each is put off (`delayed`, no attempt used) until the suspension ends, or for a minute at a time
+  while it lasts until resumed. A suspension reaches the workers within a second. Without sources there is one, `default`, with the system's
   address and `main.me`.
 - **Warm-up caps** (`per_hour`, `per_day`, by UTC hour and day) hold for the host, or for the cluster with a shared
   `[shaping] backend`: each delivering process asks the coordinator for sends in blocks of 1% of the smaller cap (1 to
@@ -130,8 +150,8 @@ extra DNS lookup. On, it adds limits per **egress path**, an (egress source, MX 
   `max_connection_rate`, `max_message_rate` (token buckets; `100/s`, `10/min`, `5000/h`, `500/day`, bursting at most one
   second's worth), `max_deliveries_per_connection` (replaces `[pool] max_messages`). Under `smtp.ini nodes = N` each
   worker keeps 1/N of every connection and rate limit.
-- **Automated backoff**: automation rules match the deferral and bounce replies of a path (`<code> <enhanced> <text>`)
-  in a sliding window; at `threshold` matches within `window` the coordinator sets an override for `duration`:
+- **Automated backoff**: automation rules match the deferral and bounce replies of a path in a sliding window, by
+  `match` (re2js regexes on `<code> <enhanced> <text>`), `category` (bounce categories, below) or both; at `threshold` matches within `window` the coordinator sets an override for `duration`:
   `throttle` (lower limits on the path), `suspend` (the path), `suspend_site` (every source to the site) or
   `suspend_source` (the source everywhere: its IP is blocklisted). A repeat while the last override is live doubles the
   duration, up to 8 times. The coordinator runs in the supervisor and reaches every worker over IPC (in the process
@@ -143,7 +163,8 @@ extra DNS lookup. On, it adds limits per **egress path**, an (egress source, MX 
   pool has no room after all is put off (`delayed`) without using an attempt.
 
 Rules are YAML or JSON with `version: 1`: the shipped baseline (`data/shaping.yaml`: Gmail, Microsoft 365, Outlook.com,
-Yahoo/AOL, iCloud, Fastmail, Proofpoint, Mimecast), then `config/shaping.json`, then `config/shaping.yaml`, each
+Yahoo/AOL, iCloud, Fastmail, Proofpoint, Mimecast; by default, 3 `reputation` replies within an hour take a source out
+of rotation for an hour), then `config/shaping.json`, then `config/shaping.yaml`, each
 merged over the one before and reloaded live (a bad reload keeps the old rules). Every regex is compiled with re2js
 (linear time). `haraka shaping import kumo <shaping.toml>` converts a KumoMTA shaping file.
 
@@ -158,6 +179,7 @@ sites:
     max_message_rate: 100/s
     automation:
       - { match: '^421 4\.7\.28 ', threshold: 3, window: 10m, action: throttle, max_connections: 2, duration: 30m }
+      - { category: reputation, threshold: 5, window: 1h, action: suspend, duration: 1h }
 domains:
   example.net: { mx_rollup: false, max_connections: 1 }   # rollup (default): applies to the domain's site
 sources:
@@ -171,14 +193,83 @@ pools:
   bulk: [{ source: ip1, weight: 1 }, { source: ip2, weight: 3 }]
 pool_selection:
   header: X-Haraka-Pool
+  campaigns: { dec-promo: bulk }
   tenants: { acme: bulk }
   sender_domains: { news.example.com: bulk }
 ```
 
 `replace_base: true` on a site or domain entry drops the earlier layers' entry; `sources` and `pools` entries replace
-earlier ones by name. `GET /api/v1/outbound/shaping` (operator) shows the sources, pools, busy sites with their
-limits, and the live overrides, as one worker sees them. Metrics: `outbound_shaping_delayed_total{reason}`,
+earlier ones by name.
+
+Operators (the admin API core, `haraka`):
+
+- `GET /api/v1/outbound/shaping` shows the sources (warm-up day and caps, sent and left today, quarantine), pools,
+  busy sites with their limits, and the live overrides, as one worker sees them. Sent counts are the host's (or the
+  cluster's, with a shared backend) as of that worker's last warm-up grant.
+- `GET`/`POST /api/v1/outbound/shaping/overrides`, `DELETE .../overrides/:id`: list, add or end an override. A request
+  is `{ action, source, site, duration, reason, ...limits }` (limits as in a rules file); it gets `rule: admin`, lasts
+  at most 30 days, and replaces the operator's last override of the same action and scope. At most 1000 operator
+  overrides are live at once. Any override can be ended, an automated one included.
+- `POST`/`DELETE /api/v1/outbound/sources/:name/quarantine`: take a source out of every pool (`suspend_source`,
+  `{ reason, duration }`, default 30 days) or end every quarantine of it. Traffic moves to the pool's other members.
+
+Overrides go through the coordinator, so they reach every worker and, with `backend = postgres`, every host. Metrics: `outbound_shaping_delayed_total{reason}`,
 `outbound_shaping_matches_total{action}`, `outbound_shaping_overrides{action}`, `outbound_egress_attempts_total{source}`.
+
+## Bounce classification
+
+Every failed recipient (deferred, bounced or expired) gets a **category** read from its reply by bounce rule packs:
+
+| Category | Meaning |
+| --- | --- |
+| `invalid_recipient` | the mailbox or its domain does not exist, or is disabled |
+| `mailbox_full` | the mailbox is over its quota |
+| `spam` | the message was judged spam or phishing |
+| `reputation` | the sending IP or domain is blocked for its reputation or a blocklist listing |
+| `policy` | the receiver's local policy refused the mail |
+| `rate_limit` | too much mail or too many connections, too fast |
+| `dns` | a DNS lookup failed, or a record the receiver requires (PTR, the sender domain) is missing |
+| `auth` | SPF, DKIM or DMARC failed or is missing |
+| `greylist` | the receiver asks for a retry later, as anti-spam (greylisting) |
+| `transient` | a temporary failure at the receiver or on the way to it |
+| `content` | the message itself: its size, format, headers or attachments |
+| `virus` | malware was found in the message |
+| `other` | none of the above |
+
+A pack is YAML or JSON with `version: 1`; its rules are tried in order and the first that matches decides. A rule
+names a `category` and at least one of `code` (reply codes `550` or classes `5`), `enhanced` (status codes `5.1.1`,
+`x.2.2` for either class, `5.1.*` for any detail) and `match` (re2js regexes on `<code> <enhanced> <text>`, as for
+shaping automation); a rule needs every condition it gives, and one of a list. No match: `transient` for a 4xx reply,
+`other` for the rest. Only the first 512 characters of a reply are read. An enhanced code a peer sent without
+offering ENHANCEDSTATUSCODES is read from the text.
+
+```yaml
+version: 1
+pack: mine            # rule ids are <pack>/<index>
+rules:
+  - { category: rate_limit, code: 421, match: '(?i)slow down' }
+  - { category: mailbox_full, enhanced: [x.2.2] }
+```
+
+The operator's packs come first: `config/bounce_rules.yaml`, then `config/bounce_rules.json` (reloaded live; a bad
+pack fails the boot, and a bad reload keeps the rules in use). Then the shipped packs (`data/bounce/`, MIT), written
+from the providers' public postmaster pages: Gmail, Microsoft 365 and Outlook.com, Yahoo and AOL, Apple iCloud,
+Comcast, GMX and WEB.DE, Orange, Mail.ru, Yandex, AT&T, Proofpoint, Mimecast, Zoho and Tencent QQ, then
+`general.yaml` last (RFC 3463 codes and common MTA wording). `haraka shaping classify [-c <dir>] '<reply>'` shows
+the category and rule of one reply line or DSN `Diagnostic-Code`, with the install's packs:
+
+```sh
+$ haraka shaping classify '421 4.7.28 Gmail has detected an unusual rate of email.'
+rate_limit (gmail/4): too much mail or too many connections, too fast
+```
+`test/fixtures/bounce-corpus.yaml` holds the reply lines each rule is tested against.
+
+The category goes with the recipient everywhere its outcome goes: `QueueRecipient.category` next to `lastReply` (the
+admin API's queue listing), `category` on each recipient of the `haraka:delivery:deferred`, `bounced` and `expired`
+channels and so on exported events (`@haraka/bulk-events`), `failures` by category on `haraka:delivery:end` (metric
+`haraka_delivery_failures_total{result,category,provider}`), shaping automation rules (`category:`), and
+`@haraka/suppression`, which counts a 5xx reply of `[bounce] categories` (default `invalid_recipient`) as a hard
+bounce. A recipient past `max_age` keeps the category of its last deferral.
 
 ## Standards
 
@@ -189,7 +280,7 @@ RFC 5321, 1870, 2033, 2034, 2920, 3207, 3461 and 3464 (DSN), 3463, 3834, 4954, 6
 ## Depends on / used by
 
 - Depends on: `@haraka/core`, `@haraka/config/schema`, `@haraka/queue` (sender verdict),
-  `@haraka/smtp`, `@haraka/wire`, `@haraka/sasl`, `haraka` (service types), `re2js` and `yaml` (shaping rules).
+  `@haraka/smtp`, `@haraka/wire`, `@haraka/sasl`, `haraka` (service types), `re2js` and `yaml` (shaping rules, bounce rule packs).
 - Used by: `haraka` (built-in `outbound` service and `dkim_sign` plugin), `onboard` (DKIM keys), `plugin-bundled`.
 
 ## Tests

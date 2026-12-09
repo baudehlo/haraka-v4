@@ -102,5 +102,23 @@ CREATE TRIGGER items_update AFTER UPDATE OF state, next_at, dest_id, size ON ite
 END;
 `
 
-export const MIGRATIONS: readonly string[] = [SCHEMA_V1]
+/**
+ * Campaigns and egress pools: a destination's `campaign` and `pool` are columns of its `dests` row for the admin
+ * filters, and `suspended_groups` holds the suspensions of a campaign or a pool (`suspendKey`), with the campaign or
+ * pool to find the rows a resume wakes.
+ */
+export const SCHEMA_V2 = `
+ALTER TABLE dests ADD COLUMN campaign TEXT;
+ALTER TABLE dests ADD COLUMN pool TEXT;
+CREATE INDEX dests_campaign ON dests (campaign) WHERE campaign IS NOT NULL;
+CREATE INDEX dests_pool ON dests (pool) WHERE pool IS NOT NULL;
+CREATE TABLE suspended_groups (
+  key TEXT PRIMARY KEY,
+  campaign TEXT,
+  pool TEXT,
+  until INTEGER
+) WITHOUT ROWID;
+`
+
+export const MIGRATIONS: readonly string[] = [SCHEMA_V1, SCHEMA_V2]
 export const SCHEMA_VERSION = MIGRATIONS.length

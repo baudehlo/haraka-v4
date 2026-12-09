@@ -4,6 +4,12 @@ import { describe, it } from 'node:test'
 import {
   ipcShapingBackend,
   MAX_ESCALATION,
+  MAX_MANUAL_MS,
+  manualOverride,
+  parseOverrideRequest,
+  SHAPING_CLEAR,
+  SHAPING_SET,
+  ShapingError,
   MemoryShapingCoordinator,
   SHAPING_GRANT,
   SHAPING_OVERRIDES,
@@ -28,6 +34,8 @@ const event = (o: Partial<ShapingEvent> = {}): ShapingEvent => ({
   text: '421 4.7.28 slow down',
   ...o,
 })
+
+const noReply = () => assert.fail('no reply')
 
 describe('warm-up grants', () => {
   const HOUR = 3_600_000
@@ -177,12 +185,11 @@ describe('shaping over IPC', () => {
     backends[0]?.report(event({ threshold: 1 }))
     const report = workers[0]?.sent[0]
     assert.equal((report as { type: string }).type, SHAPING_REPORT)
-    const none = () => assert.fail('no reply')
-    assert.equal(hub.message(report, none), true)
-    assert.equal(hub.message({ type: 'other' }, none), false)
-    assert.equal(hub.message({ type: SHAPING_REPORT }, none), false)
-    assert.equal(hub.message({ type: SHAPING_WARMUP, id: 1 }, none), false)
-    assert.equal(hub.message(null, none), false)
+    assert.equal(hub.message(report, noReply), true)
+    assert.equal(hub.message({ type: 'other' }, noReply), false)
+    assert.equal(hub.message({ type: SHAPING_REPORT }, noReply), false)
+    assert.equal(hub.message({ type: SHAPING_WARMUP, id: 1 }, noReply), false)
+    assert.equal(hub.message(null, noReply), false)
     assert.equal(backends[0]?.overrides().length, 1)
     assert.deepEqual(seen, [1])
     workers[1]?.emit('message', { type: SHAPING_OVERRIDES, overrides: 'nope' })
@@ -225,5 +232,123 @@ describe('shaping over IPC', () => {
     assert.equal(process.listenerCount('message') > 0, true)
     b.report(event())
     b.close()
+  })
+})
+
+describe('operator overrides', () => {
+  it('parses a request as a rules file writes limits, and scopes it by its action', () => {
+    assert.deepEqual(
+      parseOverrideRequest({ action: 'throttle', source: 'ip1', site: 'google', duration: '15m', max_connections: 2 }),
+      {
+        action: 'throttle',
+        source: 'ip1',
+        site: 'google',
+        set: { maxConnections: 2 },
+        durationMs: 900_000,
+        reason: '',
+      },
+    )
+    const r = parseOverrideRequest({
+      action: 'suspend_site',
+      source: 'ignored',
+      site: 'mx:a.test,b.test',
+      duration: 60_000,
+    })
+    assert.deepEqual([r.source, r.site, r.durationMs], [null, 'mx:a.test,b.test', 60_000])
+    assert.equal(parseOverrideRequest({ action: 'suspend_source', source: 'ip1', duration: '1h' }).site, null)
+    assert.deepEqual(manualOverride(r, 1000), {
+      id: 'admin:suspend_site|*|mx:a.test,b.test',
+      rule: 'admin',
+      action: 'suspend_site',
+      source: null,
+      site: 'mx:a.test,b.test',
+      set: {},
+      reason: '',
+      createdAt: 1000,
+      expiresAt: 61_000,
+      triggers: 1,
+    })
+  })
+
+  it('refuses a bad request: unbounded TTLs, control characters, unknown keys, limits that do not apply', () => {
+    const ok = { action: 'suspend', source: 'ip1', site: 'g', duration: '1h' }
+    for (const bad of [
+      null,
+      [],
+      { ...ok, action: 'drop' },
+      { ...ok, source: '../x' },
+      { ...ok, source: undefined },
+      { ...ok, site: '' },
+      { ...ok, site: 'a b' },
+      { ...ok, site: 'x'.repeat(1001) },
+      { ...ok, reason: 'a\r\nb' },
+      { ...ok, reason: 'x'.repeat(201) },
+      { ...ok, reason: 5 },
+      { ...ok, duration: 0 },
+      { ...ok, duration: 'soon' },
+      { ...ok, duration: MAX_MANUAL_MS + 1 },
+      { ...ok, duration: '31d' },
+      { ...ok, max_connections: 1 },
+      { ...ok, colour: 'red' },
+      { ...ok, action: 'throttle' },
+      { ...ok, action: 'throttle', max_connections: 0 },
+    ])
+      assert.throws(() => parseOverrideRequest(bad), ShapingError, JSON.stringify(bad))
+  })
+
+  it('a coordinator publishes, replaces and clears them', async () => {
+    const c = new MemoryShapingCoordinator(() => 0)
+    const seen: number[] = []
+    c.subscribe((o) => seen.push(o.length))
+    const o = manualOverride(parseOverrideRequest({ action: 'suspend_source', source: 'ip1', duration: '1h' }), 0)
+    await c.set(o)
+    await c.set({ ...o, reason: 'again' })
+    assert.deepEqual(
+      c.overrides().map((x) => x.reason),
+      ['again'],
+    )
+    assert.equal(await c.clear(o.id), true)
+    assert.equal(await c.clear(o.id), false)
+    assert.deepEqual(seen, [1, 1, 0, 0])
+    c.report(event({ threshold: 1 }))
+    assert.equal(await c.clear('site:g/0|ip1|g'), true, 'an automated override can be cleared too')
+    c.close()
+  })
+
+  it('reach the supervisor from a worker, which shows its own change at once', async () => {
+    const worker = new Pipe()
+    const other = new Pipe()
+    const b = ipcShapingBackend(worker)
+    const hub = shapingHub(new MemoryShapingCoordinator(() => 0), (msg) => other.emit('message', msg))
+    const o = manualOverride(parseOverrideRequest({ action: 'suspend_source', source: 'ip1', duration: '1h' }), 0)
+    await b.set(o)
+    assert.deepEqual(b.overrides(), [o])
+    assert.deepEqual(worker.sent.at(-1), { type: SHAPING_SET, override: o })
+    const others = ipcShapingBackend(other)
+    assert.equal(hub.message(worker.sent.at(-1), noReply), true)
+    assert.deepEqual(others.overrides(), [o])
+    assert.equal(await b.clear(o.id), true)
+    assert.equal(await b.clear(o.id), false)
+    assert.deepEqual(b.overrides(), [])
+    assert.deepEqual(worker.sent.at(-1), { type: SHAPING_CLEAR, id: o.id })
+    assert.equal(hub.message(worker.sent.at(-1), noReply), true)
+    assert.deepEqual(others.overrides(), [])
+    assert.equal(hub.message({ type: SHAPING_SET, override: null }, noReply), false)
+    assert.equal(hub.message({ type: SHAPING_CLEAR, id: 5 }, noReply), false)
+    b.close()
+    others.close()
+    hub.close()
+  })
+
+  it('a failed write in the supervisor does not take it down', async () => {
+    const failing = Object.assign(new MemoryShapingCoordinator(), {
+      set: () => Promise.reject(new Error('db away')),
+      clear: () => Promise.reject(new Error('db away')),
+    })
+    const hub = shapingHub(failing, () => {})
+    assert.equal(hub.message({ type: SHAPING_SET, override: { id: 'x' } }, noReply), true)
+    assert.equal(hub.message({ type: SHAPING_CLEAR, id: 'x' }, noReply), true)
+    await new Promise((r) => setImmediate(r))
+    hub.close()
   })
 })

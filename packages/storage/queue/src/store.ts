@@ -1,4 +1,4 @@
-import type { Cancellable, HarakaError, QueueId, TenantId } from '@haraka/core'
+import type { BounceCategory, Cancellable, HarakaError, QueueId, TenantId } from '@haraka/core'
 import type { Destination, EnqueueRequest, QueueItem, QueueRecipient, TrafficClass } from './item.ts'
 
 export type QueueErrorCode = 'QUEUE_FULL' | 'QUEUE_IO' | 'QUEUE_NOT_FOUND' | 'QUEUE_LEASE_LOST' | 'QUEUE_CORRUPT'
@@ -19,9 +19,60 @@ export interface QueueFilter {
   readonly rcpt?: string
   readonly state?: 'ready' | 'deferred' | 'leased' | 'quarantined'
   readonly olderThan?: number
+  readonly campaign?: string
+  /** Items bound to this egress pool (`Destination.pool`). */
+  readonly pool?: string
+  /** Items with a deferred recipient whose last failure is of this category (`QueueRecipient.category`). */
+  readonly category?: BounceCategory
+}
+
+/**
+ * What `suspend` holds: a destination domain, one tenant's campaign, or an egress pool. The store holds the items bound
+ * to the pool; outbound holds those its pool selection sends there (`suspension`).
+ */
+export type SuspendTarget =
+  | Pick<Destination, 'class' | 'domain'>
+  | { readonly tenant: TenantId | null; readonly campaign: string }
+  | { readonly pool: string }
+
+/** The key a store keeps a suspension of `t` under; a domain's is `<class>|<domain>`, as `.suspended.json` has it. */
+export function suspendKey(t: SuspendTarget): string {
+  if ('class' in t) return `${t.class}|${t.domain.toLowerCase()}`
+  if ('campaign' in t) return JSON.stringify(['campaign', t.tenant, t.campaign])
+  return JSON.stringify(['pool', t.pool])
+}
+
+/** The keys of the suspensions that hold the items of `d`: its domain's, its campaign's and its pool's. */
+export function suspendKeysOf(d: Destination): string[] {
+  const keys = [suspendKey({ class: d.class, domain: d.domain })]
+  if (d.campaign !== undefined) keys.push(suspendKey({ tenant: d.tenant ?? null, campaign: d.campaign }))
+  if (d.pool !== undefined) keys.push(suspendKey({ pool: d.pool }))
+  return keys
 }
 
 export type QueueState = 'ready' | 'deferred' | 'leased' | 'quarantined'
+
+/** What `summary` groups the queue by. */
+export type QueueGroupBy = 'domain' | 'tenant' | 'campaign' | 'pool'
+
+/** The destination fields `summary` filters on. */
+export type QueueGroupFilter = Pick<QueueFilter, 'class' | 'domain' | 'tenant' | 'campaign' | 'pool'>
+
+/** One group of `summary`. */
+export interface QueueGroup {
+  /** The group's domain, tenant, campaign or pool; null for the items that have none. */
+  readonly key: string | null
+  readonly ready: number
+  readonly deferred: number
+  readonly leased: number
+  readonly quarantined: number
+  /** When its oldest item was queued. */
+  readonly oldest: number
+  /** The earliest next attempt of its deferred items; null when none waits. */
+  readonly nextAttempt: number | null
+  /** With `page.categories`: the deferred recipients of its waiting items by the category of their last failure. */
+  readonly categories?: Readonly<Partial<Record<BounceCategory, number>>>
+}
 
 /** A destination of a shared store: its id in that store, its key, or `'*'` for every destination. */
 export type QueueHintTarget = number | string
@@ -82,8 +133,38 @@ export interface QueueStore {
   ): Promise<{ readonly items: readonly QueueItem[]; readonly cursor: string | null }>
   retryNow(filter: QueueFilter, signal?: Cancellable): Promise<number>
   remove(id: QueueId, signal?: Cancellable): Promise<boolean>
-  suspend(destination: Pick<Destination, 'class' | 'domain'>, until: number | null): Promise<void>
+  /** Holds the target's items until `until` (null: until resumed); an `until` in the past resumes them. */
+  suspend(target: SuspendTarget, until: number | null): Promise<void>
+  /**
+   * The target's suspension now: when it ends (null: when resumed), or null when it is not suspended. Outbound asks it
+   * for the pool it picked for an item, which holds items the pool selection sends there, not only those bound to it.
+   */
+  suspension(target: SuspendTarget, signal?: Cancellable): Promise<{ readonly until: number | null } | null>
+  /**
+   * Binds the matching items to egress pool `pool` (null unbinds them), each moving to the ready queue of its new
+   * destination. Leased and quarantined items are left as they are. Resolves to the number of items moved.
+   */
+  rebind(filter: QueueFilter, pool: string | null, signal?: Cancellable): Promise<number>
+  /**
+   * Fails the matching items as an operator's bounce: each moves to the bounce lane with `reason`
+   * (`bounceDestination`) and is due now, so its next attempt bounces every pending recipient as a permanent failure
+   * does, with the `bounce` hook, DSNs and events. Leased and quarantined items are left as they are, and a suspension
+   * holds the bounce until it ends. Resolves to the number of items moved.
+   */
+  bounceMatching(filter: QueueFilter, reason: string, signal?: Cancellable): Promise<number>
   stats(signal?: Cancellable): Promise<QueueStats>
+  /**
+   * The queue grouped by domain, tenant, campaign or egress pool, ordered by key (null first), a page of groups at a
+   * time: the admin view of a million-item queue. The SQL stores count in the database and load no item. `cursor`
+   * comes from the previous page; a malformed one is a RangeError. `categories` adds each group's failure categories,
+   * which the SQL stores read from the recipients of the page's waiting items: it costs a pass over those.
+   */
+  summary(
+    by: QueueGroupBy,
+    filter: QueueGroupFilter,
+    page: { readonly cursor?: string; readonly limit: number; readonly categories?: boolean },
+    signal?: Cancellable,
+  ): Promise<{ readonly groups: readonly QueueGroup[]; readonly cursor: string | null }>
   /** Wake-ups when items become ready, so schedulers do not poll. */
   onReady(listener: (destination: Destination) => void): () => void
   /**

@@ -1,5 +1,7 @@
 import type { QueueId } from '@haraka/core'
+import { type EgressAdmin, ShapingError } from '@haraka/outbound'
 import type { QueueFilter, QueueStore } from '@haraka/queue'
+import { queueBulkRoutes, queueFilter } from './admin-queue.ts'
 import type { AdminRoute, Explanation, HealthReport } from './server.ts'
 import type { HttpMount } from './service.ts'
 
@@ -8,6 +10,9 @@ export interface AdminCore {
   metrics(): string | Promise<string>
   explain(id: string): Promise<Explanation | null>
   queue(): QueueStore | undefined
+  egress(): EgressAdmin | undefined
+  /** An operator's change: one audit log line (who, what, how many) and the `admin_actions_total` metric. */
+  audit(request: Request, action: string, detail: string, items?: number): void
 }
 
 const json = (body: unknown, status = 200) =>
@@ -17,6 +22,15 @@ const json = (body: unknown, status = 200) =>
   })
 
 const notFound = () => json({ error: 'not found' }, 404)
+
+/** The request's JSON body; a body that is not JSON is a 400. */
+async function body(req: Request): Promise<unknown> {
+  try {
+    return await req.json()
+  } catch {
+    throw new ShapingError([], 'expected a JSON body')
+  }
+}
 
 /** Compiles `/queue/:id` into a matcher of path params. */
 function compile(path: string): (p: string) => Record<string, string> | null {
@@ -38,22 +52,6 @@ function compile(path: string): (p: string) => Record<string, string> | null {
   }
 }
 
-const QUEUE_STATES = new Set(['ready', 'deferred', 'leased', 'quarantined'])
-
-function queueFilter(url: URL): QueueFilter {
-  const q = url.searchParams
-  const state = q.get('state')
-  const olderThan = q.get('older_than')
-  return {
-    ...(q.get('class') && { class: q.get('class') as string }),
-    ...(q.get('domain') && { domain: q.get('domain') as string }),
-    ...(q.get('from') && { from: q.get('from') as string }),
-    ...(q.get('rcpt') && { rcpt: q.get('rcpt') as string }),
-    ...(state !== null && QUEUE_STATES.has(state) && { state: state as QueueFilter['state'] }),
-    ...(olderThan !== null && { olderThan: Number(olderThan) }),
-  }
-}
-
 /**
  * The admin API core under /api/v1 (00 §3.2.9, §7): health, Prometheus metrics, queue operations and `explain`.
  * Plugins and services add routes through `adminRoutesExtensionPoint`; livez/readyz and metrics skip the operator
@@ -64,6 +62,16 @@ export function adminCoreRoutes(core: AdminCore): AdminRoute[] {
   const withQueue = (fn: (q: QueueStore) => Promise<Response>) => async () => {
     const q = queue()
     return q === undefined ? json({ error: 'no queue store' }, 503) : fn(q)
+  }
+  const withShaping = (fn: (e: EgressAdmin) => Promise<Response>) => async () => {
+    const e = core.egress()
+    if (e?.view() == null) return json({ error: 'traffic shaping is off' }, 409)
+    try {
+      return await fn(e)
+    } catch (err) {
+      if (err instanceof ShapingError) return json({ error: err.message }, 400)
+      throw err
+    }
   }
   return [
     {
@@ -106,7 +114,13 @@ export function adminCoreRoutes(core: AdminCore): AdminRoute[] {
           const url = new URL(req.url)
           const limit = Math.min(Number(url.searchParams.get('limit')) || 100, 1000)
           const cursor = url.searchParams.get('cursor')
-          return json(await q.list(queueFilter(url), cursor === null ? { limit } : { limit, cursor }))
+          let filter: QueueFilter
+          try {
+            filter = queueFilter(url)
+          } catch (err) {
+            return json({ error: (err as Error).message }, 400)
+          }
+          return json(await q.list(filter, cursor === null ? { limit } : { limit, cursor }))
         })(),
     },
     {
@@ -118,6 +132,8 @@ export function adminCoreRoutes(core: AdminCore): AdminRoute[] {
         return json({ ...s, byClass: Object.fromEntries(s.byClass) })
       }),
     },
+    // before `/queue/:id`, which would take `/queue/summary`
+    ...queueBulkRoutes(core),
     {
       method: 'GET',
       path: '/queue/:id',
@@ -129,12 +145,6 @@ export function adminCoreRoutes(core: AdminCore): AdminRoute[] {
         })(),
     },
     {
-      method: 'POST',
-      path: '/queue/retry',
-      scope: 'operator',
-      handle: (req) => withQueue(async (q) => json({ retried: await q.retryNow(queueFilter(new URL(req.url))) }))(),
-    },
-    {
       method: 'DELETE',
       path: '/queue/:id',
       scope: 'operator',
@@ -142,15 +152,62 @@ export function adminCoreRoutes(core: AdminCore): AdminRoute[] {
         withQueue(async (q) => ((await q.remove(p.id as QueueId)) ? json({ removed: true }) : notFound()))(),
     },
     {
+      method: 'GET',
+      path: '/outbound/shaping',
+      scope: 'operator',
+      handle: () => {
+        const view = core.egress()?.view()
+        return json(view ? { enabled: true, ...view } : { enabled: false })
+      },
+    },
+    {
+      method: 'GET',
+      path: '/outbound/shaping/overrides',
+      scope: 'operator',
+      handle: withShaping(async (e) => json({ overrides: e.view()?.overrides })),
+    },
+    {
       method: 'POST',
-      path: '/queue/suspend',
+      path: '/outbound/shaping/overrides',
       scope: 'operator',
       handle: (req) =>
-        withQueue(async (q) => {
-          const body = (await req.json()) as { class?: string; domain?: string; until?: number | null }
-          if (typeof body.domain !== 'string') return json({ error: 'domain required' }, 400)
-          await q.suspend({ class: body.class ?? 'remote', domain: body.domain }, body.until ?? null)
-          return json({ suspended: true })
+        withShaping(async (e) => {
+          const o = await e.setOverride(await body(req))
+          core.audit(req, 'shaping.override', `${o.id} until ${new Date(o.expiresAt).toISOString()}`, 1)
+          return json(o, 201)
+        })(),
+    },
+    {
+      method: 'DELETE',
+      path: '/outbound/shaping/overrides/:id',
+      scope: 'operator',
+      handle: (req, p) =>
+        withShaping(async (e) => {
+          const cleared = await e.clearOverride(p.id as string)
+          core.audit(req, 'shaping.clear', p.id as string, cleared ? 1 : 0)
+          return cleared ? json({ cleared: true }) : notFound()
+        })(),
+    },
+    {
+      method: 'POST',
+      path: '/outbound/sources/:name/quarantine',
+      scope: 'operator',
+      handle: (req, p) =>
+        withShaping(async (e) => {
+          const o = await e.quarantine(p.name as string, ((await body(req)) ?? {}) as { reason?: unknown })
+          core.audit(req, 'source.quarantine', `${p.name} (${o.reason})`, 1)
+          return json(o, 201)
+        })(),
+    },
+    {
+      method: 'DELETE',
+      path: '/outbound/sources/:name/quarantine',
+      scope: 'operator',
+      handle: (req, p) =>
+        withShaping(async (e) => {
+          const restored = await e.restore(p.name as string)
+          core.audit(req, 'source.restore', p.name as string, restored)
+          return json({ restored })
         })(),
     },
   ]

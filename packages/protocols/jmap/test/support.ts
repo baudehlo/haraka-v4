@@ -120,7 +120,11 @@ export function memoryQueue(): QueueStore & { readonly items: { req: EnqueueRequ
     retryNow: no,
     remove: no,
     suspend: no,
+    suspension: no,
+    rebind: no,
+    bounceMatching: no,
     stats: no,
+    summary: no,
     onReady: () => () => {},
     close: async () => {},
   }

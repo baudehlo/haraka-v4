@@ -1,5 +1,6 @@
 import diagnostics_channel from 'node:diagnostics_channel'
 import type {
+  BounceCategory,
   Clock,
   Counter,
   DnsResolver,
@@ -28,7 +29,9 @@ import type {
 } from '@haraka/queue'
 import { headerValue, readHeaderBlock, stripHeader, tlsRequiredNo } from './headers.ts'
 import { messageIdOf } from '@haraka/queue'
-import { classify, type ClassRule, defaultClassRules, planRetry } from './classify.ts'
+import { type BounceRule, classifyReply, shippedBounceRules } from './bounce.ts'
+import { planRetry, retryClass } from './classify.ts'
+import { WeightedRotation } from './egress.ts'
 import { providerOf } from './providers.ts'
 import { isLocal, localReply } from './client.ts'
 import type { DsnAction } from './dsn.ts'
@@ -70,6 +73,11 @@ export interface RunnerSettings {
   /** Smarthost for every remote destination without its own relay. */
   readonly relay: RelaySettings | null
   readonly quarantineAfterCrashes: number
+  /**
+   * Shares of a busy destination by `<tenant>/<campaign>` or `<tenant>` (outbound.ini `[fairness] weights`); 1 when
+   * unlisted.
+   */
+  readonly fairWeights?: ReadonlyMap<string, number>
 }
 
 export interface RunnerOptions {
@@ -84,7 +92,8 @@ export interface RunnerOptions {
   readonly log: Logger
   readonly clock?: Pick<Clock, 'now'>
   readonly random?: () => number
-  readonly classRules?: readonly ClassRule[]
+  /** The bounce rule packs that give each failed recipient its category (and so its retry); unset: the shipped packs. */
+  readonly bounceRules?: () => readonly BounceRule[]
   /** Readies a DSN for the queue: `pre_send_trans_email`, then DKIM for `me`. */
   readonly prepare?: PrepareGenerated
   /** True for a domain with mailboxes here: a DSN to it goes to the delivery step (class `local`), not to an MX. */
@@ -101,6 +110,23 @@ interface Egress {
   readonly site: Site
 }
 
+/** A store ready queue (a destination's tenant, campaign and pool) that may have items, and its `destKey`. */
+interface ReadyQueue {
+  readonly d: Destination
+  readonly key: string
+  readonly kicked: number
+}
+
+/** What shares one room: the ready queues of an MX site (traffic shaping) or of one destination. */
+interface Scope {
+  egress: Egress | null
+  readonly queues: Map<string, ReadyQueue>
+  /** Turns of the tenants' campaigns, by weight. */
+  readonly rotation: WeightedRotation
+  /** Per campaign, the index of its queue whose turn is next. */
+  readonly turns: Map<string, number>
+}
+
 type Outcome = RecipientOutcome['outcome']
 interface Ended {
   readonly rcpt: QueueRecipient
@@ -109,10 +135,15 @@ interface Ended {
   readonly host?: string
   /** Dropped by a `deferred` handler's `discard`: no DSN. */
   readonly discarded?: boolean
+  /** A failed recipient's bounce category. */
+  readonly category?: BounceCategory
 }
 
 /** What one attempt did to its recipients, by final outcome (`AttemptEnd`). */
 export type AttemptResults = Readonly<Record<'delivered' | 'bounced' | 'deferred' | 'delayed', number>>
+
+/** The failed recipients of one attempt by bounce category; `bounced` includes those past the queue lifetime. */
+export type AttemptFailures = Readonly<Record<'bounced' | 'deferred', Partial<Record<BounceCategory, number>>>>
 
 /** `node:diagnostics_channel` messages of outbound delivery (core `DiagnosticChannels` style; tools/log-ids marks). */
 export interface OutboundChannels {
@@ -135,6 +166,7 @@ export interface OutboundChannels {
     /** The item's age at the end of the attempt: queue time plus every retry so far. */
     readonly queuedMs: number
     readonly results: AttemptResults
+    readonly failures: AttemptFailures
   }
   'haraka:delivery:delivered': RecipientsEnded
   'haraka:delivery:deferred': RecipientsEnded & { readonly nextAttemptAt: number }
@@ -156,12 +188,15 @@ export interface RecipientsEnded {
     readonly reply: Reply
     /** The host that gave the reply; null when no host was reached. */
     readonly host: string | null
+    /** Deferred, bounced and expired recipients: why (`@haraka/outbound` bounce rule packs). */
+    readonly category?: BounceCategory
   }[]
   /** The address of the host the attempt delivered to; null when it delivered nothing. */
   readonly ip: string | null
-  /** The MX site and egress source of the attempt (traffic shaping); null without shaping. */
+  /** The MX site, egress source and pool of the attempt (traffic shaping); null without shaping. */
   readonly site: string | null
   readonly source: string | null
+  readonly pool: string | null
 }
 
 const startChannel = diagnostics_channel.channel('haraka:delivery:start')
@@ -178,9 +213,25 @@ const endedSubscribed = () =>
   endedChannels.bounced.hasSubscribers ||
   endedChannels.expired.hasSubscribers
 
+/** An item whose pool is suspended until resumed looks again after this: the resume cannot name the items. */
+const POOL_RECHECK_MS = 60_000
+/** A pool suspension takes effect within this, with one store read per pool per period. */
+const POOL_SUSPENSION_TTL_MS = 1000
+
 const ok = (r: Reply) => r.code >= 200 && r.code < 300
 const destKey = (d: Destination) =>
   `${d.class}\0${d.domain}\0${d.transport}\0${d.relay?.host ?? ''}:${d.relay?.port ?? ''}\0${d.lane ?? ''}\0${d.laneKey ?? ''}`
+/** A destination's ready queue within it (`Destination.tenant`, `campaign`, `pool`); the runner's `destKey` omits these. */
+const queueKey = (d: Destination) => `${d.tenant ?? ''}\0${d.campaign ?? ''}\0${d.pool ?? ''}`
+const groupKey = (d: Destination) => `${d.tenant ?? ''}/${d.campaign ?? ''}`
+
+/** The share of a tenant's campaign by `<tenant>/<campaign>`, else of the tenant by `<tenant>`, else 1. */
+function weightOf(d: Destination, weights: ReadonlyMap<string, number> | undefined): number {
+  if (!weights?.size) return 1
+  const campaign = d.campaign === undefined ? undefined : weights.get(`${d.tenant ?? ''}/${d.campaign}`)
+  return campaign ?? (d.tenant === undefined ? undefined : weights.get(d.tenant)) ?? 1
+}
+
 const isPending = (r: QueueRecipient) => r.status === 'pending' || r.status === 'deferred'
 
 const replyOf = (d: { code: number; enhanced: EnhancedStatus; text: string | readonly string[] }): Reply => ({
@@ -200,12 +251,21 @@ export class OutboundRunner {
   readonly #active = new Map<string, number>()
   readonly #limits = new Map<string, number>()
   readonly #kicking = new Map<string, boolean>()
+  /** The scheduler's scopes by key: an MX site (`s\0<site>`) under traffic shaping, else a destination. */
+  readonly #scopes = new Map<string, Scope>()
+  #kicks = 0
+  /** The store's answer per pool (`#poolSuspension`); the pools are the shaping rules', so few. */
+  readonly #poolSuspensions = new Map<string, { at: number; held: { readonly until: number | null } | null }>()
   readonly #crashes = new Map<string, number>()
   readonly #inflight = new Set<Promise<void>>()
   /** Each attempt's outcomes by recipient and the host it reached, until its end is published. */
   readonly #tallies = new WeakMap<
     DeliveryAttempt,
-    { results: Record<keyof AttemptResults, number>; mx: string | null }
+    {
+      results: Record<keyof AttemptResults, number>
+      failures: Record<keyof AttemptFailures, Partial<Record<BounceCategory, number>>>
+      mx: string | null
+    }
   >()
   readonly #abort = new AbortController()
   #total = 0
@@ -257,22 +317,55 @@ export class OutboundRunner {
     return Math.min(this.#limits.get(destKey(d)) ?? configured, configured)
   }
 
-  /** Leases as many items of `d` as the limits allow. Re-entrant calls while leasing collapse into one more round. */
+  /**
+   * Leases as many items of `d` as the limits allow, sharing them with the other ready queues of its scope: with
+   * traffic shaping its MX site (`d`'s site is looked up first), else `d`'s destination alone.
+   */
   kick(d: Destination): void {
     // `local` items belong to the delivery step (07 §4.2), which leases them itself
     if (!this.#running || d.class === 'local') return
-    const key = destKey(d)
+    // a bounce sends nothing, so it takes no room at the recipient's site
+    const shaper = d.lane === BOUNCE_LANE ? null : (this.#o.shaper?.() ?? null)
+    if (!shaper) {
+      this.#enter(`d\0${destKey(d)}`, d, null)
+      return
+    }
+    const routed = viaRelay(d, this.#o.settings())
+    const known = shaper.sites.peek(routed)
+    if (known) {
+      this.#enter(`s\0${known.id}`, d, { shaper, site: known })
+      return
+    }
+    shaper.sites.resolve(routed, this.#abort.signal).then(
+      (site) => this.#enter(`s\0${site.id}`, d, { shaper, site }),
+      (err: unknown) => this.#schedulerFailed('fill', err),
+    )
+  }
+
+  #enter(key: string, d: Destination, egress: Egress | null): void {
+    let scope = this.#scopes.get(key)
+    if (!scope) {
+      scope = { egress, queues: new Map(), rotation: new WeightedRotation(), turns: new Map() }
+      this.#scopes.set(key, scope)
+    }
+    scope.egress = egress
+    scope.queues.set(`${destKey(d)}\0${queueKey(d)}`, { d, key: destKey(d), kicked: ++this.#kicks })
+    this.#fillScope(key)
+  }
+
+  /** Re-entrant calls while a scope fills collapse into one more round. */
+  #fillScope(key: string): void {
     if (this.#kicking.has(key)) {
       this.#kicking.set(key, true)
       return
     }
     this.#kicking.set(key, false)
-    this.#fill(d, key)
+    this.#fill(key)
       .catch((err: unknown) => this.#schedulerFailed('fill', err))
       .finally(() => {
         const again = this.#kicking.get(key)
         this.#kicking.delete(key)
-        if (again) this.kick(d)
+        if (again) this.#fillScope(key)
       })
   }
 
@@ -282,42 +375,62 @@ export class OutboundRunner {
     this.#o.log.crit(`outbound ${step} failed`, err instanceof Error ? err : new Error(String(err)))
   }
 
-  async #fill(d: Destination, key: string): Promise<void> {
+  /**
+   * Leases what the scope has room for, round after round, until its room, its destinations' limits or its ready
+   * queues run out. Each round takes no more of a site than its paths can take now (`room`).
+   */
+  async #fill(key: string): Promise<void> {
     const s = this.#o.settings()
-    const shaper = this.#o.shaper?.() ?? null
-    const egress = shaper && {
-      shaper,
-      site: await shaper.sites.resolve(viaRelay(d, s), this.#abort.signal),
-    }
+    const scope = this.#scopes.get(key) as Scope
     for (;;) {
-      let n = Math.min(this.#limit(d) - (this.#active.get(key) ?? 0), s.maxConnections - this.#total)
+      let n = s.maxConnections - this.#total
       if (n <= 0 || !this.#running) return
+      const egress = scope.egress
       if (egress) {
         const room = egress.shaper.room(egress.site)
         if (room.n === 0) {
-          egress.shaper.wait(egress.site, key, () => this.kick(d), room.waitMs)
+          egress.shaper.wait(egress.site, key, () => this.#fillScope(key), room.waitMs)
           return
         }
         n = Math.min(n, room.n)
-        // held until each leased item has its path (`#reserve`), so other destinations of the site see them
-        egress.shaper.hold(egress.site, n)
       }
-      // slots are taken before the lease awaits, so concurrent fills of other destinations see them
-      this.#take(key, n)
-      let leases: readonly Lease[] = []
-      try {
-        leases = await this.#o.store.lease(d, n, s.leaseMs, this.#abort.signal)
-      } catch (err) {
-        this.#o.log.warn(`lease for ${d.domain} failed: ${(err as Error).message}`)
+      const shares = this.#shares(scope, n, s)
+      const want = [...shares.values()].reduce((a, b) => a + b, 0)
+      if (want === 0) return
+      // held until each leased item has its path (`#reserve`), and slots taken before the leases await, so concurrent
+      // fills of other scopes see them
+      egress?.shaper.hold(egress.site, want)
+      const entries = [...shares]
+      for (const [q, k] of entries) this.#take((scope.queues.get(q) as ReadyQueue).key, k)
+      const got = await Promise.all(entries.map(([q, k]) => this.#leaseQueue(scope, q, k, s)))
+      let leased = 0
+      for (const [i, { key: dest, leases }] of got.entries()) {
+        this.#take(dest, -(entries[i] as [string, number])[1])
+        leased += leases.length
       }
-      this.#take(key, -n)
-      egress?.shaper.hold(egress.site, leases.length - n)
-      for (const lease of leases) this.#start(lease, key, d, egress)
-      if (leases.length < n) {
-        egress?.shaper.passOn(egress.site)
+      egress?.shaper.hold(egress.site, leased - want)
+      for (const { key: dest, leases } of got) for (const lease of leases) this.#start(lease, dest, egress)
+      if (scope.queues.size === 0) {
+        this.#scopes.delete(key)
         return
       }
     }
+  }
+
+  /**
+   * Leases up to `want` items of one ready queue. A queue that gives less is taken as empty until it is kicked again,
+   * unless a kick came while the lease ran.
+   */
+  async #leaseQueue(scope: Scope, q: string, want: number, s: RunnerSettings) {
+    const { d, key, kicked } = scope.queues.get(q) as ReadyQueue
+    let leases: readonly Lease[] = []
+    try {
+      leases = await this.#o.store.lease(d, want, s.leaseMs, this.#abort.signal)
+    } catch (err) {
+      this.#o.log.warn(`lease for ${d.domain} failed: ${(err as Error).message}`)
+    }
+    if (leases.length < want && scope.queues.get(q)?.kicked === kicked) scope.queues.delete(q)
+    return { key, leases }
   }
 
   #take(key: string, n: number): void {
@@ -327,7 +440,50 @@ export class OutboundRunner {
     else this.#active.delete(key)
   }
 
-  #start(lease: Lease, key: string, d: Destination, egress: Egress | null): void {
+  /**
+   * How many of `n` each ready queue of the scope takes, within its destination's limit. One queue (no tenant,
+   * campaign or pool) takes them all; several share them in smooth weighted rotation by tenant and campaign
+   * (`fairWeights`), the queues of one campaign (its domains and pools) taking turns, so a large campaign cannot starve a
+   * small one at a busy site or destination.
+   */
+  #shares(scope: Scope, n: number, s: RunnerSettings): Map<string, number> {
+    const free = new Map<string, number>()
+    const freeOf = (q: ReadyQueue) => free.get(q.key) ?? this.#limit(q.d) - (this.#active.get(q.key) ?? 0)
+    const shares = new Map<string, number>()
+    if (scope.queues.size === 1) {
+      const [q, queue] = scope.queues.entries().next().value as [string, ReadyQueue]
+      const k = Math.min(n, freeOf(queue))
+      if (k > 0) shares.set(q, k)
+      return shares
+    }
+    const groups = new Map<string, { weight: number; queues: [string, ReadyQueue][] }>()
+    for (const [q, queue] of scope.queues) {
+      const g = groupKey(queue.d)
+      const group = groups.get(g) ?? { weight: weightOf(queue.d, s.fairWeights), queues: [] }
+      group.queues.push([q, queue])
+      groups.set(g, group)
+    }
+    for (let i = 0; i < n; i++) {
+      const members = [...groups]
+        .filter(([, g]) => g.queues.some(([, queue]) => freeOf(queue) > 0))
+        .map(([g, { weight }]) => ({ source: g, weight }))
+      const g = scope.rotation.pick(members)
+      if (g === null) break
+      const { queues } = groups.get(g) as { queues: [string, ReadyQueue][] }
+      const start = scope.turns.get(g) ?? 0
+      for (let j = 0; j < queues.length; j++) {
+        const [q, queue] = queues[(start + j) % queues.length] as [string, ReadyQueue]
+        if (freeOf(queue) <= 0) continue
+        shares.set(q, (shares.get(q) ?? 0) + 1)
+        free.set(queue.key, freeOf(queue) - 1)
+        scope.turns.set(g, (start + j + 1) % queues.length)
+        break
+      }
+    }
+    return shares
+  }
+
+  #start(lease: Lease, key: string, egress: Egress | null): void {
     this.#take(key, 1)
     const p = this.#attempt(lease, egress)
       .catch((err: unknown) => this.#schedulerFailed('attempt', err))
@@ -335,7 +491,7 @@ export class OutboundRunner {
         this.#inflight.delete(p)
         this.#take(key, -1)
         egress?.shaper.release(lease.item)
-        this.kick(d)
+        this.kick(lease.item.destination)
       })
     this.#inflight.add(p)
   }
@@ -351,7 +507,11 @@ export class OutboundRunner {
       origin: 'outbound',
     })
     this.counts.attempts++
-    this.#tallies.set(attempt, { results: { delivered: 0, bounced: 0, deferred: 0, delayed: 0 }, mx: null })
+    this.#tallies.set(attempt, {
+      results: { delivered: 0, bounced: 0, deferred: 0, delayed: 0 },
+      failures: { bounced: {}, deferred: {} },
+      mx: null,
+    })
     if (startChannel.hasSubscribers) {
       startChannel.publish({
         queue: item.id,
@@ -378,7 +538,11 @@ export class OutboundRunner {
     } finally {
       clearTimeout(timer)
     }
-    const tally = this.#tallies.get(attempt) as { results: AttemptResults; mx: string | null }
+    const tally = this.#tallies.get(attempt) as {
+      results: AttemptResults
+      failures: AttemptFailures
+      mx: string | null
+    }
     if (endChannel.hasSubscribers)
       endChannel.publish({
         queue: item.id,
@@ -388,6 +552,7 @@ export class OutboundRunner {
         durationMs: this.#now - attempt.startedAt,
         queuedMs: this.#now - item.queuedAt,
         results: tally.results,
+        failures: tally.failures,
       })
   }
 
@@ -398,18 +563,20 @@ export class OutboundRunner {
     this.#crashes.set(item.id, crashes)
     log.error(`delivery attempt ${attempt.attempt} crashed`, err instanceof Error ? err : new Error(String(err)))
     const reply = localReply(451, '4.3.0', 'internal error during delivery')
+    const category = this.#categoryOf(reply)
     const rcpts = item.rcpts.filter(isPending)
     try {
       const s = this.#o.settings()
       const next = this.#now + (s.retryScheduleMs[Math.min(attempt.attempt, s.retryScheduleMs.length) - 1] ?? 60_000)
       const updated = item.rcpts.map((r) =>
-        isPending(r) ? { ...r, status: 'deferred' as const, lastReply: reply } : r,
+        isPending(r) ? { ...r, status: 'deferred' as const, lastReply: reply, category } : r,
       )
       await this.#o.store.defer(lease, next, updated)
+      const ended = rcpts.map((rcpt) => ({ rcpt, outcome: 'deferred' as const, reply, category }))
       this.#terminal(attempt, 'deferred', rcpts.length)
+      this.#tallyFailures(attempt, 'deferred', ended)
       if (endedChannels.deferred.hasSubscribers) {
         const msg = { item, attempt: attempt.attempt, messageId: await this.#messageId(item), ip: null }
-        const ended = rcpts.map((rcpt) => ({ rcpt, outcome: 'deferred' as const, reply }))
         this.#publishEnded('deferred', { ...msg, ...this.#path(item), nextAttemptAt: next }, ended, null)
       }
       void this.#o.kernel.decide('deferred', attempt, {
@@ -443,6 +610,17 @@ export class OutboundRunner {
     }
   }
 
+  #tallyFailures(attempt: DeliveryAttempt, event: keyof AttemptFailures, ended: readonly Ended[]): void {
+    const by = this.#tallies.get(attempt)?.failures[event]
+    if (!by) return
+    for (const e of ended) if (e.category) by[e.category] = (by[e.category] ?? 0) + 1
+  }
+
+  /** The bounce category of a failed reply. */
+  #categoryOf(reply: Reply): BounceCategory {
+    return classifyReply(this.#o.bounceRules?.() ?? shippedBounceRules(), reply).category
+  }
+
   async #run(
     lease: Lease,
     attempt: DeliveryAttempt,
@@ -455,8 +633,14 @@ export class OutboundRunner {
     const pending = item.rcpts.filter(isPending)
     const all = (outcome: Outcome, reply: Reply): Ended[] => pending.map((rcpt) => ({ rcpt, outcome, reply }))
 
+    // an operator's bounce or a share the session declined: it fails before any plugin could still deliver it
+    if (item.destination.lane === BOUNCE_LANE) {
+      const reply = localReply(550, '5.3.0', item.destination.laneKey ?? 'Queuing declined')
+      return this.#finish(lease, attempt, all('bounced', reply), null, log)
+    }
+
     if (egress) {
-      const held = await this.#reserve(egress, item, signal)
+      const held = await this.#reserve(egress, attempt, log, signal)
       if ('waitMs' in held) {
         return this.#delay(lease, attempt, held.waitMs, pending, log, `shaping (${held.reason} at ${egress.site.id})`)
       }
@@ -539,9 +723,6 @@ export class OutboundRunner {
     log: Logger,
     signal: AbortSignal,
   ): Promise<{ hosts: readonly MxHost[]; relay: boolean } | { failure: RouteFailure }> {
-    // a share the session could not hand on after another share took the message: its recipients bounce
-    if (dest.lane === BOUNCE_LANE)
-      return { failure: { permanent: true, reply: localReply(550, '5.3.0', dest.laneKey ?? 'Queuing declined') } }
     if (dest.relay) {
       const auth = settings.relay?.host === dest.relay.host ? settings.relay.auth : undefined
       const host: MxHost = {
@@ -624,18 +805,46 @@ export class OutboundRunner {
     return { policy, hosts: filtered.hosts }
   }
 
-  /** Picks the item's egress pool and a source with room; the item's lease no longer counts as held. */
-  async #reserve(egress: Egress, item: QueueItem, signal: AbortSignal) {
+  /**
+   * Picks the item's egress pool (the default choice, then `select_egress`) and a source with room; the item's lease
+   * no longer counts as held.
+   */
+  async #reserve(egress: Egress, attempt: DeliveryAttempt, log: Logger, signal: AbortSignal) {
+    const item = attempt.item
     try {
       const name = egress.shaper.shaping.poolSelection.header
       const header =
         name && item.origin.auth !== null
           ? headerValue(await readHeaderBlock(await this.#o.store.body(item.id, signal)), name)
           : null
-      return egress.shaper.reserve(egress.site, item, egress.shaper.pool(item, header))
+      const chosen = egress.shaper.pool(item, header)
+      let pool = (await this.#o.kernel.transform('select_egress', attempt, chosen)).value
+      if (!egress.shaper.shaping.pools.has(pool)) {
+        log.warn(`select_egress named pool '${pool}', which the shaping rules do not define; using '${chosen}'`)
+        pool = chosen
+      }
+      // the store holds the items bound to a suspended pool; one chosen here is put off the same way
+      const held = await this.#poolSuspension(pool, signal)
+      if (held) {
+        const ms = held.until === null ? POOL_RECHECK_MS : Math.max(0, held.until - this.#now)
+        return { waitMs: ms, reason: `suspended pool ${pool}` }
+      }
+      return egress.shaper.reserve(egress.site, item, pool)
     } finally {
       egress.shaper.hold(egress.site, -1)
     }
+  }
+
+  /** The pool's suspension, as the store said it at most POOL_SUSPENSION_TTL_MS ago. */
+  async #poolSuspension(pool: string, signal: AbortSignal) {
+    const now = this.#now
+    let cached = this.#poolSuspensions.get(pool)
+    if (!cached || now - cached.at >= POOL_SUSPENSION_TTL_MS) {
+      cached = { at: now, held: await this.#o.store.suspension({ pool }, signal) }
+      this.#poolSuspensions.set(pool, cached)
+    }
+    const { held } = cached
+    return held?.until != null && held.until <= now ? null : held
   }
 
   async #delay(
@@ -668,25 +877,33 @@ export class OutboundRunner {
     const item = lease.item
     const s = this.#o.settings()
     const now = this.#now
-    let deferred = ended.filter((e) => e.outcome === 'deferred')
-    let bounced = ended.filter((e) => e.outcome === 'bounced')
+    // recipients of one attempt often share a reply (a refused connection, a refused MAIL FROM)
+    const categories = new Map<Reply, BounceCategory>()
+    const categoryOf = (reply: Reply) => {
+      let c = categories.get(reply)
+      if (c === undefined) {
+        c = this.#categoryOf(reply)
+        categories.set(reply, c)
+      }
+      return c
+    }
+    const failedOf = (outcome: Outcome): Ended[] =>
+      ended.filter((e) => e.outcome === outcome).map((e) => ({ ...e, category: categoryOf(e.reply) }))
+    let deferred = failedOf('deferred')
+    let bounced = failedOf('bounced')
     const delivered = ended.filter((e) => e.outcome === 'delivered')
     let nextAt: number | null = null
     let deferInfo: DeferInfo | null = null
     let timedOut: Ended[] = []
     const failed = [deferred[0], bounced[0]].filter((e) => e !== undefined)
-    if (failed.length)
-      this.#o.shaper?.()?.observe(
-        item,
-        failed.map((e) => e.reply),
-      )
+    if (failed.length) this.#o.shaper?.()?.observe(item, failed)
     if (deferred.length) {
       const first = (deferred[0] as Ended).reply
-      const cls = classify(first, this.#o.classRules ?? defaultClassRules)
-      this.#adapt(item.destination, cls === 'throttle')
+      const retry = retryClass((deferred[0] as Ended).category as BounceCategory, first)
+      this.#adapt(item.destination, retry === 'backoff')
       nextAt = planRetry({
         attempt: attempt.attempt,
-        cls,
+        retry,
         scheduleMs: s.retryScheduleMs,
         queuedAt: item.queuedAt,
         maxAgeMs: s.maxAgeMs,
@@ -734,11 +951,15 @@ export class OutboundRunner {
       s.delayNoticeMs > 0 && now - item.queuedAt >= s.delayNoticeMs
         ? deferred.filter((e) => e.rcpt.dsn?.action !== 'delayed' && notifies(e.rcpt, 'DELAY'))
         : []
-    const byAddress = new Map<string, { status: QueueRecipient['status']; reply: Reply; delayed?: boolean }>()
+    const byAddress = new Map<
+      string,
+      { status: QueueRecipient['status']; reply: Reply; category: BounceCategory | undefined; delayed?: boolean }
+    >()
     for (const e of [...delivered, ...bounced, ...deferred]) {
       byAddress.set(e.rcpt.address.address, {
         status: e.outcome === 'delivered' ? 'delivered' : e.outcome === 'bounced' ? 'bounced' : 'deferred',
         reply: e.reply,
+        category: e.category,
       })
     }
     for (const e of delayNotice) (byAddress.get(e.rcpt.address.address) as { delayed?: boolean }).delayed = true
@@ -748,7 +969,14 @@ export class OutboundRunner {
       const delayedDsn = o.delayed
         ? { dsn: { action: 'delayed' as const, status: (o.reply.enhanced ?? '4.0.0') as EnhancedStatus } }
         : {}
-      return { ...r, status: o.status, attempts: r.attempts + 1, lastReply: o.reply, ...delayedDsn }
+      return {
+        ...r,
+        status: o.status,
+        attempts: r.attempts + 1,
+        lastReply: o.reply,
+        category: o.category,
+        ...delayedDsn,
+      }
     })
 
     await this.#notify(item, 'failed', suppressed ? [] : real.filter((e) => notifies(e.rcpt, 'FAILURE')), now)
@@ -787,10 +1015,12 @@ export class OutboundRunner {
     }
     if (real.length) {
       this.#terminal(attempt, 'bounced', real.length, mx)
+      this.#tallyFailures(attempt, 'bounced', real)
       log.info(`bounced ${real.length} recipient(s): ${(real[0] as Ended).reply.lines[0]}`)
     }
     if (deferInfo && deferred.length) {
       this.#terminal(attempt, 'deferred', deferred.length, mx)
+      this.#tallyFailures(attempt, 'deferred', deferred)
       log.info(
         `deferred ${deferred.length} recipient(s) for ${Math.round(deferInfo.delayMs / 1000)}s: ${deferInfo.error}`,
       )
@@ -807,10 +1037,10 @@ export class OutboundRunner {
     }
   }
 
-  /** The MX site and egress source the attempt was reserved under. */
-  #path(item: QueueItem): { site: string | null; source: string | null } {
+  /** The MX site, egress source and pool the attempt was reserved under. */
+  #path(item: QueueItem): { site: string | null; source: string | null; pool: string | null } {
     const r = this.#o.shaper?.()?.reservation(item)
-    return { site: r?.site.id ?? null, source: r?.source.name ?? null }
+    return { site: r?.site.id ?? null, source: r?.source.name ?? null, pool: r?.pool ?? null }
   }
 
   #publishEnded<N extends keyof typeof endedChannels>(
@@ -824,11 +1054,12 @@ export class OutboundRunner {
       address: e.rcpt.address.address,
       reply: e.reply,
       host: e.host || mx || null,
+      ...(e.category && { category: e.category }),
     }))
     endedChannels[name].publish({ ...msg, recipients })
   }
 
-  /** Halves a destination's concurrency on a throttle reply; each success gives one slot back (slow start). */
+  /** Halves a destination's concurrency on a deferral that asks for a backoff; each success gives one back (slow start). */
   #adapt(d: Destination, throttled: boolean): void {
     const key = destKey(d)
     const cur = this.#limit(d)
@@ -876,7 +1107,7 @@ export class OutboundRunner {
 }
 
 /** The destination with the smarthost (`[relay]`) for remote mail that has no relay of its own. */
-const viaRelay = (d: Destination, s: RunnerSettings): Destination =>
+export const viaRelay = (d: Destination, s: Pick<RunnerSettings, 'relay'>): Destination =>
   d.relay === null && d.class !== 'local' && routedByDns(d.lane) && s.relay
     ? { ...d, relay: { host: s.relay.host, port: s.relay.port } }
     : d

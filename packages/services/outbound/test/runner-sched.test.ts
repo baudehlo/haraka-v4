@@ -3,7 +3,7 @@ import { after, describe, it } from 'node:test'
 import type { Cancellable, Logger } from '@haraka/core'
 import type { MxHost, OutboundTransport, QueueItem, TlsPolicy } from '@haraka/queue'
 import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
-import { localReply } from '../src/index.ts'
+import { localReply, type TrafficShaper } from '../src/index.ts'
 import { waitFor } from '@haraka/testing'
 import { enqueue, harness, settings } from './support/harness.ts'
 
@@ -95,6 +95,32 @@ describe('scheduler', () => {
     await new Promise((resolve) => setTimeout(resolve, 100))
     assert.equal(seen?.aborted, false)
     await h.close()
+  })
+
+  it('without shaping, shares one destination between tenants and campaigns by weight', async () => {
+    const order: string[] = []
+    const t = slowTransport(2, (item) => {
+      order.push(item.destination.campaign ?? item.destination.tenant ?? '-')
+      return 'delivered'
+    })
+    const h = harness({
+      zone,
+      transports: [t],
+      settings: { maxPerDestination: 2, fairWeights: new Map([['acme', 2]]) },
+    })
+    for (let i = 0; i < 30; i++)
+      await enqueue(h.store, { to: [`b${i}@a.test`], destination: slowDest, campaign: 'big' })
+    for (let i = 0; i < 30; i++) await enqueue(h.store, { to: [`t${i}@a.test`], destination: slowDest, tenant: 'acme' })
+    for (let i = 0; i < 3; i++) await enqueue(h.store, { to: [`s${i}@a.test`], destination: slowDest, pool: 'x' })
+    h.runner.start()
+    await waitFor(() => h.store.size === 0, 'all delivered')
+    await h.close()
+    assert.equal(t.peak, 2)
+    // the first fill knows only the queue whose kick came first; from the next one on, every queue takes turns
+    const turns = order.slice(2, 18)
+    const count = (k: string) => turns.filter((o) => o === k).length
+    assert.equal(count('-'), 3, `${order}`)
+    assert.ok(count('acme') >= 2 * count('big') - 1, `weight 2 against 1: ${order}`)
   })
 
   it('keeps concurrent attempts per destination and in total within the limits', async () => {
@@ -270,5 +296,24 @@ describe('scheduler failures (00 §1.3)', () => {
     await runner.drain(100)
     await h.close()
     assert.ok(h.kit.lines.some((l) => /outbound fill failed/.test(l) && /"level":"crit"/.test(l)))
+
+    const sites = { peek: () => undefined, resolve: () => Promise.reject(new Error('site bug')) }
+    const shaped = new OutboundRunner({
+      store: h.store,
+      kernel: h.kit.kernel,
+      transports: new Map(),
+      dns: h.dns,
+      sts: null,
+      tlsReports: null,
+      settings: () => base,
+      log: h.kit.log,
+      metrics,
+      shaper: () => ({ sites }) as unknown as TrafficShaper,
+    })
+    shaped.start()
+    counted.length = 0
+    shaped.kick({ class: 'remote', domain: 'a.test', transport: 'smtp', relay: null })
+    await waitFor(() => counted.includes('fill'), 'a failed site lookup counted')
+    await shaped.drain(100)
   })
 })

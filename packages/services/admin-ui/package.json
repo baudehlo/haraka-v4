@@ -28,6 +28,7 @@
     "@haraka/auth": "*",
     "@haraka/autoconfig": "*",
     "@haraka/onboard": "*",
+    "@haraka/queue": "*",
     "@haraka/testing": "*",
     "@playwright/test": "1.62.0",
     "esbuild": "^0.28.2"

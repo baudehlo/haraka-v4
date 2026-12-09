@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
+import type { BounceCategory } from '@haraka/core'
 import { parse } from 'yaml'
 import {
+  classifyReply,
   compileShaping,
   DEFAULT_SOURCE,
   matchRule,
   mergeLayers,
   pathLimits,
   parseRate,
+  parseReplyText,
   replyText,
   SHAPING_BASELINE,
   ShapingError,
+  shippedBounceRules,
   siteAutomation,
   siteForMx,
   validateLayer,
@@ -47,7 +51,8 @@ describe('shaping rules: validation', () => {
   it('checks automation rules', () => {
     const rule = (r: object) =>
       v({ default: { automation: [{ match: 'x', action: 'suspend', duration: '1h', ...r }] } })
-    fails(rule({ match: [] }), /match: expected at least one regex/)
+    fails(rule({ match: [] }), /automation.0: expected match or category/)
+    fails(rule({ match: undefined, category: 'slow' }), /category.0: expected one of invalid_recipient, /)
     fails(rule({ match: [''] }), /match.0: expected a string/)
     fails(rule({ match: '(' }), /match: .*missing/)
     fails(rule({ action: 'explode' }), /action: expected one of throttle, suspend, suspend_site, suspend_source/)
@@ -58,6 +63,26 @@ describe('shaping rules: validation', () => {
     fails(rule({ window: 'later' }), /window: bad duration/)
     fails(rule({ threshold: 0 }), /threshold: expected an integer >= 1/)
     fails(rule({ why: 1 }), /automation.0.why: unknown key/)
+  })
+
+  it('matches automation rules by reply text, bounce category, or both', () => {
+    const rules = compileShaping([
+      {
+        version: 1,
+        default: {
+          automation: [
+            { match: '4\\.7\\.28', category: 'rate_limit', action: 'suspend', duration: '1h' },
+            { category: ['reputation', 'spam'], action: 'suspend_source', duration: '1h' },
+            { match: 'slow', action: 'suspend', duration: '1h' },
+          ],
+        },
+      },
+    ]).default.automation
+    const id = (text: string, category: BounceCategory) => matchRule(rules, text, category)?.id ?? null
+    assert.equal(id('421 4.7.28 slow', 'rate_limit'), 'default/0')
+    assert.equal(id('421 4.7.28 slow', 'transient'), 'default/2')
+    assert.equal(id('550 5.7.1 listed', 'spam'), 'default/1')
+    assert.equal(id('550 5.7.1 listed', 'policy'), null)
   })
 
   it('checks sites, domains, sources, pools and the selection', () => {
@@ -119,6 +144,7 @@ describe('shaping rules: layers', () => {
     assert.deepEqual(m.sources, { a: { ehlo: 'a.test' } })
     assert.deepEqual(m.pool_selection, {
       header: 'X-Pool',
+      campaigns: {},
       tenants: { t: 'p', u: 'p' },
       sender_domains: {},
       domains: {},
@@ -165,7 +191,7 @@ describe('shaping rules: layers', () => {
       () => compileShaping([v({ pool_selection: { default: 'x' } })]),
       /pool_selection.default: no pool 'x'/,
     )
-    for (const k of ['tenants', 'sender_domains', 'domains'])
+    for (const k of ['campaigns', 'tenants', 'sender_domains', 'domains'])
       assert.throws(() => compileShaping([v({ pool_selection: { [k]: { t: 'x' } } })]), new RegExp(`${k}.t: no pool`))
   })
 
@@ -258,7 +284,12 @@ describe('shaping baseline', () => {
   })
 
   it('reacts to documented provider replies', () => {
-    const rule = (mx: string, text: string) => matchRule(siteAutomation(s, siteForMx(s, [mx])), text)?.action
+    const rule = (mx: string, text: string) =>
+      matchRule(
+        siteAutomation(s, siteForMx(s, [mx])),
+        text,
+        classifyReply(shippedBounceRules(), parseReplyText(text)).category,
+      )?.action
     assert.equal(rule('aspmx.l.google.com', '421 4.7.28 Our system has detected an unusual rate'), 'throttle')
     assert.equal(
       rule('x.mail.protection.outlook.com', '451 4.7.650 The mail server has been temporarily rate limited'),
@@ -269,6 +300,14 @@ describe('shaping baseline', () => {
     assert.equal(rule('mx01.mail.icloud.com', '450 4.7.1 Please try again later'), 'suspend')
     assert.equal(
       rule('x.example', '554 5.7.1 Service unavailable; client host blocked using zen.spamhaus.org'),
+      'suspend_source',
+    )
+    // any reputation block, by its category: here Outlook.com's block list wording at an unknown site
+    assert.equal(
+      rule(
+        'x.example',
+        "550 5.7.1 Unfortunately, messages from [192.0.2.1] weren't sent. Please contact your Internet service provider since part of their network is on our block list (S3150).",
+      ),
       'suspend_source',
     )
     assert.equal(rule('x.example', '250 2.0.0 ok'), undefined)

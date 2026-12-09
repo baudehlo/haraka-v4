@@ -1,5 +1,6 @@
 import { SendCounter } from './egress.ts'
-import type { AutomationAction, Limits } from './shaping.ts'
+import { parseSpan } from './rate.ts'
+import { ACTIONS, type AutomationAction, type Limits, parseLimits, ShapingError } from './shaping.ts'
 
 /** One reply that matched an automation rule on one egress path; workers report these to the coordinator. */
 export interface ShapingEvent {
@@ -43,6 +44,10 @@ export interface ShapingBackend {
   overrides(): readonly ShapingOverride[]
   /** Called with every override list published after this call. */
   subscribe(fn: (overrides: readonly ShapingOverride[]) => void): () => void
+  /** Publishes an operator's override (`manualOverride`), replacing a live one with the same id. */
+  set(override: ShapingOverride): Promise<void>
+  /** Ends a live override now; false when none has that id. */
+  clear(id: string): Promise<boolean>
   /** Takes up to `n` sends of a warm-up source from its caps, counted over every process sharing this backend. */
   warmup(request: WarmupRequest): Promise<WarmupGrant>
   close(): void
@@ -123,6 +128,88 @@ export function fireOverride(e: ShapingEvent, prev: ShapingOverride | undefined,
 /** An ended override is kept one duration longer, so a repeat in that time escalates. */
 export const forgotten = (o: ShapingOverride, now: number): boolean => o.expiresAt + (o.expiresAt - o.createdAt) <= now
 
+/** The `rule` of an override an operator made. */
+export const MANUAL_RULE = 'admin'
+export const MAX_MANUAL_MS = 30 * 86_400_000
+const MAX_SITE = 1000
+const MAX_REASON = 200
+const SOURCE_NAME = /^[a-z0-9][a-z0-9_.-]*$/i
+const CONTROL = /\p{Cc}/u
+
+/** What an operator asks for: `POST /api/v1/outbound/shaping/overrides`. */
+export interface OverrideRequest {
+  readonly action: AutomationAction
+  readonly source: string | null
+  readonly site: string | null
+  readonly set: Limits
+  readonly durationMs: number
+  readonly reason: string
+}
+
+/**
+ * An override request from JSON: `{ action, source?, site?, duration: '15m' | ms, reason?, ...limits }`, the limits as
+ * in a rules file (`max_message_rate: 100/m`). A path action needs a source and a site, `suspend_site` a site,
+ * `suspend_source` a source.
+ */
+export function parseOverrideRequest(body: unknown): OverrideRequest {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new ShapingError([], 'expected an object')
+  const { action, source, site, duration, reason, ...rest } = body as Record<string, unknown>
+  if (!ACTIONS.includes(action as AutomationAction))
+    throw new ShapingError(['action'], `expected one of ${ACTIONS.join(', ')}`)
+  const a = action as AutomationAction
+  const wantSource = a !== 'suspend_site'
+  const wantSite = a !== 'suspend_source'
+  if (wantSource && (typeof source !== 'string' || !SOURCE_NAME.test(source)))
+    throw new ShapingError(['source'], 'expected a source name')
+  if (
+    wantSite &&
+    (typeof site !== 'string' || site === '' || site.length > MAX_SITE || CONTROL.test(site) || site.includes(' '))
+  )
+    throw new ShapingError(['site'], 'expected a site id')
+  const why = reason ?? ''
+  if (typeof why !== 'string' || why.length > MAX_REASON || CONTROL.test(why))
+    throw new ShapingError(['reason'], `expected text up to ${MAX_REASON} characters`)
+  let durationMs: number
+  try {
+    durationMs = typeof duration === 'number' ? duration : parseSpan(String(duration))
+  } catch {
+    durationMs = Number.NaN
+  }
+  if (!Number.isSafeInteger(durationMs) || durationMs <= 0 || durationMs > MAX_MANUAL_MS)
+    throw new ShapingError(['duration'], 'expected a duration up to 30 days')
+  const set = parseLimits(rest, [])
+  if (Object.keys(rest).length !== Object.keys(set).length) throw new ShapingError([], 'unknown key')
+  if ((a === 'throttle') !== Object.keys(set).length > 0)
+    throw new ShapingError(
+      [],
+      a === 'throttle' ? 'a throttle sets at least one limit' : 'limits apply to throttle only',
+    )
+  return {
+    action: a,
+    source: wantSource ? (source as string) : null,
+    site: wantSite ? (site as string) : null,
+    set,
+    durationMs,
+    reason: why,
+  }
+}
+
+/** The override an operator's request publishes; one per action and scope, so a new one replaces the last. */
+export function manualOverride(r: OverrideRequest, now: number): ShapingOverride {
+  return {
+    id: `${MANUAL_RULE}:${r.action}|${r.source ?? '*'}|${r.site ?? '*'}`,
+    rule: MANUAL_RULE,
+    action: r.action,
+    source: r.source,
+    site: r.site,
+    set: r.set,
+    reason: r.reason,
+    createdAt: now,
+    expiresAt: now + r.durationMs,
+    triggers: 1,
+  }
+}
+
 /** Counts matches per key in a sliding window and publishes overrides with a TTL; all in memory. */
 export class MemoryShapingCoordinator implements ShapingBackend {
   readonly #now: () => number
@@ -159,6 +246,19 @@ export class MemoryShapingCoordinator implements ShapingBackend {
   subscribe(fn: (o: readonly ShapingOverride[]) => void): () => void {
     this.#subs.add(fn)
     return () => this.#subs.delete(fn)
+  }
+
+  async set(o: ShapingOverride): Promise<void> {
+    this.#live.set(o.id, o)
+    this.#publish()
+  }
+
+  async clear(id: string): Promise<boolean> {
+    const live = (this.#live.get(id)?.expiresAt ?? 0) > this.#now()
+    this.#live.delete(id)
+    this.#hits.delete(id)
+    this.#publish()
+    return live
   }
 
   async warmup(request: WarmupRequest): Promise<WarmupGrant> {
@@ -199,6 +299,8 @@ export const SHAPING_REPORT = 'haraka:shaping:report'
 export const SHAPING_OVERRIDES = 'haraka:shaping:overrides'
 export const SHAPING_WARMUP = 'haraka:shaping:warmup'
 export const SHAPING_GRANT = 'haraka:shaping:grant'
+export const SHAPING_SET = 'haraka:shaping:set'
+export const SHAPING_CLEAR = 'haraka:shaping:clear'
 
 export interface ShapingChannel {
   send(msg: unknown): void
@@ -218,6 +320,12 @@ export function ipcShapingBackend(
   const subs = new Set<(o: readonly ShapingOverride[]) => void>()
   const asked = new Map<number, (grant: WarmupGrant) => void>()
   let lastId = 0
+  // an operator's change applies here at once, so the admin API that made it shows it; the supervisor's next list
+  // (which every worker gets) replaces it
+  const publish = (list: readonly ShapingOverride[]) => {
+    live = list
+    for (const fn of subs) fn(live)
+  }
   const onMessage = (msg: unknown) => {
     const m = msg as { type?: unknown; overrides?: unknown; id?: unknown; grant?: unknown }
     if (m?.type === SHAPING_GRANT) {
@@ -226,13 +334,22 @@ export function ipcShapingBackend(
       return
     }
     if (m?.type !== SHAPING_OVERRIDES || !Array.isArray(m.overrides)) return
-    live = m.overrides as ShapingOverride[]
-    for (const fn of subs) fn(live)
+    publish(m.overrides as ShapingOverride[])
   }
   channel.on('message', onMessage)
   return {
     report: (event) => channel.send({ type: SHAPING_REPORT, event }),
     overrides: () => live,
+    async set(override) {
+      publish([...live.filter((o) => o.id !== override.id), override])
+      channel.send({ type: SHAPING_SET, override })
+    },
+    async clear(id) {
+      const had = live.some((o) => o.id === id)
+      publish(live.filter((o) => o.id !== id))
+      channel.send({ type: SHAPING_CLEAR, id })
+      return had
+    },
     subscribe(fn) {
       subs.add(fn)
       return () => subs.delete(fn)
@@ -260,17 +377,28 @@ export function ipcShapingBackend(
 export function shapingHub(coordinator: ShapingBackend, broadcast: (msg: unknown) => void) {
   const unsubscribe = coordinator.subscribe((overrides) => broadcast({ type: SHAPING_OVERRIDES, overrides }))
   return {
-    /** True when `msg` was for shaping. */
+    /** True when `msg` was a shaping message: a report, a warm-up request (answered through `reply`), or an operator's change. */
     message(msg: unknown, reply: (msg: unknown) => void): boolean {
-      const m = msg as { type?: unknown; event?: unknown; id?: unknown; request?: unknown }
+      const m = msg as { type?: unknown; event?: unknown; override?: unknown; id?: unknown; request?: unknown }
+      if (m?.type === SHAPING_REPORT && typeof m.event === 'object' && m.event !== null) {
+        coordinator.report(m.event as ShapingEvent)
+        return true
+      }
       if (m?.type === SHAPING_WARMUP && typeof m.request === 'object' && m.request !== null) {
         const id = m.id
         void coordinator.warmup(m.request as WarmupRequest).then((grant) => reply({ type: SHAPING_GRANT, id, grant }))
         return true
       }
-      if (m?.type !== SHAPING_REPORT || typeof m.event !== 'object' || m.event === null) return false
-      coordinator.report(m.event as ShapingEvent)
-      return true
+      // a failed write is the backend's to log; the worker that asked already answered its operator
+      if (m?.type === SHAPING_SET && typeof m.override === 'object' && m.override !== null) {
+        coordinator.set(m.override as ShapingOverride).catch(() => {})
+        return true
+      }
+      if (m?.type === SHAPING_CLEAR && typeof m.id === 'string') {
+        coordinator.clear(m.id).catch(() => {})
+        return true
+      }
+      return false
     },
     ready(send: (msg: unknown) => void): void {
       send({ type: SHAPING_OVERRIDES, overrides: coordinator.overrides() })

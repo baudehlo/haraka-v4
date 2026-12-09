@@ -1,6 +1,6 @@
-import type { Cancellable, Counter, DnsResolver, Gauge, Logger, Metrics, Reply } from '@haraka/core'
+import type { BounceCategory, Cancellable, Counter, DnsResolver, Gauge, Logger, Metrics, Reply } from '@haraka/core'
 import type { QueueItem } from '@haraka/queue'
-import { choosePool, WeightedRotation, warmupCaps } from './egress.ts'
+import { choosePool, WeightedRotation, warmupCaps, warmupStage } from './egress.ts'
 import { formatRate, type Rate, slower, TokenBucket } from './rate.ts'
 import {
   type EgressSource,
@@ -417,14 +417,14 @@ export class TrafficShaper implements EgressShaping {
     return undefined
   }
 
-  /** Matches the replies of an attempt against the site's automation rules and reports each match. */
-  observe(item: QueueItem, replies: readonly Reply[]): void {
+  /** Matches the failed replies of an attempt, with their bounce categories, against the site's automation rules. */
+  observe(item: QueueItem, failures: readonly { readonly reply: Reply; readonly category?: BounceCategory }[]): void {
     const r = this.#byItem.get(item)
     if (!r) return
     const rules = siteAutomation(this.#shaping, r.site.policy)
-    for (const reply of replies) {
+    for (const { reply, category } of failures) {
       const text = replyText(reply)
-      const rule = matchRule(rules, text)
+      const rule = matchRule(rules, text, category)
       if (!rule) continue
       this.#triggered?.inc({ action: rule.action })
       this.#o.backend.report({
@@ -442,8 +442,8 @@ export class TrafficShaper implements EgressShaping {
   }
 
   /**
-   * Calls `fn` once when the site may have room again: after a release or `waitMs` (the first waiter only, which
-   * passes leftover room on), or on new rules or overrides (every waiter). One entry per `key`, however often it waits.
+   * Calls `fn` once when the site may have room again: after a release or `waitMs` (the first waiter only), or on new
+   * rules or overrides (every waiter). One entry per `key`, however often it waits.
    */
   wait(site: Site, key: string, fn: () => void, waitMs: number): void {
     let waiting = this.#waiters.get(site.id)
@@ -460,11 +460,6 @@ export class TrafficShaper implements EgressShaping {
     const timer = setTimeout(() => this.#wake(site.id, false), waitMs)
     timer.unref()
     this.#timers.set(site.id, { at, timer })
-  }
-
-  /** Wakes the next waiter when the site has room left: one that took less than there was hands the rest on. */
-  passOn(site: Site): void {
-    if (this.room(site).n > 0) this.#wake(site.id, false)
   }
 
   // waking one at a time keeps a release O(1) when thousands of domains of one site wait
@@ -496,16 +491,31 @@ export class TrafficShaper implements EgressShaping {
       sites.set(site, list)
     }
     const domains = this.sites.domains()
+    const live = this.#overrides.filter((o) => o.expiresAt > now)
     return {
-      sources: [...this.#shaping.sources.values()].map((s) => ({
-        name: s.name,
-        address: s.address,
-        ehlo: s.ehlo,
-        enabled: s.enabled,
-        blocked: this.#blocked(s, '', now)?.reason ?? null,
-        warmup: warmupCaps(s, now),
-        sent: this.#allowances.get(s.name)?.sent ?? { hour: 0, day: 0 },
-      })),
+      workers: this.#workers,
+      sources: [...this.#shaping.sources.values()].map((s) => {
+        const sent = this.#allowances.get(s.name)?.sent ?? { hour: 0, day: 0 }
+        const stage = warmupStage(s, now)
+        const left = (cap: number | null, n: number) => (cap === null ? null : Math.max(0, cap - n))
+        const quarantine = live
+          .filter((o) => o.action === 'suspend_source' && o.source === s.name)
+          .toSorted((a, b) => b.expiresAt - a.expiresAt)[0]
+        return {
+          name: s.name,
+          address: s.address,
+          ehlo: s.ehlo,
+          enabled: s.enabled,
+          blocked: this.#blocked(s, '', now)?.reason ?? null,
+          quarantined: quarantine
+            ? { id: quarantine.id, rule: quarantine.rule, reason: quarantine.reason, until: quarantine.expiresAt }
+            : null,
+          warmup: stage,
+          // over every process sharing the coordinator, as of this process's last grant
+          sent,
+          allowance: stage && { hour: left(stage.perHour, sent.hour), day: left(stage.perDay, sent.day) },
+        }
+      }),
       pools: Object.fromEntries(this.#shaping.pools),
       sites: [...sites].map(([site, paths]) => ({
         site,
@@ -516,7 +526,7 @@ export class TrafficShaper implements EgressShaping {
           limits: shown(this.limits({ id: site, policy: this.sites.policyOf(site) }, p.source)),
         })),
       })),
-      overrides: this.#overrides.filter((o) => o.expiresAt > now).map((o) => ({ ...o, set: shown(o.set) })),
+      overrides: live.map((o) => ({ ...o, set: shown(o.set) })),
     }
   }
 

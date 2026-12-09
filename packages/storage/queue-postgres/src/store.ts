@@ -5,6 +5,7 @@ import path from 'node:path'
 import { createFsBlobStore } from '@haraka/blob-fs'
 import {
   type BlobId,
+  type BounceCategory,
   type Cancellable,
   type Clock,
   createLogger,
@@ -15,19 +16,31 @@ import {
 import type { BlobStore } from '@haraka/core/blob'
 import {
   type AttemptEnd,
+  afterGroup,
+  bounceDestination,
+  checkBounceReason,
   type Destination,
   type EnqueueRequest,
+  groupCursor,
   type Lease,
   makeAddress,
   type QueueErrorCode,
   type QueueFilter,
+  type QueueGroup,
+  type QueueGroupBy,
+  type QueueGroupFilter,
   type QueueItem,
   type QueueRecipient,
   type QueueState,
   type QueueStats,
   type QueueStore,
+  queuedDestination,
   queuedEvents,
+  type SuspendTarget,
+  suspendKey,
+  suspendKeysOf,
   type TrafficClass,
+  withPool,
 } from '@haraka/queue'
 import pg from 'pg'
 import { migrateQueueSchema, QUARANTINED, READY, SAFE_NAME, WAITING } from './schema.ts'
@@ -216,6 +229,14 @@ const dataOf = (item: QueueItem): ItemData => {
 
 const LEASED = 'EXISTS (SELECT 1 FROM leases l WHERE l.item_id = i.id)'
 
+/** A group's key over `items i JOIN dests d`. */
+const GROUP_SQL: Readonly<Record<QueueGroupBy, string>> = {
+  domain: 'lower(d.domain)',
+  tenant: 'i.tenant',
+  campaign: 'd.campaign',
+  pool: 'd.pool',
+}
+
 /** The SQL condition and parameters of a QueueFilter over `items i JOIN dests d`, numbered from `$<first>`. */
 function filterSql(
   f: QueueFilter,
@@ -232,7 +253,7 @@ function filterSql(
   if (f.class !== undefined) parts.push(`d.class = ${p(f.class)}`)
   // a domain is matched by its `dests` ids, looked up first: with `i.dest_id = <one id>` the planner walks `items_dest`
   // in age order; given the domain (or a subquery) it walked the whole age index (80-120 ms at a million items)
-  if (f.domain !== undefined)
+  if (f.domain !== undefined || f.campaign !== undefined || f.pool !== undefined)
     parts.push(destIds.length === 1 ? `i.dest_id = ${p(destIds[0])}` : `i.dest_id = ANY(${p(destIds)}::bigint[])`)
   if (f.tenant !== undefined) parts.push(`i.tenant = ${p(f.tenant)}`)
   if (f.from !== undefined)
@@ -253,7 +274,23 @@ function filterSql(
     parts.push(states[f.state])
   }
   if (f.olderThan !== undefined) parts.push(`i.queued_at < ${p(f.olderThan)}`)
+  if (f.category !== undefined)
+    parts.push(
+      `EXISTS (SELECT 1 FROM json_array_elements(i.data::json -> 'rcpts') r
+        WHERE r ->> 'status' = 'deferred' AND r ->> 'category' = ${p(f.category)})`,
+    )
   return { where: parts.length ? parts.join(' AND ') : 'true', params }
+}
+
+/** The latest end of the suspensions in `rows` that hold now: null for one until resumed, undefined for none. */
+function latestUntil(rows: readonly ({ until: number | null } | undefined)[], now: number): number | null | undefined {
+  let latest: number | undefined
+  for (const r of rows) {
+    if (r === undefined || (r.until !== null && r.until <= now)) continue
+    if (r.until === null) return null
+    latest = Math.max(latest ?? r.until, r.until)
+  }
+  return latest
 }
 
 /** What a write transaction leaves to do once it is committed. */
@@ -464,11 +501,24 @@ export class PostgresQueueStore implements QueueStore {
   }
 
   async #destIdsOf(f: QueueFilter): Promise<number[]> {
-    if (f.domain === undefined) return []
-    const { rows } = await this.#pool.query<{ id: number }>('SELECT id FROM dests WHERE domain = $1', [
-      f.domain.toLowerCase(),
-    ])
+    if (f.domain === undefined && f.campaign === undefined && f.pool === undefined) return []
+    const { rows } = await this.#pool.query<{ id: number }>(
+      `SELECT id FROM dests WHERE ($1::text IS NULL OR domain = $1) AND ($2::text IS NULL OR campaign = $2)
+         AND ($3::text IS NULL OR pool = $3)`,
+      [f.domain?.toLowerCase() ?? null, f.campaign ?? null, f.pool ?? null],
+    )
     return rows.map((r) => r.id)
+  }
+
+  /** The campaign and pool suspensions that hold one of `dests` now, by key (the dests with neither need no query). */
+  async #groupHolds(dests: readonly Destination[], now: number): Promise<Map<string, { until: number | null }>> {
+    const keys = [...new Set(dests.flatMap((d) => suspendKeysOf(d).slice(1)))]
+    if (keys.length === 0) return new Map()
+    const { rows } = await this.#pool.query<{ key: string; until: number | null }>(
+      'SELECT key, until FROM suspended_groups WHERE key = ANY($1::text[]) AND (until IS NULL OR until > $2)',
+      [keys, now],
+    )
+    return new Map(rows.map((r) => [r.key, r]))
   }
 
   #itemLog(item: QueueItem): Logger {
@@ -507,7 +557,9 @@ export class PostgresQueueStore implements QueueStore {
          AND EXISTS (SELECT 1 FROM items i WHERE i.dest_id = d.id AND i.state = ${READY} AND NOT ${LEASED})`,
       [ids, this.#clock.now()],
     )
-    for (const { data } of rows) this.#fire(JSON.parse(data) as Destination)
+    const dests = rows.map((r) => JSON.parse(r.data) as Destination)
+    const holds = await this.#groupHolds(dests, this.#clock.now())
+    for (const d of dests) if (!suspendKeysOf(d).some((k) => holds.has(k))) this.#fire(d)
   }
 
   #fire(d: Destination): void {
@@ -576,6 +628,12 @@ export class PostgresQueueStore implements QueueStore {
         [now],
       )
       for (const r of rows) a.announce.add(r.id)
+      const groups = await tx.query<{ id: number }>(
+        `WITH ended AS (DELETE FROM suspended_groups WHERE until IS NOT NULL AND until <= $1 RETURNING campaign, pool)
+         SELECT d.id FROM dests d JOIN ended e ON e.campaign = d.campaign OR e.pool = d.pool`,
+        [now],
+      )
+      for (const r of groups.rows) a.announce.add(r.id)
       return (await this.#promote(tx, now, a)) || more
     })
   }
@@ -594,7 +652,7 @@ export class PostgresQueueStore implements QueueStore {
   async #nextDue(): Promise<number> {
     const { rows } = await this.#pool.query<{ at: number | null }>(
       `SELECT least((SELECT min(next_at) FROM items WHERE state = ${WAITING}), (SELECT min(expires_at) FROM leases),
-         (SELECT min(until) FROM suspended)) AS at`,
+         (SELECT min(until) FROM suspended), (SELECT min(until) FROM suspended_groups)) AS at`,
     )
     return rows[0]?.at ?? Number.POSITIVE_INFINITY
   }
@@ -643,10 +701,10 @@ export class PostgresQueueStore implements QueueStore {
     if (cached !== undefined) return cached
     const found = create
       ? await tx.query<{ id: number }>(
-          `WITH made AS (INSERT INTO dests (key, class, domain, data) VALUES ($1, $2, $3, $4)
+          `WITH made AS (INSERT INTO dests (key, class, domain, campaign, pool, data) VALUES ($1, $2, $3, $5, $6, $4)
              ON CONFLICT (key) DO NOTHING RETURNING id)
            SELECT id FROM made UNION ALL SELECT id FROM dests WHERE key = $1`,
-          [key, d.class, d.domain.toLowerCase(), JSON.stringify(d)],
+          [key, d.class, d.domain.toLowerCase(), JSON.stringify(d), d.campaign ?? null, d.pool ?? null],
         )
       : await tx.query<{ id: number }>('SELECT id FROM dests WHERE key = $1', [key])
     // a key another transaction inserted while this statement ran is invisible to its snapshot: read it again
@@ -707,7 +765,7 @@ export class PostgresQueueStore implements QueueStore {
     return this.#call(signal, async () => {
       const groups = new Map<string, { destination: Destination; rcpts: QueueRecipient[] }>()
       for (const r of req.rcpts) {
-        const destination = { ...r.destination, domain: r.destination.domain.toLowerCase() }
+        const destination = queuedDestination({ ...r.destination, domain: r.destination.domain.toLowerCase() }, req)
         const k = destKey(destination)
         const g = groups.get(k) ?? { destination, rcpts: [] }
         groups.set(k, g)
@@ -818,9 +876,10 @@ export class PostgresQueueStore implements QueueStore {
       const a = after()
       const destId = await this.#destId(this.#pool, destination, false)
       const expiresAt = now + leaseMs
+      const held = (await this.#groupHolds([destination], now)).size > 0
       const rows = await this.#tx(async (tx) => {
         await this.#expire(tx, now, a)
-        if (destId === undefined || limit <= 0) return []
+        if (destId === undefined || limit <= 0 || held) return []
         await this.#promote(tx, now, a, destId)
         // ON CONFLICT: a claim that read the items before another's leases committed finds them taken here
         const claimed = await tx.query<ItemRow>(
@@ -903,15 +962,23 @@ export class PostgresQueueStore implements QueueStore {
         [now],
       )
       const out: { destination: Destination; count: number; nextAt: number }[] = []
-      for (const r of rows) {
-        if (r.suspended && r.until === null) continue
-        const until = r.suspended ? (r.until as number) : 0
+      const dests = rows.map((r) => JSON.parse(r.data) as Destination)
+      const holds = await this.#groupHolds(dests, now)
+      for (const [i, r] of rows.entries()) {
+        const destination = dests[i] as Destination
+        const held = latestUntil(
+          [
+            r.suspended ? { until: r.until } : undefined,
+            ...suspendKeysOf(destination)
+              .slice(1)
+              .map((k) => holds.get(k)),
+          ],
+          now,
+        )
+        if (held === null) continue
+        const until = held ?? 0
         const at = r.n_ready > 0 ? now : (r.wait_next as number)
-        out.push({
-          destination: JSON.parse(r.data) as Destination,
-          count: until > now ? 0 : r.n_ready,
-          nextAt: Math.max(at, until),
-        })
+        out.push({ destination, count: until > now ? 0 : r.n_ready, nextAt: Math.max(at, until) })
       }
       return out.sort((x, y) => x.nextAt - y.nextAt)
     })
@@ -1001,7 +1068,8 @@ export class PostgresQueueStore implements QueueStore {
             ...r,
             status,
             attempts: r.attempts + 1,
-            ...(o?.lastReply ? { lastReply: o.lastReply } : {}),
+            // the category is read from the reply: a new reply replaces both
+            ...(o?.lastReply ? { lastReply: o.lastReply, category: o.category } : {}),
             ...(o?.dsn ? { dsn: o.dsn } : {}),
           }
           groups[status].push(next)
@@ -1215,27 +1283,130 @@ export class PostgresQueueStore implements QueueStore {
   }
 
   /** `until` null suspends until resumed; a time not in the future resumes. Every process reads the same row. */
-  suspend(destination: Pick<Destination, 'class' | 'domain'>, until: number | null): Promise<void> {
+  suspend(target: SuspendTarget, until: number | null): Promise<void> {
     return this.#call(undefined, async () => {
-      const domain = destination.domain.toLowerCase()
       const resume = until !== null && until <= this.#clock.now()
-      if (resume)
-        await this.#pool.query('DELETE FROM suspended WHERE class = $1 AND domain = $2', [destination.class, domain])
-      else
-        await this.#pool.query(
-          `INSERT INTO suspended (class, domain, until) VALUES ($1, $2, $3)
-           ON CONFLICT (class, domain) DO UPDATE SET until = EXCLUDED.until`,
-          [destination.class, domain, until],
-        )
-      const k = `${destination.class}|${domain}`
+      const k = suspendKey(target)
+      let dests: () => Promise<{ rows: { id: number }[] }>
+      if ('class' in target) {
+        const domain = target.domain.toLowerCase()
+        if (resume)
+          await this.#pool.query('DELETE FROM suspended WHERE class = $1 AND domain = $2', [target.class, domain])
+        else
+          await this.#pool.query(
+            `INSERT INTO suspended (class, domain, until) VALUES ($1, $2, $3)
+             ON CONFLICT (class, domain) DO UPDATE SET until = EXCLUDED.until`,
+            [target.class, domain, until],
+          )
+        dests = () => this.#pool.query('SELECT id FROM dests WHERE class = $1 AND domain = $2', [target.class, domain])
+      } else {
+        const campaign = 'campaign' in target ? target.campaign : null
+        const pool = 'pool' in target ? target.pool : null
+        if (resume) await this.#pool.query('DELETE FROM suspended_groups WHERE key = $1', [k])
+        else
+          await this.#pool.query(
+            `INSERT INTO suspended_groups (key, campaign, pool, until) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (key) DO UPDATE SET until = EXCLUDED.until`,
+            [k, campaign, pool, until],
+          )
+        dests = async () => {
+          const { rows } =
+            campaign !== null
+              ? await this.#pool.query<{ id: number; data: string }>('SELECT id, data FROM dests WHERE campaign = $1', [
+                  campaign,
+                ])
+              : await this.#pool.query<{ id: number; data: string }>('SELECT id, data FROM dests WHERE pool = $1', [
+                  pool,
+                ])
+          return { rows: rows.filter((r) => suspendKeysOf(JSON.parse(r.data) as Destination).includes(k)) }
+        }
+      }
       this.#log.info(resume ? `resumed ${k}` : `suspended ${k} until ${until ?? 'resumed'}`)
-      if (resume) {
-        const { rows } = await this.#pool.query<{ id: number }>(
-          'SELECT id FROM dests WHERE class = $1 AND domain = $2',
-          [destination.class, domain],
+      if (resume) await this.#announce((await dests()).rows.map((r) => r.id))
+      else if (until !== null) this.#armAt(until)
+    })
+  }
+
+  suspension(target: SuspendTarget, signal?: Cancellable): Promise<{ readonly until: number | null } | null> {
+    return this.#call(signal, async () => {
+      const { rows } =
+        'class' in target
+          ? await this.#pool.query<{ until: number | null }>(
+              'SELECT until FROM suspended WHERE class = $1 AND domain = $2',
+              [target.class, target.domain.toLowerCase()],
+            )
+          : await this.#pool.query<{ until: number | null }>('SELECT until FROM suspended_groups WHERE key = $1', [
+              suspendKey(target),
+            ])
+      return latestUntil(rows, this.#clock.now()) === undefined
+        ? null
+        : { until: (rows[0] as { until: number | null }).until }
+    })
+  }
+
+  rebind(filter: QueueFilter, pool: string | null, signal?: Cancellable): Promise<number> {
+    return this.#move(filter, (d) => withPool(d, pool), false, 'rebound', signal)
+  }
+
+  async bounceMatching(filter: QueueFilter, reason: string, signal?: Cancellable): Promise<number> {
+    checkBounceReason(reason)
+    return this.#move(filter, (d) => bounceDestination(d, reason), true, 'bounced by an operator', signal)
+  }
+
+  /** Moves the matching queued items, neither leased nor quarantined, to destination `to(old)`; `due`: ready now. */
+  #move(
+    filter: QueueFilter,
+    to: (d: Destination) => Destination,
+    due: boolean,
+    what: string,
+    signal?: Cancellable,
+  ): Promise<number> {
+    return this.#call(signal, async () => {
+      const now = this.#clock.now()
+      const { where, params } = filterSql(filter, now, await this.#destIdsOf(filter))
+      const { rows: matched } = await this.#pool.query<{ id: string }>(
+        `SELECT i.id FROM items i JOIN dests d ON d.id = i.dest_id
+         WHERE ${where} AND i.state IN (${READY}, ${WAITING}) AND NOT ${LEASED}`,
+        params,
+      )
+      const moved: { id: string; dest: number }[] = []
+      // a batch per transaction, so a large move holds its row locks briefly
+      for (let k = 0; k < matched.length; k += BATCH) {
+        const batch = matched.slice(k, k + BATCH).map((r) => r.id)
+        moved.push(
+          ...(await this.#tx(async (tx) => {
+            // locked and checked again: a lease may have taken one since the select
+            const { rows } = await tx.query<{ id: string; dest_id: number; next_at: number; dest: string }>(
+              `SELECT i.id, i.dest_id, i.next_at, d.data AS dest FROM items i JOIN dests d ON d.id = i.dest_id
+               WHERE i.id = ANY($1::text[]) AND i.state IN (${READY}, ${WAITING}) AND NOT ${LEASED}
+               FOR UPDATE OF i SKIP LOCKED`,
+              [batch],
+            )
+            const out: { id: string; dest: number }[] = []
+            const ids = new Map<number, number | null>()
+            for (const row of rows) {
+              if (!ids.has(row.dest_id)) {
+                const next = (await this.#destId(tx, to(JSON.parse(row.dest) as Destination), true)) as number
+                ids.set(row.dest_id, next === row.dest_id && !due ? null : next)
+              }
+              const dest = ids.get(row.dest_id) as number | null
+              if (dest === null) continue
+              const at = due ? Math.min(row.next_at, now) : row.next_at
+              await tx.query('UPDATE items SET dest_id = $1, state = $2, next_at = $3 WHERE id = $4', [
+                dest,
+                at <= now ? READY : WAITING,
+                at,
+                row.id,
+              ])
+              out.push({ id: row.id, dest })
+            }
+            return out
+          })),
         )
-        await this.#announce(rows.map((r) => r.id))
-      } else if (until !== null) this.#armAt(until)
+      }
+      for (const m of moved) this.#log.child({ queue_id: m.id as QueueId }).info(what)
+      await this.#announce(new Set(moved.map((m) => m.dest)))
+      return moved.length
     })
   }
 
@@ -1275,6 +1446,87 @@ export class PostgresQueueStore implements QueueStore {
       const oldest = (await this.#pool.query<{ at: number | null }>('SELECT min(queued_at) AS at FROM items')).rows[0]
         ?.at as number | null
       return { items, bytes, byClass, oldest, byClassState }
+    })
+  }
+
+  /**
+   * One aggregate over the matching items in the database (it holds no per-destination counters); only the page of
+   * groups comes back. `COLLATE "C"` orders keys by code point, as the other stores do, whatever the database locale.
+   */
+  async summary(
+    by: QueueGroupBy,
+    filter: QueueGroupFilter,
+    page: { readonly cursor?: string; readonly limit: number; readonly categories?: boolean },
+    signal?: Cancellable,
+  ): Promise<{ readonly groups: readonly QueueGroup[]; readonly cursor: string | null }> {
+    // a bad cursor is the caller's error: a RangeError, not a store failure
+    const after = afterGroup(page.cursor)
+    return this.#call(signal, async () => {
+      const key = `${GROUP_SQL[by]} COLLATE "C"`
+      const parts: string[] = []
+      const params: unknown[] = []
+      const p = (v: unknown) => {
+        params.push(v)
+        return `$${params.length}`
+      }
+      if (filter.class !== undefined) parts.push(`d.class = ${p(filter.class)}`)
+      if (filter.domain !== undefined) parts.push(`lower(d.domain) = ${p(filter.domain.toLowerCase())}`)
+      if (filter.tenant !== undefined) parts.push(`i.tenant = ${p(filter.tenant)}`)
+      if (filter.campaign !== undefined) parts.push(`d.campaign = ${p(filter.campaign)}`)
+      if (filter.pool !== undefined) parts.push(`d.pool = ${p(filter.pool)}`)
+      if (after?.key === null) parts.push(`${GROUP_SQL[by]} IS NOT NULL`)
+      else if (after) parts.push(`${key} > ${p(after.key)}`)
+      const filtered = params.length
+      const { rows } = await this.#pool.query<{
+        key: string | null
+        ready: number
+        deferred: number
+        leased: number
+        quarantined: number
+        next_at: number | null
+        oldest: number
+      }>(
+        `SELECT ${key} AS key, count(*) FILTER (WHERE i.state = ${READY} AND l.item_id IS NULL)::int8 AS ready,
+           count(*) FILTER (WHERE i.state = ${WAITING})::int8 AS deferred, count(l.item_id)::int8 AS leased,
+           count(*) FILTER (WHERE i.state = ${QUARANTINED})::int8 AS quarantined,
+           min(i.next_at) FILTER (WHERE i.state = ${WAITING}) AS next_at, min(i.queued_at) AS oldest
+         FROM items i JOIN dests d ON d.id = i.dest_id LEFT JOIN leases l ON l.item_id = i.id
+         WHERE ${parts.length ? parts.join(' AND ') : 'true'}
+         GROUP BY 1 ORDER BY 1 NULLS FIRST LIMIT ${p(page.limit + 1)}`,
+        params,
+      )
+      const shown = rows.slice(0, page.limit)
+      const categories = new Map<string | null, Partial<Record<BounceCategory, number>>>()
+      if (page.categories && shown.length) {
+        // the page's groups only: one pass over their waiting items' recipients
+        params.length = filtered
+        const named = shown.flatMap((g) => (g.key === null ? [] : [g.key]))
+        const of = [`${GROUP_SQL[by]} = ANY(${p(named)}::text[])`]
+        if (shown.some((g) => g.key === null)) of.push(`${GROUP_SQL[by]} IS NULL`)
+        const cats = await this.#pool.query<{ key: string | null; category: BounceCategory; n: number }>(
+          `SELECT ${GROUP_SQL[by]} AS key, r ->> 'category' AS category, count(*)::int8 AS n
+           FROM items i JOIN dests d ON d.id = i.dest_id, json_array_elements(i.data::json -> 'rcpts') r
+           WHERE i.state = ${WAITING} AND r ->> 'status' = 'deferred' AND r ->> 'category' IS NOT NULL
+             AND ${[...parts, `(${of.join(' OR ')})`].join(' AND ')}
+           GROUP BY 1, 2`,
+          params,
+        )
+        for (const r of cats.rows) categories.set(r.key, { ...categories.get(r.key), [r.category]: r.n })
+      }
+      const groups = shown.map((r) => ({
+        key: r.key,
+        ready: r.ready,
+        deferred: r.deferred,
+        leased: r.leased,
+        quarantined: r.quarantined,
+        oldest: r.oldest,
+        nextAttempt: r.next_at,
+        ...(page.categories && { categories: categories.get(r.key) ?? {} }),
+      }))
+      return {
+        groups,
+        cursor: rows.length > page.limit ? groupCursor((groups.at(-1) as QueueGroup).key) : null,
+      }
     })
   }
 

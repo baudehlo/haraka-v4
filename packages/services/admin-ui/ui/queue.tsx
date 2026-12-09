@@ -33,6 +33,8 @@ export function Queue(): JSX.Element {
   const apply = (e: Event) => {
     setFilter(filterFromForm(formValues(e), now()))
     setCursors([])
+    // an unchanged filter changes no dependency of the load: Filter still reads the queue again
+    list.reload()
   }
   const t = now()
   return (

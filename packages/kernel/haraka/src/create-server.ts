@@ -59,7 +59,7 @@ import {
   starttls,
 } from '@haraka/smtp'
 import { createWireDriver, offersPqKeyExchange, type RunningListener, workerReusePort } from '@haraka/wire'
-import { adminCoreRoutes, adminMount, PROBES } from './admin.ts'
+import { type AdminCore, adminCoreRoutes, adminMount, PROBES } from './admin.ts'
 import { ensureAdminToken } from './admin-token.ts'
 import { layeredCertStore } from './cert-stores.ts'
 import { ocspStapler } from './ocsp.ts'
@@ -119,7 +119,7 @@ import { BodyBudget } from './smtp/body.ts'
 import { createSmtpHandler } from './smtp/handler.ts'
 import { clusterShaping } from './shaping-backend.ts'
 import { createWorkerMetricsBridge, firstProcess, listenForQueueHints, supervisedWorker } from './supervisor.ts'
-import { dkimSignPlugin, ipcShapingBackend, outboundService } from '@haraka/outbound'
+import { dkimSignPlugin, egressAdminRef, ipcShapingBackend, outboundService } from '@haraka/outbound'
 import { rspamdCheck } from '@haraka/rspamd'
 import { clamavCheck } from '@haraka/clamav'
 import { externalPlugins } from '@haraka/external'
@@ -628,11 +628,22 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   const metricsBridge =
     supervisedWorker() && typeof process.send === 'function' ? createWorkerMetricsBridge(metrics) : null
   if (metricsBridge) teardown.push(() => metricsBridge.close())
-  const core = {
+  // who made each operator request, for the audit line: the token, or the operator's web sign-in
+  const actors = new WeakMap<Request, string>()
+  const adminLog = log.child({ scope: 'admin', origin: 'admin' })
+  const actions = metrics.counter('admin_actions_total', 'Operator changes through the admin API', ['action'])
+  const actionItems = metrics.counter('admin_action_items_total', 'Items operator changes matched', ['action'])
+  const core: AdminCore = {
     health: () => health(),
     metrics: () => (metricsBridge ? metricsBridge.scrape() : metrics.render()),
     explain: (id: string) => explain(id as TransactionId),
     queue: () => registry.find(queueStoreRef),
+    egress: () => registry.find(egressAdminRef),
+    audit(request, action, detail, items = 0) {
+      adminLog.info(`admin ${actors.get(request) ?? 'operator'} ${action} ${detail} -> ${items}`)
+      actions.inc({ action })
+      actionItems.inc({ action }, items)
+    },
   }
   const routes = () => [...adminCoreRoutes(core), ...adminRoutes]
   const mounts = (): HttpMount[] => [adminMount(routes), ...services.flatMap((s) => s.http ?? [])]
@@ -647,12 +658,19 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     const p = new URL(request.url).pathname
     if (PROBES.has(p)) return null
     const given = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? ''
-    if (sameSecret(given, adminToken)) return null
+    if (sameSecret(given, adminToken)) {
+      actors.set(request, 'token')
+      return null
+    }
     // an s-auth web session (cookie with CSRF, or a session Bearer token) of a principal with the operator role
     const web = registry.find(operatorAuthRef)
     if (web) {
       const verified = await web.verifyRequest(request, client)
-      if (verified.ok) return verified.principal.roles?.includes('operator') ? null : forbidden()
+      if (verified.ok && verified.principal.roles?.includes('operator')) {
+        actors.set(request, verified.principal.name ?? 'operator')
+        return null
+      }
+      if (verified.ok) return forbidden()
       if (verified.response.status !== 401) return verified.response
     }
     return new Response('operator credentials required\n', { status: 401, headers: { 'www-authenticate': 'Bearer' } })

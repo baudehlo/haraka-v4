@@ -17,6 +17,7 @@ import {
 import {
   createPostgresQueueStore,
   destKey,
+  MIGRATIONS,
   type PostgresQueueStore,
   type PostgresQueueStoreOptions,
   SCHEMA_VERSION,
@@ -360,6 +361,45 @@ test('open: a newer schema is refused, a bad URL is QUEUE_IO, bodies need a plac
     assert.throws(() => createPostgresQueueStore({ url: ref.url, schema: ref.schema, dir: ref.dir, shared: true }), {
       message: /bodies every host can read: S3 .*\[bodies\] store = s3.* every host mounts.*\[bodies\] shared = true/,
     })
+  }))
+
+test('a version 1 schema is migrated: its items stay queued, and new ones carry their campaign and pool', async () =>
+  withQueue(async (ref) => {
+    await sql(ref, `CREATE SCHEMA ${ref.schema}`)
+    await sql(ref, MIGRATIONS[0] as string)
+    await sql(ref, 'CREATE TABLE schema_version (version integer NOT NULL); INSERT INTO schema_version VALUES (1)')
+    const data = JSON.stringify({
+      mailFrom: { address: '', user: null, host: null, original: '' },
+      rcpts: [],
+      notes: {},
+    })
+    await sql(
+      ref,
+      `INSERT INTO dests (key, class, domain, data) VALUES ('remote|x.example|smtp|', 'remote', 'x.example', $1)`,
+      [JSON.stringify(remote('x.example'))],
+    )
+    await sql(ref, `INSERT INTO bodies (id, refs) VALUES ('b', 1)`)
+    await sql(
+      ref,
+      `INSERT INTO items (id, dest_id, state, next_at, priority, queued_at, attempts, size, body, data)
+       SELECT 'old.1', id, 0, 0, 0, 0, 0, 0, 'b', $1 FROM dests`,
+      [data],
+    )
+    const store = await open(ref)
+    try {
+      assert.deepEqual(await sql(ref, 'SELECT version FROM schema_version'), [{ version: SCHEMA_VERSION }])
+      const [item] = await store.enqueue(request({ rcpts: ['a@x.example'], campaign: 'promo', pool: 'bulk' }))
+      assert.deepEqual(
+        (await store.list({ campaign: 'promo', pool: 'bulk' }, { limit: 10 })).items.map((i) => i.id),
+        [(item as QueueItem).id],
+      )
+      assert.deepEqual(
+        (await store.lease(remote('x.example'), 10, 60_000)).map((l) => l.item.id),
+        ['old.1'],
+      )
+    } finally {
+      await store.close()
+    }
   }))
 
 test('stores opening a new schema together migrate it once; a store closed while opening stays closed', async () =>

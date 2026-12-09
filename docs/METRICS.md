@@ -59,6 +59,7 @@ consumer domain; `other`; `local` for the store): never a domain.
 | --- | --- | --- | --- |
 | `haraka_delivery_attempts_total` | counter | `step`, `result`, `provider` | Attempts by final outcome: `delivered`, `deferred`, `bounced`, `delayed` (outbound); `stored`, `forwarded`, `rejected`, `deferred`, `discarded` (local). |
 | `haraka_delivery_recipients_total` | counter | `step`, `result`, `provider` | Recipients by that outcome. |
+| `haraka_delivery_failures_total` | counter | `result` (`deferred`, `bounced`), `category`, `provider` | Outbound recipients not delivered, by bounce category (`@haraka/outbound` README). |
 | `haraka_delivery_active` | gauge | `step` | Attempts and deliveries in flight. |
 | `haraka_delivery_attempt_duration_seconds` | histogram | `step` | Time of one attempt (connection, TLS, the SMTP session). |
 | `haraka_delivery_latency_seconds` | histogram | `provider` | Queued to delivered: the item's age when a recipient was delivered, retries included. |
@@ -81,6 +82,8 @@ The shared HTTP(S) listener (admin API, JMAP, webmail, autoconfig, DAV): one eve
 | --- | --- | --- | --- |
 | `haraka_http_requests_total` | counter | `mount`, `method`, `status` | `mount` is the matched mount's prefix (empty: no mount, a 400 or 404); `status` is the response status or `aborted` (the client left first). |
 | `haraka_http_request_duration_seconds` | histogram | `mount` | Request time, the mount's work included. |
+| `haraka_admin_actions_total` | counter | `action` | Operator changes through the admin API core (`shaping.override`, `shaping.clear`, `source.quarantine`, `source.restore`, `queue.suspend`, `queue.resume`, `queue.retry`, `queue.rebind`, `queue.bounce`); each also writes an `[admin]` audit line. |
+| `haraka_admin_action_items_total` | counter | `action` | Items those changes matched: queue items, overrides or sources. |
 
 ## DNS
 

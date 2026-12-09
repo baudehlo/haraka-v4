@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict'
 import diagnostics_channel from 'node:diagnostics_channel'
 import { test } from 'node:test'
-import type { Address, Clock, QueueId, TraceId } from '@haraka/core'
-import type {
-  AttemptEnd,
-  Destination,
-  EnqueueRequest,
-  Lease,
-  QueueChannels,
-  QueueItem,
-  QueueRecipient,
-  QueueStore,
+import type { Address, BounceCategory, Clock, QueueId, TraceId } from '@haraka/core'
+import {
+  type AttemptEnd,
+  BOUNCE_LANE,
+  type Destination,
+  type EnqueueRequest,
+  type Lease,
+  type QueueChannels,
+  type QueueFilter,
+  type QueueGroup,
+  type QueueItem,
+  type QueueRecipient,
+  type QueueStore,
 } from '@haraka/queue'
 import { waitFor } from '@haraka/testing'
 import { spawnQueueHosts } from './processes.ts'
@@ -84,12 +87,17 @@ export interface RequestSpec {
   readonly priority?: number
   readonly from?: string
   readonly notes?: EnqueueRequest['notes']
+  readonly tenant?: string
+  readonly campaign?: string
+  readonly pool?: string
 }
 
 export function request(spec: RequestSpec): EnqueueRequest {
   return {
     traceId: '0af7651916cd43dd8448eb211c80319c' as TraceId,
-    tenant: null,
+    tenant: (spec.tenant ?? null) as EnqueueRequest['tenant'],
+    ...(spec.campaign === undefined ? {} : { campaign: spec.campaign }),
+    ...(spec.pool === undefined ? {} : { pool: spec.pool }),
     mailFrom: address(spec.from ?? 'sender@example.org'),
     mailParams: { BODY: '8BITMIME' },
     rcpts: spec.rcpts.map((r) => {
@@ -331,6 +339,23 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     } finally {
       await peer.close()
     }
+  })
+
+  t('keeps the bounce category of each outcome with its recipient', async ({ store, clock }) => {
+    const [item] = await store.enqueue(request({ rcpts: ['a@x.example', 'b@x.example', 'c@x.example'] }))
+    const id = (item as QueueItem).id
+    const [lease] = await store.lease(remote('x.example'), 1, 60_000)
+    const [a, b, c] = (lease as { item: QueueItem }).item.rcpts as QueueRecipient[]
+    await store.defer(lease as never, clock.now(), [
+      { ...bounced(a as QueueRecipient), category: 'invalid_recipient' },
+      { ...deferred(b as QueueRecipient), category: 'rate_limit' },
+      deferred(c as QueueRecipient),
+    ])
+    const after = (await store.get(id)) as QueueItem
+    assert.deepEqual(
+      after.rcpts.map((r) => r.category),
+      ['invalid_recipient', 'rate_limit', undefined],
+    )
   })
 
   t('release keeps the attempt count and fires no event', async ({ store, log }) => {
@@ -631,6 +656,227 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     await store.suspend({ class: 'remote', domain: 'x.example' }, clock.now())
     assert.deepEqual(woke, ['x.example'])
     assert.equal((await store.lease(remote('x.example'), 1, 60_000)).length, 1)
+  })
+
+  t(
+    'campaign and pool: each tenant, campaign and pool of a domain is a queue of its own',
+    async ({ q, store, opts }) => {
+      const [plain] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+      const [promo] = await store.enqueue(
+        request({ rcpts: ['b@x.example'], tenant: 't1', campaign: 'promo', pool: 'bulk' }),
+      )
+      const [other] = await store.enqueue(request({ rcpts: ['c@X.example'], tenant: 't2', campaign: 'promo' }))
+      const promoDest = { ...remote('x.example'), tenant: 't1', campaign: 'promo', pool: 'bulk' } as Destination
+      assert.deepEqual((promo as QueueItem).destination, promoDest)
+      const again = await q.restart(opts)
+      assert.deepEqual(((await again.get((promo as QueueItem).id)) as QueueItem).destination, promoDest)
+      assert.deepEqual(((await again.get((other as QueueItem).id)) as QueueItem).destination, {
+        ...remote('x.example'),
+        tenant: 't2',
+        campaign: 'promo',
+      })
+      const rows = await again.ready()
+      assert.equal(rows.length, 3)
+      assert.ok(rows.every((r) => r.count === 1))
+      const ids = async (f: QueueFilter) => (await again.list(f, { limit: 10 })).items.map((i) => i.id).sort()
+      assert.deepEqual(await ids({ campaign: 'promo' }), [(promo as QueueItem).id, (other as QueueItem).id].sort())
+      assert.deepEqual(await ids({ campaign: 'promo', tenant: 't1' as never }), [(promo as QueueItem).id])
+      assert.deepEqual(await ids({ pool: 'bulk' }), [(promo as QueueItem).id])
+      assert.deepEqual(await ids({ pool: 'bulk', domain: 'y.example' }), [])
+      const [l] = await again.lease(promoDest, 10, 60_000)
+      assert.equal(l?.item.id, (promo as QueueItem).id)
+      assert.deepEqual(
+        (await again.lease(remote('x.example'), 10, 60_000)).map((x) => x.item.id),
+        [(plain as QueueItem).id],
+      )
+    },
+  )
+
+  t('admin: rebind moves queued items to another pool; leased ones stay', async ({ store }) => {
+    const [a] = await store.enqueue(request({ rcpts: ['a@x.example'], campaign: 'promo', pool: 'bulk' }))
+    const [b] = await store.enqueue(request({ rcpts: ['b@x.example'], campaign: 'promo', pool: 'bulk' }))
+    const [c] = await store.enqueue(request({ rcpts: ['c@x.example'], campaign: 'other', pool: 'bulk' }))
+    const bulk = { ...remote('x.example'), campaign: 'promo', pool: 'bulk' }
+    const [l] = await store.lease(bulk, 1, 60_000)
+    const leased = l?.item.id
+    const woke: string[] = []
+    store.onReady((d) => woke.push(d.pool ?? '-'))
+    assert.equal(await store.rebind({ campaign: 'promo' }, 'warm'), 1)
+    const moved = (await store.get(
+      leased === (a as QueueItem).id ? (b as QueueItem).id : (a as QueueItem).id,
+    )) as QueueItem
+    assert.equal(moved.destination.pool, 'warm')
+    assert.equal(moved.destination.campaign, 'promo')
+    assert.equal(((await store.get(leased as QueueId)) as QueueItem).destination.pool, 'bulk')
+    assert.equal(((await store.get((c as QueueItem).id)) as QueueItem).destination.pool, 'bulk')
+    assert.ok(woke.includes('warm'))
+    assert.deepEqual(
+      (await store.lease({ ...bulk, pool: 'warm' }, 10, 60_000)).map((x) => x.item.id),
+      [moved.id],
+    )
+    assert.equal(await store.rebind({ pool: 'warm' }, 'warm'), 0)
+    assert.equal(await store.rebind({ campaign: 'other' }, null), 1)
+    assert.equal(((await store.get((c as QueueItem).id)) as QueueItem).destination.pool, undefined)
+  })
+
+  t('admin: bounceMatching moves matching items to the bounce lane, due now', async ({ store, clock }) => {
+    const [a] = await store.enqueue(request({ rcpts: ['a@x.example'], campaign: 'promo' }))
+    const [b] = await store.enqueue(request({ rcpts: ['b@y.example'], campaign: 'promo' }))
+    const [keep] = await store.enqueue(request({ rcpts: ['k@x.example'] }))
+    const [l] = await store.lease({ ...remote('y.example'), campaign: 'promo' }, 1, 60_000)
+    await store.defer(l as Lease, clock.now() + 3_600_000, (b as QueueItem).rcpts.map(deferred))
+    await assert.rejects(store.bounceMatching({ campaign: 'promo' }, 'cancelled\r\nX-Injected: 1'), RangeError)
+    await assert.rejects(store.bounceMatching({ campaign: 'promo' }, ''), RangeError)
+    assert.equal(await store.bounceMatching({ campaign: 'promo' }, 'campaign cancelled'), 2)
+    for (const item of [a, b]) {
+      const got = (await store.get((item as QueueItem).id)) as QueueItem
+      assert.equal(got.destination.lane, BOUNCE_LANE)
+      assert.equal(got.destination.laneKey, 'campaign cancelled')
+      assert.equal(got.destination.campaign, 'promo')
+      assert.ok(got.nextAttemptAt <= clock.now())
+    }
+    const bounced = { ...remote('y.example'), campaign: 'promo', lane: BOUNCE_LANE, laneKey: 'campaign cancelled' }
+    assert.equal((await store.lease(bounced, 10, 60_000)).length, 1)
+    assert.equal(((await store.get((keep as QueueItem).id)) as QueueItem).destination.lane, undefined)
+  })
+
+  t('admin: summary groups by domain, tenant, campaign and pool, a page at a time', async ({ store, clock }) => {
+    const t0 = clock.now()
+    await store.enqueue(
+      request({ rcpts: ['a@x.example', 'b@y.example'], tenant: 't1', campaign: 'promo', pool: 'bulk' }),
+    )
+    clock.advance(1000)
+    await store.enqueue(request({ rcpts: ['c@x.example'], tenant: 't1', campaign: 'news' }))
+    const [later] = await store.enqueue(request({ rcpts: ['d@y.example'], tenant: 't2', campaign: 'promo' }))
+    const [stuck] = await store.enqueue(request({ rcpts: ['e@z.example'] }))
+    const [l] = await store.lease({ ...remote('y.example'), tenant: 't2', campaign: 'promo' } as Destination, 1, 60_000)
+    assert.equal(l?.item.id, (later as QueueItem).id)
+    const retry = clock.now() + 3_600_000
+    await store.defer(l as Lease, retry, (later as QueueItem).rcpts.map(deferred))
+    const [x] = await store.lease({ ...remote('x.example'), tenant: 't1', campaign: 'news' } as Destination, 1, 60_000)
+    assert.ok(x)
+    await store.quarantine((stuck as QueueItem).id, 'crashed')
+    const counts = (g: QueueGroup) => [g.key, g.ready, g.deferred, g.leased, g.quarantined]
+    const page = await store.summary('domain', {}, { limit: 10 })
+    assert.deepEqual(page.groups.map(counts), [
+      ['x.example', 1, 0, 1, 0],
+      ['y.example', 1, 1, 0, 0],
+      ['z.example', 0, 0, 0, 1],
+    ])
+    assert.equal(page.cursor, null)
+    const y = page.groups[1] as QueueGroup
+    assert.ok(y.oldest >= t0 && y.oldest < t0 + 1000, 'the oldest is the first enqueue')
+    assert.ok(Math.abs((y.nextAttempt as number) - retry) < 1000)
+    assert.equal(page.groups[0]?.nextAttempt, null)
+    assert.deepEqual(
+      (await store.summary('tenant', {}, { limit: 10 })).groups.map((g) => [
+        g.key,
+        g.ready + g.deferred + g.leased + g.quarantined,
+      ]),
+      [
+        [null, 1],
+        ['t1', 3],
+        ['t2', 1],
+      ],
+    )
+    assert.deepEqual(
+      (await store.summary('campaign', { tenant: 't1' as never }, { limit: 10 })).groups.map((g) => g.key),
+      ['news', 'promo'],
+    )
+    assert.deepEqual((await store.summary('pool', { domain: 'X.example' }, { limit: 10 })).groups.map(counts), [
+      [null, 0, 0, 1, 0],
+      ['bulk', 1, 0, 0, 0],
+    ])
+    assert.deepEqual((await store.summary('domain', { class: 'local' }, { limit: 10 })).groups, [])
+    assert.deepEqual((await store.summary('pool', { campaign: 'promo', pool: 'bulk' }, { limit: 10 })).groups.length, 1)
+    const keys: (string | null)[] = []
+    let cursor: string | undefined
+    for (let n = 0; n < 5; n++) {
+      const p = await store.summary('tenant', {}, { limit: 1, ...(cursor === undefined ? {} : { cursor }) })
+      keys.push(...p.groups.map((g) => g.key))
+      if (p.cursor === null) break
+      cursor = p.cursor
+    }
+    assert.deepEqual(keys, [null, 't1', 't2'], 'pages after a null key and after a named one')
+    await assert.rejects(store.summary('domain', {}, { limit: 1, cursor: 'garbage' }), RangeError)
+  })
+
+  t('admin: failure categories by group, and a category filter for retry and bounce', async ({ store, clock }) => {
+    const [a] = await store.enqueue(request({ rcpts: ['a@x.example', 'b@x.example'], campaign: 'promo' }))
+    const [b] = await store.enqueue(request({ rcpts: ['c@y.example'], campaign: 'promo' }))
+    const [c] = await store.enqueue(request({ rcpts: ['d@y.example'] }))
+    const fail = async (item: QueueItem, category: BounceCategory) => {
+      const [l] = await store.lease(item.destination, 1, 60_000)
+      await store.defer(
+        l as Lease,
+        clock.now() + 3_600_000,
+        item.rcpts.map((r) => ({ ...deferred(r), category })),
+      )
+    }
+    await fail(a as QueueItem, 'rate_limit')
+    await fail(b as QueueItem, 'reputation')
+    await fail(c as QueueItem, 'rate_limit')
+    const page = await store.summary('campaign', {}, { limit: 10, categories: true })
+    assert.deepEqual(
+      page.groups.map((g) => [g.key, g.categories]),
+      [
+        [null, { rate_limit: 1 }],
+        ['promo', { rate_limit: 2, reputation: 1 }],
+      ],
+      'deferred recipients per category',
+    )
+    assert.equal((await store.summary('campaign', {}, { limit: 10 })).groups[0]?.categories, undefined)
+    assert.deepEqual(
+      (await store.summary('domain', { campaign: 'promo' }, { limit: 1, categories: true })).groups.map((g) => [
+        g.key,
+        g.categories,
+      ]),
+      [['x.example', { rate_limit: 2 }]],
+    )
+    assert.equal(await store.retryNow({ category: 'reputation' }), 1)
+    assert.equal(((await store.get((b as QueueItem).id)) as QueueItem).nextAttemptAt <= clock.now(), true)
+    assert.equal(await store.bounceMatching({ category: 'rate_limit', campaign: 'promo' }, 'rate limited'), 1)
+    assert.equal(((await store.get((a as QueueItem).id)) as QueueItem).destination.lane, BOUNCE_LANE)
+    assert.equal(((await store.get((c as QueueItem).id)) as QueueItem).destination.lane, undefined)
+  })
+
+  t('admin: suspend a campaign or a pool, then resume it', async ({ store, clock }) => {
+    await store.enqueue(request({ rcpts: ['a@x.example'], tenant: 't1', campaign: 'promo' }))
+    await store.enqueue(request({ rcpts: ['b@x.example'], tenant: 't2', campaign: 'promo' }))
+    await store.enqueue(request({ rcpts: ['c@x.example'], pool: 'bulk' }))
+    await store.enqueue(request({ rcpts: ['d@x.example'] }))
+    const t1 = { ...remote('x.example'), tenant: 't1', campaign: 'promo' } as Destination
+    const t2 = { ...remote('x.example'), tenant: 't2', campaign: 'promo' } as Destination
+    const bulk = { ...remote('x.example'), pool: 'bulk' }
+    await store.suspend({ tenant: 't1' as never, campaign: 'promo' }, null)
+    const until = clock.now() + 60_000
+    await store.suspend({ pool: 'bulk' }, until)
+    await store.suspend({ class: 'remote', domain: 'y.example' }, null)
+    assert.deepEqual(await store.suspension({ tenant: 't1' as never, campaign: 'promo' }), { until: null })
+    assert.deepEqual(await store.suspension({ pool: 'bulk' }), { until })
+    assert.deepEqual(await store.suspension({ class: 'remote', domain: 'Y.example' }), { until: null })
+    assert.equal(await store.suspension({ tenant: 't2' as never, campaign: 'promo' }), null)
+    assert.equal(await store.suspension({ class: 'remote', domain: 'x.example' }), null)
+    assert.deepEqual(await store.lease(t1, 1, 60_000), [])
+    assert.deepEqual(await store.lease(bulk, 1, 60_000), [])
+    const rows = await store.ready()
+    assert.equal(
+      rows.find((r) => r.destination.tenant === 't1'),
+      undefined,
+    )
+    const held = rows.find((r) => r.destination.pool === 'bulk')
+    assert.equal(held?.count, 0)
+    assert.ok((held?.nextAt as number) >= clock.now() + 59_000)
+    assert.equal(rows.filter((r) => r.count === 1).length, 2)
+    const woke: string[] = []
+    store.onReady((d) => woke.push(d.tenant ?? d.pool ?? '-'))
+    await store.suspend({ tenant: 't1' as never, campaign: 'promo' }, clock.now())
+    assert.deepEqual(woke, ['t1'])
+    assert.equal(await store.suspension({ tenant: 't1' as never, campaign: 'promo' }), null)
+    clock.advance(61_000)
+    assert.equal(await store.suspension({ pool: 'bulk' }), null)
+    assert.equal((await store.ready()).find((r) => r.destination.pool === 'bulk')?.count, 1)
+    for (const d of [t1, t2, bulk, remote('x.example')]) assert.equal((await store.lease(d, 1, 60_000)).length, 1)
   })
 
   t('admin: quarantine takes an item out of delivery until retried', async ({ store, log }) => {

@@ -146,7 +146,7 @@ describe('HTTP listener and the admin API core (/api/v1)', () => {
     assert.equal((await get('/api/v1/explain/none')).status, 404)
     assert.deepEqual(await (await get('/api/v1/queue/retry', { method: 'POST' })).json(), { retried: 1 })
     const susp = await get('/api/v1/queue/suspend', { method: 'POST', body: JSON.stringify({ domain: 'example.com' }) })
-    assert.deepEqual(await susp.json(), { suspended: true })
+    assert.deepEqual(await susp.json(), { suspended: true, items: 0 })
     assert.equal((await get('/api/v1/queue/suspend', { method: 'POST', body: '{}' })).status, 400)
     assert.equal((await get(`/api/v1/queue/${item?.id}`, { method: 'DELETE' })).status, 200)
     assert.equal((await get(`/api/v1/queue/${item?.id}`, { method: 'DELETE' })).status, 404)

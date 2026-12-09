@@ -138,6 +138,24 @@ class PostgresShapingStore implements ShapingStore {
     return fired
   }
 
+  async set(o: ShapingOverride): Promise<void> {
+    await this.#tables()
+    await this.#pool.query(
+      `INSERT INTO overrides (id, data, expires_at) VALUES ($1, $2, $3)
+       ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, expires_at = EXCLUDED.expires_at`,
+      [o.id, JSON.stringify(o), o.expiresAt],
+    )
+  }
+
+  async clear(id: string): Promise<ShapingOverride | null> {
+    await this.#tables()
+    await this.#pool.query('DELETE FROM hits WHERE key = $1', [id])
+    const { rows } = await this.#pool.query<{ data: string }>('DELETE FROM overrides WHERE id = $1 RETURNING data', [
+      id,
+    ])
+    return rows[0] ? (JSON.parse(rows[0].data) as ShapingOverride) : null
+  }
+
   async warmup(request: WarmupRequest, now: number): Promise<{ hour: number; day: number }> {
     await this.#tables()
     const { hour, day } = warmupPeriods(now)

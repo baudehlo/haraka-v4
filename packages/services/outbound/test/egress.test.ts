@@ -18,6 +18,7 @@ const s = compileShaping([
     pools: { bulk: ['a'], trans: ['b'], vip: ['c'], tenant: ['a', 'b'] },
     pool_selection: {
       header: 'X-Haraka-Pool',
+      campaigns: { 'dec-promo': 'vip' },
       tenants: { acme: 'tenant' },
       sender_domains: { 'news.test': 'bulk' },
       domains: { 'gmail.test': 'trans' },
@@ -25,11 +26,27 @@ const s = compileShaping([
   },
 ])
 
-const item = (o: { tenant?: string; from?: string; to?: string; auth?: boolean }) =>
+const item = (o: {
+  tenant?: string
+  from?: string
+  to?: string
+  auth?: boolean
+  pool?: string
+  campaign?: string
+  notes?: object
+}) =>
   ({
     tenant: o.tenant ?? null,
     mailFrom: envelopeAddress(o.from ?? 'a@src.test'),
-    destination: { class: 'remote', domain: o.to ?? 'x.test', transport: 'smtp', relay: null },
+    destination: {
+      class: 'remote',
+      domain: o.to ?? 'x.test',
+      transport: 'smtp',
+      relay: null,
+      ...(o.pool && { pool: o.pool }),
+      ...(o.campaign && { campaign: o.campaign }),
+    },
+    notes: o.notes ?? {},
     origin: { session: null, txn: null, remoteIp: null, auth: o.auth ? { user: 'u', mechanism: 'PLAIN' } : null },
   }) as unknown as QueueItem
 
@@ -41,6 +58,19 @@ describe('choosePool', () => {
     assert.equal(pick(item({ auth: false }), 'vip'), 'default')
     assert.equal(pick(item({ auth: true }), 'nosuch'), 'default')
     assert.equal(pick(item({ auth: true }), ''), 'default')
+  })
+
+  it('takes the bound pool first, then the header, then the campaign; an undefined name is passed over', () => {
+    assert.equal(pick(item({ pool: 'trans', auth: true, campaign: 'dec-promo' }), 'vip'), 'trans')
+    assert.equal(pick(item({ pool: 'nosuch', tenant: 'acme' })), 'tenant')
+    assert.equal(pick(item({ campaign: 'dec-promo', tenant: 'acme' })), 'vip')
+    assert.equal(pick(item({ campaign: 'other', tenant: 'acme' })), 'tenant')
+  })
+
+  it('reads the pool and campaign bulk-inject kept in its notes for items queued before they were fields', () => {
+    assert.equal(pick(item({ notes: { bulk_inject: { token: 't', campaign: null, pool: 'trans' } } })), 'trans')
+    assert.equal(pick(item({ notes: { bulk_inject: { token: 't', campaign: 'dec-promo', pool: null } } })), 'vip')
+    assert.equal(pick(item({ notes: { bulk_inject: 'odd' } })), 'default')
   })
 
   it('falls back by tenant, sender domain, recipient domain, then the default', () => {
