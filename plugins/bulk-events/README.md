@@ -54,6 +54,8 @@ One JSON object per recipient and event; `v` changes only when a field is rename
 | `destination.site` | string \| null | The MX site traffic shaping grouped the domain into (`mx:…`, `site:google`); null without shaping |
 | `source` | string \| null | The egress source (a traffic-shaping `sources` entry); null without shaping |
 | `lane` | string \| null | The recipient lane |
+| `campaign` | string \| null | The sending campaign (bulk-inject's `campaign`); null without one, and for `fbl` |
+| `pool` | string \| null | The egress pool: the one the attempt sent from (traffic shaping), else the pool the item is bound to; null without either, and for `fbl` |
 | `reply` | object \| null | `{ code, enhanced, text }`: the reply that decided the outcome (text at most 4096 characters); null for `queued` and `dsn` |
 | `nextAttempt` | string | `deferred` only: when the next attempt is due |
 | `dsn` | object | `dsn` only: `{ action, queueId }`, the notification's action (`failed`, `delayed`, `delivered`, `relayed`) and its own queue item |

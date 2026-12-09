@@ -165,9 +165,10 @@ export interface RecipientsEnded {
   }[]
   /** The address of the host the attempt delivered to; null when it delivered nothing. */
   readonly ip: string | null
-  /** The MX site and egress source of the attempt (traffic shaping); null without shaping. */
+  /** The MX site, egress source and pool of the attempt (traffic shaping); null without shaping. */
   readonly site: string | null
   readonly source: string | null
+  readonly pool: string | null
 }
 
 const startChannel = diagnostics_channel.channel('haraka:delivery:start')
@@ -905,10 +906,10 @@ export class OutboundRunner {
     }
   }
 
-  /** The MX site and egress source the attempt was reserved under. */
-  #path(item: QueueItem): { site: string | null; source: string | null } {
+  /** The MX site, egress source and pool the attempt was reserved under. */
+  #path(item: QueueItem): { site: string | null; source: string | null; pool: string | null } {
     const r = this.#o.shaper?.()?.reservation(item)
-    return { site: r?.site.id ?? null, source: r?.source.name ?? null }
+    return { site: r?.site.id ?? null, source: r?.source.name ?? null, pool: r?.pool ?? null }
   }
 
   #publishEnded<N extends keyof typeof endedChannels>(

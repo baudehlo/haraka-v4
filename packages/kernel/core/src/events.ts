@@ -40,6 +40,13 @@ export interface DeliveryEvent {
   /** The egress source (outbound.ini `[source:<name>]`) the attempt used; null without shaping. */
   readonly source: string | null
   readonly lane: string | null
+  /** The sending campaign (bulk injection); null without one, and for `fbl` (a report does not say). */
+  readonly campaign: string | null
+  /**
+   * The egress pool: the one an attempt sent from (traffic shaping), else the pool the item is bound to; null without
+   * either, and for `fbl`.
+   */
+  readonly pool: string | null
   /** The reply that decided the outcome; null for `queued` and `dsn`. */
   readonly reply: { readonly code: number; readonly enhanced: EnhancedStatus | null; readonly text: string } | null
   /** `deferred`: when the next attempt is due (ISO 8601). */

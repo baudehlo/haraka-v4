@@ -39,6 +39,7 @@ const delivered = (n: number) => ({
   ip: '192.0.2.1',
   site: null,
   source: null,
+  pool: null,
 })
 
 describe('event exporter', () => {

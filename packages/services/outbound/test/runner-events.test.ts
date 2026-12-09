@@ -73,6 +73,7 @@ describe('runner: recipient outcome channels', () => {
       assert.equal(s.msg.ip, '127.0.0.1')
       assert.equal(s.msg.site, null)
       assert.equal(s.msg.source, null)
+      assert.equal(s.msg.pool, null)
     }
     assert.ok((first.find((s) => s.channel.endsWith('deferred'))?.msg.nextAttemptAt ?? 0) > Date.now() - 1000)
     const dsn = l.dsns[0] as DsnChannels['haraka:dsn:queued']
@@ -117,7 +118,7 @@ describe('runner: recipient outcome channels', () => {
     assert.equal(s.msg.messageId, '<m1@src.test>')
   })
 
-  it('names the MX site and egress source under traffic shaping', async () => {
+  it('names the MX site, egress source and pool under traffic shaping', async () => {
     const sink = await startSink()
     sinks.push(sink)
     const l = listen()
@@ -132,7 +133,10 @@ describe('runner: recipient outcome channels', () => {
     await h.close()
     l.stop()
     const s = l.seen.find((x) => x.msg.item.id === item?.id) as Seen
-    assert.deepEqual([s.channel, s.msg.site, s.msg.source], ['haraka:delivery:delivered', 'mx:mx.example.test', 'a'])
+    assert.deepEqual(
+      [s.channel, s.msg.site, s.msg.source, s.msg.pool],
+      ['haraka:delivery:delivered', 'mx:mx.example.test', 'a', 'default'],
+    )
   })
 
   it('an unreadable body costs the event its Message-ID, not the attempt its record', async () => {
