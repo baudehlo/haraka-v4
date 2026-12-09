@@ -6,15 +6,16 @@ import { after, before, describe, test } from 'node:test'
 import { createHash, randomBytes } from 'node:crypto'
 import { oauthServiceRef } from '@haraka/auth'
 import { closedPort, waitFor } from '@haraka/testing'
+import { createServer } from 'haraka'
 import { reverseName } from '@haraka/onboard'
 import { ApiClient, type ApiError } from '../src/api.ts'
 import { describeError } from '../src/format.ts'
-import { settingsFromForm } from '../src/lists.ts'
+import { ListsApi, settingsFromForm } from '../src/lists.ts'
 import { sortKeys } from '../src/onboard.ts'
 import { parsePrometheus, summarize } from '../src/metrics.ts'
 import { addressText, itemState } from '../src/queue.ts'
 import { runSummary } from '../src/retention.ts'
-import { OPERATOR_REQUIRED } from '../src/server-api.ts'
+import { OPERATOR_REQUIRED, ServerApi } from '../src/server-api.ts'
 import {
   allowanceText,
   type EgressSource,
@@ -902,5 +903,32 @@ describe('mailing lists', () => {
     await s.lists.remove(p.id)
     await assert.rejects(s.lists.list(p.id), (e: ApiError) => e.status === 404)
     assert.deepEqual(settingsFromForm({}).maxSize, 10 * 1024 * 1024)
+  })
+
+  test('the lists API knows whether the lists service runs: without it every list is a 404', async () => {
+    assert.equal(await (await signedIn()).lists.running(), true)
+    const bare = await createServer({
+      config: {
+        services: ['smtp'],
+        smtp: { 'listener:mx': { host: '127.0.0.1', port: 0, tls: 'none' } },
+        http: { main: { host: '127.0.0.1', port: 0 }, admin: { token: 'bare-token' } },
+      },
+      log: { sinks: [] },
+    })
+    try {
+      await bare.listen()
+      const operator: typeof fetch = (input, init) =>
+        fetch(input, { ...init, headers: { ...init?.headers, authorization: 'Bearer bare-token' } })
+      const api = new ApiClient({
+        base: `http://127.0.0.1:${bare.http?.port}/api/v1`,
+        csrf: () => null,
+        fetch: operator,
+      })
+      const lists = new ListsApi(api, new ServerApi(api))
+      await assert.rejects(lists.list('any'), (e: ApiError) => e.status === 404)
+      assert.equal(await lists.running(), false)
+    } finally {
+      await bare.close()
+    }
   })
 })

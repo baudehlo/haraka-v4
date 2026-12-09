@@ -7,15 +7,15 @@ import { Badge, Card, ConfirmButton, EmptyState, ErrorText, Loading, Table } fro
 
 /**
  * The mailing-list side of a list principal (the `lists` service): settings, subscribers and held posts. Without the
- * service the API answers 404 for every list, and the cards offer nothing.
+ * service the API answers 404 for every list, and the card says the service is missing.
  */
 export function MailingList({ id }: { id: string }): JSX.Element | null {
   const { session, notify } = useApp()
-  const loaded = useLoad(async (): Promise<List | null> => {
+  const loaded = useLoad(async (): Promise<List | null | 'no service'> => {
     try {
       return await session.lists.list(id)
     } catch (err) {
-      if (err instanceof ApiError && err.status === 404) return null
+      if (err instanceof ApiError && err.status === 404) return (await session.lists.running()) ? null : 'no service'
       throw err
     }
   }, [id])
@@ -28,6 +28,14 @@ export function MailingList({ id }: { id: string }): JSX.Element | null {
     })
   if (loaded.data === undefined)
     return loaded.error ? <ErrorText error={loaded.error} /> : <Loading what="mailing list" />
+  if (loaded.data === 'no service')
+    return (
+      <Card title="Mailing list">
+        <p class="muted">
+          Mailing lists need the <code>lists</code> service in config/services.
+        </p>
+      </Card>
+    )
   if (loaded.data === null)
     return (
       <Card title="Mailing list">

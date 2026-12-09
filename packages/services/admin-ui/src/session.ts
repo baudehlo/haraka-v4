@@ -63,7 +63,7 @@ export class AdminSession {
     this.onboard = new OnboardApi(this.api)
     this.server = new ServerApi(this.api)
     this.sharing = new SharingApi(this.api)
-    this.lists = new ListsApi(this.api)
+    this.lists = new ListsApi(this.api, this.server)
     this.retention = new RetentionApi(this.api)
     this.suppression = new SuppressionApi(this.api)
     this.outbound = new OutboundApi(this.api)
