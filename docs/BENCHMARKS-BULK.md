@@ -1,5 +1,7 @@
 # Bulk outbound benchmarks: Haraka v4 against KumoMTA (EC2, Linux)
 
+With charts: [BENCHMARKS-BULK.html](BENCHMARKS-BULK.html), generated from this file by `npm run bench:html`.
+
 Bulk sending only: campaigns injected over HTTP, MX delivery to a simulated ISP with per-site limits, a provider's
 `421` throttling, and a million deferred messages. Haraka v4 is compared with KumoMTA, the bulk MTA it is measured
 against in [plans/bulk-outbound.md](plans/bulk-outbound.md). The general SMTP, mailbox and IMAP comparison is in [BENCHMARKS.md](BENCHMARKS.md).
@@ -172,16 +174,16 @@ Restarts on the full queue (re-run: 2 graceful and 2 `kill -9` per server; "new 
 injection to a site that accepts, timed from the start; "1M back in the queue" is the server's own count, read from
 outside: v4's queue rows, KumoMTA's `scheduled_count_total`):
 
-| server | restart | HTTP ready s | new message delivered s | 1M back in the queue s | deferred messages re-attempted | MB after restart |
-| --- | --- | --- | --- | --- | --- | --- |
-| Haraka v4, 16 workers | graceful | 1.05 (0.96–1.13) | 3.97 (1.99–5.96) | 4.02 (2.03–6.00) | 0 | 972 (970–975) |
-| Haraka v4, 16 workers | kill -9 | 1.15 (1.15–1.16) | 4.06 (1.99–6.13) | 4.10 (2.03–6.17) | 0 | 965 (962–968) |
-| Haraka v4, Postgres queue | graceful | 1.15 (1.15–1.16) | 4.04 (1.91–6.17) | 4.16 (2.02–6.29) | 0 | 1,175 (1,174–1,176) |
-| Haraka v4, Postgres queue | kill -9 | 1.16 (1.15–1.16) | 4.39 (2.56–6.21) | 4.50 (2.68–6.32) | 0 | 1,180 (1,179–1,180) |
-| KumoMTA | graceful | 0.34 (0.33–0.35) | 1.24 (1.21–1.27) | 555 (213–897) | 789,850 (579,700–1,000,000) | 4,830 (409–9,252) |
-| KumoMTA | kill -9 | 0.34 (0.33–0.34) | 1.27 (1.22–1.33) | 897 (812–983) | 1,000,000 | 1,166 (575–1,756) |
-| Haraka v4, 16 workers | graceful, baseline | 1.24 (0.94–1.53) | 127 | 426 (391–460) | 0 | 688 (680–697) |
-| Haraka v4, 16 workers | kill -9, baseline | 0.95 | 126 (126–127) | 402 (400–404) | 0 | 672 |
+| server | restart | run | HTTP ready s | new message delivered s | 1M back in the queue s | deferred messages re-attempted | MB after restart |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Haraka v4, 16 workers | graceful | re-run | 1.05 (0.96–1.13) | 3.97 (1.99–5.96) | 4.02 (2.03–6.00) | 0 | 972 (970–975) |
+| Haraka v4, 16 workers | kill -9 | re-run | 1.15 (1.15–1.16) | 4.06 (1.99–6.13) | 4.10 (2.03–6.17) | 0 | 965 (962–968) |
+| Haraka v4, Postgres queue | graceful | re-run | 1.15 (1.15–1.16) | 4.04 (1.91–6.17) | 4.16 (2.02–6.29) | 0 | 1,175 (1,174–1,176) |
+| Haraka v4, Postgres queue | kill -9 | re-run | 1.16 (1.15–1.16) | 4.39 (2.56–6.21) | 4.50 (2.68–6.32) | 0 | 1,180 (1,179–1,180) |
+| KumoMTA | graceful | re-run | 0.34 (0.33–0.35) | 1.24 (1.21–1.27) | 555 (213–897) | 789,850 (579,700–1,000,000) | 4,830 (409–9,252) |
+| KumoMTA | kill -9 | re-run | 0.34 (0.33–0.34) | 1.27 (1.22–1.33) | 897 (812–983) | 1,000,000 | 1,166 (575–1,756) |
+| Haraka v4, 16 workers | graceful | baseline | 1.24 (0.94–1.53) | 127 | 426 (391–460) | 0 | 688 (680–697) |
+| Haraka v4, 16 workers | kill -9 | baseline | 0.95 | 126 (126–127) | 402 (400–404) | 0 | 672 |
 
 ## Found and fixed during the benchmark
 

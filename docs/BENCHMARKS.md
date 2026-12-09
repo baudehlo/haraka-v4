@@ -1,5 +1,7 @@
 # Benchmarks: Haraka v4 against Haraka v3, Postfix, KumoMTA, Stalwart, Dovecot (EC2, Linux)
 
+With charts: [BENCHMARKS.html](BENCHMARKS.html), generated from this file by `npm run bench:html`.
+
 Every server ran black box (its official container or distribution package, its own
 documentation for configuration and tuning); no source of an AGPL/GPL/EPL server was read. Configs, scripts and every
 setting with its documentation link: [bench/ec2/](../bench/ec2/) and
