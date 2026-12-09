@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(imap): imap.ini limits and IDLE timeout apply
 - fix: scaffolded native plugin test runs
 - fix: install plugins import haraka from server
 - docs: add start guides and plugin tutorial
