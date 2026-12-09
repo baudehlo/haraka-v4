@@ -38,14 +38,6 @@ other file (outbound.ini, store.ini, onboard.ini, …) is first checked when its
 - Options: have `config check` load each listed service's schema; warn on unknown keys at start; keep as is.
 - Decides: Matt.
 
-### Multi-host cluster test
-
-The cluster test runs two servers in one process sharing Postgres and S3-compatible storage. No test runs several hosts
-behind a load balancer.
-
-- Options: a multi-container test in CI; a manual run on EC2 (`bench/ec2` can start the instances).
-- Decides: Matt.
-
 ### Real-client checks for Android and Thunderbird
 
 macOS and iOS Mail, Calendar and Contacts were checked by hand; Thunderbird (desktop and Android), K-9 and DAVx⁵ were
@@ -73,4 +65,12 @@ a plaintext password. Accounts moved from Dovecot (`{SHA512-CRYPT}`, `{BLF-CRYPT
 crypt(3)/bcrypt/argon2 stores need new passwords; LDAP-backed accounts keep working because LDAP binds.
 
 - Options: accept these hashes on import and rehash to scrypt at the first login; keep plaintext-only import.
+- Decides: Matt, later.
+
+### Multi-host cluster test
+
+The cluster test runs two servers in one process sharing Postgres and S3-compatible storage. No test runs several hosts
+behind a load balancer.
+
+- Options: a multi-container test in CI; a manual run on EC2 (`bench/ec2` can start the instances).
 - Decides: Matt, later.
