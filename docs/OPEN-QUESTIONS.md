@@ -7,11 +7,15 @@ one is settled, delete its entry and put the reason in a code comment or README 
 
 ## Release and repository
 
-### npm: publish rights, names and `latest`
+### npm: trusted publishing and names
 
-v4 needs publish rights on `haraka` and the `@haraka` org, agreement on the new `@haraka/*` names (`@haraka/sasl` is
-new), and a date when `latest` moves from v3 to v4. Prereleases go to `next` until then.
-[plans/publishing.md](plans/publishing.md) has the release plan.
+- Trusted publishing: `haraka`, `Haraka`, `haraka-suite` and each new `@haraka/*` name need haraka/Haraka's release
+  workflow as their npm trusted publisher, set up like the existing haraka packages. npm sets this per package, so the
+  new names also need a way to their first publish.
+- Names: agree the new `@haraka/*` names (`@haraka/sasl` is new with the split).
+
+The plan: prereleases go to the `next` dist-tag, and `latest` moves to v4 at 4.0.0.
+[plans/publishing.md](plans/publishing.md) has the release flow.
 
 - Decides: Matt Simerson, with Matt.
 
@@ -19,7 +23,6 @@ new), and a date when `latest` moves from v3 to v4. Prereleases go to `next` unt
 
 - History: keep this repo's history, or squash into one commit.
 - Agent rules: sync the org-wide `AGENTS.md`, or keep v4's own section in that repo.
-- Publishing: npm trusted publishing must be set up for workflows in that repo.
 - Decides: Matt, with Matt Simerson.
 
 ### v4 built-ins that duplicate haraka org repos

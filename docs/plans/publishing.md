@@ -53,15 +53,29 @@ their names. None of the new names is taken on npm.
 
 - Published as compiled JavaScript with `.d.ts` types; Node does not strip types inside `node_modules`.
 - ESM, Node ≥ 24.22, MIT, with dependencies limited to MIT-compatible licences (checked in CI).
-- Released from a manual GitHub workflow: full CI, a smoke test of the packed tarballs (`haraka` with a v3-style config
-  directory and an npm plugin; `haraka-suite` through quickstart), then publish with provenance through npm trusted
-  publishing (no stored token).
-- Prereleases go to the `next` dist-tag. `latest` stays on v3 until we agree v4 replaces it.
 
-## Requests
+## Releasing
 
-- Publish rights for v4 releases on the `haraka` package and in the `@haraka` npm org.
-- Agreement on the new `@haraka/*` names (`@haraka/sasl` is new with the split), and on when `latest` moves to v4.
+The root `package.json` and every workspace share one version (`test/package-split.test.ts` checks it). Releases use the
+haraka org's flow, from `main` or `v4`:
+
+1. `sh .release/start.sh prerelease` (the `.release` submodule is msimerson/.release) makes a `release-<version>`
+   branch, sets the root and every workspace to the new version, moves haraka-suite's exact `haraka` pin with it, and
+   updates `package-lock.json` and the CHANGELOG.
+2. `sh .release/submit.sh` pushes the branch and opens a draft PR and a draft GitHub release.
+3. Merging the PR changes the root `package.json`, which runs `.github/workflows/release.yml`: the haraka org's reusable
+   `release` and `publish` workflows with `workspaces: true`. They run `npm run ci` (with the install test of the packed
+   tarballs), tag `v<version>` and make the GitHub release, then publish with provenance through npm trusted publishing
+   (no stored token): every workspace not marked `private`, `haraka` again as `Haraka`, and a GitHub Packages copy
+   under `@haraka/` (`haraka` becomes `@haraka/haraka`).
+4. `sh .release/finish.sh` publishes the GitHub release and deletes the branch.
+
+The workflow runs only in haraka/Haraka. Every workspace is `private` until the items below are done, so a release
+publishes nothing to npm yet.
+
+A version with a prerelease part (`4.0.0-alpha.1`) goes to the `next` dist-tag; `latest` moves to v4 at 4.0.0. After
+that, a v3 release must set the publish workflow's `tag` input (for example `v3`), or it moves `latest` back to v3.
+Open questions for npm: [OPEN-QUESTIONS.md](../OPEN-QUESTIONS.md).
 
 ## Before the first release
 
@@ -72,6 +86,11 @@ their names. None of the new names is taken on npm.
 - [x] Install the packed tarballs (built `dist/` and the webmail and admin UI apps in `ui-dist/`) globally and in a
   project, run `haraka` / `haraka-suite` through quickstart, and serve both apps (`test/npm-install.test.ts`).
 - [ ] Smoke-test the packed `haraka` with a v3 config dir and an npm plugin.
+- [ ] Merge the workspace support in haraka/.github (`workspaces`, `tag` and `test-command` inputs) and in
+  msimerson/.release (`start.sh`).
+- [ ] A `prepack` in each published package that builds `dist/`, points `exports` and `bin` at it (as
+  `tools/dist-stage.ts` does for the Docker image), and replaces each `*` workspace dependency with the release
+  version; then drop `private`.
 - [ ] Package metadata (`files`, `repository`, `engines`, READMEs) and a release-ready CHANGELOG.
 
 Related: [bulk outbound plan](bulk-outbound.md), [routing lanes](../reference/routing-lanes.md).

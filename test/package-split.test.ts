@@ -3,6 +3,7 @@ import { builtinModules } from 'node:module'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, it } from 'node:test'
+import { workspaceDirs } from '../tools/lib/workspaces.ts'
 
 /**
  * The npm split (docs/plans/publishing.md): `haraka` is the MTA and reaches no package of the mailbox
@@ -111,6 +112,15 @@ describe('the haraka / haraka-suite split', () => {
   it('every workspace package is in haraka or in the suite', () => {
     const unplaced = [...pkgs.keys()].filter((n) => !mta.has(n) && !SUITE.has(n) && n !== '@haraka/testing')
     assert.deepEqual(unplaced, [])
+  })
+
+  it('every workspace has the root package.json version (lockstep releases)', () => {
+    const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
+    const differ = workspaceDirs(ROOT)
+      .map((dir) => JSON.parse(fs.readFileSync(path.join(ROOT, dir, 'package.json'), 'utf8')))
+      .filter((pkg) => pkg.version !== version)
+      .map((pkg) => `${pkg.name}@${pkg.version}`)
+    assert.deepEqual(differ, [])
   })
 
   it('haraka-suite depends on haraka at its own exact version (lockstep releases)', () => {
