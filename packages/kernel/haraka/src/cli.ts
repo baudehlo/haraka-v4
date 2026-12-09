@@ -28,7 +28,8 @@ const USAGE_HEAD = `usage:
   haraka -c <dir>                 run the server (config in <dir>/config)
   haraka config check [-c <dir>]  validate the configuration
   haraka explain <id> [-c <dir>]  every decision and change for a transaction or queue id
-  haraka shaping import kumo <shaping.toml>...   KumoMTA shaping files as config/shaping.yaml, on stdout`
+  haraka shaping import kumo <shaping.toml>...   KumoMTA shaping files as config/shaping.yaml, on stdout
+  haraka shaping classify [-c <dir>] <reply>     the bounce category of a reply line or DSN diagnostic`
 const USAGE_TAIL = `  haraka --version
 v3 compatibility:
   haraka -l [-c <dir>]            list the plugins available

@@ -67,8 +67,8 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 - Traffic shaping: `TrafficShaper`, `SiteResolver`, `compileShaping`, `validateLayer`, `mergeLayers`,
   `MemoryShapingCoordinator`, `ShapingBackend`, `ipcShapingBackend`, `shapingHub`, `overrideId`, `fireOverride`,
   `forgotten` (the coordinator's rules, for cluster backends), `TokenBucket`, `parseRate`.
-- Bounce classification: `classifyReply`, `shippedBounceRules`, `compileBouncePack`, `validateBouncePack`,
-  `parseReplyText` (the categories: `BounceCategory` and `BOUNCE_CATEGORIES` in `@haraka/core`).
+- Bounce classification: `classifyReply`, `shippedBounceRules`, `loadBounceRules`, `compileBouncePack`,
+  `validateBouncePack`, `parseReplyText` (the categories: `BounceCategory` and `BOUNCE_CATEGORIES` in `@haraka/core`).
 - `outboundConfigShape`, `toSettings`, `hostPort`.
 
 ## Configuration
@@ -211,9 +211,17 @@ rules:
   - { category: mailbox_full, enhanced: [x.2.2] }
 ```
 
-The shipped packs (`data/bounce/`, MIT) are written from the providers' public postmaster pages: Gmail, Microsoft
-365 and Outlook.com, Yahoo and AOL, Apple iCloud, Comcast, GMX and WEB.DE, Orange, Mail.ru, Yandex, AT&T,
-Proofpoint, Mimecast, Zoho and Tencent QQ, then `general.yaml` last (RFC 3463 codes and common MTA wording).
+The operator's packs come first: `config/bounce_rules.yaml`, then `config/bounce_rules.json` (reloaded live; a bad
+pack fails the boot, and a bad reload keeps the rules in use). Then the shipped packs (`data/bounce/`, MIT), written
+from the providers' public postmaster pages: Gmail, Microsoft 365 and Outlook.com, Yahoo and AOL, Apple iCloud,
+Comcast, GMX and WEB.DE, Orange, Mail.ru, Yandex, AT&T, Proofpoint, Mimecast, Zoho and Tencent QQ, then
+`general.yaml` last (RFC 3463 codes and common MTA wording). `haraka shaping classify [-c <dir>] '<reply>'` shows
+the category and rule of one reply line or DSN `Diagnostic-Code`, with the install's packs:
+
+```sh
+$ haraka shaping classify '421 4.7.28 Gmail has detected an unusual rate of email.'
+rate_limit (gmail/4): too much mail or too many connections, too fast
+```
 `test/fixtures/bounce-corpus.yaml` holds the reply lines each rule is tested against.
 
 The category goes with the recipient everywhere its outcome goes: `QueueRecipient.category` next to `lastReply` (the
