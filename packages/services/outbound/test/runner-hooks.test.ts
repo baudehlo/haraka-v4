@@ -331,6 +331,37 @@ describe('routing', () => {
     )
   })
 
+  it("an operator's bulk bounce fails each pending recipient with a DSN; send_email never sees it", async () => {
+    const s = await sink()
+    const rec = recorder()
+    const offered: string[] = []
+    const taker = definePlugin({
+      name: 'esp',
+      hooks: {
+        send_email: (ctx) => {
+          offered.push(ctx.delivery.item.rcpts[0]?.address.address as string)
+          return ctx.delivery.item.destination.class === 'dsn' ? undefined : accept()
+        },
+      },
+    })
+    await run({ sink: s, plugins: [taker, rec.plugin], settings: { dsnUnverified: 'send' } }, async (h) => {
+      await enqueue(h.store, { to: ['a@example.test', 'b@example.test'], campaign: 'promo' })
+      await enqueue(h.store, { to: ['k@example.test'] })
+      assert.equal(await h.store.bounceMatching({ campaign: 'promo' }, 'campaign cancelled'), 1)
+      h.runner.start()
+      await waitFor(() => rec.events.length === 2, 'two outcomes')
+      await waitFor(() => s.messages.length === 1, 'the DSN')
+      assert.deepEqual(rec.events.toSorted(), ['bounce:a@example.test,b@example.test', 'delivered:k@example.test'])
+      assert.deepEqual(rec.bounces, [{ code: 550, enhanced: '5.3.0', lines: ['campaign cancelled'], local: true }])
+      assert.deepEqual(
+        offered.filter((a) => a !== 'a@src.test'),
+        ['k@example.test'],
+      )
+      assert.deepEqual(s.messages[0]?.to, ['a@src.test'])
+      assert.match(s.messages[0]?.body.toString() as string, /550 5\.3\.0 campaign cancelled/)
+    })
+  })
+
   it('defers to an unknown transport', async () => {
     const rec = recorder()
     await run({ plugins: [rec.plugin], settings: { retryScheduleMs: [60_000] } }, async (h) => {

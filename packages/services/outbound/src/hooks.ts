@@ -36,6 +36,7 @@ export const outboundHookTable: Omit<HookTable<OutboundHooks>, 'pre_send_trans_e
   route: { kind: 'transform', context: deliveryContext },
   get_mx: { kind: 'provide', context: deliveryContext, decisions: ['tempfail', 'reject'] },
   tls_policy: { kind: 'transform', context: deliveryContext },
+  select_egress: { kind: 'transform', context: deliveryContext },
   deferred: { kind: 'decide', context: deliveryContext, decisions: ['discard', 'tempfail'] },
   bounce: { kind: 'decide', context: deliveryContext, decisions: ['discard'] },
   delivered: { kind: 'observe', context: deliveryContext },

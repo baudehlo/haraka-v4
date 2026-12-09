@@ -1,16 +1,22 @@
 import { randomUUID } from 'node:crypto'
 import { HarakaError, type QueueId } from '@haraka/core'
-import type {
-  Destination,
-  EnqueueRequest,
-  Lease,
-  QueueFilter,
-  QueueItem,
-  QueueRecipient,
-  QueueState,
-  QueueStats,
-  QueueStore,
-  TrafficClass,
+import {
+  bounceDestination,
+  checkBounceReason,
+  type Destination,
+  type EnqueueRequest,
+  type Lease,
+  type QueueFilter,
+  type QueueItem,
+  type QueueRecipient,
+  type QueueState,
+  type QueueStats,
+  type QueueStore,
+  queuedDestination,
+  suspendKey,
+  suspendKeysOf,
+  type TrafficClass,
+  withPool,
 } from '@haraka/queue'
 
 interface Entry {
@@ -19,9 +25,8 @@ interface Entry {
   lease: { readonly token: string; readonly expiresAt: number } | null
 }
 
-const destKey = (d: Pick<Destination, 'class' | 'domain'> & Partial<Destination>) =>
-  `${d.class}\0${d.domain}\0${d.transport ?? ''}\0${d.relay ? `${d.relay.host}:${d.relay.port}` : ''}\0${d.lane ?? ''}\0${d.laneKey ?? ''}`
-const suspendKey = (d: Pick<Destination, 'class' | 'domain'>) => `${d.class}\0${d.domain}`
+const destKey = (d: Destination) =>
+  `${d.class}\0${d.domain}\0${d.transport}\0${d.relay ? `${d.relay.host}:${d.relay.port}` : ''}\0${d.lane ?? ''}\0${d.laneKey ?? ''}\0${d.tenant ?? ''}\0${d.campaign ?? ''}\0${d.pool ?? ''}`
 const live = (r: QueueRecipient) => r.status === 'pending' || r.status === 'deferred'
 
 export interface MemoryQueue extends QueueStore {
@@ -58,15 +63,11 @@ export function memoryQueue(opts: { readonly now?: () => number } = {}): MemoryQ
     t.unref()
     timers.add(t)
   }
-  const isSuspended = (d: Destination) => {
-    const until = suspended.get(suspendKey(d))
-    if (until === undefined) return false
-    if (until !== null && until <= now()) {
-      suspended.delete(suspendKey(d))
-      return false
-    }
-    return true
-  }
+  const isSuspended = (d: Destination) =>
+    suspendKeysOf(d).some((k) => {
+      const until = suspended.get(k)
+      return until !== undefined && (until === null || until > now())
+    })
   const leasable = (e: Entry, at: number) =>
     !e.item.quarantined && (e.lease === null || e.lease.expiresAt <= at) && e.item.nextAttemptAt <= at
   const held = (lease: Lease): Entry => {
@@ -83,6 +84,8 @@ export function memoryQueue(opts: { readonly now?: () => number } = {}): MemoryQ
     (f.from === undefined || item.mailFrom.address === f.from) &&
     (f.rcpt === undefined || item.rcpts.some((r) => r.address.address === f.rcpt)) &&
     (f.olderThan === undefined || item.queuedAt < f.olderThan) &&
+    (f.campaign === undefined || item.destination.campaign === f.campaign) &&
+    (f.pool === undefined || item.destination.pool === f.pool) &&
     (f.state === undefined ||
       (f.state === 'quarantined'
         ? item.quarantined !== undefined
@@ -91,6 +94,21 @@ export function memoryQueue(opts: { readonly now?: () => number } = {}): MemoryQ
           : f.state === 'deferred'
             ? item.attempts > 0 && item.nextAttemptAt > at
             : leasable(e, at)))
+
+  /** Moves the matching queued items that are neither leased nor quarantined to `to(destination)`. */
+  const move = (filter: QueueFilter, to: (d: Destination) => Destination, due: boolean) => {
+    const at = now()
+    let n = 0
+    for (const e of items.values()) {
+      if (e.item.quarantined || (e.lease && e.lease.expiresAt > at) || !matches(e.item, filter, at, e)) continue
+      const destination = to(e.item.destination)
+      if (destKey(destination) === destKey(e.item.destination) && !due) continue
+      e.item = { ...e.item, destination, ...(due && { nextAttemptAt: Math.min(e.item.nextAttemptAt, at) }) }
+      n++
+      if (e.item.nextAttemptAt <= at) queueMicrotask(() => notify(e.item.destination))
+    }
+    return n
+  }
 
   const store: MemoryQueue = {
     name: 'memory',
@@ -104,8 +122,9 @@ export function memoryQueue(opts: { readonly now?: () => number } = {}): MemoryQ
       const body = Buffer.concat(chunks)
       const groups = new Map<string, { destination: Destination; rcpts: EnqueueRequest['rcpts'][number][] }>()
       for (const rcpt of req.rcpts) {
-        const key = destKey(rcpt.destination)
-        const g = groups.get(key) ?? { destination: rcpt.destination, rcpts: [] }
+        const destination = queuedDestination(rcpt.destination, req)
+        const key = destKey(destination)
+        const g = groups.get(key) ?? { destination, rcpts: [] }
         g.rcpts.push(rcpt)
         groups.set(key, g)
       }
@@ -231,12 +250,20 @@ export function memoryQueue(opts: { readonly now?: () => number } = {}): MemoryQ
       if (had) done.push(id)
       return had
     },
-    async suspend(destination, until) {
-      suspended.set(suspendKey(destination), until)
-      if (until === null) return
+    async suspend(target, until) {
+      const key = suspendKey(target)
+      if (until !== null && until <= now()) suspended.delete(key)
+      else suspended.set(key, until)
       for (const e of items.values()) {
-        if (suspendKey(e.item.destination) === suspendKey(destination)) wakeAt(e.item.destination, until)
+        if (suspendKeysOf(e.item.destination).includes(key)) wakeAt(e.item.destination, until ?? now())
       }
+    },
+    async rebind(filter, pool) {
+      return move(filter, (d) => withPool(d, pool), false)
+    },
+    async bounceMatching(filter, reason) {
+      checkBounceReason(reason)
+      return move(filter, (d) => bounceDestination(d, reason), true)
     },
     async stats(): Promise<QueueStats> {
       const byClass = new Map<TrafficClass, number>()

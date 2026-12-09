@@ -284,7 +284,8 @@ export class OutboundRunner {
 
   async #fill(d: Destination, key: string): Promise<void> {
     const s = this.#o.settings()
-    const shaper = this.#o.shaper?.() ?? null
+    // a bounce sends nothing, so it takes no room at the recipient's site
+    const shaper = d.lane === BOUNCE_LANE ? null : (this.#o.shaper?.() ?? null)
     const egress = shaper && {
       shaper,
       site: await shaper.sites.resolve(viaRelay(d, s), this.#abort.signal),
@@ -455,8 +456,14 @@ export class OutboundRunner {
     const pending = item.rcpts.filter(isPending)
     const all = (outcome: Outcome, reply: Reply): Ended[] => pending.map((rcpt) => ({ rcpt, outcome, reply }))
 
+    // an operator's bounce or a share the session declined: it fails before any plugin could still deliver it
+    if (item.destination.lane === BOUNCE_LANE) {
+      const reply = localReply(550, '5.3.0', item.destination.laneKey ?? 'Queuing declined')
+      return this.#finish(lease, attempt, all('bounced', reply), null, log)
+    }
+
     if (egress) {
-      const held = await this.#reserve(egress, item, signal)
+      const held = await this.#reserve(egress, attempt, log, signal)
       if ('waitMs' in held) {
         return this.#delay(lease, attempt, held.waitMs, pending, log, `shaping (${held.reason} at ${egress.site.id})`)
       }
@@ -539,9 +546,6 @@ export class OutboundRunner {
     log: Logger,
     signal: AbortSignal,
   ): Promise<{ hosts: readonly MxHost[]; relay: boolean } | { failure: RouteFailure }> {
-    // a share the session could not hand on after another share took the message: its recipients bounce
-    if (dest.lane === BOUNCE_LANE)
-      return { failure: { permanent: true, reply: localReply(550, '5.3.0', dest.laneKey ?? 'Queuing declined') } }
     if (dest.relay) {
       const auth = settings.relay?.host === dest.relay.host ? settings.relay.auth : undefined
       const host: MxHost = {
@@ -624,15 +628,25 @@ export class OutboundRunner {
     return { policy, hosts: filtered.hosts }
   }
 
-  /** Picks the item's egress pool and a source with room; the item's lease no longer counts as held. */
-  async #reserve(egress: Egress, item: QueueItem, signal: AbortSignal) {
+  /**
+   * Picks the item's egress pool (the default choice, then `select_egress`) and a source with room; the item's lease
+   * no longer counts as held.
+   */
+  async #reserve(egress: Egress, attempt: DeliveryAttempt, log: Logger, signal: AbortSignal) {
+    const item = attempt.item
     try {
       const name = egress.shaper.shaping.poolSelection.header
       const header =
         name && item.origin.auth !== null
           ? headerValue(await readHeaderBlock(await this.#o.store.body(item.id, signal)), name)
           : null
-      return egress.shaper.reserve(egress.site, item, egress.shaper.pool(item, header))
+      const chosen = egress.shaper.pool(item, header)
+      let pool = (await this.#o.kernel.transform('select_egress', attempt, chosen)).value
+      if (!egress.shaper.shaping.pools.has(pool)) {
+        log.warn(`select_egress named pool '${pool}', which the shaping rules do not define; using '${chosen}'`)
+        pool = chosen
+      }
+      return egress.shaper.reserve(egress.site, item, pool)
     } finally {
       egress.shaper.hold(egress.site, -1)
     }

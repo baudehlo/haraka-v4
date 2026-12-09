@@ -77,7 +77,25 @@ CREATE TABLE leases (
 CREATE INDEX leases_expiry ON leases (expires_at ASC);
 `
 
-export const MIGRATIONS: readonly string[] = [SCHEMA_V1]
+/**
+ * Campaigns and egress pools: a destination's `campaign` and `pool` are columns of its `dests` row for the admin
+ * filters, and `suspended_groups` holds the suspensions of a campaign or a pool (`suspendKey`), with the campaign or
+ * pool to find the rows a resume wakes.
+ */
+export const SCHEMA_V2 = `
+ALTER TABLE dests ADD COLUMN campaign text;
+ALTER TABLE dests ADD COLUMN pool text;
+CREATE INDEX dests_campaign ON dests (campaign ASC) WHERE campaign IS NOT NULL;
+CREATE INDEX dests_pool ON dests (pool ASC) WHERE pool IS NOT NULL;
+CREATE TABLE suspended_groups (
+  key text PRIMARY KEY,
+  campaign text,
+  pool text,
+  until bigint
+);
+`
+
+export const MIGRATIONS: readonly string[] = [SCHEMA_V1, SCHEMA_V2]
 export const SCHEMA_VERSION = MIGRATIONS.length
 
 /** A schema name that needs no quoting: it comes from config. */

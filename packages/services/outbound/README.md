@@ -34,10 +34,13 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
   resolver), REQUIRETLS (5.7.30), `TLS-Required: No` waiver.
 - TLS-RPT: collects RFC 8460 results and, when enabled, sends daily reports by HTTPS POST or mail (gzip).
 - Smarthost (`[relay]`): host, port, AUTH, LMTP, implicit TLS.
-- Hooks: `send_email`, `route`, `get_mx`, `tls_policy`, `deferred`, `bounce`, `delivered`, `delayed`, with one
-  terminal event per recipient per attempt. `deferred` may `discard`, or `tempfail` with `retryAfter` to set the next
-  attempt; `bounce` runs before the DSN is queued and `discard` sends none. An MX with `lmtp` is delivered by the
-  `lmtp` transport.
+- Hooks: `send_email`, `route`, `get_mx`, `tls_policy`, `select_egress`, `deferred`, `bounce`, `delivered`,
+  `delayed`, with one terminal event per recipient per attempt. `deferred` may `discard`, or `tempfail` with
+  `retryAfter` to set the next attempt; `bounce` runs before the DSN is queued and `discard` sends none. An MX with
+  `lmtp` is delivered by the `lmtp` transport.
+- An item in the bounce lane (an operator's `bounceMatching`, or a share the session declined) bounces every pending
+  recipient with `550 5.3.0 <reason>` before `send_email` or shaping: the `bounce` hook and DSNs run as for any
+  permanent failure.
 - DKIM signing: the native `dkim_sign` plugin on `queue_outbound` signs for the From domain (else the envelope
   sender's) with every key of that domain: RSA-SHA256 and Ed25519-SHA256, simple/relaxed, oversigning, `x=`; keys from
   `dkimKeyStoreRef` or `config/dkim/<domain>/<selector>.pem`.
@@ -119,8 +122,10 @@ extra DNS lookup. On, it adds limits per **egress path**, an (egress source, MX 
   failed MX lookup is `domain:<name>`. Sites are cached for the MX TTL (1 min – 1 h, 50k domains).
 - **Egress sources and pools**: a source is a local address with its EHLO name (its PTR), optional warm-up schedule;
   a pool is a weighted list of sources, picked in smooth weighted rotation among those with room now. An item's pool
-  comes from the pool header (authenticated senders only; the header is removed before delivery), its tenant, its
-  sender's domain, its recipient domain, else `default`. Without sources there is one, `default`, with the system's
+  is the one it is bound to (`Destination.pool`: bulk-inject's `pool`, or `rebind`), else the pool header
+  (authenticated senders only; the header is removed before delivery), else `pool_selection` by its campaign, tenant,
+  sender's domain and recipient domain, else `default`. A `select_egress` plugin sees that choice and may name another
+  pool; a name the rules do not define keeps the choice. Without sources there is one, `default`, with the system's
   address and `main.me`.
 - **Limits per path**: `max_connections` (one source to the site), `max_site_connections` (all sources),
   `max_connection_rate`, `max_message_rate` (token buckets; `100/s`, `10/min`, `5000/h`, `500/day`, bursting at most one
@@ -166,6 +171,7 @@ pools:
   bulk: [{ source: ip1, weight: 1 }, { source: ip2, weight: 3 }]
 pool_selection:
   header: X-Haraka-Pool
+  campaigns: { dec-promo: bulk }
   tenants: { acme: bulk }
   sender_domains: { news.example.com: bulk }
 ```

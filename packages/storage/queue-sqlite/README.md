@@ -20,7 +20,8 @@ server uses it when `queue.ini [main] store = sqlite`; the file queue stays the 
 - Durability: `synchronous = NORMAL`, and the WAL is fsynced off the event loop before `enqueue`, `complete`, `defer`
   and the other outcome calls resolve; concurrent callers share one fsync (group commit). A body is durable in the
   blob store before its row commits.
-- `suspend`, `retryNow`, `list`, `get`, `remove`, `quarantine` and `stats` for the admin API. `ready()` and `stats()`
+- `suspend` (a domain, a campaign or a pool), `rebind`, `bounceMatching`, `retryNow`, `list`, `get`, `remove`,
+  `quarantine` and `stats` for the admin API. `ready()` and `stats()`
   read per-destination counters that triggers keep, so they cost the number of destinations, not of items.
 
 ## Schema
@@ -39,7 +40,10 @@ server uses it when `queue.ini [main] store = sqlite`; the file queue stays the 
 - `bodies`: how many items share a body blob (the items one enqueue splits per destination). The blob is deleted after
   the last of them is gone and that deletion is durable. Each blob starts with 16 random bytes, so no two enqueues
   share one (blob ids are content hashes); `body()` skips them.
-- `suspended`: per class and domain, read by every process.
+- `dests.campaign` and `dests.pool` (schema 2): the campaign and pool filters match `dests` rows, as the domain
+  filter does. `rebind` and `bounceMatching` move items to another `dests` row.
+- `suspended`: per class and domain; `suspended_groups`: per campaign or pool (`suspendKey`). Both are read by every
+  process.
 - Schema versions are `PRAGMA user_version`; a newer file is refused (`QUEUE_CORRUPT`).
 
 ## Public API

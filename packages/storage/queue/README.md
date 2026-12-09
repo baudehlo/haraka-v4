@@ -7,7 +7,7 @@ deliver step lease from it.
 ## What it does
 
 - Defines `QueueStore`: durable `enqueue` before the 250, per-destination `lease`/`ready`, `complete`/`defer`/
-  `release`/`quarantine`, the admin calls (`get`, `list`, `retryNow`, `remove`, `suspend`, `stats`) and `onReady`
+  `release`/`quarantine`, the admin calls (`get`, `list`, `retryNow`, `remove`, `suspend`, `rebind`, `bounceMatching`, `stats`) and `onReady`
   wake-ups. The contract (durability, leases, terminal events, no loss and no duplicates across crashes) is TSDoc on
   the interface.
 - Optional `hint(target)` for stores several processes share: a wake-up from outside (a change feed). `hintQueue(store,
@@ -33,6 +33,13 @@ deliver step lease from it.
   watch. Admin calls read the whole directory. A dead worker's items wait for its restart (the supervisor restarts the
   same index).
 - `holdUntil` on an item keeps it from being leased before that time.
+- Campaigns and egress pools: the store copies the request's `tenant`, `campaign` and `pool` into each item's
+  `Destination` (`queuedDestination`), so each tenant, campaign and pool of a domain is a ready queue of its own: the
+  scheduler shares a busy domain out between them. `QueueFilter` takes `campaign` and `pool`; `suspend` takes a domain,
+  a tenant's campaign or a pool (`SuspendTarget`); `rebind(filter, pool)` moves queued items to another pool (null
+  unbinds them); `bounceMatching(filter, reason)` moves them to the bounce lane, due now, so outbound bounces each
+  pending recipient with a DSN as for a permanent failure. Leased and quarantined items are left as they are, and a
+  suspension holds a bounce until it ends. The reason is one line of printable text, 1 to 512 characters.
 - `haraka:queue:queued` (`QueueChannels`): every store publishes the items of an `enqueue` once durable, with the
   message's `Message-ID` (`queuedEvents`, `messageIdOf`); without a subscriber the body is not watched.
 
@@ -60,8 +67,11 @@ Each file is a 4-byte big-endian header length, a JSON header, then the raw mess
 - `createFsQueueStore(options)`, `FsQueueStore`, `FsQueueStoreOptions` (`dir`, `host`, `clock`, `log`, `fsync`,
   `onAttemptEnd`, `commitMs` 5 min, `watch`, `exclusive`, `partition`, `rescanMs` 30 s, `tmpMaxAgeMs` 1 h);
   `partitionOf(id, count)`; `makeAddress` (the core `Address` over plain fields, for stores that keep items as data).
+- Campaign and pool helpers: `queuedDestination`, `withPool`, `bounceDestination`, `checkBounceReason`,
+  `suspendKey`, `suspendKeysOf`; `campaignOf(item)` and `poolOf(item)` also read the `bulk_inject` notes of items
+  queued before campaign and pool were fields.
 - Types: `QueueStore`, `QueueItem`, `EnqueueRequest`, `Destination`, `TrafficClass` (`remote`, `local`, `dsn`,
-  `report`), `QueueRecipient`, `Lease`, `QueueFilter`, `QueueStats`, `QueueErrorCode`, `TlsPolicy`,
+  `report`), `QueueRecipient`, `Lease`, `QueueFilter`, `SuspendTarget`, `QueueStats`, `QueueErrorCode`, `TlsPolicy`,
   `TlsFailureType`, `MxHost`, `DeliveryReport`, `AttemptEnd`, `OutboundTransport`, `OutboundOptions`,
   `V3QueueFileName`.
 - Local delivery seam: `recipientCheckRef`, `directDeliverRef` (`DirectDeliverHandle`),
@@ -72,7 +82,7 @@ Each file is a 4-byte big-endian header length, a JSON header, then the raw mess
   `deliveryLogContext(item)`.
 - SRS (Shevek/Mail::SRS): `srsForward`, `srsReverse`, `srsLookup`, `SrsOptions`.
 - `OutboundHooks`: the v3 hooks `pre_send_trans_email`, `send_email`, `get_mx`, `deferred`, `bounce`, `delivered`,
-  and the new `route`, `tls_policy`, `delayed`. `bounce` is a decide hook (`discard`: no DSN); `deferred`
+  and the new `route`, `tls_policy`, `select_egress`, `delayed`. `bounce` is a decide hook (`discard`: no DSN); `deferred`
   allows `discard` and `tempfail` with `retryAfter`.
 
 ## Configuration

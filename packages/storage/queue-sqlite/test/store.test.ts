@@ -8,7 +8,13 @@ import { createLogger, type QueueId } from '@haraka/core'
 import type { Destination, QueueItem } from '@haraka/queue'
 import { waitFor } from '@haraka/testing'
 import { delivered, EventLog, readBody, remote, request, testClock } from '../../../../conformance/server/queue/kit.ts'
-import { createSqliteQueueStore, destKey, SCHEMA_VERSION, type SqliteQueueStoreOptions } from '../src/index.ts'
+import {
+  createSqliteQueueStore,
+  destKey,
+  MIGRATIONS,
+  SCHEMA_VERSION,
+  type SqliteQueueStoreOptions,
+} from '../src/index.ts'
 import { checkQueueDb } from './fixtures/check.ts'
 
 async function withDir(fn: (dir: string) => Promise<void>): Promise<void> {
@@ -166,6 +172,38 @@ test('a newer schema is refused', async () =>
     await assert.rejects(store.opened, { code: 'QUEUE_CORRUPT' })
     await assert.rejects(store.stats(), { code: 'QUEUE_CORRUPT' })
     await store.close()
+  }))
+
+test('a version 1 file is migrated: its items stay queued, and new ones carry their campaign and pool', async () =>
+  withDir(async (dir) => {
+    const db = new DatabaseSync(path.join(dir, 'queue.sqlite'))
+    db.exec(MIGRATIONS[0] as string)
+    db.exec('PRAGMA user_version = 1')
+    const data = JSON.stringify({
+      mailFrom: { address: '', user: null, host: null, original: '' },
+      rcpts: [],
+      notes: {},
+    })
+    db.prepare(
+      `INSERT INTO dests (key, class, domain, data) VALUES ('remote|x.example|smtp|', 'remote', 'x.example', ?)`,
+    ).run(JSON.stringify(remote('x.example')))
+    db.prepare(`INSERT INTO items (id, dest_id, state, next_at, priority, queued_at, attempts, size, body, data)
+      SELECT 'old.1', id, 0, 0, 0, 0, 0, 0, 'b', ? FROM dests`).run(data)
+    db.close()
+    const store = await open({ dir })
+    try {
+      const [item] = await store.enqueue(request({ rcpts: ['a@x.example'], campaign: 'promo', pool: 'bulk' }))
+      assert.deepEqual(
+        (await store.list({ campaign: 'promo', pool: 'bulk' }, { limit: 10 })).items.map((i) => i.id),
+        [(item as QueueItem).id],
+      )
+      assert.deepEqual(
+        (await store.lease(remote('x.example'), 10, 60_000)).map((l) => l.item.id),
+        ['old.1'],
+      )
+    } finally {
+      await store.close()
+    }
   }))
 
 test('a failed migration is rolled back', async () =>

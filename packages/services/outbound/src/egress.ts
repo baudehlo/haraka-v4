@@ -1,12 +1,14 @@
-import type { QueueItem } from '@haraka/queue'
+import { campaignOf, poolOf, type QueueItem } from '@haraka/queue'
 import type { EgressSource, PoolMember, PoolSelection, WarmupStep } from './shaping.ts'
 
 const HOUR = 3_600_000
 const DAY = 86_400_000
 
 /**
- * The egress pool for an item: a header naming the pool (authenticated senders only: anyone else could pick an
- * operator's best-reputation IPs), else its tenant, its sender's domain, its recipient domain, else the default.
+ * The egress pool for an item: the pool it is bound to (`Destination.pool`, set by injection or rebind), else a
+ * header naming the pool (authenticated senders only: anyone else could pick an operator's best-reputation IPs), else
+ * its campaign, its tenant, its sender's domain, its recipient domain, else the default. A name the rules do not
+ * define is passed over.
  */
 export function choosePool(
   sel: PoolSelection,
@@ -14,9 +16,13 @@ export function choosePool(
   item: QueueItem,
   header: string | null,
 ): string {
+  const bound = poolOf(item)
+  if (bound !== null && pools.has(bound)) return bound
   const named = header?.trim()
   if (named && item.origin.auth !== null && pools.has(named)) return named
+  const campaign = campaignOf(item)
   return (
+    (campaign !== null ? sel.campaigns.get(campaign) : undefined) ??
     (item.tenant !== null ? sel.tenants.get(item.tenant) : undefined) ??
     (item.mailFrom.host ? sel.senderDomains.get(item.mailFrom.host.toLowerCase()) : undefined) ??
     sel.domains.get(item.destination.domain.toLowerCase()) ??
