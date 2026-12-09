@@ -92,28 +92,75 @@ test('a server out of connection slots makes the store wait for one, not fail', 
     }
   }))
 
-test('a store refused a connection holds fewer, so another process gets one within a second or two', async () =>
+test('a store refused a connection keeps half the connections it has, so another process gets one', async () =>
   withQueue(async (ref) => {
-    // two processes sharing a role allowed two connections: a burst takes both for one, then it keeps one busy
+    // two processes sharing a role allowed two connections
     const role = ref.schema.replace(/^/, 'r_')
     await sql(ref, `CREATE ROLE ${role} LOGIN PASSWORD 'pw' CONNECTION LIMIT 2`)
     await sql(ref, `GRANT CREATE ON DATABASE ${new URL(ref.url).pathname.slice(1) || 'postgres'} TO ${role}`)
     const url = new URL(ref.url)
     url.username = role
     url.password = 'pw'
-    const busy = await open({ ...ref, url: url.href }, { pool: { max: 8 }, log: logTo([]) })
+    // while closed, a new client connects only when the test lets it go: it is still connecting when another is refused
+    const gate = { closed: false, waiting: [] as (() => Promise<Error | null>)[] }
+    class GatedClient extends pg.Client {
+      override connect(): Promise<pg.Client>
+      override connect(callback: (err: Error) => void): void
+      override connect(callback?: (err: Error) => void): Promise<pg.Client> | undefined {
+        if (!callback) return super.connect()
+        if (!gate.closed) return void super.connect(callback)
+        gate.waiting.push(
+          () =>
+            new Promise((resolve) =>
+              super.connect((err: Error) => {
+                callback(err)
+                resolve(err)
+              }),
+            ),
+        )
+      }
+    }
+    const connections = async () =>
+      (await sql<{ n: number }>(ref, 'SELECT count(*)::int AS n FROM pg_stat_activity WHERE usename = $1', [role]))[0]
+        ?.n ?? 0
+    const openGate = async () => {
+      gate.closed = false
+      for (const go of gate.waiting.splice(0)) await go()
+    }
+    const lines: string[] = []
+    // a busy process: no client of its pool is idle long enough to close
+    const busy = await open(
+      { ...ref, url: url.href },
+      { pool: { max: 5, idleTimeoutMillis: 0, Client: GatedClient }, log: logTo(lines) },
+    )
+    const lock = new pg.Client({ connectionString: ref.url, options: `-c search_path=${ref.schema}` })
+    let calls: Promise<unknown>[] = []
     let polling = true
     let poller: Promise<void> | undefined
     try {
-      await Promise.all(Array.from({ length: 24 }, (_, i) => busy.enqueue(request({ rcpts: [`u${i}@x.example`] }))))
+      await lock.connect()
+      await lock.query('BEGIN')
+      await lock.query('LOCK TABLE items')
+      // each call holds its connection while it waits for the lock; the pool connects new clients one at a time until
+      // the server refuses one, and two more are still connecting then
+      gate.closed = true
+      calls = Array.from({ length: 5 }, () => busy.stats())
+      for (let refused = null; !refused; ) refused = await (await waitFor(() => gate.waiting.shift(), 'a new client'))()
+      await waitFor(() => lines.some((l) => /refused a connection/.test(l)), 'the refusal')
+      await lock.query('COMMIT')
+      await waitFor(async () => (await connections()) < 2, 'the store to give a connection back')
+      // the clients still connecting take the slot the store gave back: a pool that counted them in its cap keeps both
+      await openGate()
+      await Promise.all(calls)
       poller = (async () => {
         while (polling) await busy.stats()
       })()
-      const started = performance.now()
       const other = await open({ ...ref, url: url.href }, { log: logTo([]) })
-      assert.ok(performance.now() - started < 5000, 'waited for a client the other store kept')
       await other.close()
     } finally {
+      await lock.end()
+      await openGate()
+      await Promise.allSettled(calls)
       polling = false
       await poller
       await busy.close()
