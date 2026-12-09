@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(docs): HTML benchmark pages with SVG charts
+- feat(tools): add npm run bench:html
 - refactor(lanes): queue hooks take whole message
 - feat(lanes): add set_lane after RCPT
 - docs: bulk benchmark final run, 2-16 workers
