@@ -75,7 +75,8 @@ One JSON object per recipient and event; `v` changes only when a field is rename
   replays). With `gzip` the body goes gzipped with `Content-Encoding: gzip`; the signature still covers the NDJSON
   text. Any 2xx acknowledges. The URL must be `https`. The request goes through `@haraka/core/public-net`: it
   reaches only public addresses, checked on the address connected to (so DNS rebinding cannot pass), and a redirect
-  is a failure; `allow` opens CIDRs for a collector on the LAN.
+  is a failure; `allow` opens CIDRs for a collector on the LAN. Batches share a kept-alive connection; an answer
+  body past 64 KiB is dropped with its connection.
 - **S3** (`[s3] bucket`): one object per batch, `<prefix><yyyy>/<mm>/<dd>/<first event id>-<count>.ndjson.gz`,
   gzipped with `Content-Encoding: gzip` (`gzip = false`: `.ndjson`, plain). The key is made from the batch, so a batch
   sent again overwrites its own object.

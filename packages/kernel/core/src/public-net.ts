@@ -141,6 +141,17 @@ export function publicLookup(allow?: net.BlockList): LookupFunction {
 export interface PublicFetchOptions {
   /** CIDRs reachable although not public (an operator's own push relay on the LAN, tests on loopback). */
   readonly allow?: net.BlockList
+  /** A `publicAgent` to reuse connections; without one each request opens its own. */
+  readonly agent?: http.Agent
+}
+
+/**
+ * A keep-alive agent for repeated `publicFetch` calls to one URL's origin. Every connection it opens resolves through
+ * `publicLookup`, so the check still runs on each address connected to; a reused connection is one already checked.
+ */
+export function publicAgent(url: string | URL, allow?: net.BlockList): http.Agent {
+  const lib = new URL(url).protocol === 'https:' ? https : http
+  return new lib.Agent({ keepAlive: true, lookup: publicLookup(allow) })
 }
 
 /** What the guarded sites send: a method, headers, a byte or text body, a signal. */
@@ -173,7 +184,7 @@ export function publicFetch(url: string | URL, init: PublicRequestInit = {}, opt
         method: init.method ?? 'GET',
         headers: init.headers,
         lookup: publicLookup(opts.allow),
-        agent: false,
+        agent: opts.agent ?? false,
         ...(init.signal ? { signal: init.signal } : {}),
       },
       (res) => {

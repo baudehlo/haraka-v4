@@ -43,8 +43,8 @@ interface Received {
   readonly body: string
 }
 
-/** An HTTP receiver on loopback answering `status()` and keeping every request. */
-async function receiver(status: () => number = () => 200, location?: string) {
+/** An HTTP receiver on loopback answering `status()` (and `answer`) and keeping every request. */
+async function receiver(status: () => number = () => 200, location?: string, answer = '') {
   const got: Received[] = []
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = []
@@ -58,12 +58,24 @@ async function receiver(status: () => number = () => 200, location?: string) {
         raw,
         body: raw.toString(),
       })
-      res.writeHead(status(), location ? { location } : {}).end()
+      res.writeHead(status(), location ? { location } : {}).end(answer)
     })
   })
+  const sockets = new Set<string>()
+  server.on('request', (req) => sockets.add(`${req.socket.remotePort}`))
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const port = (server.address() as AddressInfo).port
-  return { got, port, close: () => new Promise<void>((resolve) => server.close(() => resolve())) }
+  return {
+    got,
+    port,
+    /** Client ports the requests came from: one per connection. */
+    sockets,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve())
+        server.closeAllConnections()
+      }),
+  }
 }
 
 describe('webhook sink', () => {
@@ -141,6 +153,65 @@ describe('webhook sink', () => {
       await assert.rejects(sink.send(batch(1), new AbortController().signal), { code: 'NON_PUBLIC_ADDRESS' }, url)
     }
     assert.equal(r.got.length, before)
+  })
+
+  it('sends batch after batch over one kept-alive connection', async () => {
+    const keep = await receiver(() => 200)
+    try {
+      const sink = webhookSink({
+        name: 'webhook',
+        url: `http://127.0.0.1:${keep.port}/`,
+        secret: null,
+        timeoutMs: 5000,
+        allow: loopback,
+      })
+      for (const n of [1, 2, 3]) await sink.send(batch(n), new AbortController().signal)
+      await sink.close?.()
+      assert.deepEqual([keep.got.length, keep.sockets.size], [3, 1])
+    } finally {
+      await keep.close()
+    }
+  })
+
+  it('reads a short answer to its end and drops a long one with its connection', async () => {
+    for (const [answer, sockets] of [
+      ['ok', 1],
+      ['x'.repeat(1024 * 1024), 2],
+    ] as const) {
+      const keep = await receiver(() => 200, undefined, answer)
+      try {
+        const sink = webhookSink({
+          name: 'webhook',
+          url: `http://127.0.0.1:${keep.port}/`,
+          secret: null,
+          timeoutMs: 5000,
+          allow: loopback,
+        })
+        for (const n of [1, 2]) await sink.send(batch(n), new AbortController().signal)
+        await sink.close?.()
+        assert.deepEqual([keep.got.length, keep.sockets.size], [2, sockets])
+      } finally {
+        await keep.close()
+      }
+    }
+  })
+
+  it('SSRF guard: a kept-alive connection is opened only to an allowed address', async () => {
+    const keep = await receiver(() => 200)
+    try {
+      const sink = webhookSink({
+        name: 'webhook',
+        url: `http://localhost:${keep.port}/`,
+        secret: null,
+        timeoutMs: 5000,
+      })
+      for (const n of [1, 2])
+        await assert.rejects(sink.send(batch(n), new AbortController().signal), { code: 'NON_PUBLIC_ADDRESS' })
+      await sink.close?.()
+      assert.equal(keep.got.length, 0)
+    } finally {
+      await keep.close()
+    }
   })
 
   it('SSRF guard: a redirect is not followed and fails the batch', async () => {

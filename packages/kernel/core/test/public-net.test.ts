@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import http from 'node:http'
+import https from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import { HarakaError } from '../src/errors.ts'
@@ -7,6 +8,7 @@ import {
   addressList,
   inAddressList,
   isPublicAddress,
+  publicAgent,
   publicFetch,
   publicLookup,
   publicOnly,
@@ -159,6 +161,28 @@ describe('publicFetch', () => {
     const empty = await publicFetch(`http://localhost:${(server.address() as AddressInfo).port}/empty`, {}, loopback)
     assert.equal(empty.status, 204)
     assert.equal(empty.body, null)
+  })
+
+  it('a publicAgent reuses one connection, and opens none to a name of a non-public host', async () => {
+    const connections: string[] = []
+    const count = (socket: { remotePort?: number }) => connections.push(String(socket.remotePort))
+    server.on('connection', count)
+    const agent = publicAgent(base, loopback.allow)
+    const guarded = publicAgent(base)
+    try {
+      for (const body of ['a', 'b']) {
+        const res = await publicFetch(`${base}/post`, { method: 'POST', body }, { ...loopback, agent })
+        assert.equal(await res.text(), `POST:${body}`)
+      }
+      const port = (server.address() as AddressInfo).port
+      await assert.rejects(publicFetch(`http://localhost:${port}/a`, {}, { agent: guarded }), refused)
+      assert.equal(connections.length, 1)
+      assert.equal(publicAgent('https://example.com/') instanceof https.Agent, true)
+    } finally {
+      server.off('connection', count)
+      agent.destroy()
+      guarded.destroy()
+    }
   })
 
   it('aborts with the signal', async () => {
