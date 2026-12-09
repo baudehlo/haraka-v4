@@ -19,12 +19,6 @@ The plan: prereleases go to the `next` dist-tag, and `latest` moves to v4 at 4.0
 
 - Decides: Matt Simerson, with Matt.
 
-### Moving v4 into haraka/Haraka on a `v4` branch
-
-- History: keep this repo's history, or squash into one commit.
-- Agent rules: sync the org-wide `AGENTS.md`, or keep v4's own section in that repo.
-- Decides: Matt, with Matt Simerson.
-
 ### v4 built-ins that duplicate haraka org repos
 
 Before the move to haraka/Haraka, decide per overlap whether v4 keeps its own implementation (an installed

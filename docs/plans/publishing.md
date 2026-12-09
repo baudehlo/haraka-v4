@@ -77,6 +77,14 @@ A version with a prerelease part (`4.0.0-alpha.1`) goes to the `next` dist-tag; 
 that, a v3 release must set the publish workflow's `tag` input (for example `v3`), or it moves `latest` back to v3.
 Open questions for npm: [OPEN-QUESTIONS.md](../OPEN-QUESTIONS.md).
 
+## Moving into haraka/Haraka
+
+- The `v4` branch starts as one squashed commit of this repo's `main`. The full history stays in baudehlo/haraka-v4.
+- The org's synced `AGENTS.md` replaces v4's root file. v4's own rules (TypeScript, ESM, Node, coverage, docs process,
+  code graph) move to `packages/AGENTS.md`, the package-level file the org file defers to, and the root `CLAUDE.md`
+  points at both.
+- haraka/.github#9 merges first: the release workflow needs its `workspaces` and `tag` inputs.
+
 ## Before the first release
 
 - [x] Separate the suite from the `haraka` package: the store, local delivery, IMAP and DAV wiring and the suite's CLI
