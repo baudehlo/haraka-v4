@@ -12,7 +12,8 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
   no-referrer, COOP/CORP and Permissions-Policy; refuses path traversal; in a repository checkout builds the app at
   start when `ui-dist/` is missing or older than the app's sources (esbuild), into a sibling directory swapped in by
   rename; when that build fails (the server cannot write to the checkout) the health detail and the 503 say what to
-  run as which user (`haraka quickstart` builds the apps beforehand for the user running it).
+  run as which user (`haraka quickstart` builds the apps beforehand for the user running it). The published package
+  ships the app built (`npm run build` runs `build:ui`).
 - JMAP client: session, per-microtask batching split by `maxCallsInRequest`, back-references, upload/download, push
   over EventSource with reconnect and resync through `/changes` and `/queryChanges`; a stream silent for two pings,
   or still open when Safari shows the page again (back-forward cache, tab switch), reconnects at once. A start

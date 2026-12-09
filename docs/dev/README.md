@@ -9,7 +9,7 @@ test:coverage, build.
 | `test:coverage`, `test:coverage:lcov`                           | the coverage gate (below); both write `coverage/lcov.info`           |
 | `lint`, `format:check`, `format`                                | Biome lint, Biome format check, fix both                             |
 | `typecheck`                                                     | `tsc --noEmit`                                                       |
-| `build`                                                         | `.js` + `.d.ts` into each package's `dist/`, then imports each entry |
+| `build`                                                         | `.js` + `.d.ts` into each package's `dist/`, a package's `build:ui` app into `ui-dist/`, then imports each entry |
 | `licences`, `licences:update`                                   | the licence gate (below)                                             |
 | `bench:setup`, `bench`, `bench:micro`                           | benchmarks (below)                                                   |
 | `conformance:crash`, `conformance:imaptest`, `conformance:diff` | conformance runners (below)                                          |

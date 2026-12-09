@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
+import { usageFor } from './usage.ts'
 import type { V3Io } from './v3-cli.ts'
 
 const PLUGIN_USAGE = `usage: haraka -p <name> [options]
@@ -281,7 +282,7 @@ export function scaffoldPlugin(opts: ScaffoldPluginOptions, io: Pick<V3Io, 'out'
 }
 
 /** CLI entry for `haraka -p <name>` / `--plugin <name>`. */
-export function runPluginCli(argv: readonly string[], io: Pick<V3Io, 'out' | 'err'>): number {
+export function runPluginCli(argv: readonly string[], io: Pick<V3Io, 'command' | 'out' | 'err'>): number {
   let values: {
     plugin?: string[]
     config?: string
@@ -307,16 +308,16 @@ export function runPluginCli(argv: readonly string[], io: Pick<V3Io, 'out' | 'er
     })
     values = parsed.values
   } catch (err) {
-    io.err(`error: ${(err as Error).message}\n${PLUGIN_USAGE}\n`)
+    io.err(`error: ${(err as Error).message}\n${usageFor(io, PLUGIN_USAGE)}\n`)
     return 2
   }
   if (values.help) {
-    io.out(`${PLUGIN_USAGE}\n`)
+    io.out(`${usageFor(io, PLUGIN_USAGE)}\n`)
     return 0
   }
   const names = values.plugin ?? []
   if (names.length === 0) {
-    io.err(`error: -p / --plugin requires a plugin name\n${PLUGIN_USAGE}\n`)
+    io.err(`error: -p / --plugin requires a plugin name\n${usageFor(io, PLUGIN_USAGE)}\n`)
     return 2
   }
   const baseDir = path.resolve(values.configs ?? values.config ?? '.')

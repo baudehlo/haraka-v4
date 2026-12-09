@@ -47,7 +47,8 @@ haraka store export <login> [-c <dir>]          export a principal's mailbox to 
 haraka quickstart <domain>      write a working suite install (@haraka/bundle)
 ```
 
-and every command of `haraka`, with the same `-c`, `HARAKA` and exit codes. `npm i -g haraka-suite` installs the full
+and every command of `haraka`, with the same `-c`, `HARAKA` and exit codes; its usage texts name the command that ran
+(`haraka-suite …`). `npm i -g haraka-suite` installs the full
 server as the `haraka-suite` command; `haraka` is its dependency, pinned at the same version, and npm links no bin of a
 dependency in a global install. Installed globally next to it, `haraka` runs this CLI too: its bin finds a
 haraka-suite in the same `node_modules`. In a project, `npx haraka` and `npx haraka-suite` both run it;

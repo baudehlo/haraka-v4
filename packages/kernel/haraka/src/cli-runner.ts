@@ -16,6 +16,7 @@ import type { MimeBody, MimePart, MimeTree } from '@haraka/message-index'
 import { date_to_str } from '@haraka/utils'
 import { createServer } from './create-server.ts'
 import { definePlugin } from './define.ts'
+import { usageFor } from './usage.ts'
 import type { V3Io } from './v3-cli.ts'
 
 const BEFORE_PLUGIN = '__haraka_test_before'
@@ -44,7 +45,7 @@ options:
       --json                shorthand for --showformat json
   -h, --help                show this help`
 
-export interface TestCliIo extends Pick<V3Io, 'out' | 'err'> {
+export interface TestCliIo extends Pick<V3Io, 'command' | 'out' | 'err'> {
   readonly stdin?: () => Promise<Buffer>
 }
 
@@ -813,16 +814,16 @@ export async function runTestCli(argv: readonly string[], io: TestCliIo): Promis
     })
     values = parsed.values
   } catch (err) {
-    io.err(`error: ${(err as Error).message}\n${TEST_USAGE}\n`)
+    io.err(`error: ${(err as Error).message}\n${usageFor(io, TEST_USAGE)}\n`)
     return 2
   }
   if (values.help) {
-    io.out(`${TEST_USAGE}\n`)
+    io.out(`${usageFor(io, TEST_USAGE)}\n`)
     return 0
   }
   const plugins = splitList(values.test)
   if (plugins.length === 0) {
-    io.err(`error: -t / --test requires a plugin name (or 'all')\n${TEST_USAGE}\n`)
+    io.err(`error: -t / --test requires a plugin name (or 'all')\n${usageFor(io, TEST_USAGE)}\n`)
     return 2
   }
   const rawFormat = values.json ? 'json' : (values.showformat ?? 'text').toLowerCase()

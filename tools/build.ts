@@ -8,7 +8,8 @@ const tsc = path.resolve('node_modules/typescript/bin/tsc')
 
 /**
  * Emits .js + .d.ts into each workspace package's dist/ (published packages cannot ship .ts: Node will not strip types
- * under node_modules), then imports every emitted entry so a broken emit fails here.
+ * under node_modules), runs a package's `build:ui` script (the browser app it ships in ui-dist/), then imports every
+ * emitted entry so a broken emit fails here.
  */
 export async function build(dirs = workspaceDirs(), run: Runner = runInherit): Promise<string[]> {
   const failures: string[] = []
@@ -21,6 +22,9 @@ export async function build(dirs = workspaceDirs(), run: Runner = runInherit): P
       failures.push(`${name}: tsc failed`)
       continue
     }
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
+    if (scripts?.['build:ui'] && (await run('npm', ['run', 'build:ui', '--prefix', dir])) !== 0)
+      failures.push(`${name}: build:ui failed`)
     try {
       await import(pathToFileURL(path.resolve(dir, 'dist', 'index.js')).href)
     } catch (err) {

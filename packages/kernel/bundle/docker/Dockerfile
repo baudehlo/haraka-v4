@@ -9,9 +9,9 @@ COPY package.json package-lock.json tsconfig.json tsconfig.build.json ./
 COPY tools ./tools
 COPY packages ./packages
 COPY plugins ./plugins
-# esbuild builds the browser apps once, tsc compiles all workspace packages to dist/, and dist-stage rewrites
+# npm run build compiles all workspace packages to dist/ and builds the browser apps into ui-dist/; dist-stage rewrites
 # exports/bin to dist/*.js and strips src/ so the runtime image runs plain JS without runtime TypeScript stripping.
-RUN npm ci --no-audit --no-fund  && node packages/services/webmail/src/build.ts  && node packages/services/admin-ui/src/build.ts  && npm run build  && node tools/dist-stage.ts  && npm prune --omit=dev --no-audit --no-fund  && rm -rf tools tsconfig.json tsconfig.build.json packages/kernel/testing/haraka-test-fixtures
+RUN npm ci --no-audit --no-fund  && npm run build  && node tools/dist-stage.ts  && npm prune --omit=dev --no-audit --no-fund  && rm -rf tools tsconfig.json tsconfig.build.json packages/kernel/testing/haraka-test-fixtures
 
 FROM node:26-slim
 ENV NODE_ENV=production

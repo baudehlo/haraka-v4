@@ -69,10 +69,9 @@ their names. None of the new names is taken on npm.
   commands live in `haraka-suite` (`packages/kernel/suite`), which registers them.
 - [x] Check v3 parity for internal servers: the native `spf` skips private client IPs, as v3 did; DMARC then judges
   their mail on DKIM alone.
-- [x] Install the packed tarballs (built `dist/`) globally and in a project, and run `haraka` / `haraka-suite`
-  through quickstart (`test/npm-install.test.ts`).
+- [x] Install the packed tarballs (built `dist/` and the webmail and admin UI apps in `ui-dist/`) globally and in a
+  project, run `haraka` / `haraka-suite` through quickstart, and serve both apps (`test/npm-install.test.ts`).
 - [ ] Smoke-test the packed `haraka` with a v3 config dir and an npm plugin.
-- [ ] Package metadata (`files`, `repository`, `engines`, READMEs) and a release-ready CHANGELOG. The packed webmail
-  and admin UI lack their built apps (`ui-dist/`), so they answer 503.
+- [ ] Package metadata (`files`, `repository`, `engines`, READMEs) and a release-ready CHANGELOG.
 
 Related: [bulk outbound plan](bulk-outbound.md), [routing lanes](../reference/routing-lanes.md).
