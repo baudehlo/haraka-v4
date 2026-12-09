@@ -17,16 +17,16 @@ attempt.
 - Admin bans of an address or a CIDR range, `unban` (also forgets the address's failures and offences), `unlock`, and
   `list` of active bans.
 - Reads fail open: when the KV store is unreachable nothing is banned or locked, and a warning is logged.
-- Key-value stores: an in-memory store with TTLs (one process) and a RESP2 Redis/Valkey client (atomic increment with
-  TTL in one `EVAL`).
+- Key-value stores: an in-memory store with TTLs (one process) and Redis/Valkey over `@haraka/redis`, which reconnects
+  with backoff (atomic increment with TTL in one `EVAL`).
 
 ## Public API
 
 - `banServiceRef` (`ban.service`), `createBanService({ kv, log, clock?, config? })` → `BanService`: `isBanned(ip)`,
   `check(ip, username)`, `record(failure)`, `success(attempt)`, `ban(ipOrCidr, ms, reason)`, `unban`, `unlock`,
   `list`. It satisfies `@haraka/auth`'s `AuthThrottle` structurally.
-- `createMemoryKv(clock?, sweepMs?, maxEntries?)` (FIFO-evicted cap, default 100,000), `createRedisKv({ url | host, port, username?, password?, db?, log })`,
-  `redisEndpoint`.
+- `createMemoryKv(clock?, sweepMs?, maxEntries?)` (FIFO-evicted cap, default 100,000), `createRedisKv({ url | host, port, username?, password?, db?, log })`
+  (`redis://` only).
 - `banConfigShape`, `banConfigSchema`, `banConfigDefaults`.
 - Address helpers: `parseAddress`, `parseCidr`, `contains`, `banKey`, `cidrText`, `isSingleKey`; `formatDuration`,
   `systemClock`.
@@ -58,7 +58,7 @@ The KV store is chosen in `auth.ini [kv]` (see `@haraka/auth`).
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@haraka/config/schema`.
+- Depends on: `@haraka/core`, `@haraka/config/schema`, `@haraka/redis`.
 - Used by: `auth` (creates and provides it), `haraka` (SMTP connect check), `imap`, `pop3`.
 
 ## Tests
@@ -73,4 +73,4 @@ node --test 'plugins/ban/test/**/*.test.ts'   # redis-kv.test.ts starts and remo
   index keeps at most 10,000 entries. The `ranges` key has the same race, and there it decides the ban.
 - A failure recorded while the IP is already banned still counts toward the next, doubled ban.
 - `haraka:ban` diagnostics: each ban, lock, lift and refusal by scope (`ip`, `range`, `account`) and origin (`auto`, `manual`), for the metrics (docs/METRICS.md); a KV outage logs one warning per lookup.
-- One Redis endpoint: no Cluster, Sentinel or TLS.
+- One Redis endpoint: no Cluster, Sentinel or TLS (`rediss://` is refused).

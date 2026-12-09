@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import net from 'node:net'
 import { after, describe, it } from 'node:test'
-import { createRedisClient, RespError } from '../src/index.ts'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { closedPort, waitFor } from '@haraka/testing'
+import { createRedisClient, type RedisLog, RespError } from '../src/index.ts'
 import { lazyValkey } from '../../../../conformance/lib/valkey.ts'
 
 const container = lazyValkey('haraka-v4-t2s-valkey-client')
@@ -25,6 +27,19 @@ async function fakeServer(reply: string) {
     },
   }
 }
+
+/** a RedisLog collecting `level message` lines */
+function capturedLog() {
+  const lines: string[] = []
+  const log: RedisLog = {
+    info: (message) => lines.push(`info ${message}`),
+    warn: (message) => lines.push(`warn ${message}`),
+    error: (message, err) => lines.push(`error ${message}${err ? ` ${err.message}` : ''}`),
+  }
+  return { log, lines }
+}
+
+const notRespError = (pattern: RegExp) => (err: Error) => !(err instanceof RespError) && pattern.test(err.message)
 
 describe('redis client', () => {
   it('sends commands and matches their replies in order, pipelined', async () => {
@@ -62,11 +77,28 @@ describe('redis client', () => {
     await bad.close()
   })
 
+  it('runs no command behind a refused SELECT: it would land in database 0', async () => {
+    const { port, password } = await valkey()
+    const { log, lines } = capturedLog()
+    const bad = createRedisClient({ port, password, db: 99_999, logger: log })
+    const zero = createRedisClient({ port, password })
+    try {
+      await assert.rejects(bad.command(['SET', 'client:held', 'x']), notRespError(/DB index is out of range/))
+      assert.equal(await zero.command(['GET', 'client:held']), null)
+      assert.equal(lines.filter((l) => l.startsWith('error redis: handshake with')).length, 1)
+    } finally {
+      await Promise.all([bad.close(), zero.close()])
+    }
+  })
+
   it('fails every command on a wrong password with the AUTH error; without one, with NOAUTH', async () => {
     const { port } = await valkey()
-    const wrong = createRedisClient({ port, password: 'wrong' })
-    await assert.rejects(wrong.command(['PING']), /WRONGPASS|invalid username-password/)
+    const { log, lines } = capturedLog()
+    const wrong = createRedisClient({ port, password: 'wrong', db: 1, logger: log })
+    await assert.rejects(wrong.command(['PING']), notRespError(/WRONGPASS|invalid username-password/))
     await wrong.close()
+    assert.equal(lines.length, 1)
+    assert.match(lines[0] as string, /^error redis: handshake with 127\.0\.0\.1:\d+ failed: WRONGPASS/)
     const none = createRedisClient({ port })
     await assert.rejects(none.command(['PING']), /NOAUTH/)
     await none.close()
@@ -99,12 +131,102 @@ describe('redis client', () => {
   it('drops the connection on a protocol violation, failing its commands', async () => {
     const server = await fakeServer('?garbage\r\n')
     const c = createRedisClient({ port: server.port })
+    const { log, lines } = capturedLog()
+    const logged = createRedisClient({ port: server.port, logger: log })
     try {
+      await assert.rejects(c.command(['PING']), notRespError(/unexpected type byte/))
       await assert.rejects(c.command(['PING']), /unexpected type byte/)
-      await assert.rejects(c.command(['PING']), /unexpected type byte/)
+      assert.equal(server.sockets.length, 2)
+      await assert.rejects(logged.command(['PING']), /unexpected type byte/)
+      assert.ok(lines.some((l) => /^error redis: protocol error from .*unexpected type byte/.test(l)))
+    } finally {
+      await Promise.all([c.close(), logged.close()])
+      await server.stop()
+    }
+  })
+
+  it('drops the connection on an unrequested reply', async () => {
+    const server = await fakeServer('+OK\r\n+OK\r\n')
+    const { log, lines } = capturedLog()
+    const c = createRedisClient({ port: server.port, logger: log })
+    try {
+      assert.equal(await c.command(['PING']), 'OK')
+      await waitFor(() => lines.some((l) => l.startsWith('error redis: unexpected reply from')), 'the drop')
+      assert.equal(await c.command(['PING']), 'OK')
       assert.equal(server.sockets.length, 2)
     } finally {
       await c.close()
+      await server.stop()
+    }
+  })
+})
+
+describe('redis client with reconnect', () => {
+  it('reconnects with backoff; while down, commands fail at once; close stops the retries', async () => {
+    const port = await closedPort()
+    const { log, lines } = capturedLog()
+    const c = createRedisClient({ port, logger: log, logPrefix: 'kv', reconnect: { minDelayMs: 20, maxDelayMs: 40 } })
+    await assert.rejects(c.command(['PING']), /ECONNREFUSED/)
+    await assert.rejects(c.command(['PING']), /unreachable/)
+    await waitFor(() => lines.length >= 3, 'three retries')
+    assert.match(
+      lines[0] as string,
+      /^warn kv: connection to 127\.0\.0\.1:\d+ lost \(.*ECONNREFUSED.*\); retrying in 20ms$/,
+    )
+    assert.match(lines[1] as string, /retrying in 40ms$/)
+    assert.match(lines[2] as string, /retrying in 40ms$/)
+    await c.close()
+    const retries = lines.length
+    await sleep(100)
+    assert.equal(lines.length, retries)
+    await assert.rejects(c.command(['PING']), /redis client closed/)
+  })
+
+  it('connects at once and again after the server drops the connection', async () => {
+    const { port, password } = await valkey()
+    const { log, lines } = capturedLog()
+    const c = createRedisClient({ port, password, logger: log, reconnect: {} })
+    const killer = createRedisClient({ port, password })
+    try {
+      await waitFor(() => lines.includes(`info redis: connected to 127.0.0.1:${port}`), 'the connection')
+      const id = await c.command(['CLIENT', 'ID'])
+      await killer.command(['CLIENT', 'KILL', 'ID', String(id)])
+      await waitFor(() => lines.filter((l) => l.includes('connected to')).length === 2, 'the reconnect')
+      assert.ok(lines.some((l) => l.startsWith('warn redis: connection to') && l.endsWith('retrying in 100ms')))
+      assert.notEqual(await c.command(['CLIENT', 'ID']), id)
+    } finally {
+      await Promise.all([c.quit(), killer.close()])
+    }
+  })
+})
+
+describe('redis client quit', () => {
+  it('sends QUIT after the commands in flight', async () => {
+    const { port, password } = await valkey()
+    const c = createRedisClient({ port, password })
+    const other = createRedisClient({ port, password })
+    try {
+      await c.command(['DEL', 'client:quit'])
+      const last = c.command(['SET', 'client:quit', 'last'])
+      await c.quit()
+      assert.equal(await last, 'OK')
+      assert.equal(await other.command(['GET', 'client:quit']), 'last')
+      await assert.rejects(c.command(['PING']), /redis client closed/)
+      await c.quit()
+    } finally {
+      await other.close()
+    }
+  })
+
+  it('closes at once while the handshake is pending', async () => {
+    const server = await fakeServer('')
+    const c = createRedisClient({ port: server.port, password: 'p' })
+    try {
+      const pending = c.command(['PING'])
+      await waitFor(() => server.sockets.length === 1, 'the connection')
+      await c.quit()
+      await assert.rejects(pending, /redis connection closed/)
+    } finally {
       await server.stop()
     }
   })
