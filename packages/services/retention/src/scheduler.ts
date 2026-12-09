@@ -25,7 +25,7 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  * and runs only if it still names itself. Object stores have no compare-and-swap here, so two nodes that write
  * within `settleMs` of each other may both run; every step of a run is safe to repeat (a purge finds nothing the
  * other already expunged, archive keys are per run), so the cost is duplicated work, never lost mail.
- * A run is due when the last report (any node's) started `intervalMs` ago or more.
+ * A run is due when the last report (any node's) of a run that was not a dry run started `intervalMs` ago or more.
  */
 export function createScheduler(o: SchedulerOptions) {
   const sleep = o.sleep ?? pause
@@ -42,8 +42,8 @@ export function createScheduler(o: SchedulerOptions) {
   }
 
   async function due(): Promise<boolean> {
-    const [last] = await o.state.runs(1)
-    return last === undefined || o.now() - last.startedAt >= o.intervalMs
+    const last = await o.state.lastRealRun()
+    return last === null || o.now() - last.startedAt >= o.intervalMs
   }
 
   async function tick(): Promise<void> {

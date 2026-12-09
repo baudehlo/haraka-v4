@@ -100,6 +100,7 @@ describe('retention runs', () => {
       assert.equal(dry.messages, 5)
       assert.equal(await uids(alice, await t.box(alice, 'Trash')), 4, 'a dry run deletes nothing')
       assert.equal((await listAll(t.archive, 'archive/')).length, 0)
+      assert.equal((await t.api('GET', '/status')).body.nextRunAt, null, 'a dry run sets no next run')
 
       t.advance(1)
       const report = (await t.api('POST', '/runs', {})).body as RunReport

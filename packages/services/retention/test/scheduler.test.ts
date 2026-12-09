@@ -49,6 +49,17 @@ describe('retention scheduler', () => {
     assert.deepEqual(w.errors, [])
   })
 
+  it('a dry run does not put off the next real run', async () => {
+    const w = world()
+    const s = w.scheduler('a')
+    await s.tick()
+    w.advance(23 * HOUR)
+    await w.state.putRun({ id: 'dry', startedAt: Date.UTC(2026, 0, 1) + 23 * HOUR, dryRun: true } as RunReport)
+    w.advance(HOUR)
+    await s.tick()
+    assert.deepEqual(w.ran, ['a', 'a'])
+  })
+
   it("waits for another node's live lease, takes over an expired one", async () => {
     const w = world()
     await w.state.putLease({ owner: 'gone', until: Date.UTC(2026, 0, 1) + 10 })

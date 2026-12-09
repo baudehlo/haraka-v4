@@ -67,6 +67,9 @@ export function createRetentionState(archive: ArchiveStore) {
       for (const key of keys.slice(0, -RUNS_KEPT)) await archive.delete(key, signal)
     },
     runs: (limit: number, signal?: Cancellable) => latest<RunReport>('state/runs/', limit, signal),
+    /** The newest kept run that deleted; a dry run deletes nothing, so the schedule does not count it. */
+    lastRealRun: async (signal?: Cancellable) =>
+      (await latest<RunReport>('state/runs/', RUNS_KEPT, signal)).find((r) => !r.dryRun) ?? null,
     checkpoints: async (account: AccountId, signal?: Cancellable) =>
       (await readJson<Checkpoints>(archive, `state/checkpoints/${segment(account)}.json`, signal)) ?? {
         mail: [],
