@@ -153,7 +153,7 @@ Also read without a schema (`@haraka/onboard`): `[main] cert`, the certificate a
 
 ### `http.ini`
 
-Read by `haraka`, `haraka-suite`.
+Read by `haraka`.
 
 Keys from [`httpShape`](../../../packages/kernel/haraka/src/config.ts).
 
