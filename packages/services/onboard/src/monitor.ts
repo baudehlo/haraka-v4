@@ -22,7 +22,7 @@ export interface DnsMonitorOptions {
   readonly log?: Pick<Logger, 'info' | 'warn'>
 }
 
-const STATUSES: readonly CheckStatus[] = ['ok', 'missing', 'wrong', 'warn', 'error']
+const STATUSES: readonly CheckStatus[] = ['ok', 'pending', 'missing', 'wrong', 'warn', 'error']
 const FAILING = new Set<CheckStatus>(['missing', 'wrong', 'error'])
 
 const sleepFor = (ms: number, signal: AbortSignal) => sleep(ms, undefined, { signal }).catch(() => {})
@@ -68,16 +68,27 @@ export class DnsMonitor {
 
   /**
    * Keeps `report` as the domain's latest and schedules its next check: after `recheckInMs` (a publish: the answers
-   * change once resolvers' cached copies expire, one TTL), else one interval.
+   * change once resolvers' cached copies expire, one TTL), else one interval; sooner when records are pending, once
+   * the negative answers cached before the publish have expired.
    */
   async record(report: DoctorReport, recheckInMs?: number): Promise<void> {
     const before = this.#reports.get(report.domain)
     this.#reports.set(report.domain, report)
-    this.#due.set(report.domain, recheckInMs === undefined ? this.#next() : this.#o.now() + recheckInMs)
-    const failing = report.checks.filter((c) => c.required && FAILING.has(c.status))
-    if (failing.length && (before?.ok ?? true))
+    const pendingMs = report.negativeTtl === undefined ? Infinity : report.negativeTtl * 1000
+    const recheck = Math.min(recheckInMs ?? Infinity, pendingMs)
+    this.#due.set(report.domain, Number.isFinite(recheck) ? this.#o.now() + recheck : this.#next())
+    const required = (r: DoctorReport | undefined, s: (c: CheckStatus) => boolean) =>
+      r?.checks.filter((c) => c.required && s(c.status)) ?? []
+    const failing = required(report, (s) => FAILING.has(s))
+    const pending = required(report, (s) => s === 'pending')
+    const n = (k: number, what: string) => `${k} required DNS ${what}${k === 1 ? '' : 's'}`
+    if (failing.length && !required(before, (s) => FAILING.has(s)).length)
       this.#o.log?.warn(
-        `dns: ${report.domain}: ${failing.length} required DNS check${failing.length === 1 ? '' : 's'} failing (${failing.map((c) => c.id).join(', ')})`,
+        `dns: ${report.domain}: ${n(failing.length, 'check')} failing (${failing.map((c) => c.id).join(', ')})`,
+      )
+    else if (!failing.length && pending.length && !required(before, (s) => s === 'pending').length)
+      this.#o.log?.info(
+        `dns: ${report.domain}: ${n(pending.length, 'record')} published, not yet visible through DNS caches (up to ${Math.ceil(pendingMs / 60_000)} minutes): ${pending.map((c) => c.id).join(', ')}`,
       )
     else if (report.ok && before?.ok === false)
       this.#o.log?.info(`dns: ${report.domain}: every required DNS check passes`)

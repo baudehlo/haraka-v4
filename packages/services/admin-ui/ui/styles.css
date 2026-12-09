@@ -356,6 +356,35 @@ legend {
   box-shadow: var(--shadow-dialog);
 }
 
+/* Publish: the wait for DNS */
+.wait-dialog {
+  width: min(560px, calc(100vw - 32px));
+  border: 0;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-dialog);
+  background: var(--bg);
+  color: var(--fg);
+  padding: 24px;
+}
+
+.wait-dialog::backdrop {
+  background: rgb(15 23 42 / 0.36);
+}
+
+.wait-dialog h2 {
+  margin: 0 0 8px;
+}
+
+.wait-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.wait-late {
+  margin-top: 12px;
+}
+
 /* Sign-in & TOTP */
 .login {
   min-height: 100vh;

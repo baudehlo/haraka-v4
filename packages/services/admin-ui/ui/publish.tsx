@@ -9,8 +9,10 @@ import {
   type PublishPreview,
   recordLabel,
 } from '../src/onboard.ts'
+import { written } from '../src/publish-wait.ts'
 import { DnsHostNote } from './dns.tsx'
 import { formValues, useAction, useApp, useLoad } from './hooks.ts'
+import { PublishWait } from './publish-wait.tsx'
 import { Badge, Card, ConfirmButton, CopyButton, ErrorText, Loading, Table } from './widgets.tsx'
 
 const KIND: Readonly<Record<ChangeKind, { label: string; badge: string }>> = {
@@ -40,6 +42,7 @@ export function PublishCard({
   const [editing, setEditing] = useState(false)
   const [preview, setPreview] = useState<PublishPreview | null>(null)
   const [accepted, setAccepted] = useState<ReadonlySet<string>>(new Set())
+  const [waiting, setWaiting] = useState<{ changes: PlannedChange[]; report: DoctorReport } | null>(null)
   const action = useAction()
   const data = info.data
   if (data === undefined)
@@ -65,10 +68,21 @@ export function PublishCard({
       const result = await session.onboard.publish(domain, [...accepted])
       setPreview(null)
       notify(`Published ${count} change${count === 1 ? '' : 's'} at ${provider?.name}`)
-      onPublished(result.report)
+      setWaiting({ changes: written(result.changes, accepted), report: result.report })
     })
   return (
     <Card title="Publish DNS records">
+      {waiting ? (
+        <PublishWait
+          domain={domain}
+          changes={waiting.changes}
+          report={waiting.report}
+          onClose={(report) => {
+            setWaiting(null)
+            onPublished(report)
+          }}
+        />
+      ) : null}
       <DnsHostNote host={data.host} domain={domain} />
       <ErrorText error={action.error} />
       {!provider?.publish ? (

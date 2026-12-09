@@ -134,6 +134,12 @@ test('publish to Route 53: credentials, preview with a conflict, replace it, app
   await expect(apply).toHaveText(`Apply ${before + 1} changes`)
   await apply.click()
   await expect(page.getByRole('status').filter({ hasText: 'at Amazon Route 53' })).toBeVisible()
+  // nothing cached here: every record is visible at once, and the wait ends with success
+  const wait = page.getByRole('dialog', { name: 'Publishing DNS records' })
+  await expect(wait.locator('tr[data-record="spf"]')).toHaveAttribute('data-state', 'visible')
+  await expect(wait).toContainText('Every record is published and visible')
+  await wait.getByRole('button', { name: 'Done' }).click()
+  await expect(wait).toBeHidden()
   const check = page.getByRole('table', { name: 'DNS check' })
   await expect(check.locator('[data-check=mx]')).toHaveAttribute('data-status', 'ok')
   await expect(check.locator('[data-check=spf]')).toHaveAttribute('data-status', 'ok')
@@ -141,6 +147,101 @@ test('publish to Route 53: credentials, preview with a conflict, replace it, app
   await card.getByRole('button', { name: 'Preview changes' }).click()
   await expect(changes.locator('tr[data-change="mx"]')).toHaveAttribute('data-kind', 'unchanged')
   expect(errors).toEqual([])
+})
+
+/** A domain at the fake Route 53 with credentials stored, and its DKIM record's name. */
+async function route53Domain(prefix: string): Promise<{ domain: string; dkim: string }> {
+  const domain = `${unique(prefix)}.test`
+  const { directory, onboard } = await operator()
+  await directory.putDomain({ name: domain, tenant: null, kind: 'local' })
+  const key = await onboard.generateDkim(domain, 'ed25519-sha256')
+  // Route 53's SOA: TTL and MINIMUM 900 s, so resolvers cache "no record" for 15 minutes
+  await publish([
+    { name: domain, type: 'SOA', value: 'ns-7.awsdns-07.com hostmaster.example 1 900' },
+    { name: domain, type: 'NS', value: 'ns-7.awsdns-07.com' },
+  ])
+  const zone = { id: `Z${Date.now().toString(36).toUpperCase()}`, name: domain, sets: [] }
+  expect((await fetch(`${url()}/__test/route53`, { method: 'POST', body: JSON.stringify(zone) })).ok).toBe(true)
+  await onboard.saveCredentials(domain, { provider: 'route53', mode: 'keys', ...ROUTE53_KEY })
+  return { domain, dkim: key.record.name }
+}
+
+/** The browser's fake clock starts here and runs; the tests jump it forward. */
+const T0 = Date.UTC(2026, 11, 9, 19)
+
+/** The server's resolver keeps "no record" for these names until `release`. */
+const hold = async (names: string[]) =>
+  expect((await fetch(`${url()}/__test/dns/hold`, { method: 'POST', body: JSON.stringify({ names }) })).ok).toBe(true)
+const release = async () => expect((await fetch(`${url()}/__test/dns/hold`, { method: 'DELETE' })).ok).toBe(true)
+
+async function applyAll(page: Page, domain: string) {
+  // sign-in lands on the dashboard; navigating before it did would be undone
+  await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible()
+  await page.goto(`/admin/#/domains/${domain}/publish`)
+  const card = page.getByRole('region', { name: 'Publish DNS records' })
+  await card.getByRole('button', { name: 'Preview changes' }).click()
+  await card.getByRole('button', { name: /^Apply \d+ changes?$/ }).click()
+  return page.getByRole('dialog', { name: 'Publishing DNS records' })
+}
+
+test('after a publish the wait shows each record published, then visible once the resolver cache expires', async ({
+  page,
+}) => {
+  const errors = watchErrors(page)
+  const { domain, dkim } = await route53Domain('wait')
+  await hold([domain, dkim])
+  await page.clock.install({ time: T0 })
+  await signIn(page, OPERATOR.username, OPERATOR.password)
+  const wait = await applyAll(page, domain)
+  const spf = wait.locator('tr[data-record="spf"]')
+  await expect(spf).toHaveAttribute('data-state', 'published')
+  await expect(wait.locator(`tr[data-record^="dkim:"]`)).toHaveAttribute('data-state', 'published')
+  await expect(wait.locator('tr[data-record="dmarc"]')).toHaveAttribute('data-state', 'visible')
+  await expect(wait.locator('[data-elapsed]')).toHaveText(/^0:0\d$/)
+  await page.clock.runFor(65_000)
+  await expect(wait.locator('[data-elapsed]')).toHaveText(/^1:[01]\d$/)
+  await expect(spf).toHaveAttribute('data-state', 'published')
+
+  // five minutes without the cache expiring: which records, why, and the choice to keep waiting
+  await page.clock.fastForward('04:00')
+  const late = wait.getByRole('alert')
+  await expect(late).toContainText('Not visible yet: MX, SPF, DKIM')
+  await expect(late).toContainText('DNS caches can hold the old answer for up to 15 minutes')
+  await wait.getByRole('button', { name: 'Keep waiting 5 more minutes' }).click()
+  await expect(late).toBeHidden()
+
+  await release()
+  await expect(async () => {
+    await page.clock.runFor(30_000)
+    await expect(spf).toHaveAttribute('data-state', 'visible', { timeout: 500 })
+  }).toPass()
+  await expect(wait).toContainText('Every record is published and visible')
+  await wait.getByRole('button', { name: 'Done' }).click()
+  await expect(page.getByRole('table', { name: 'DNS check' }).locator('[data-check=spf]')).toHaveAttribute(
+    'data-status',
+    'ok',
+  )
+  expect(errors).toEqual([])
+})
+
+test('closing the wait after five minutes keeps the records pending in the DNS check', async ({ page }) => {
+  const { domain, dkim } = await route53Domain('close')
+  await hold([domain, dkim])
+  try {
+    await page.clock.install({ time: T0 })
+    await signIn(page, OPERATOR.username, OPERATOR.password)
+    const wait = await applyAll(page, domain)
+    await expect(wait.locator('tr[data-record="spf"]')).toHaveAttribute('data-state', 'published')
+    await page.clock.fastForward('05:01')
+    await expect(wait.getByRole('alert')).toContainText('Not visible yet')
+    await wait.getByRole('button', { name: 'Close' }).click()
+    await expect(wait).toBeHidden()
+    const spf = page.getByRole('table', { name: 'DNS check' }).locator('[data-check=spf]')
+    await expect(spf).toHaveAttribute('data-status', 'pending')
+    await expect(spf).toContainText('Published on the')
+  } finally {
+    await release()
+  }
 })
 
 test('a host without an API: its instructions link and the zone file to download', async ({ page }) => {

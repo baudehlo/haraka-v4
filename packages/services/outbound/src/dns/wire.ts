@@ -173,26 +173,31 @@ function writeRData(out: number[], d: RData): number {
   return out.length - start
 }
 
-/** A response, for test servers: the question echoed, the answers in order, no compression. */
+/**
+ * A response, for test servers: the question echoed, the answers in order, no compression. `authority` carries the
+ * zone's SOA of a negative answer, which makes it cacheable (RFC 2308 §5).
+ */
 export function encodeResponse(m: {
   readonly id: number
   readonly flags: Partial<WireFlags>
   readonly question: { readonly name: string; readonly type: number } | null
   readonly answers: readonly WireRecord[]
+  readonly authority?: readonly WireRecord[]
 }): Buffer {
+  const authority = m.authority ?? []
   const out: number[] = []
   u16(out, m.id)
   u16(out, flagBits({ qr: true, ...m.flags }))
   u16(out, m.question ? 1 : 0)
   u16(out, m.answers.length)
-  u16(out, 0)
+  u16(out, authority.length)
   u16(out, 0)
   if (m.question) {
     writeName(out, m.question.name)
     u16(out, m.question.type)
     u16(out, 1)
   }
-  for (const a of m.answers) {
+  for (const a of [...m.answers, ...authority]) {
     writeName(out, a.name)
     u16(out, a.data.type === 'OTHER' ? a.data.code : DNS_TYPES[a.data.type])
     u16(out, 1)

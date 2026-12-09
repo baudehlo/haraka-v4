@@ -7,11 +7,13 @@ import {
   type DnsResolver,
   HarakaError,
 } from '@haraka/core'
+import type { AuthorityFinder } from './authority.ts'
 import { mergeSpf } from './publish/plan.ts'
 import type { DnsRecord } from './records.ts'
 import { type PublicFetchOptions, publicFetch, readLimitedText } from '@haraka/core/public-net'
 
-export type CheckStatus = 'ok' | 'missing' | 'wrong' | 'warn' | 'error'
+/** `pending`: the zone's name servers have the record, but resolvers still answer from a cached copy without it. */
+export type CheckStatus = 'ok' | 'pending' | 'missing' | 'wrong' | 'warn' | 'error'
 
 export interface DoctorCheck {
   readonly id: string
@@ -29,8 +31,11 @@ export interface DoctorCheck {
 export interface DoctorReport {
   readonly domain: string
   readonly checkedAt: string
+  /** No required check fails or is pending. */
   readonly ok: boolean
   readonly checks: readonly DoctorCheck[]
+  /** With a pending check: how long resolvers may cache "no such record" in the zone, in seconds. */
+  readonly negativeTtl?: number
 }
 
 export interface DoctorInputs {
@@ -68,6 +73,8 @@ export interface DoctorOptions {
   readonly now?: () => number
   /** Whether this server can open an outbound SMTP connection (port 25); no `port25` check without it. */
   readonly probePort25?: (signal: Cancellable) => Promise<boolean>
+  /** Asks the zone's own name servers about the records resolvers do not show: those they have are `pending`. */
+  readonly authority?: AuthorityFinder
 }
 
 const FAILING = new Set<CheckStatus>(['missing', 'wrong', 'error'])
@@ -265,10 +272,41 @@ export async function runDoctor(
     }
   }
 
+  /** Re-checks the unseen records on the zone's name servers; the ones published there wait only for caches. */
+  const published = async (recordChecks: DoctorCheck[]): Promise<number | undefined> => {
+    const unseen = recordChecks.flatMap((c, i) => (c.status === 'missing' || c.status === 'wrong' ? [i] : []))
+    if (unseen.length === 0 || !opts.authority) return undefined
+    const authority = await opts.authority(inputs.domain, sig).catch(() => null)
+    if (!authority) return undefined
+    const aq = <K extends DnsRecordType>(name: string, type: K) => authority.dns.resolve(name, type, sig)
+    const inZone = (name: string) => name === authority.zone || name.endsWith(`.${authority.zone}`)
+    let pending = false
+    for (const i of unseen) {
+      const r = inputs.records[i] as DnsRecord
+      const c = recordChecks[i] as DoctorCheck
+      if (!inZone(r.name)) continue
+      const there = await checkRecord(r, aq).catch(() => null)
+      if (there?.status !== 'ok' && there?.status !== 'warn') continue
+      pending = true
+      const wait = c.status === 'missing' ? authority.negativeTtl : r.ttl
+      recordChecks[i] = {
+        id: c.id,
+        expected: r,
+        required: c.required,
+        status: 'pending',
+        found: c.found,
+        message: `Published on the ${authority.zone} name servers. DNS caches can hold the old answer for up to ${minutes(wait)}, so some receivers do not see it yet.`,
+      }
+    }
+    return pending ? authority.negativeTtl : undefined
+  }
+
   const davUrl = inputs.davUrl ?? null
   const spf = inputs.records.find((r) => r.id === 'spf')
+  const recordChecks = await Promise.all(inputs.records.map(check))
+  const negativeTtl = await published(recordChecks)
   const checks = await Promise.all([
-    ...inputs.records.map(check),
+    ...recordChecks,
     ...inputs.addresses.map(ptr),
     ...(inputs.mtaStsPolicy === null ? [] : [policy()]),
     ...(davUrl === null ? [] : [wellKnown('caldav', davUrl), wellKnown('carddav', davUrl)]),
@@ -281,9 +319,15 @@ export async function runDoctor(
   return {
     domain: inputs.domain,
     checkedAt: new Date((opts.now ?? Date.now)()).toISOString(),
-    ok: !checks.some((c) => c.required && FAILING.has(c.status)),
+    ok: !checks.some((c) => c.required && (FAILING.has(c.status) || c.status === 'pending')),
     checks,
+    ...(negativeTtl === undefined ? {} : { negativeTtl }),
   }
+}
+
+const minutes = (seconds: number) => {
+  const m = Math.ceil(seconds / 60)
+  return `${m} minute${m === 1 ? '' : 's'}`
 }
 
 type Query = <K extends DnsRecordType>(name: string, type: K) => Promise<DnsAnswer<DnsRecordMap[K]>>
@@ -531,7 +575,7 @@ function dmarcDkim(checks: readonly DoctorCheck[]): DoctorCheck | null {
   const dmarc = checks.find((c) => c.id === 'dmarc')
   const p = dmarc?.found[0] ? tags(dmarc.found[0]).get('p') : undefined
   if (p !== 'quarantine' && p !== 'reject') return null
-  const dkim = checks.find((c) => c.id.startsWith('dkim:') && c.required && c.status !== 'ok')
+  const dkim = checks.find((c) => c.id.startsWith('dkim:') && c.required && c.status !== 'ok' && c.status !== 'pending')
   if (!dkim) return null
   const selector = dkim.id.slice('dkim:'.length)
   return {

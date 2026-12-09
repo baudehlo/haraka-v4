@@ -5,6 +5,19 @@ one is settled, delete its entry and put the reason in a code comment or README 
 
 "Matt" is the v4 owner; "Matt Simerson" maintains the haraka org on GitHub and npm.
 
+## Open
+
+### Quickstart's DNS check before the records exist
+
+`haraka quickstart` runs the DNS check right after it prints the records, before anyone can have published them. On
+the server those lookups leave "no record" answers in the resolver's cache, so the first check after publishing shows
+the records as pending for up to the zone's negative TTL (15 minutes on Route 53). There is no CLI publish or re-check
+command to wait in.
+
+- Options: keep the check (it shows what is missing, and the admin UI's publish wait explains the delay); skip it unless
+  `--doctor` is given; check only records that already exist on the zone's name servers.
+- Decides: Matt.
+
 ## Deferred
 
 Parked by Matt; not needed for 4.0.

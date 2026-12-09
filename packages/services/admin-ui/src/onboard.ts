@@ -16,7 +16,8 @@ export interface DnsRecord {
   readonly required: boolean
 }
 
-export type CheckStatus = 'ok' | 'missing' | 'wrong' | 'warn' | 'error'
+/** `pending`: on the zone's name servers, not yet through the resolver's cache. */
+export type CheckStatus = 'ok' | 'pending' | 'missing' | 'wrong' | 'warn' | 'error'
 
 export interface DoctorCheck {
   readonly id: string
@@ -34,9 +35,18 @@ export interface DoctorCheck {
 export interface DoctorReport {
   readonly domain: string
   readonly checkedAt: string
-  /** No required check failed. */
+  /** No required check failed or is pending. */
   readonly ok: boolean
   readonly checks: readonly DoctorCheck[]
+  /** With a pending check: how long resolvers may cache "no record" in the zone, in seconds. */
+  readonly negativeTtl?: number
+}
+
+/** The certificate of a client host name (`mta-sts.`, `autoconfig.`, `autodiscover.`). */
+export interface HostCertificate {
+  readonly name: string
+  readonly status: 'waiting' | 'ordering' | 'issued' | 'failed'
+  readonly error?: string
 }
 
 export interface DnsHostProvider {
@@ -143,6 +153,9 @@ export class OnboardApi {
   /** The latest scheduled (or manual) check of every domain the caller may see. */
   dnsStatus = async (): Promise<readonly DomainStatus[]> =>
     (await this.#api.get<{ domains: DomainStatus[] }>('/onboard/dns-status')).domains
+  /** `acme`: whether the server orders the client host names' certificates. */
+  hostCertificates = (domain: string): Promise<{ acme: boolean; names: readonly HostCertificate[] }> =>
+    this.#api.get(`${this.#domain(domain)}/certificates`)
   latestReport = async (domain: string): Promise<DoctorReport | null> =>
     (await this.#api.get<{ report: DoctorReport | null }>(`${this.#domain(domain)}/report`)).report
   publishInfo = (domain: string): Promise<PublishInfo> => this.#api.get(`${this.#domain(domain)}/publish`)

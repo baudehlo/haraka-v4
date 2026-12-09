@@ -6,6 +6,7 @@ import type { AcmeManagerLike } from './certificates.ts'
 import { type DkimAlgorithm, DkimKeyError, type DkimKeyFile } from './dkim.ts'
 import type { DnsHost } from './dns-host.ts'
 import type { DoctorReport } from './doctor.ts'
+import type { HostCertificate } from './host-certificates.ts'
 import type { Publisher } from './publish/publisher.ts'
 import { PublishError, type PublishErrorCode } from './publish/provider.ts'
 import type { DnsRecord } from './records.ts'
@@ -17,6 +18,8 @@ export interface Onboarding {
   doctor(domain: string, signal: Cancellable, published?: boolean): Promise<DoctorReport>
   /** The latest report of the scheduled checks (or of a manual run). */
   latest(domain: string): DoctorReport | null
+  /** The certificates of the domain's client host names; `acme`: whether this server orders them. */
+  certificates(domain: string): Promise<{ acme: boolean; names: HostCertificate[] }>
   reports(): DoctorReport[]
   dnsHost(domain: string, signal: Cancellable): Promise<DnsHost>
   keys(domain: string): Promise<DkimKeyFile[]>
@@ -154,6 +157,9 @@ export function onboardMount(opts: OnboardRoutesOptions): HttpMount {
     }),
     route('GET', '/domains/:domain/report', 'tenant', async ({ params }) =>
       json({ report: o.latest(params.domain as string) }),
+    ),
+    route('GET', '/domains/:domain/certificates', 'tenant', async ({ params }) =>
+      json(await o.certificates(params.domain as string)),
     ),
     route('GET', '/dns-status', 'tenants', async ({ caller, signal }) => {
       const domains = []

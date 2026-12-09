@@ -17,6 +17,8 @@ export interface ServedName {
   readonly secure?: boolean
   readonly bogus?: boolean
   readonly refused?: boolean
+  /** The TTL of its records; default 300. */
+  readonly ttl?: number
 }
 
 export interface DnsServer {
@@ -44,6 +46,14 @@ export async function startDnsServer(
 ): Promise<DnsServer> {
   const queries: string[] = []
   const host = opts.host ?? '127.0.0.1'
+  /** The SOA of the zone holding `name`: a negative answer carries it, as a real server's does (RFC 2308 §3). */
+  const soaAbove = (name: string): WireRecord[] => {
+    for (let n = name; n; n = n.includes('.') ? n.slice(n.indexOf('.') + 1) : '') {
+      const soa = zone[n]?.records?.find((d) => d.type === 'SOA')
+      if (soa) return [{ name: n, ttl: zone[n]?.ttl ?? 300, data: soa }]
+    }
+    return []
+  }
   const answer = (query: Buffer, overUdp: boolean): Buffer => {
     const q = decodeMessage(query)
     const qname = q.question?.name ?? ''
@@ -67,14 +77,16 @@ export async function startDnsServer(
     if (entry?.refused)
       return encodeResponse({ ...base, flags: { rd: true, ra: true, rcode: DNS_RCODE.REFUSED }, answers: [] })
     if (!entry) {
-      return encodeResponse({ ...base, flags: { rd: true, ra: true, ad: secure, rcode: DNS_RCODE.NXDOMAIN }, answers })
+      const flags = { rd: true, ra: true, ad: secure, rcode: DNS_RCODE.NXDOMAIN }
+      return encodeResponse({ ...base, flags, answers, authority: soaAbove(name) })
     }
     if (entry.cname && qtype === DNS_TYPES.CNAME)
       answers.push({ name, ttl: 60, data: { type: 'CNAME', name: entry.cname } })
     for (const d of entry.records ?? []) {
-      if (d.type !== 'OTHER' && DNS_TYPES[d.type] === qtype) answers.push({ name, ttl: 300, data: d })
+      if (d.type !== 'OTHER' && DNS_TYPES[d.type] === qtype) answers.push({ name, ttl: entry.ttl ?? 300, data: d })
     }
-    return encodeResponse({ ...base, flags: { rd: true, ra: true, ad: secure }, answers })
+    const authority = answers.some((a) => a.name === name) ? [] : soaAbove(name)
+    return encodeResponse({ ...base, flags: { rd: true, ra: true, ad: secure }, answers, authority })
   }
   const onTcp = (s: net.Socket) => {
     let buf = Buffer.alloc(0)

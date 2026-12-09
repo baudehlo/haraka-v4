@@ -2,6 +2,7 @@ import type { JSX } from 'preact'
 import { useEffect } from 'preact/hooks'
 import { formatTime } from '../src/format.ts'
 import { type DnsHost, type DnsRecord, type DoctorReport, recordLabel, zoneFile } from '../src/onboard.ts'
+import { severityOf } from '../src/dns-status.ts'
 import { reportCounts } from '../src/wizard.ts'
 import { Badge, CopyButton, Table } from './widgets.tsx'
 
@@ -103,6 +104,7 @@ export function RecordsTable({ records }: { records: readonly DnsRecord[] }): JS
 
 const STATUS: Readonly<Record<string, string>> = {
   ok: 'OK',
+  pending: 'Published, not yet visible',
   missing: 'Missing',
   wrong: 'Wrong',
   warn: 'Warning',
@@ -118,6 +120,7 @@ export function DoctorTable({
   highlight?: string | null
 }): JSX.Element {
   const counts = reportCounts(report)
+  const waiting = !report.checks.some((c) => c.required && severityOf(c) === 'error')
   useEffect(() => {
     if (highlight)
       document.querySelector(`tr[data-check="${CSS.escape(highlight)}"]`)?.scrollIntoView({ block: 'center' })
@@ -125,8 +128,8 @@ export function DoctorTable({
   return (
     <>
       <div role="status" class={`doctor-summary ${report.ok ? 'doctor-ok' : 'doctor-err'}`}>
-        <Badge kind={report.ok ? 'ok' : 'error'}>
-          {report.ok ? 'All required records are right' : 'Needs attention'}
+        <Badge kind={report.ok ? 'ok' : waiting ? 'pending' : 'error'}>
+          {report.ok ? 'All required records are right' : waiting ? 'Waiting for DNS caches' : 'Needs attention'}
         </Badge>
         <span class="tnum doctor-counts">
           {Object.entries(counts)

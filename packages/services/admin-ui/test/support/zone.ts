@@ -2,10 +2,13 @@ import { type DnsAnswer, type DnsRecordMap, type DnsRecordType, type DnsResolver
 
 /**
  * A DNS zone in memory, injected as the server's `dnsServiceRef` (the test kit's seam): the onboard doctor reads the
- * records a test publishes, and names under `defer.test` fail temporarily so outbound defers mail to them.
+ * records a test publishes, and names under `defer.test` fail temporarily so outbound defers mail to them. `hold`
+ * plays a resolver's cache of "no record" answers: held names answer empty until `release`, while `nameServers`, the
+ * zone's own servers, answer as published.
  */
 export class Zone implements DnsResolver {
   readonly #records = new Map<string, string[]>()
+  readonly #held = new Set<string>()
 
   static readonly DEFER = 'defer.test'
 
@@ -25,9 +28,28 @@ export class Zone implements DnsResolver {
 
   clear(): void {
     this.#records.clear()
+    this.#held.clear()
   }
 
+  hold(names: readonly string[]): void {
+    for (const n of names) this.#held.add(n.toLowerCase().replace(/\.$/, ''))
+  }
+
+  release(): void {
+    this.#held.clear()
+  }
+
+  readonly nameServers: DnsResolver = { resolve: (name, type) => this.#answer(name, type) }
+
   async resolve<K extends DnsRecordType>(name: string, type: K): Promise<DnsAnswer<DnsRecordMap[K]>> {
+    const n = name.toLowerCase().replace(/\.$/, '')
+    // SOA and NS were in the zone before the publish: only the published records' "no record" answers are cached
+    if (this.#held.has(n) && type !== 'SOA' && type !== 'NS')
+      return { records: [], authenticated: false, ttl: 300, nxdomain: false }
+    return this.#answer(n, type)
+  }
+
+  async #answer<K extends DnsRecordType>(name: string, type: K): Promise<DnsAnswer<DnsRecordMap[K]>> {
     const n = name.toLowerCase().replace(/\.$/, '')
     if (n === Zone.DEFER || n.endsWith(`.${Zone.DEFER}`))
       throw new HarakaError('DNS_ESERVFAIL', `${type} ${name}: SERVFAIL (test zone)`, { temporary: true })

@@ -96,8 +96,21 @@ records.
    conflict, or by hand (a name outside the zone). Conflicts are someone else's records: an existing SPF record
    (the preview shows the merged record), an MX that sends mail elsewhere, a record where a CNAME must go, a name
    Cloudflare proxies. Tick **Replace** on the ones to change.
-3. **Apply** writes only those changes, keeps every other record at the name, and runs the DNS check. Resolvers may
-   show old answers until the TTL (1 hour) runs out; the scheduled check looks again one TTL later.
+3. **Apply** writes only those changes, keeps every other record at the name, and opens a window that waits for
+   them. Each record goes from **Publishing** to **Published** (the zone's own name servers have it) to **Visible**
+   (the server's resolver, the path receivers use, sees it), with a timer; the window checks again with backoff and
+   says when every record is visible. With `[acme] enabled`, it also shows the certificate for the `mta-sts`,
+   `autoconfig` and `autodiscover` names, which the server orders as soon as their records are published.
+
+#### Why a published record can show as not visible
+
+A check before the publish leaves resolvers with a cached "no such record" answer, and they keep it for the zone's
+negative TTL: the lower of the SOA record's TTL and its MINIMUM field (15 minutes on Route 53). Until it runs out the
+record is **Published, not yet visible** (`pending`), not missing: nothing is wrong, and nothing needs fixing. After
+five minutes the window names the records still waiting and offers **Keep waiting 5 more minutes** or **Close**;
+the DNS check keeps them pending, and the scheduled check looks again once the negative TTL has passed. A resolver
+with several caching nodes (as the AWS VPC resolver has) can answer differently from one check to the next until
+then.
 
 ### Other DNS hosts
 

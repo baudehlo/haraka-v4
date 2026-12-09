@@ -3,7 +3,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServiceRef } from '@haraka/core'
-import { dnsProvidersRef, joinTxt, type ProviderCredentials, route53Provider } from '@haraka/onboard'
+import {
+  detectDnsHost,
+  dnsAuthorityRef,
+  dnsProvidersRef,
+  joinTxt,
+  type ProviderCredentials,
+  route53Provider,
+} from '@haraka/onboard'
 import { clockServiceRef, dnsServiceRef, type LogRecord, type Server } from 'haraka'
 import { createServer } from 'haraka-suite'
 import { type FakeRoute53, type FakeZone, startFakeRoute53 } from '../../../../../conformance/admin/dns/route53.ts'
@@ -142,6 +149,16 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
         { ref: dnsServiceRef, impl: zone },
         { ref: clockServiceRef, impl: clock },
         { ref: fakeRoute53Ref, impl: route53 },
+        // the zone's name servers answer as published, whatever the resolver holds (`zone.hold`)
+        {
+          ref: dnsAuthorityRef,
+          impl: async (domain: string) => {
+            const host = await detectDnsHost(domain, zone.nameServers)
+            if (host.zone === null) return null
+            const soa = (await zone.nameServers.resolve(host.zone, 'SOA')).records[0]
+            return { zone: host.zone, negativeTtl: soa?.minttl ?? 300, dns: zone.nameServers }
+          },
+        },
         // Cloudflare is covered by the onboard tests; the suite publishes through Route 53
         {
           ref: dnsProvidersRef,

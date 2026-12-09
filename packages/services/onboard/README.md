@@ -22,6 +22,11 @@ own.
   CNAME at the domain (`apex-cname`), an MX pointing elsewhere, a missing or wrong PTR (with the AWS Elastic IP
   command when the PTR is an `amazonaws.com` name) and, in the service, outbound port 25 blocked (`port25`, a
   warning: a TCP connect to `[doctor] port25_probe`, cached 10 minutes).
+- Authoritative check: a record the server's resolver does not show is asked again from the zone's own name servers
+  (found through the NS records, public addresses only, UDP with TCP fallback, nothing cached). A record they have is
+  `pending`, not `missing`: resolvers keep the "no record" answer they cached before the publish for up to the zone's
+  negative TTL (the lower of the SOA's TTL and its MINIMUM, RFC 2308 §5; 15 minutes on Route 53), which the report
+  carries as `negativeTtl`. A pending required record keeps the report from `ok` but is not failing.
 - DNS host: finds the zone apex (the nearest name with an SOA, below the public suffix) and names its host from the
   SOA primary and the NS set (Route 53, Cloudflare, DigitalOcean, Google Cloud DNS, Azure, GoDaddy, Namecheap, Gandi,
   OVHcloud, Hetzner, Porkbun, Linode, Vultr, DNSimple, Fastmail, IONOS, Hurricane Electric), with its help page.
@@ -36,7 +41,7 @@ own.
   the IAM policy `route53Policy()` prints: `GetHostedZone`, `ListResourceRecordSets`, `ChangeResourceRecordSets` on
   the hosted zone, plus `ListHostedZonesByName` on `*` when no hosted zone id is given.
 - Monitor: runs the doctor for every hosted domain every `[monitor] interval` (1 h, ± 10 % jitter, first checks
-  spread over the jitter window after start; one TTL after a publish) and keeps each domain's latest report, also
+  spread over the jitter window after start; one TTL after a publish, the negative TTL while records are pending) and keeps each domain's latest report, also
   across restarts (`<publish dir>/reports.json`); a manual check or a publish replaces it. The gauge
   `haraka_dns_checks{status}` counts the checks of the latest reports. A domain list the directory cannot answer
   keeps the old reports.
@@ -50,14 +55,18 @@ own.
   listeners through a cert store with live swap. `selfSignedCertificate` for first starts. At start the service
   orders certificates for the server's own name and the client host names (`mta-sts.`, `autoconfig.`,
   `autodiscover.`) of every domain it hosts (the directory's local domains, else smtp.ini `host_list`), leaving out
-  the names a stored certificate or an order in flight already covers. An order holds at most 100 names (Let's
+  the names a stored certificate or an order in flight already covers. After each DNS check (scheduled, manual or
+  after a publish) it orders the client host names of the checked domain that have no certificate once their records
+  are on the zone's name servers; a name whose order failed is ordered again 15 minutes after that order at the
+  earliest (Let's Encrypt allows 5 failed validations per host name and hour). An order holds at most 100 names (Let's
   Encrypt's limit per certificate), a domain's names together; the cert store answers each name (SNI) with the
   certificate that holds it.
 - `/api/v1/onboard` behind `@haraka/auth` web sessions (CSRF, roles, tenant scoping) or the install's admin token
   (`Authorization: Bearer <http.ini [admin] token or admin.token>`, an operator, as on `/api/v1`):
   `domains/:domain/records`, `domains/:domain/doctor`, `domains/:domain/dns-host`, `domains/:domain/publish` (host,
   credentials summary, IAM policy), `publish/credentials` (PUT, DELETE), `publish/preview` and `publish` (POST
-  `{ accept: [record ids] }`; tenant admins for their own domains), `domains/:domain/report` (the latest report),
+  `{ accept: [record ids] }`; tenant admins for their own domains), `domains/:domain/report` (the latest report), `domains/:domain/certificates` (the client host names' certificates:
+  `waiting`, `ordering`, `issued`, `failed`),
   `dns-status` (the latest report of every domain with the failing and warning checks and the domain's tenant;
   tenant admins see their tenant's domains only), `domains/:domain/dkim` (list, generate, activate, delete),
   `certificates` (list, order), `certificates/orders/:id`.
@@ -68,14 +77,15 @@ own.
 
 - Service: `service` (`onboardService()`), `onboardService({ dns?, fetchPolicy?, fetchRedirect?, acme?, now?, wait? })`.
   Uses `dnsServiceRef`, `webAuthServiceRef` (required for the API), `directoryServiceRef`, `adminTokenRef`,
-  `dkimKeysRef`, `metricsServiceRef` and `dnsProvidersRef`. HTTP mounts: `/api/v1/onboard`, and the ACME HTTP-01
+  `dkimKeysRef`, `metricsServiceRef`, `dnsProvidersRef` and `dnsAuthorityRef`. HTTP mounts: `/api/v1/onboard`, and the ACME HTTP-01
   responder when ACME is on. Provides a cert store for the server's TLS listeners when ACME is on. Health: `onboard`.
 - `@haraka/onboard/dkim`: `service` (`dkimKeysService({ now? })`). Provides `dkimKeyStoreRef` and `dkimKeysRef`, one
   `DkimKeyDirectory` (`openDkimKeys(ctx)`: `[dkim] dir`, else `dkim_sign.ini keys_dir`); the onboard service manages
   that directory when the service is composed. A key activated through it signs the next message.
-- `domainRecords`, `mxHosts`, `runDoctor`, `port25Probe`, `DnsMonitor`, `detectDnsHost`, `dnsHostOf`, `planChanges`,
+- `domainRecords`, `mxHosts`, `runDoctor`, `port25Probe`, `findAuthority`, `dnsAuthorityRef` (an `AuthorityFinder`;
+  default `findAuthority` over the server's DNS service), `DnsMonitor`, `detectDnsHost`, `dnsHostOf`, `planChanges`,
   `applyPlan`, `mergeSpf`, `createPublisher`, `PublishStore`, `route53Provider`, `cloudflareProvider`,
-  `route53Policy`, `parseCredentials`, `dnsProvidersRef` (a `ProviderFactory`; default `defaultProviders`, the real
+  `route53Policy`, `parseCredentials`, `orderPublishedHosts`, `hostCertificates`, `RETRY_FAILED_MS`, `dnsProvidersRef` (a `ProviderFactory`; default `defaultProviders`, the real
   APIs), `DkimKeyDirectory` (also a `DkimKeyStore` of the active keys, RSA first), `onboardMount`,
   `listenForChallenges`, `configDirOf`, `serviceHosts(domain)` (the client host names ACME orders),
   `uncovered(acme, names)`.
