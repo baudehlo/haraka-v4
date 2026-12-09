@@ -8,10 +8,7 @@ import { type Scenario, scenario } from './profile.ts'
 /** Recipients a site was offered in each second of `series`: accepted, refused and deferred. */
 const offered = (s: Second) => s[1] + s[2] + s[3]
 
-const median = (xs: readonly number[]) => {
-  const s = [...xs].sort((a, b) => a - b)
-  return s.length ? (s[Math.floor((s.length - 1) / 2)] as number) : 0
-}
+const median = (xs: readonly number[]) => [...xs].sort((a, b) => a - b)[Math.floor((xs.length - 1) / 2)] as number
 const pct = (xs: readonly number[], p: number) => {
   const s = [...xs].sort((a, b) => a - b)
   return s.length ? (s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))] as number) : 0
@@ -119,7 +116,7 @@ export function reaction(stats: IspStats, s: Scenario): ReactionMetrics {
     if ([0, 1, 2].every((k) => offered(get(t + k)) <= event.rate * 1.1)) reacted = t - t0
   }
   let recovered: number | null = null
-  const last = site.series.at(-1)?.[0] ?? t1
+  const last = Math.max(t1, ...site.series.map((x) => x[0]))
   for (let t = t1; t <= last && recovered === null; t++) if (get(t)[1] >= 0.9 * pre) recovered = t - t1
   const during = Array.from({ length: t1 - t0 }, (_, k) => get(t0 + k)[1])
   const refused = site.series.filter((x) => x[0] >= t0).reduce((n, x) => n + x[2], 0)

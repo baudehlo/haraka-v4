@@ -293,8 +293,8 @@ describe('bench/bulk inject', () => {
       const n = b.recipients.length
       // the first batch answers last, so concurrent batches' counts overlap
       if (b.recipients[0]?.email.startsWith('u0@')) await new Promise((r) => setTimeout(r, 50))
-      // u4 and u12 are refused inside a 200 answer
-      const no = b.recipients.filter((r) => /^u(4|12)@/.test(r.email)).length
+      // u3, u4 and u12 are refused inside a 200 answer
+      const no = b.recipients.filter((r) => /^u(3|4|12)@/.test(r.email)).length
       res.writeHead(200).end(
         JSON.stringify(
           req.url?.includes('inject/v1')
@@ -302,7 +302,11 @@ describe('bench/bulk inject', () => {
             : {
                 queued: n - no,
                 recipients: b.recipients.map((r) =>
-                  /^u4@/.test(r.email) ? { status: 'failed', error: 'queue busy' } : { status: 'queued' },
+                  /^u4@/.test(r.email)
+                    ? { status: 'failed', error: 'queue busy' }
+                    : /^u3@/.test(r.email)
+                      ? { status: 'suppressed', reason: 'bounce' }
+                      : { status: 'queued' },
                 ),
               },
         ),
@@ -324,9 +328,9 @@ describe('bench/bulk inject', () => {
       batch: 2,
       concurrency: 2,
     })
-    assert.equal(r.queued, 4)
-    assert.equal(r.refused, 1)
-    assert.deepEqual(r.refusals, ['failed: queue busy'])
+    assert.equal(r.queued, 3)
+    assert.equal(r.refused, 2)
+    assert.deepEqual(r.refusals.toSorted(), ['failed: queue busy', 'suppressed: bounce'])
     assert.equal(r.retries, 2)
     assert.deepEqual(r.errors, [])
     assert.equal(seen[0]?.auth, 'Bearer tok')
@@ -382,6 +386,13 @@ describe('bench/bulk inject', () => {
     })
     assert.equal(down.errors.length, 1)
     assert.equal(inject.queued('v4', {}), 0)
+    seen.length = 0
+    const cli = await inject.main(
+      ['--url', `${url}/api/v1/inject`, '--token', 't', '--scenario', 'campaign-open', '--count', '1'],
+      new Sink(),
+    )
+    assert.equal(cli.queued, 1)
+    assert.equal(seen[0]?.auth, 'Bearer t')
   })
 })
 
@@ -419,6 +430,8 @@ describe('bench/bulk analyse', () => {
     assert.equal(m.rate_max_ratio, 1.2)
     assert.equal(m.rate_p95_ratio, 1.2)
     assert.equal(m.conn_peak_ratio, 0.5)
+    const brief = analyse.campaign(stats([sec(0, 3), sec(1, 2)]), s, inject)
+    assert.equal(brief.rate_max_ratio, 0)
     const none = analyse.campaign(stats([], { last: null }), profile.scenario('campaign-open'), { ...inject, start: 0 })
     assert.equal(none.delivered_msgs_per_s, 0)
     assert.equal(none.rate_max_ratio, undefined)

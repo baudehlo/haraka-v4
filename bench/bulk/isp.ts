@@ -7,7 +7,7 @@ import type { Reply } from '@haraka/core'
 import type { RData } from '@haraka/outbound'
 import { type DnsServer, type ServedName, startDnsServer } from '../../conformance/outbound/dns-server.ts'
 import type { Zone } from '../../conformance/outbound/fake-dns.ts'
-import { type IspSink, startIspSink } from '../../conformance/outbound/isp-sink.ts'
+import { type IspSink, type IspSite, startIspSink } from '../../conformance/outbound/isp-sink.ts'
 import { type IspLimits, SITES } from './profile.ts'
 
 /** One second of one site: accepted, refused (421), deferred (451), most connections open. */
@@ -111,6 +111,7 @@ export async function startBulkIsp(o: {
   let changes: IspStats['changes'] = []
   let events = { batches: 0, lines: 0 }
   interface State {
+    site: IspSite
     limits: IspLimits
     tokens: number
     refilled: number
@@ -127,7 +128,8 @@ export async function startBulkIsp(o: {
     delivered: Set<string>
   }
   const states = new Map<string, State>()
-  const fresh = (limits: IspLimits, connections0: number): State => ({
+  const fresh = (site: IspSite, limits: IspLimits): State => ({
+    site,
     limits,
     tokens: limits.rate,
     refilled: now(),
@@ -136,7 +138,7 @@ export async function startBulkIsp(o: {
     refusedConnections: 0,
     deferred: 0,
     duplicates: 0,
-    connections0,
+    connections0: site.stats.connections,
     first: null,
     last: null,
     seconds: new Map(),
@@ -145,8 +147,7 @@ export async function startBulkIsp(o: {
   })
   const off: IspLimits = { rate: 0, connections: 0, deferPct: 0, deferAll: false }
   for (const [name, site] of sink.sites) {
-    const st = fresh(off, 0)
-    states.set(name, st)
+    states.set(name, fresh(site, off))
     const pending = new WeakMap<object, string[]>()
     const second = (s: State): Second => {
       const sec = Math.floor((now() - reset) / 1000)
@@ -190,10 +191,11 @@ export async function startBulkIsp(o: {
           }
           s.tokens--
         }
-        pending.get(session)?.push(rcpt)
+        // the sink answers RCPT before MAIL itself
+        ;(pending.get(session) as string[]).push(rcpt)
         return undefined
       }
-      for (const rcpt of pending.get(session) ?? []) {
+      for (const rcpt of pending.get(session) as string[]) {
         if (s.delivered.has(rcpt)) s.duplicates++
         else s.delivered.add(rcpt)
         s.accepted++
@@ -210,9 +212,8 @@ export async function startBulkIsp(o: {
     changes = []
     events = { batches: 0, lines: 0 }
     for (const [name, s] of states) {
-      const site = sink.sites.get(name)
-      if (site) site.stats.peak = site.stats.open
-      states.set(name, fresh(s.limits, site?.stats.connections ?? 0))
+      s.site.stats.peak = s.site.stats.open
+      states.set(name, fresh(s.site, s.limits))
     }
   }
   const stats = (): IspStats => {
@@ -221,7 +222,6 @@ export async function startBulkIsp(o: {
     let first: number | null = null
     let last: number | null = null
     for (const [name, s] of states) {
-      const site = sink.sites.get(name)
       count += s.accepted
       if (s.first !== null) first = Math.min(first ?? s.first, s.first)
       if (s.last !== null) last = Math.max(last ?? s.last, s.last)
@@ -232,8 +232,8 @@ export async function startBulkIsp(o: {
         refusedConnections: s.refusedConnections,
         deferred: s.deferred,
         duplicates: s.duplicates,
-        connections: (site?.stats.connections ?? 0) - s.connections0,
-        peak: site?.stats.peak ?? 0,
+        connections: s.site.stats.connections - s.connections0,
+        peak: s.site.stats.peak,
         first: s.first,
         last: s.last,
         series: [...s.seconds.values()].sort((a, b) => a[0] - b[0]),

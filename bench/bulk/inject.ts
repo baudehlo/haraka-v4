@@ -34,9 +34,9 @@ export function queued(server: Server, body: unknown): number {
 
 /** The recipients a response did not queue, as `status: error` lines (KumoMTA reports only its errors). */
 export function refusals(server: Server, body: unknown): string[] {
-  if (server === 'kumomta') return ((body as { errors?: unknown[] }).errors ?? []).map((e) => `failed: ${String(e)}`)
-  const rcpts = (body as { recipients?: { status: string; reason?: string; error?: string }[] }).recipients ?? []
-  return rcpts.filter((r) => r.status !== 'queued').map((r) => `${r.status}: ${r.error ?? r.reason ?? ''}`)
+  if (server === 'kumomta') return (body as { errors: unknown[] }).errors.map((e) => `failed: ${String(e)}`)
+  const { recipients } = body as { recipients: { status: string; reason?: string; error?: string }[] }
+  return recipients.filter((r) => r.status !== 'queued').map((r) => `${r.status}: ${r.error ?? r.reason}`)
 }
 
 export interface InjectResult {
