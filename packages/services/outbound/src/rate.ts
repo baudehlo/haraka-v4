@@ -63,8 +63,14 @@ export const slower = (a: Rate | null, b: Rate | null): Rate | null =>
   a === null ? b : b === null ? a : a.count / a.perMs <= b.count / b.perMs ? a : b
 
 /**
- * A token bucket refilled continuously at `rate`. Its burst is one second's worth of the rate (at least one token):
- * `5000/h` must not let 5000 messages out in the first second, which is what a provider's hourly limit is about.
+ * The burst of a TokenBucket: the rate's tokens over this many ms. A provider counts per second, and every second
+ * may see a whole burst on top of the rate, so 50 ms keeps any one second within 5 % of the rate.
+ */
+const BURST_MS = 50
+
+/**
+ * A token bucket refilled continuously at `rate`. Its burst is BURST_MS worth of the rate, at least one token; each
+ * worker holds a bucket for its share, so a host's burst is at least one token per worker.
  */
 export class TokenBucket {
   #rate: Rate
@@ -80,7 +86,7 @@ export class TokenBucket {
   }
 
   static capacity(rate: Rate): number {
-    return Math.max(1, Math.ceil((rate.count * Math.min(rate.perMs, 1000)) / rate.perMs))
+    return Math.max(1, (rate.count * BURST_MS) / rate.perMs)
   }
 
   get rate(): Rate {
