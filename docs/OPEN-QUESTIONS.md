@@ -38,14 +38,6 @@ other file (outbound.ini, store.ini, onboard.ini, …) is first checked when its
 - Options: have `config check` load each listed service's schema; warn on unknown keys at start; keep as is.
 - Decides: Matt.
 
-### iOS Mail push (XAPPLEPUSHSERVICE)
-
-The IMAP parser and encoder know XAPPLEPUSHSERVICE, but the session does not offer it: it needs an Apple push
-certificate. Without it iOS Mail fetches on a schedule.
-
-- Options: get a certificate and build it; leave it out.
-- Decides: Matt.
-
 ## Deferred
 
 Parked by Matt; not needed for 4.0.

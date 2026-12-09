@@ -3,6 +3,9 @@
 macOS and iOS Mail, Calendar and Contacts are checked. Thunderbird (desktop and Android), K-9 and DAVx⁵ are left to
 the community: report results with the checklist below in a GitHub issue.
 
+v4 doesn't offer Apple's `XAPPLEPUSHSERVICE`: it needs a Mail push certificate that only macOS Server issued. iOS Mail
+still gets new mail at once while it's open (IMAP IDLE); in the background it fetches on its schedule.
+
 `examples/clients` runs the whole suite for real mail, calendar and contacts clients on your devices over Tailscale:
 Apple Mail, Calendar and Contacts (macOS and iOS), Thunderbird, DAVx⁵ and Thunderbird for Android / K-9.
 
