@@ -33,9 +33,11 @@ before.
   `bounce_limit` of them within `bounce_window` disable the member. Delay notices and auto-replies count nothing.
 - Archive: with `archive` on, each post is stored in the INBOX of the list principal's own store account, created
   when the archive is turned on. A post with `X-No-Archive: yes` is not stored. Unless `archiveAccess` is `off`, that
-  INBOX is shared read-only (`lrs`) with the list's directory members, who read it over IMAP, JMAP or webmail; the
-  ACL entry names the list itself, so membership changes apply without a new grant. Subscribers who are not
-  directory members read it on the web only.
+  INBOX is shared read-only (`lrs`) with the list's directory members and its local subscribers, who read it over
+  IMAP, JMAP or webmail. The ACL entry for the members names the list itself, so directory changes apply without a
+  new grant; a subscriber whose address delivers to a local account gets its own entry while it is active, bounded by
+  `store.ini [sharing] max_grants` (one past it is logged and reads the archive on the web only). Remote subscribers
+  read it on the web.
 - Web archive (`archiveAccess`: `off`, `members` or `public`): server-rendered pages at
   `/lists/<list address>/archive/` read the archive: months, a month's threads (RFC 5256 REFERENCES), a
   thread, a message at `msg/<Message-ID>`, search through the store's search index, and `<YYYY-MM>.mbox` (mboxrd).
@@ -67,9 +69,10 @@ before.
   `listsPublicHandler`; `viewer` returns the signed-in reader's addresses, `script` the bytes of `archive.js`
   (by default a checkout bundles `ui/archive.ts` with esbuild on first use; `npm run build:ui` writes
   `ui-dist/archive.js`, which an installed package ships). `ArchiveMailbox` reads an archive from a `StoreService`.
-- `listArchive({ mail, sharing, directory })` → the `archive` option of `createListEngine` and the `listArchive`
-  option of the HTTP handlers: sets up a list's archive account and share, stores posts, counts them. A list
-  principal saved before lists had accounts gets one through `directory.admin`.
+- `listArchive({ mail, sharing, directory, store, log })` → the `archive` option of `createListEngine` and the
+  `listArchive` option of the HTTP handlers: sets up a list's archive account and shares, stores posts, counts them.
+  A list principal saved before lists had accounts gets one through `directory.admin`. Its `subscriber` method is the
+  third argument of `new ListStore(db, now, changed)`, which calls it after each subscriber change.
 
 ## Configuration
 

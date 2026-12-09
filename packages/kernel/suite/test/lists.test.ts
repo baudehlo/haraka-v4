@@ -246,9 +246,27 @@ describe('mailing lists end to end (SMTP in, queue out)', () => {
       [['INBOX', 'lrs']],
     )
     await member.close()
-    await assert.rejects(
-      sharing.openMail(await sharing.actor((await directory.lookup('owner'))?.id as PrincipalId), account),
+    const owner = await sharing.actor((await directory.lookup('owner'))?.id as PrincipalId)
+    await assert.rejects(sharing.openMail(owner, account))
+    // a local subscriber reads it too, until it leaves
+    const subscriber = async (method: string) => {
+      const res = await fetch(`http://127.0.0.1:${s.http}/api/v1/lists/${team}/subscribers/owner@local.test`, {
+        method,
+        headers: { authorization: 'Bearer t0k3n', 'content-type': 'application/json' },
+        ...(method === 'PUT' && { body: JSON.stringify({ status: 'active' }) }),
+      })
+      await res.text()
+      return res.status
+    }
+    assert.equal(await subscriber('PUT'), 204)
+    const view = await sharing.openMail(owner, account)
+    assert.deepEqual(
+      (await view.mailboxes()).map((m) => m.myRights),
+      ['lrs'],
     )
+    await view.close()
+    assert.equal(await subscriber('DELETE'), 204)
+    await assert.rejects(sharing.openMail(owner, account))
 
     assert.equal(await put({ archiveAccess: 'public' }), 200)
     assert.doesNotMatch(await get(''), /Read the archive/)

@@ -254,6 +254,14 @@ describe('the list homepage', () => {
     fail = true
     assert.equal(await put({ archive: true }), 400)
     assert.equal((await s.store.settings(LIST.id))?.archive, false)
+    fail = false
+    assert.equal(await put({ archive: true }), 200)
+    // the list's subscribers go with it, and so do their shares
+    assert.equal((await s.admin('DELETE', `/api/v1/lists/${LIST.id}`)).status, 204)
+    assert.deepEqual(setups.slice(-2), [
+      [true, 'off'],
+      [false, 'off'],
+    ])
     const none = await web()
     const refused = await none.admin('PUT', `/api/v1/lists/${LIST.id}`, { archive: true })
     assert.equal(refused.status, 400)
