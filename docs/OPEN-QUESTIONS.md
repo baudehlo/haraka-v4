@@ -29,16 +29,6 @@ credentials the user revokes one by one, or all with "sign out everywhere".
 - Options: keep; also revoke app passwords; ask the user on the password form.
 - Decides: Matt.
 
-### Mixed versions in a cluster
-
-During a rolling upgrade the first upgraded node migrates the shared Postgres schemas. An older node then refuses to
-restart; whether an older node that keeps running works correctly on the migrated schema is not tested or promised.
-[guide/upgrading.md](guide/upgrading.md) tells operators to finish a rollout and to roll back only from backups.
-
-- Options: promise expand-only migrations for one release and test an old node on the new schema; require stopping
-  every node for a release with a schema change.
-- Decides: Matt.
-
 ### `config check` covers only part of the config
 
 `haraka config check` validates smtp.ini, http.ini, the listeners, `config/services` and `config/plugins`. Every

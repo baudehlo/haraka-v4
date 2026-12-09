@@ -100,6 +100,8 @@ Open questions for npm: [OPEN-QUESTIONS.md](../OPEN-QUESTIONS.md).
       their mail on DKIM alone.
 - [x] Install the packed tarballs (built `dist/` and the webmail and admin UI apps in `ui-dist/`) globally and in a
       project, run `haraka` / `haraka-suite` through quickstart, and serve both apps (`test/npm-install.test.ts`).
+- [ ] Rolling upgrades from 4.0.0: shared-store schema migrations are additive for one release (drop a column or
+      table one release later), and CI runs the previous release's node against the new schema.
 - [ ] Smoke-test the packed `haraka` with a v3 config dir and an npm plugin.
 - [ ] Merge the workspace support in haraka/.github (`workspaces`, `tag` and `test-command` inputs) and in
       msimerson/.release (`start.sh`).
