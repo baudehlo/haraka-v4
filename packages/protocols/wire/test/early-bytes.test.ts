@@ -5,7 +5,7 @@ import { describe, it } from 'node:test'
 import type { CertStore } from '@haraka/core'
 import { waitFor } from '@haraka/testing'
 import { createWireDriver, type ProtocolHandler } from '../src/index.ts'
-import { captureLog, cert, Client, driverOptions, key, type LineEvent, LineEngine } from './support.ts'
+import { captureLog, cert, Client, drainedAfter, driverOptions, key, type LineEvent, LineEngine } from './support.ts'
 
 // Bytes a client sends while the server is still setting up a layer (TLS, inflate) belong to that layer: an iPhone's
 // ClientHello lost this way left IMAPS in "TLS handshake timeout".
@@ -34,16 +34,14 @@ async function listen(mode: 'implicit' | 'starttls', store: CertStore) {
     { options: { ...opts, tls: { ...opts.tls, certStore: store } }, handler: handler(), reusePort: false, backlog: 16 },
     log,
   )
-  return { listener, port: listener.info.port }
+  return { listener: drainedAfter(listener), port: listener.info.port }
 }
-
-const secureClient = (socket: tls.TLSSocket) => new Client(socket)
 
 describe('bytes that arrive before the next layer is attached', () => {
   it('implicit TLS: a ClientHello sent while the certificate is still loading', async () => {
     const { listener, port } = await listen('implicit', slowStore(100))
     const secure = tls.connect({ port, host: '127.0.0.1', rejectUnauthorized: false })
-    const c = secureClient(secure)
+    const c = new Client(secure)
     await c.until('HELLO')
     secure.destroy()
     await listener.drain(100)
@@ -56,7 +54,7 @@ describe('bytes that arrive before the next layer is attached', () => {
     c.socket.write('STARTTLS\r\n')
     await c.until('GO')
     const secure = tls.connect({ socket: c.socket, rejectUnauthorized: false })
-    const s = secureClient(secure)
+    const s = new Client(secure)
     secure.write('ping\r\n')
     await s.until('echo ping')
     secure.destroy()
@@ -110,6 +108,7 @@ describe('protocol trace', () => {
       },
       log,
     )
+    drainedAfter(listener)
     const c = await Client.connect(listener.info.port)
     await c.until('HELLO')
     c.socket.write('a LOGIN alice secret-pw\r\nPASS other-secret\r\n\x01\x02\r\n')
@@ -159,6 +158,7 @@ describe('handshake timeouts say what arrived', () => {
       },
       log,
     )
+    drainedAfter(listener)
     const silent = await Client.connect(listener.info.port)
     const partial = await Client.connect(listener.info.port)
     partial.socket.write(Buffer.from([0x16, 0x03, 0x01]))

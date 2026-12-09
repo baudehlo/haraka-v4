@@ -1,12 +1,36 @@
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
+import { afterEach } from 'node:test'
 import type { CertStore, ListenerName, Logger } from '@haraka/core'
-import type { DriverOptions, Engine, EngineAction, TransportEvent } from '../src/index.ts'
+import type { DriverOptions, Engine, EngineAction, RunningListener, TransportEvent } from '../src/index.ts'
 import { textLogger } from '../../../../conformance/smtp/log.ts'
 
 const fixtures = path.join(import.meta.dirname, '..', '..', '..', '..', 'test', 'fixtures', 'tls')
 export const key = fs.readFileSync(path.join(fixtures, 'key.pem'))
+
+// What the running test opened: a failing test skips its own close, and an open listener or socket keeps the file
+// from exiting under `npm run ci`
+const listeners = new Set<RunningListener>()
+const sockets = new Set<net.Socket>()
+afterEach(async () => {
+  for (const s of sockets) s.destroy()
+  sockets.clear()
+  for (const l of listeners) await l.drain(0)
+  listeners.clear()
+})
+
+/** `listener`, drained after the running test. */
+export function drainedAfter(listener: RunningListener): RunningListener {
+  listeners.add(listener)
+  return listener
+}
+
+/** `socket`, destroyed after the running test. */
+export function destroyedAfter<S extends net.Socket>(socket: S): S {
+  sockets.add(socket)
+  return socket
+}
 export const cert = fs.readFileSync(path.join(fixtures, 'cert.pem'))
 
 export const certStore = (names: Record<string, boolean> = {}, onWatch?: (fire: () => void) => void): CertStore => ({
@@ -189,7 +213,7 @@ export class Client {
   data = ''
   closed: Promise<void>
   constructor(socket: net.Socket) {
-    this.socket = socket
+    this.socket = destroyedAfter(socket)
     this.#listen(socket)
     this.closed = new Promise((resolve) => socket.once('close', () => resolve()))
   }
@@ -207,7 +231,7 @@ export class Client {
     })
   }
   swap(s: net.Socket) {
-    this.socket = s
+    this.socket = destroyedAfter(s)
     this.#listen(s)
     this.closed = new Promise((resolve) => s.once('close', () => resolve()))
   }
