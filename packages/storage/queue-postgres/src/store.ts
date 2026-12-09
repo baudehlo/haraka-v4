@@ -342,11 +342,12 @@ function latestUntil(rows: readonly ({ until: number | null } | undefined)[], no
 /** What a write transaction leaves to do once it is committed. */
 interface After {
   readonly events: { item: QueueItem; end: AttemptEnd }[]
-  readonly blobs: string[]
+  /** The bodies of the items the transaction deleted. */
+  readonly bodies: Set<string>
   readonly announce: Set<number>
 }
 
-const after = (): After => ({ events: [], blobs: [], announce: new Set() })
+const after = (): After => ({ events: [], bodies: new Set(), announce: new Set() })
 
 type Tx = pg.PoolClient
 
@@ -505,6 +506,7 @@ export class PostgresQueueStore implements QueueStore {
         [now, now - SWEEP_EVERY_MS],
       )
       if (!claimed.rowCount) return
+      await this.#dropBodies(null)
       const ids = (await this.#pool.query<{ id: string }>('SELECT id FROM bodies')).rows.map((r) => r.id)
       const { removed, bytes } = await (this.#blobs as BlobStore).sweep(
         prefixSet(ids),
@@ -591,14 +593,38 @@ export class PostgresQueueStore implements QueueStore {
     }
   }
 
-  /** After a commit: bodies deleted, events fired and destinations announced. */
-  async #settle(a: After): Promise<void> {
-    for (const id of a.blobs) {
+  /**
+   * Deletes the rows, then the blobs, of the bodies of `ids` (null: of all) that no item uses. Without a count to
+   * update, the items of one `enqueueMany` body end without waiting on each other's row lock. It runs after the
+   * commit that deleted the items, so of two transactions deleting a body's last items, the later sees both gone.
+   * Items are inserted only with their body row, and Read Committed sees an item whose delete is uncommitted, so a
+   * body in use is never taken. A row left by a crash before this runs goes at the next sweep.
+   */
+  async #dropBodies(ids: readonly string[] | null): Promise<void> {
+    if (ids?.length === 0) return
+    let gone: string[]
+    try {
+      const { rows } = await this.#pool.query<{ id: string }>(
+        `DELETE FROM bodies b WHERE ${ids ? 'b.id = ANY($1::text[]) AND ' : ''}
+           NOT EXISTS (SELECT 1 FROM items i WHERE i.body = b.id) RETURNING b.id`,
+        ids ? [ids] : [],
+      )
+      gone = rows.map((r) => r.id)
+    } catch (err) {
+      this.#log.warn(`cannot drop unused bodies: ${(err as Error).message}`)
+      return
+    }
+    for (const id of gone) {
       // a failed delete leaves an orphan for the sweep
       await (this.#blobs as BlobStore).delete(id as BlobId).catch((err: unknown) => {
         this.#log.warn(`cannot delete body ${id}: ${(err as Error).message}`)
       })
     }
+  }
+
+  /** After a commit: unused bodies deleted, events fired and destinations announced. */
+  async #settle(a: After): Promise<void> {
+    await this.#dropBodies([...a.bodies])
     for (const { item, end } of a.events) this.#emit(item, end)
     await this.#announce(a.announce)
   }
@@ -783,19 +809,6 @@ export class PostgresQueueStore implements QueueStore {
   #remember(key: string, id: number): void {
     if (this.#dests.size >= DEST_CACHE) this.#dests.delete(this.#dests.keys().next().value as string)
     this.#dests.set(key, id)
-  }
-
-  /** Drops one reference to a body; its blob goes after commit when it was the last. */
-  async #unref(tx: Tx, body: string, a: After): Promise<void> {
-    // two statements: the UPDATE takes the row lock and re-reads `refs` after a concurrent drop, so exactly one
-    // transaction sees the count reach zero
-    const { rows } = await tx.query<{ refs: number }>(
-      'UPDATE bodies SET refs = refs - 1 WHERE id = $1 RETURNING refs',
-      [body],
-    )
-    if ((rows[0]?.refs ?? 0) > 0) return
-    await tx.query('DELETE FROM bodies WHERE id = $1', [body])
-    a.blobs.push(body)
   }
 
   // ---------------------------------------------------------------------------------------------- QueueStore
@@ -1153,7 +1166,7 @@ export class PostgresQueueStore implements QueueStore {
         const final = { ...held, rcpts, nextAttemptAt: at, attempts }
         if (!remaining) {
           await tx.query('DELETE FROM items WHERE id = $1', [row.id])
-          await this.#unref(tx, row.body, a)
+          a.bodies.add(row.body)
         } else {
           await tx.query('DELETE FROM leases WHERE item_id = $1', [row.id])
           await tx.query('UPDATE items SET state = $1, next_at = $2, attempts = $3, data = $4 WHERE id = $5', [
@@ -1339,7 +1352,7 @@ export class PostgresQueueStore implements QueueStore {
         if (!row) return false
         const item = decodeItem(row)
         await tx.query('DELETE FROM items WHERE id = $1', [id])
-        await this.#unref(tx, row.body, a)
+        a.bodies.add(row.body)
         if (row.leased) this.#lostAttempt(item, item.attempts + 1, 'removed by admin', a)
         this.#itemLog(item).info('removed by admin')
         return true
