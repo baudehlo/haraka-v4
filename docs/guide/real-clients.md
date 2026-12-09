@@ -1,5 +1,8 @@
 # Testing with real clients
 
+macOS and iOS Mail, Calendar and Contacts are checked. Thunderbird (desktop and Android), K-9 and DAVx⁵ are left to
+the community: report results with the checklist below in a GitHub issue.
+
 `examples/clients` runs the whole suite for real mail, calendar and contacts clients on your devices over Tailscale:
 Apple Mail, Calendar and Contacts (macOS and iOS), Thunderbird, DAVx⁵ and Thunderbird for Android / K-9.
 
@@ -62,26 +65,26 @@ The web URLs stay on 58443. On this Mac itself (its own traffic to its Tailscale
 interface) a direct connection to a redirected port such as 58993 times out while pf is on, and 993 works: set up the
 Mac's own clients from a profile downloaded after `on`. `standard-ports.sh test` lists what this Mac can reach.
 
-| Service | Host | Port | Security |
-| --- | --- | --- | --- |
-| IMAP | `yourmac.tailnet.ts.net` | 58993 | SSL/TLS |
-| SMTP | same | 58465 (or 58587) | SSL/TLS (or STARTTLS) |
-| POP3 | same | 58995 | SSL/TLS |
-| ManageSieve | same | 58190 | STARTTLS |
-| HTTPS: webmail, admin, JMAP, CalDAV/CardDAV, profile | same | 58443 | TLS |
-| Inbound MX (inject "internet" mail) | 127.0.0.1 | 58025 | STARTTLS optional |
-| Mailpit SMTP / UI | 127.0.0.1 | 58525 / 58825 | |
+| Service                                              | Host                     | Port             | Security              |
+| ---------------------------------------------------- | ------------------------ | ---------------- | --------------------- |
+| IMAP                                                 | `yourmac.tailnet.ts.net` | 58993            | SSL/TLS               |
+| SMTP                                                 | same                     | 58465 (or 58587) | SSL/TLS (or STARTTLS) |
+| POP3                                                 | same                     | 58995            | SSL/TLS               |
+| ManageSieve                                          | same                     | 58190            | STARTTLS              |
+| HTTPS: webmail, admin, JMAP, CalDAV/CardDAV, profile | same                     | 58443            | TLS                   |
+| Inbound MX (inject "internet" mail)                  | 127.0.0.1                | 58025            | STARTTLS optional     |
+| Mailpit SMTP / UI                                    | 127.0.0.1                | 58525 / 58825    |                       |
 
 Logins are the full address with the normal password. Plaintext PLAIN/LOGIN is offered only inside TLS.
 
 ### Accounts
 
-| Login | Password | Notes |
-| --- | --- | --- |
-| `alice@suite.test` | `alice-dev-password` | alias `postmaster@suite.test`; 2 events, 2 contacts, 2 messages at first start |
-| `bob@suite.test` | `bob-dev-password` | |
-| `support@suite.test` | none (shared) | alice and bob through the `helpdesk@` group: read, write, delete, send as |
-| `admin@suite.test` | `admin-dev-password` | operator, for `https://yourmac.tailnet.ts.net:58443/admin/` |
+| Login                | Password             | Notes                                                                          |
+| -------------------- | -------------------- | ------------------------------------------------------------------------------ |
+| `alice@suite.test`   | `alice-dev-password` | alias `postmaster@suite.test`; 2 events, 2 contacts, 2 messages at first start |
+| `bob@suite.test`     | `bob-dev-password`   |                                                                                |
+| `support@suite.test` | none (shared)        | alice and bob through the `helpdesk@` group: read, write, delete, send as      |
+| `admin@suite.test`   | `admin-dev-password` | operator, for `https://yourmac.tailnet.ts.net:58443/admin/`                    |
 
 Mail to any other domain goes to Mailpit (<http://127.0.0.1:58825/>). Simulate mail from outside:
 `swaks --server 127.0.0.1:58025 --from carol@example.test --to alice@suite.test`.
@@ -142,7 +145,7 @@ at the top of System Settings) → Install. Use bob's profile on one device if y
 
 ### Android: DAVx⁵ (calendars, contacts)
 
-1. + → Login with URL and user name: base URL `https://yourmac.tailnet.ts.net:58443/dav/`, user `alice@suite.test`, password.
+1. - → Login with URL and user name: base URL `https://yourmac.tailnet.ts.net:58443/dav/`, user `alice@suite.test`, password.
 2. Contact group method: "Groups are separate vCards" (the Apple style).
 3. Tick "Calendar" and "Contacts" (the read-only "Directory" book is optional), sync. They appear in the phone's
    calendar and contacts apps.
@@ -162,52 +165,52 @@ DAVx⁵ and the webmail. "Look for" is what success looks like; "logs" is where 
 
 ### Mail
 
-| # | Do | Look for | Logs |
-| --- | --- | --- | --- |
-| M1 | Send alice → bob | Arrives in bob's Inbox on all his clients; in alice's Sent | `[smtp] message … queued`, `[deliver] bob@suite.test: stored` |
-| M2 | Receive from outside (`swaks` above) | In alice's Inbox, with an Authentication-Results header | `[smtp]` on 127.0.0.1:58025 |
-| M3 | Reply to bob's "Welcome" mail, and to Carol (external) | bob gets the reply threaded; Carol's reply appears in Mailpit | `[outbound] … delivered` to 127.0.0.1:58525 |
-| M4 | Attachments: send a photo/PDF; open notes.txt from "Welcome" | Attachment arrives intact and opens | `[smtp] message … size=` |
-| M5 | Flags: mark read/unread, flag; check on another client | The state follows within seconds | `[imap] STORE tag=… OK` |
-| M6 | Move to a new folder; create, rename, delete a folder | Same on every client | `[imap] MOVE`/`CREATE`/`RENAME` |
-| M7 | Delete, then empty Trash | Message gone everywhere | `[imap] EXPUNGE` / `UID EXPUNGE` |
-| M8 | Search (subject, sender, body word) | Server-side results (iOS "Searching on server") | `[imap] SEARCH tag=… OK ms=` (look for slow ones) |
-| M9 | IDLE push: leave a client open, send it mail | Appears within ~2 s without refresh (iOS Mail: Push is not offered to third-party servers; it fetches) | `[imap] IDLE tag=… OK` when the client leaves idle |
-| M10 | Webmail → Settings → vacation response: on; send alice mail from bob | bob gets one auto-reply, the second mail gets none | `[deliver]`, `vacation` |
-| M11 | Webmail → Settings → Filters: "subject contains invoice → folder Invoices"; send such a mail | Lands in Invoices | `[deliver] stored in Invoices` |
-| M12 | ManageSieve (Thunderbird Sieve add-on or `sieve-connect`) on 58190 | Lists the script the webmail wrote | `[managesieve]` |
+| #   | Do                                                                                           | Look for                                                                                               | Logs                                                          |
+| --- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| M1  | Send alice → bob                                                                             | Arrives in bob's Inbox on all his clients; in alice's Sent                                             | `[smtp] message … queued`, `[deliver] bob@suite.test: stored` |
+| M2  | Receive from outside (`swaks` above)                                                         | In alice's Inbox, with an Authentication-Results header                                                | `[smtp]` on 127.0.0.1:58025                                   |
+| M3  | Reply to bob's "Welcome" mail, and to Carol (external)                                       | bob gets the reply threaded; Carol's reply appears in Mailpit                                          | `[outbound] … delivered` to 127.0.0.1:58525                   |
+| M4  | Attachments: send a photo/PDF; open notes.txt from "Welcome"                                 | Attachment arrives intact and opens                                                                    | `[smtp] message … size=`                                      |
+| M5  | Flags: mark read/unread, flag; check on another client                                       | The state follows within seconds                                                                       | `[imap] STORE tag=… OK`                                       |
+| M6  | Move to a new folder; create, rename, delete a folder                                        | Same on every client                                                                                   | `[imap] MOVE`/`CREATE`/`RENAME`                               |
+| M7  | Delete, then empty Trash                                                                     | Message gone everywhere                                                                                | `[imap] EXPUNGE` / `UID EXPUNGE`                              |
+| M8  | Search (subject, sender, body word)                                                          | Server-side results (iOS "Searching on server")                                                        | `[imap] SEARCH tag=… OK ms=` (look for slow ones)             |
+| M9  | IDLE push: leave a client open, send it mail                                                 | Appears within ~2 s without refresh (iOS Mail: Push is not offered to third-party servers; it fetches) | `[imap] IDLE tag=… OK` when the client leaves idle            |
+| M10 | Webmail → Settings → vacation response: on; send alice mail from bob                         | bob gets one auto-reply, the second mail gets none                                                     | `[deliver]`, `vacation`                                       |
+| M11 | Webmail → Settings → Filters: "subject contains invoice → folder Invoices"; send such a mail | Lands in Invoices                                                                                      | `[deliver] stored in Invoices`                                |
+| M12 | ManageSieve (Thunderbird Sieve add-on or `sieve-connect`) on 58190                           | Lists the script the webmail wrote                                                                     | `[managesieve]`                                               |
 
 ### Calendar
 
-| # | Do | Look for | Logs |
-| --- | --- | --- | --- |
-| C1 | Create an event on the phone | Shows on the Mac and in the webmail calendar | `[http] PUT /dav/calendars/… 201` |
-| C2 | Recurring: weekly event; the seeded "Team standup" (Mon/Wed/Fri) | Occurrences everywhere, same times (time zones) | `REPORT … 207` |
-| C3 | Edit one occurrence (move one standup) | Only that day moves, on every client | `PUT … 204` with the same file |
-| C4 | Invite bob to an event as alice | Invitation in bob's calendar (and Inbox in webmail) | `[http] PUT … 201`, scheduling lines |
-| C5 | bob accepts (iOS/Mac/webmail) | alice's event shows bob as accepted | `PUT /dav/calendars/<bob>/…` then alice's copy updates |
-| C6 | Invite an outside address | An iMIP mail with an .ics in Mailpit | `[outbound]` |
-| C7 | Alarms: the seeded "Dentist" has a 30-min alert; add one | Notification fires on the device | (device-side; check the VALARM is in the PUT) |
-| C8 | Delete an event | Gone everywhere | `DELETE … 204` |
+| #   | Do                                                               | Look for                                            | Logs                                                   |
+| --- | ---------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------ |
+| C1  | Create an event on the phone                                     | Shows on the Mac and in the webmail calendar        | `[http] PUT /dav/calendars/… 201`                      |
+| C2  | Recurring: weekly event; the seeded "Team standup" (Mon/Wed/Fri) | Occurrences everywhere, same times (time zones)     | `REPORT … 207`                                         |
+| C3  | Edit one occurrence (move one standup)                           | Only that day moves, on every client                | `PUT … 204` with the same file                         |
+| C4  | Invite bob to an event as alice                                  | Invitation in bob's calendar (and Inbox in webmail) | `[http] PUT … 201`, scheduling lines                   |
+| C5  | bob accepts (iOS/Mac/webmail)                                    | alice's event shows bob as accepted                 | `PUT /dav/calendars/<bob>/…` then alice's copy updates |
+| C6  | Invite an outside address                                        | An iMIP mail with an .ics in Mailpit                | `[outbound]`                                           |
+| C7  | Alarms: the seeded "Dentist" has a 30-min alert; add one         | Notification fires on the device                    | (device-side; check the VALARM is in the PUT)          |
+| C8  | Delete an event                                                  | Gone everywhere                                     | `DELETE … 204`                                         |
 
 ### Contacts
 
-| # | Do | Look for | Logs |
-| --- | --- | --- | --- |
-| K1 | Create a contact | Appears on other clients and the webmail | `PUT /dav/addressbooks/… 201` |
-| K2 | Edit (phone, address) | Change syncs | `PUT … 204` |
-| K3 | Add a photo | Photo syncs both ways | `PUT` size in `ms=`; a 413 means too large |
-| K4 | Groups: create a group (Mac Contacts / DAVx⁵ "separate vCards"), add members | Group and members sync | `PUT` of the group card |
-| K5 | Directory book | Read-only "Directory" lists alice and bob | `PROPFIND …/directory/` |
+| #   | Do                                                                           | Look for                                  | Logs                                       |
+| --- | ---------------------------------------------------------------------------- | ----------------------------------------- | ------------------------------------------ |
+| K1  | Create a contact                                                             | Appears on other clients and the webmail  | `PUT /dav/addressbooks/… 201`              |
+| K2  | Edit (phone, address)                                                        | Change syncs                              | `PUT … 204`                                |
+| K3  | Add a photo                                                                  | Photo syncs both ways                     | `PUT` size in `ms=`; a 413 means too large |
+| K4  | Groups: create a group (Mac Contacts / DAVx⁵ "separate vCards"), add members | Group and members sync                    | `PUT` of the group card                    |
+| K5  | Directory book                                                               | Read-only "Directory" lists alice and bob | `PROPFIND …/directory/`                    |
 
 ### Sharing
 
-| # | Do | Look for | Logs |
-| --- | --- | --- | --- |
-| S1 | Webmail as alice: folder → Share → bob, read | bob: webmail sidebar under Alice; IMAP `Other Users/alice@suite.test/<folder>` (subscribe in the client) | `[http] POST /jmap…`, bob's `[imap] LIST` |
-| S2 | bob tries to delete or move a message there | Refused ("permission" / no delete button) | `[imap] … NO [NOPERM]` |
-| S3 | alice shares her calendar with bob, read only | bob sees it (webmail; Apple Calendar via Delegation/shared list; DAVx⁵ after refresh) and cannot edit | `PROPFIND /dav/calendars/<alice>/` by bob |
-| S4 | Delegation: webmail Settings → Delegation, give bob "send on behalf" | bob's From picker offers alice; recipient sees "bob on behalf of alice" | `[smtp]` sender check (550 5.7.1 if refused) |
-| S5 | support@: in the webmail sidebar Support → Manage → show Inbox; in IMAP clients `Shared Folders/support@suite.test/INBOX` | Carol's "printer" mail; send from support@ (From picker / IMAP client identity) | `[deliver] support@suite.test: stored`; send as: From support@, no Sender |
+| #   | Do                                                                                                                        | Look for                                                                                                 | Logs                                                                      |
+| --- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| S1  | Webmail as alice: folder → Share → bob, read                                                                              | bob: webmail sidebar under Alice; IMAP `Other Users/alice@suite.test/<folder>` (subscribe in the client) | `[http] POST /jmap…`, bob's `[imap] LIST`                                 |
+| S2  | bob tries to delete or move a message there                                                                               | Refused ("permission" / no delete button)                                                                | `[imap] … NO [NOPERM]`                                                    |
+| S3  | alice shares her calendar with bob, read only                                                                             | bob sees it (webmail; Apple Calendar via Delegation/shared list; DAVx⁵ after refresh) and cannot edit    | `PROPFIND /dav/calendars/<alice>/` by bob                                 |
+| S4  | Delegation: webmail Settings → Delegation, give bob "send on behalf"                                                      | bob's From picker offers alice; recipient sees "bob on behalf of alice"                                  | `[smtp]` sender check (550 5.7.1 if refused)                              |
+| S5  | support@: in the webmail sidebar Support → Manage → show Inbox; in IMAP clients `Shared Folders/support@suite.test/INBOX` | Carol's "printer" mail; send from support@ (From picker / IMAP client identity)                          | `[deliver] support@suite.test: stored`; send as: From support@, no Sender |
 
 Report a failure with the item number, the client and the connection id from the log.

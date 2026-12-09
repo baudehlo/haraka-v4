@@ -38,14 +38,6 @@ other file (outbound.ini, store.ini, onboard.ini, …) is first checked when its
 - Options: have `config check` load each listed service's schema; warn on unknown keys at start; keep as is.
 - Decides: Matt.
 
-### Real-client checks for Android and Thunderbird
-
-macOS and iOS Mail, Calendar and Contacts were checked by hand; Thunderbird (desktop and Android), K-9 and DAVx⁵ were
-not. [guide/real-clients.md](guide/real-clients.md) has the checklist.
-
-- Options: run them against mail.baudehlo.com; leave them to the community.
-- Decides: Matt.
-
 ### iOS Mail push (XAPPLEPUSHSERVICE)
 
 The IMAP parser and encoder know XAPPLEPUSHSERVICE, but the session does not offer it: it needs an Apple push
