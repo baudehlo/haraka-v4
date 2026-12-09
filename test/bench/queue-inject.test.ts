@@ -12,6 +12,7 @@ describe('queue injection benchmark', () => {
     const r = await run({ processes: 2, messages: 30, concurrency: 4, fsync: false })
     assert.deepEqual([r.processes, r.messages, r.failed], [2, 30, 0])
     assert.ok(r.perSec > 0 && r.cpuMsPerMessage > 0)
+    assert.ok(r.walPeakMb < 16)
   })
 
   it('runs as a command', async () => {
