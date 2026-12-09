@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(auth): create the store account with the principal
+- fix(pop3): first login creates a missing account
 - fix(jmap): session URLs follow own host names
 - fix(mcp): resource URL follows own host names
 - fix(queue-postgres): cap a refused pool by its connections
