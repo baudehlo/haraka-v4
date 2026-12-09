@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(queue-postgres): cap a refused pool by its connections
 - feat(http): redirect plain http to https on port 80
 - feat(webmail): link all users to account settings
 - test(auth): guard /me against other accounts
