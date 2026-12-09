@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(lists): share the archive with local subscribers
 - feat(lists): archive is a checkbox in the list's mailbox
 - feat(lists): share the archive with list members
 - feat(lists): link archive once it has a post
