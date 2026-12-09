@@ -555,6 +555,8 @@ Keys from [`imapConfigShape`](../../../packages/protocols/imap/src/config.ts).
 
 `[namespace]`: RFC 2342 prefixes of other users' and shared accounts (docs/reference/sharing.md).
 
+`[limits]`: The bounds keep each value in a range where one command stays cheap in memory and CPU.
+
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `[main] rev2` | `bool` | `true` | Advertise IMAP4rev2 next to IMAP4rev1. |
@@ -566,20 +568,20 @@ Keys from [`imapConfigShape`](../../../packages/protocols/imap/src/config.ts).
 | `[listener] imaps` | `string` | `[::]:993` | Implicit TLS listener (RFC 8314). |
 | `[namespace] other` | `string` | `Other Users` | Prefix of other users' mailboxes. |
 | `[namespace] shared` | `string` | `Shared Folders` | Prefix of shared mailboxes. |
-| `[limits] max_line` | `bytes` | `64KB` | Longest command line. Not read yet: the built-in default applies. |
-| `[limits] max_non_sync_literal` | `bytes` | `4096` | Largest non-synchronizing literal (LITERAL-). Not read yet: the built-in default applies. |
+| `[limits] max_line` | `bytes` (≥ 8KB, ≤ 1MB) | `64KB` | Longest command line, literals excluded (RFC 7162 §4: at least 8192 octets). |
+| `[limits] max_non_sync_literal` | `bytes` (≥ 0, ≤ 4KB) | `4096` | Largest non-synchronizing literal when LITERAL+ is disabled (LITERAL-, RFC 7888: at most 4096). |
 | `[limits] append_limit` | `bytes` | `50MB` | Largest message APPEND takes (the APPENDLIMIT capability). |
-| `[limits] max_literals` | `int` | `64` | Literals per command. Not read yet: the built-in default applies. |
-| `[limits] max_nesting` | `int` | `32` | Parenthesis nesting depth of a command. Not read yet: the built-in default applies. |
-| `[limits] max_sequence_ranges` | `int` | `10000` | Ranges in one sequence set. Not read yet: the built-in default applies. |
-| `[limits] max_search_keys` | `int` | `1000` | Keys in one SEARCH. Not read yet: the built-in default applies. |
+| `[limits] max_literals` | `int` (≥ 1, ≤ 1000) | `64` | Literals per command (MULTIAPPEND). |
+| `[limits] max_nesting` | `int` (≥ 1, ≤ 256) | `32` | Parenthesis nesting depth of a command. |
+| `[limits] max_sequence_ranges` | `int` (≥ 1, ≤ 100000) | `10000` | Ranges in one sequence set. |
+| `[limits] max_search_keys` | `int` (≥ 1, ≤ 10000) | `1000` | Keys in one SEARCH. |
 | `[limits] sessions_per_account` | `int` | `50` | Open sessions per account. |
 | `[limits] sessions_per_ip` | `int` | `20` | Open sessions per client address. |
-| `[limits] step_budget` | `duration` | `5ms` | Work one command does before it yields to other sessions. Not read yet: the built-in default applies. |
-| `[limits] stream_threshold` | `bytes` | `256KB` | Literals larger than this are streamed instead of buffered. Not read yet: the built-in default applies. |
+| `[limits] step_budget` | `duration` (≥ 1ms, ≤ 1s) | `5ms` | A FETCH yields to other sessions after this much work, or after one page of responses. |
+| `[limits] stream_threshold` | `bytes` (≥ 4KB, ≤ 16MB) | `256KB` | Literals larger than this are streamed instead of buffered; only APPEND takes a streamed literal. |
 | `[timeouts] pre_auth` | `duration` | `60s` | A session not authenticated within this is closed. |
 | `[timeouts] auth_idle` | `duration` | `30m` | RFC 9051 §5.4: at least 30 minutes. |
-| `[timeouts] idle` | `duration` | `30m` | Idle time before an authenticated session is closed. Not read yet: `auth_idle` applies. |
+| `[timeouts] idle` | `duration` (≥ 30m, ≤ 1d) | `30m` | An IDLE command running this long ends with BYE (RFC 2177: clients re-issue IDLE within 29 minutes). A connection with no traffic at all still closes after `auth_idle`. |
 | `[extensions] compress` | `bool` | `true` | COMPRESS=DEFLATE is on by default. |
 | `[extensions] condstore` | `bool` | `true` | CONDSTORE (RFC 7162). |
 | `[extensions] qresync` | `bool` | `true` | QRESYNC (RFC 7162). |
@@ -593,7 +595,7 @@ Keys from [`imapConfigShape`](../../../packages/protocols/imap/src/config.ts).
 | `[extensions] multisearch` | `bool` | `true` | MULTISEARCH (RFC 7377). |
 | `[extensions] uidonly` | `bool` | `false` | UIDONLY (RFC 9586). |
 | `[extensions] uidbatches` | `bool` | `true` | UIDBATCHES. |
-| `[extensions] disabled` | `list` | empty | Capabilities never advertised. |
+| `[extensions] disabled` | `list` | empty | Capabilities never advertised; `LITERAL+` here offers LITERAL- instead. |
 
 ### `pop3.ini`
 
@@ -831,7 +833,7 @@ Keys from [`webmailConfigShape`](../../../packages/services/webmail/src/config.t
 | `[main] session_url` | `string` | `/.well-known/jmap` | The JMAP session resource (RFC 8620 §2.2). Another origin must also be listed in `[csp] connect`. |
 | `[main] auth_url` | `string` | `/auth` | Where the sign-in endpoints live (`POST <auth_url>/login`, `GET <auth_url>/session`, `POST <auth_url>/logout`). |
 | `[main] auth` | `cookie` \| `basic` | `cookie` | `cookie`: sign in through `auth_url`; `basic`: HTTP Basic straight to JMAP. |
-| `[main] undo_send` | `duration` (≥ 0, ≤ 60000) | `10s` | How long a sent message can still be recalled before it goes out; 0 turns undo off. |
+| `[main] undo_send` | `duration` (≥ 0, ≤ 1m) | `10s` | How long a sent message can still be recalled before it goes out; 0 turns undo off. |
 | `[main] admin_url` | `string` | `/admin/` | The admin UI, linked from the account menu for operators and tenant admins; empty = no link. |
 | `[main] assets` | `string` | empty | The built app; empty = this package's `ui-dist`, built at start when missing. |
 | `[csp] connect` | `list` | empty | Extra `connect-src` origins (a JMAP server on another origin). |
@@ -897,7 +899,7 @@ Keys from [`onboardConfigShape`](../../../packages/services/onboard/src/config.t
 | `[doctor] timeout` | `duration` | `5s` | Each DNS and network check of the doctor may take this long. |
 | `[doctor] port25_probe` | `string` | `gmail-smtp-in.l.google.com:25` | A public MX the doctor connects to on port 25, to tell whether outbound SMTP is blocked; empty = no probe. |
 | `[monitor] enabled` | `bool` | `true` | Run the doctor for every hosted domain on a schedule; the admin UI warns from the latest reports. |
-| `[monitor] interval` | `duration` (≥ 300000) | `1h` | Between checks of one domain, ± 10 % jitter; at least 5 minutes. |
+| `[monitor] interval` | `duration` (≥ 5m) | `1h` | Between checks of one domain, ± 10 % jitter; at least 5 minutes. |
 | `[publish] dir` | `string` | empty | Sealed DNS provider credentials and the ledger of published records; empty = `<config>/dns`. |
 | `[acme] enabled` | `bool` | `false` | Get and renew TLS certificates from an ACME CA (Let's Encrypt) for the mail hosts. |
 | `[acme] directory_url` | `string` | `https://acme-v02.api.letsencrypt.org/directory` | The ACME directory; the default is Let's Encrypt production. |

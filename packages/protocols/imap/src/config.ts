@@ -27,37 +27,41 @@ export const imapConfigShape = {
     /** Prefix of shared mailboxes. */
     shared: 'string=Shared Folders',
   },
+  /** The bounds keep each value in a range where one command stays cheap in memory and CPU. */
   limits: {
-    /** Longest command line. Not read yet: the built-in default applies. */
-    max_line: 'bytes=64KB',
-    /** Largest non-synchronizing literal (LITERAL-). Not read yet: the built-in default applies. */
-    max_non_sync_literal: 'bytes=4096',
+    /** Longest command line, literals excluded (RFC 7162 §4: at least 8192 octets). */
+    max_line: { type: 'bytes', default: '64KB', min: 8192, max: 1024 * 1024 },
+    /** Largest non-synchronizing literal when LITERAL+ is disabled (LITERAL-, RFC 7888: at most 4096). */
+    max_non_sync_literal: { type: 'bytes', default: '4096', min: 0, max: 4096 },
     /** Largest message APPEND takes (the APPENDLIMIT capability). */
     append_limit: 'bytes=50MB',
-    /** Literals per command. Not read yet: the built-in default applies. */
-    max_literals: 'int=64',
-    /** Parenthesis nesting depth of a command. Not read yet: the built-in default applies. */
-    max_nesting: 'int=32',
-    /** Ranges in one sequence set. Not read yet: the built-in default applies. */
-    max_sequence_ranges: 'int=10000',
-    /** Keys in one SEARCH. Not read yet: the built-in default applies. */
-    max_search_keys: 'int=1000',
+    /** Literals per command (MULTIAPPEND). */
+    max_literals: { type: 'int', default: 64, min: 1, max: 1000 },
+    /** Parenthesis nesting depth of a command. */
+    max_nesting: { type: 'int', default: 32, min: 1, max: 256 },
+    /** Ranges in one sequence set. */
+    max_sequence_ranges: { type: 'int', default: 10_000, min: 1, max: 100_000 },
+    /** Keys in one SEARCH. */
+    max_search_keys: { type: 'int', default: 1000, min: 1, max: 10_000 },
     /** Open sessions per account. */
     sessions_per_account: 'int=50',
     /** Open sessions per client address. */
     sessions_per_ip: 'int=20',
-    /** Work one command does before it yields to other sessions. Not read yet: the built-in default applies. */
-    step_budget: 'duration=5ms',
-    /** Literals larger than this are streamed instead of buffered. Not read yet: the built-in default applies. */
-    stream_threshold: 'bytes=256KB',
+    /** A FETCH yields to other sessions after this much work, or after one page of responses. */
+    step_budget: { type: 'duration', default: '5ms', min: 1, max: 1000 },
+    /** Literals larger than this are streamed instead of buffered; only APPEND takes a streamed literal. */
+    stream_threshold: { type: 'bytes', default: '256KB', min: 4096, max: 16 * 1024 * 1024 },
   },
   timeouts: {
     /** A session not authenticated within this is closed. */
     pre_auth: 'duration=60s',
     /** RFC 9051 §5.4: at least 30 minutes. */
     auth_idle: 'duration=30m',
-    /** Idle time before an authenticated session is closed. Not read yet: `auth_idle` applies. */
-    idle: 'duration=30m',
+    /**
+     * An IDLE command running this long ends with BYE (RFC 2177: clients re-issue IDLE within 29 minutes). A
+     * connection with no traffic at all still closes after `auth_idle`.
+     */
+    idle: { type: 'duration', default: '30m', min: 30 * 60_000, max: 24 * 60 * 60_000 },
   },
   extensions: {
     /** COMPRESS=DEFLATE is on by default (08 §11.6). */
@@ -86,7 +90,7 @@ export const imapConfigShape = {
     uidonly: 'bool=false',
     /** UIDBATCHES. */
     uidbatches: 'bool=true',
-    /** Capabilities never advertised. */
+    /** Capabilities never advertised; `LITERAL+` here offers LITERAL- instead. */
     disabled: 'list=',
   },
 } as const satisfies Shape

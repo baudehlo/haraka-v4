@@ -56,13 +56,15 @@ export function createImapHandler(opts: ImapHandlerOptions): ImapHandler {
       const settings = current()
       const framer: FramerLimits = {
         ...defaultFramerLimits,
+        ...settings.framer,
         maxLiteral: settings.appendLimit,
-        maxNonSyncLiteral: settings.literalPlus ? settings.appendLimit : defaultFramerLimits.maxNonSyncLiteral,
+        maxNonSyncLiteral: settings.literalPlus ? settings.appendLimit : settings.framer.maxNonSyncLiteral,
         ...opts.framer,
       }
       const engineOpts: ImapEngineOptions = {
         framer,
-        parser: { ...(opts.parser ? { limits: opts.parser } : {}) },
+        parser: { limits: { ...settings.parser, ...opts.parser } },
+        idleMs: settings.idleMs,
         ...(opts.preAuthMs === undefined ? {} : { preAuthMs: opts.preAuthMs }),
       }
       const engine = createImapEngine(engineOpts)

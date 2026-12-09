@@ -15,6 +15,8 @@ export interface ImapEngineOptions {
   readonly maxQuoted?: number
   /** RFC 9051 §5.4 leaves pre-auth timeouts to the server (08 §7: 60 s). */
   readonly preAuthMs?: number
+  /** An IDLE command running this long ends with BYE (RFC 2177). */
+  readonly idleMs?: number
 }
 
 type Action = EngineAction<ImapEngineEvent>
@@ -47,6 +49,8 @@ class Engine implements BindableImapEngine {
   readonly #parser: Parser
   readonly #encoder: Encoder = createEncoder()
   readonly #preAuthMs: number
+  readonly #idleMs: number
+  #idle = false
   #framer: Framer
   #encOpts: EncoderOptions
   #pstate: { -readonly [K in keyof ParserState]: ParserState[K] } = {
@@ -75,6 +79,7 @@ class Engine implements BindableImapEngine {
     this.#parser = createParser(opts.parser)
     this.#encOpts = { utf8: false, rev2: false, maxQuoted: opts.maxQuoted ?? 1024 }
     this.#preAuthMs = opts.preAuthMs ?? 60_000
+    this.#idleMs = opts.idleMs ?? 30 * 60_000
   }
 
   bind(id: SessionId): void {
@@ -125,9 +130,18 @@ class Engine implements BindableImapEngine {
       case 'literal-ack':
         if (this.#waiting === 'ack') this.#waiting = null
         return this.#run(out)
-      case 'mode':
+      case 'mode': {
         this.#framer.setMode(input.mode)
+        const idle = input.mode === 'idle'
+        if (idle !== this.#idle)
+          out.push(
+            idle
+              ? { type: 'set-timer', name: 'idle-command', ms: this.#idleMs }
+              : { type: 'clear-timer', name: 'idle-command' },
+          )
+        this.#idle = idle
         return out
+      }
       case 'state':
         if (this.#pstate.state === 'not-authenticated' && input.state !== 'not-authenticated')
           out.push({ type: 'clear-timer', name: 'pre-auth' })
@@ -173,7 +187,7 @@ class Engine implements BindableImapEngine {
       case 'tls-established':
         return [{ type: 'event', event: { type: 'tls', tls: event.tls } }]
       case 'timer':
-        if (event.name !== 'idle' && event.name !== 'pre-auth') return []
+        if (event.name !== 'idle' && event.name !== 'pre-auth' && event.name !== 'idle-command') return []
         this.#closed = true
         return [{ type: 'write', bytes: AUTOLOGOUT }, { type: 'close' }]
       case 'eof':
