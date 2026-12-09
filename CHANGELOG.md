@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(store): verify answers 404 for unknown account
+- fix(auth): deleting a principal deletes its data
 - fix(auth): create the store account with the principal
 - fix(pop3): first login creates a missing account
 - fix(jmap): session URLs follow own host names
