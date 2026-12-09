@@ -69,13 +69,13 @@ host_list`; authenticated sessions relay. Without the suite, local mail goes to 
   Each change is audited: an `[admin]` log line `admin <who> <action> <what> -> <items>` (`who`: `token` or the
   operator's sign-in) and `admin_actions_total{action}`.
 - Bulk queue routes: `GET queue/summary?by=site|domain|tenant|campaign|pool` (counts by state, oldest item, next
-  attempt; a page of up to 500 groups from the store's own aggregate; `site` folds the busiest 10 000 domains into MX
-  sites as the answering worker resolved them, unresolved ones under `null`, and says `truncated`; `categories=1` adds
+  attempt; a page of up to 500 groups from the store's own aggregate; `site` folds up to 10 000 domains into MX
+  sites, looking up those outbound has not resolved yet through its site cache (16 at a time), and says `truncated`; `categories=1` adds
   each group's deferred recipients by failure category). Writes take the selectors `site`, `domain`, `tenant`,
   `campaign`, `pool` (`class`), and retry, rebind and bounce also `category` (items with a deferred recipient of that
   failure category): `queue/retry` (query string), `queue/suspend`
   and `queue/resume` (one of site, domain, campaign (one tenant's, or without `tenant` every tenant's) or pool; `until` ms or null; a site is a
-  `suspend_site` shaping override of at most 30 days), `queue/rebind` (`to`: a pool, or null) and `queue/bounce`
+  `suspend_site` shaping override of at most 30 days; a site action takes the domains the site view shows), `queue/rebind` (`to`: a pool, or null) and `queue/bounce`
   (`reason`, one line of 1 to 512 characters). Rebind and bounce refuse a request without a selector. Each answers
   the number of items it matched.
 - Supervisor for `nodes` > 0: SO_REUSEPORT workers on Linux, cluster round-robin elsewhere, restart with backoff,

@@ -21,8 +21,7 @@ const NOUN: Readonly<Record<GroupBy, string>> = {
 }
 
 /** A group's name in the table; the null group has none. */
-export const groupName = (by: GroupBy, key: string | null): string =>
-  key ?? (by === 'site' ? '(not looked up yet)' : `(no ${NOUN[by]})`)
+export const groupName = (by: GroupBy, key: string | null): string => key ?? `(no ${NOUN[by]})`
 
 export const groupTotal = (g: QueueGroup): number => g.ready + g.deferred + g.leased + g.quarantined
 
