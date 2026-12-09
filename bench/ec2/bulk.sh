@@ -226,16 +226,13 @@ campaign_row() { # <server> <scenario>
   cpu1=$(cpu_usec)
   mem=$(mem_stop)
   isp_stats >"$RUN_DIR/isp.json"
-  (cd "$REPO" && node bench/bulk/analyse.ts campaign "$RUN_DIR/isp.json" "$row" "$(json o.start <"$RUN_DIR/inject.json")") \
+  (cd "$REPO" && node bench/bulk/analyse.ts campaign "$RUN_DIR/isp.json" "$row" "$RUN_DIR/inject.json") \
     >"$RUN_DIR/campaign.json"
   node -e '
-    const fs = require("node:fs")
-    const [inject, m] = process.argv.slice(1, 3).map((f) => JSON.parse(fs.readFileSync(f, "utf8")))
-    const [cpuUs, mem] = process.argv.slice(3).map(Number)
-    console.log(JSON.stringify({ ...m, injected: inject.queued, inject_errors: inject.errors.length,
-      inject_msgs_per_s: inject.per_s, undelivered: inject.queued - m.delivered,
-      cpu_ms_per_msg: m.delivered ? cpuUs / 1000 / m.delivered : 0, peak_anon_mb: mem }))' \
-    "$RUN_DIR/inject.json" "$RUN_DIR/campaign.json" "$((cpu1 - cpu0))" "$mem"
+    const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))
+    const [cpuUs, mem] = process.argv.slice(2).map(Number)
+    console.log(JSON.stringify({ ...m, cpu_ms_per_msg: m.delivered ? cpuUs / 1000 / m.delivered : 0, peak_anon_mb: mem }))' \
+    "$RUN_DIR/campaign.json" "$((cpu1 - cpu0))" "$mem"
 }
 
 reaction_row() { # <server> <scenario>
@@ -357,6 +354,11 @@ measure() { # <rep> <server> <row>
     err=$(tail -3 "$RUN_DIR/stderr.txt" | tr '\n' ' ')
     metrics='{}'
   fi
+  # a recipient lost or delivered twice fails the run, whatever its speed
+  if [[ -z "$err" && "$row" != deferred ]]; then
+    err=$(json '(o.problems ?? []).join("; ")' <<<"$metrics" | tr -d '"')
+    [[ -n "$err" ]] && err="not exactly once: $err" && log "FAILED $server $row: $err"
+  fi
   for c in $(containers "$server"); do docker logs --tail 200 "$c" >"$RUN_DIR/$c.log" 2>&1 || true; done
   server_stop "$server"
   # the deferred row writes its own samples; its line here records only an error
@@ -391,6 +393,12 @@ main() {
     summary
   done
   log "results in $OUT"
+  local failed
+  failed=$(grep -c '"error"' "$OUT/samples.jsonl" || true)
+  if ((failed > 0)); then
+    log "FAILED: $failed runs have an error (samples.jsonl)"
+    return 1
+  fi
 }
 
 if [[ "${4:-}" == __run ]]; then SERVER=$5 run_child "$5" "$6"; else main; fi

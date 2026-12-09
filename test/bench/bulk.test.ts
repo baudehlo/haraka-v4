@@ -10,7 +10,14 @@ import { compileShaping, parseDuration } from '@haraka/outbound'
 import { parse as parseToml } from 'smol-toml'
 import * as analyse from '../../bench/bulk/analyse.ts'
 import * as inject from '../../bench/bulk/inject.ts'
-import { type BulkIsp, type IspStats, main as ispMain, type Second, startBulkIsp } from '../../bench/bulk/isp.ts'
+import {
+  type BulkIsp,
+  type IspStats,
+  main as ispMain,
+  type Second,
+  type SiteStats,
+  startBulkIsp,
+} from '../../bench/bulk/isp.ts'
 import * as profile from '../../bench/bulk/profile.ts'
 import { Sink, tmpDir } from '../support/tmp.ts'
 
@@ -401,7 +408,10 @@ function stats(series: Second[], o: Partial<IspStats> = {}): IspStats {
 describe('bench/bulk analyse', () => {
   it('campaign: drain, rates against the configured one, connection peak', () => {
     const s = { ...profile.scenario('campaign-shaped'), sites: ['gmail', 'outlook'] }
-    const m = analyse.campaign(stats([sec(0, 10), sec(1, 300), sec(2, 330, 10, 20), sec(3, 290), sec(4, 5)]), s, 1000)
+    const inject = { recipients: 100, queued: 100, start: 1000, per_s: 50 }
+    const m = analyse.campaign(stats([sec(0, 10), sec(1, 300), sec(2, 330, 10, 20), sec(3, 290), sec(4, 5)]), s, inject)
+    assert.deepEqual(m.problems, [])
+    assert.equal(m.inject_msgs_per_s, 50)
     assert.equal(m.drain_s, 10)
     assert.equal(m.delivered_msgs_per_s, 10)
     assert.equal(m.refused_421, 3)
@@ -409,9 +419,23 @@ describe('bench/bulk analyse', () => {
     assert.equal(m.rate_max_ratio, 1.2)
     assert.equal(m.rate_p95_ratio, 1.2)
     assert.equal(m.conn_peak_ratio, 0.5)
-    const none = analyse.campaign(stats([], { last: null }), profile.scenario('campaign-open'), 0)
+    const none = analyse.campaign(stats([], { last: null }), profile.scenario('campaign-open'), { ...inject, start: 0 })
     assert.equal(none.delivered_msgs_per_s, 0)
     assert.equal(none.rate_max_ratio, undefined)
+  })
+
+  it('exactly once: every recipient queued, each arrived once', () => {
+    const twice = stats([])
+    const dup = { ...twice, sites: { gmail: { ...(twice.sites.gmail as SiteStats), duplicates: 2 } } }
+    assert.deepEqual(analyse.exactlyOnce(stats([]), { recipients: 100, queued: 100 }), [])
+    assert.deepEqual(analyse.exactlyOnce(dup, { recipients: 100, queued: 100 }), [
+      '2 deliveries of recipients that had already arrived',
+      '98 recipients arrived, 100 were queued',
+    ])
+    assert.deepEqual(analyse.exactlyOnce(stats([]), { recipients: 101, queued: 99 }), [
+      '2 of 101 recipients not queued',
+      '100 recipients arrived, 99 were queued',
+    ])
   })
 
   it('reaction: rate before, time to back off, refusals, time to recover', () => {
@@ -436,12 +460,17 @@ describe('bench/bulk analyse', () => {
       refused_421: 500,
       during_msgs_per_s: 770 / 6,
       recovery_s: 4,
+      duplicates: 0,
+      problems: [],
     })
     const busy = [...series.slice(0, 10), ...Array.from({ length: 8 }, (_, k) => sec(10 + k, 300, 300))]
     const never = analyse.reaction(stats(busy, { changes }), s)
     assert.equal(never.reaction_s, null)
     assert.equal(never.recovery_s, null)
     assert.throws(() => analyse.reaction(stats([]), s), /no event/)
+    const base = stats(series, { changes })
+    const twice = { ...base, sites: { gmail: { ...(base.sites.gmail as SiteStats), duplicates: 1 } } }
+    assert.deepEqual(analyse.reaction(twice, s).problems, ['1 deliveries of recipients that had already arrived'])
     assert.equal(analyse.busySeconds([]).length, 0)
   })
 
@@ -460,7 +489,9 @@ describe('bench/bulk analyse', () => {
       ),
     )
     const out = new Sink()
-    analyse.main(['campaign', file, 'campaign-open', '0'], out)
+    const injectFile = path.join(dir, 'inject.json')
+    fs.writeFileSync(injectFile, JSON.stringify({ recipients: 100, queued: 100, start: 0, per_s: 1 }))
+    analyse.main(['campaign', file, 'campaign-open', injectFile], out)
     analyse.main(['reaction', file, 'reaction-suspend'], out)
     const [c, r] = out.text
       .trim()

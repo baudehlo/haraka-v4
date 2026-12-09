@@ -179,8 +179,9 @@ for step in $STEPS; do
     bulk)
       while IFS= read -r env; do
         log "bulk comparison ${env}"
+        # a failed set (bulk.sh exits 1 when a run lost or repeated a recipient) must not stop the others
         on "$server_pub" "cd $TREE && SITE_IPS='$site_ips' ${env} bench/ec2/bulk.sh $loadgen_priv $server_priv /data/results" \
-          </dev/null | tee -a "$OUT/bulk.log" >&2
+          </dev/null | tee -a "$OUT/bulk.log" >&2 || log "bulk.sh failed: ${env}"
       done <<<"${BENCH_BULK_ENV:-}"
       ;;
   esac
