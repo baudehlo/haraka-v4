@@ -63,6 +63,7 @@ import { type AdminCore, adminCoreRoutes, adminMount, PROBES } from './admin.ts'
 import { ensureAdminToken } from './admin-token.ts'
 import { layeredCertStore } from './cert-stores.ts'
 import { ocspStapler } from './ocsp.ts'
+import { resolveHarakaImports } from './plugin-imports.ts'
 import {
   connectionSchema,
   httpSchema,
@@ -378,6 +379,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
       fs.existsSync(path.join(pluginRoot, 'plugins', `${name}${ext}`)),
     )
   const file = renameV3Plugins(parsePluginsFile(pluginsText), (text) => boot.notice(text), ownPlugin)
+  resolveHarakaImports()
   const loaded = await loadPlugins({
     file,
     root: pluginRoot,
