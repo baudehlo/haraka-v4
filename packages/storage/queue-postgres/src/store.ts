@@ -103,19 +103,26 @@ const REFUSED = new Set(['53300', '57P03'])
 /** How long a refused connection is asked for again before the call fails. */
 const REFUSED_WAIT_MS = 30_000
 const REFUSED_LOG_EVERY_MS = 60_000
+/** How long after its last refusal a pool keeps the smaller cap it took then. */
+const CROWDED_FOR_MS = 60_000
 
 /**
  * A pool that waits while the server refuses connections. The pools of every process of every host add up, and above
- * `max_connections` the server refuses new ones until another process closes one: an idle client closes after
- * `idleTimeoutMillis` (10 s). `query()` connects through `connect()`, so every statement of the store waits here.
+ * `max_connections` the server refuses new ones until another process closes one. A busy process reuses its clients
+ * and never closes one, so a refused pool halves its size for a while: each such process gives slots back, and a
+ * process holding none gets one within a second or two. `query()` connects through `connect()`, so every statement
+ * of the store waits here.
  */
 class PatientPool extends pg.Pool {
   readonly #refused: (err: Error) => void
   readonly #waiting = new Set<() => void>()
+  readonly #max: number
+  #crowdedUntil = Number.NEGATIVE_INFINITY
 
   constructor(config: pg.PoolConfig, refused: (err: Error) => void) {
     super(config)
     this.#refused = refused
+    this.#max = this.options.max
     // one waiter per released client, the longest waiting: each other one woken would ask the server for a
     // connection it refuses
     this.on('release', () => {
@@ -131,7 +138,13 @@ class PatientPool extends pg.Pool {
   override connect(
     callback?: (err: Error | undefined, client: pg.PoolClient | undefined, done: (release?: unknown) => void) => void,
   ): Promise<pg.PoolClient> | undefined {
-    const connected = this.#patiently()
+    if (performance.now() >= this.#crowdedUntil) this.options.max = this.#max
+    const connected = this.#patiently().then((client) => {
+      // pg-pool sets `release` at each checkout; above the cap, the client closes instead of going idle
+      const release = client.release
+      client.release = (err) => release.call(client, err || this.totalCount > this.options.max)
+      return client
+    })
     if (!callback) return connected
     connected.then(
       (client) => callback(undefined, client, (release) => client.release(release as Error | undefined)),
@@ -148,6 +161,10 @@ class PatientPool extends pg.Pool {
       } catch (err) {
         if (!REFUSED.has(String((err as { code?: unknown }).code)) || performance.now() + wait > deadline) throw err
         this.#refused(err as Error)
+        // pg-pool queues callers of a pool at its max: they wait for a client this pool releases
+        this.options.max = Math.min(this.options.max, Math.max(1, Math.floor(this.totalCount / 2)))
+        this.#crowdedUntil = performance.now() + CROWDED_FOR_MS
+        this.#trim()
         // A client this pool releases holds a slot the server already gave: ask again at once. Callers that check
         // out back to back (the outbound pollers) take a released client before any timer runs, so a caller
         // retrying only on its timer asks the server, is refused, and never gets one.
@@ -162,6 +179,12 @@ class PatientPool extends pg.Pool {
         })
       }
     }
+  }
+
+  /** Closes idle clients above the cap: one released before the cap is reused last, and keeps its slot until then. */
+  #trim(): void {
+    for (let n = this.idleCount; n > 0 && this.totalCount > this.options.max; n--)
+      super.connect().then((client) => client.release(true), ignore)
   }
 }
 

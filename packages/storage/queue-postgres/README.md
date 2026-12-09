@@ -132,7 +132,9 @@ suppression, search) and a few for admin sessions, they stay below the server's 
 raise `max_connections`.
 
 When the server refuses a connection because every slot is taken (`53300`) or it is starting (`57P03`), the store
-waits and asks again for up to 30 s instead of failing the call, and logs a warning at most once a minute. A call
+waits and asks again for up to 30 s instead of failing the call, and logs a warning at most once a minute. A
+refused pool also halves its size, down to one connection, until a minute passes without a refusal: a busy process
+never lets a connection go idle, so this is how another process gets a slot. A call
 whose transaction committed always resolves: a failure after the commit (the wake-up of the scheduler) is logged.
 
 ## Standards
