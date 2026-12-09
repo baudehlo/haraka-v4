@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(bench): bulk outbound vs KumoMTA on EC2
+- feat(bench): simulated ISP with MX, DNS, limits
+- docs: BENCHMARKS-BULK.md, baseline and re-run
 - fix(queue-sqlite): handle a failed sweep claim
 - docs(haraka): size nodes for bulk sending
 - fix(shaping-cluster): count matches up to report time
