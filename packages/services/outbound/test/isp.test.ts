@@ -4,6 +4,7 @@ import { definePluginFor } from '@haraka/core'
 import type { OutboundHooks } from '@haraka/queue'
 import { waitFor } from '@haraka/testing'
 import { type IspSink, startIspSink } from '../../../../conformance/outbound/isp-sink.ts'
+import { memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
 import { MemoryShapingCoordinator } from '../src/index.ts'
 import { enqueue, harness } from './support/harness.ts'
 
@@ -206,5 +207,45 @@ describe('simulated ISP: traffic shaping', () => {
     assert.equal(y.stats.accepted.get('a.out.test') ?? 0, 0)
     assert.equal(y.stats.accepted.get('b.out.test'), 18)
     assert.equal(h.runner.counts.delivered, 18)
+  })
+
+  it("keeps a site's whole message rate over several workers while their leases wait on the store", async () => {
+    const m = site('msim')
+    const at: number[] = []
+    m.behaviour = (cmd) => void (cmd === 'DATA-END' && at.push(Date.now()))
+    const store = memoryQueue()
+    // a write transaction several processes contend for (the SQLite queue): the lease of each fill takes a while
+    const lease = store.lease.bind(store)
+    store.lease = async (...args) => {
+      await new Promise((r) => setTimeout(r, 15))
+      return lease(...args)
+    }
+    // 15/s per worker: a burst of one token each
+    const workers = Array.from({ length: 8 }, (_, i) =>
+      harness({
+        zone: isp.zone,
+        ports: isp.ports,
+        store,
+        settings: { maxPerDestination: 100, maxConnections: 100 },
+        shaping: { sites: { msim: { mx_suffix: ['.msim.test'], max_message_rate: '120/s' } } },
+        workers: { worker: i + 1, of: 8 },
+      }),
+    )
+    for (let i = 0; i < 360; i++) await enqueue(store, { to: [`u${i}@${m.domains[i % m.domains.length]}`] })
+    for (const h of workers) h.runner.start()
+    await waitFor(() => store.size === 0, 'all delivered', { timeoutMs: 30_000 })
+    for (const h of workers) await h.close()
+    await store.close()
+    m.behaviour = () => undefined
+    const first = at[0] as number
+    const perSecond = new Map<number, number>()
+    for (const t of at)
+      perSecond.set(Math.floor((t - first) / 1000), (perSecond.get(Math.floor((t - first) / 1000)) ?? 0) + 1)
+    const rate = (at.length - 1) / (((at.at(-1) as number) - first) / 1000)
+    assert.ok(rate >= 0.95 * 120, `${rate.toFixed(1)}/s of 120/s: ${[...perSecond.values()]}`)
+    assert.ok(
+      Math.max(...perSecond.values()) <= 120 + 8,
+      `at most one token per worker over: ${[...perSecond.values()]}`,
+    )
   })
 })

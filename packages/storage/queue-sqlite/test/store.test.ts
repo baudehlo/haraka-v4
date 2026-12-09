@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { createLogger, type QueueId } from '@haraka/core'
-import type { Destination, QueueItem } from '@haraka/queue'
+import type { Destination, Lease, QueueItem } from '@haraka/queue'
 import { waitFor } from '@haraka/testing'
 import { delivered, EventLog, readBody, remote, request, testClock } from '../../../../conformance/server/queue/kit.ts'
 import {
@@ -218,6 +218,41 @@ test("lease() takes back another process's expired lease within a second of its 
     } finally {
       await peer.close()
       await store.close()
+    }
+  }))
+
+test('tells the other processes when a destination has ready items again after none, and wakes on their hint', async () =>
+  withDir(async (dir) => {
+    const clock = testClock()
+    const peer = await open({ dir, clock })
+    const notified: number[] = []
+    const store = await open({
+      dir,
+      clock,
+      notify: (id) => {
+        notified.push(id)
+        void peer.hint(id)
+      },
+    })
+    const woke: string[] = []
+    const stop = peer.onReady((d) => woke.push(d.domain))
+    try {
+      await store.enqueue(request({ rcpts: ['a@x.example'] }))
+      await waitFor(() => woke.length === 1, 'the peer is told of the new mail')
+      await store.enqueue(request({ rcpts: ['b@x.example'] }))
+      assert.equal(notified.length, 1, 'x.example had ready items already')
+      const [first, second] = await peer.lease(remote('x.example'), 10, 60_000)
+      await peer.complete(first as Lease, (first as Lease).item.rcpts.map(delivered))
+      await peer.defer(second as Lease, clock.now() + 1000, (second as Lease).item.rcpts)
+      clock.advance(1000)
+      await store.ready()
+      await waitFor(() => woke.length === 2, 'the peer is told of the retry')
+      assert.deepEqual(woke, ['x.example', 'x.example'])
+      assert.equal(notified.length, 2)
+    } finally {
+      stop()
+      await store.close()
+      await peer.close()
     }
   }))
 

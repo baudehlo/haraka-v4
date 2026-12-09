@@ -95,7 +95,14 @@ function recorder() {
 
 function shaper(
   doc: object,
-  o: { now?: { t: number }; backend?: ShapingBackend; workers?: number; worker?: number; metrics?: Metrics } = {},
+  o: {
+    now?: { t: number }
+    backend?: ShapingBackend
+    workers?: number
+    worker?: number
+    sharedQueue?: boolean
+    metrics?: Metrics
+  } = {},
 ) {
   const now = o.now ?? { t: 0 }
   return new TrafficShaper({
@@ -106,6 +113,7 @@ function shaper(
     log,
     ...(o.workers && { workers: o.workers }),
     ...(o.worker && { worker: o.worker }),
+    ...(o.sharedQueue && { sharedQueue: true }),
     ...(o.metrics && { metrics: o.metrics }),
   })
 }
@@ -147,6 +155,38 @@ describe('TrafficShaper', () => {
     assert.equal(s.room(site).n, 0)
     assert.deepEqual(s.reserve(site, item(), 'default'), { waitMs: 1000, reason: 'connections' })
     s.close()
+  })
+
+  it("with a shared queue, gives a site's connections to as few workers as hold four each, with their part of its rate", () => {
+    const doc = { default: { max_connections: 20, max_message_rate: '300/s' } }
+    const workers = Array.from({ length: 16 }, (_, i) => shaper(doc, { workers: 16, worker: i + 1, sharedQueue: true }))
+    const parts = workers.map((s) => s.limits(site, 'default'))
+    // one connection each would put a lease and an attempt in line behind each other, and burst a whole token per
+    // worker: 16 at once, over the 15 that 50 ms of 300/s allows
+    assert.deepEqual(
+      parts.map((l) => l.maxConnections).filter((n) => n),
+      [4, 4, 4, 4, 4],
+    )
+    const rate = parts.reduce(
+      (sum, l) => sum + ((l.maxMessageRate?.count ?? 0) * 1000) / (l.maxMessageRate?.perMs ?? 1),
+      0,
+    )
+    assert.equal(rate, 300)
+    assert.equal(
+      workers.reduce((n, s) => n + s.room(site).n, 0),
+      15,
+    )
+    const ten = Array.from({ length: 16 }, (_, i) =>
+      shaper({ default: { max_connections: 10 } }, { workers: 16, worker: i + 1, sharedQueue: true }).limits(
+        site,
+        'default',
+      ),
+    )
+    assert.deepEqual(
+      ten.map((l) => l.maxConnections).filter((n) => n),
+      [5, 5],
+    )
+    for (const s of workers) s.close()
   })
 
   it('puts an attempt off until the message rate allows it', () => {
