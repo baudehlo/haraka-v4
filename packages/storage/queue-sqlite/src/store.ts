@@ -426,7 +426,15 @@ export class SqliteQueueStore implements QueueStore {
   async #maybeSweep(): Promise<void> {
     const now = this.#clock.now()
     const s = this.#stmts
-    const claimed = (await this.#tx(() => s.claimSweep.run(now, now - SWEEP_EVERY_MS).changes)) > 0
+    let claimed: boolean
+    try {
+      claimed = (await this.#tx(() => s.claimSweep.run(now, now - SWEEP_EVERY_MS).changes)) > 0
+    } catch (err) {
+      // the claim joins this process's first write round; a round that fails (a full disk, a lock held past the
+      // wait) takes it along, and the next start sweeps
+      this.#log.warn(`body sweep skipped: ${(err as Error).message}`)
+      return
+    }
     if (!claimed) return
     try {
       const { removed, bytes } = await (this.#blobs as BlobStore).sweep(
