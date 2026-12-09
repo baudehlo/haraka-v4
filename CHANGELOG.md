@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(queue-sqlite): bound the WAL with nodes > 0
+- feat(bench): report peak WAL size in inject
 - perf(queue-postgres): end batch items without a row lock
 - fix(outbound): retry an outcome write, never resend
 - fix(queue-postgres): wait for a refused connection
