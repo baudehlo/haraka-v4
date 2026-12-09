@@ -20,9 +20,11 @@ export const mcpConfigShape = {
   limits: {
     /** tools/call per token per minute; 0 = unlimited. */
     calls_per_minute: 'int=60',
+    /** Items one tool call returns. */
     max_results: 'int=50',
     /** Message bodies are cut at this many characters. */
     max_body_chars: 'int=20000',
+    /** Largest request body. */
     max_request: 'bytes=1MB',
   },
   send: {

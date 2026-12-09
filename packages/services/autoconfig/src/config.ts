@@ -8,22 +8,57 @@ export const autoconfigConfigShape = {
     /** Provider name shown by clients; empty = the mail domain. */
     name: 'string=',
   },
-  imap: { enabled: 'bool=true', host: 'string=', port: 'int=993', tls: 'enum:implicit|starttls=implicit' },
-  pop3: { enabled: 'bool=false', host: 'string=', port: 'int=995', tls: 'enum:implicit|starttls=implicit' },
-  submission: { enabled: 'bool=true', host: 'string=', port: 'int=465', tls: 'enum:implicit|starttls=implicit' },
+  imap: {
+    /** Tell clients about IMAP. */
+    enabled: 'bool=true',
+    /** IMAP host name; empty: `[main] host`. */
+    host: 'string=',
+    /** IMAP port. */
+    port: 'int=993',
+    /** `implicit` (RFC 8314) or `starttls`. */
+    tls: 'enum:implicit|starttls=implicit',
+  },
+  pop3: {
+    /** Tell clients about POP3. */
+    enabled: 'bool=false',
+    /** POP3 host name; empty: `[main] host`. */
+    host: 'string=',
+    /** POP3 port. */
+    port: 'int=995',
+    /** `implicit` (RFC 8314) or `starttls`. */
+    tls: 'enum:implicit|starttls=implicit',
+  },
+  submission: {
+    /** Tell clients about Submission. */
+    enabled: 'bool=true',
+    /** Submission host name; empty: `[main] host`. */
+    host: 'string=',
+    /** Submission port. */
+    port: 'int=465',
+    /** `implicit` (RFC 8314) or `starttls`. */
+    tls: 'enum:implicit|starttls=implicit',
+  },
   /** STARTTLS submission (RFC 6409) beside implicit TLS (RFC 8314), for clients that only speak 587. */
-  submission_starttls: { enabled: 'bool=true', port: 'int=587' },
+  submission_starttls: {
+    /** Also offer STARTTLS submission. */
+    enabled: 'bool=true',
+    /** STARTTLS submission port. */
+    port: 'int=587',
+  },
   jmap: {
+    /** Tell clients about JMAP. */
     enabled: 'bool=true',
     /** The JMAP session resource; empty = `https://<host>/.well-known/jmap`. */
     url: 'string=',
   },
   dav: {
+    /** Tell clients about CalDAV and CardDAV. */
     enabled: 'bool=true',
     /** The CalDAV/CardDAV context path (RFC 6764 §5); empty = `https://<host>/dav/`. */
     url: 'string=',
   },
   mta_sts: {
+    /** The MTA-STS policy mode (RFC 8461) served for the domains. */
     mode: 'enum:none|testing|enforce=testing',
     /** Seconds (RFC 8461 §3.2: at most 31557600). */
     max_age: { type: 'int', default: 604_800, min: 86_400, max: 31_557_600 },

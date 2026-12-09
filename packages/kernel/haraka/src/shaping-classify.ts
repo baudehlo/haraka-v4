@@ -7,7 +7,8 @@ import type { CliIo } from './cli.ts'
 import { configDirOf } from './config.ts'
 import { usageFor } from './usage.ts'
 
-const USAGE = 'usage: haraka shaping classify [-c <dir>] <reply text>\n'
+export const CLASSIFY_SYNOPSIS = 'haraka shaping classify [-c <dir>] <reply text>'
+const USAGE = `usage: ${CLASSIFY_SYNOPSIS}\n`
 
 /**
  * `haraka shaping classify [-c <dir>] <reply text>`: the bounce category of one reply line (or a DSN

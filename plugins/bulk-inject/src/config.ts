@@ -22,10 +22,13 @@ export const bulkInjectSchema = schema({
   },
   /** Idempotency keys and rate counters, shared by every worker; the server's `kvServiceRef` wins when it has one. */
   store: {
+    /** Where idempotency keys and rate counters live. */
     backend: 'enum:sqlite|postgres=sqlite',
     /** A relative path is relative to the install root. */
     path: 'path=data/bulk-inject.sqlite',
+    /** Postgres connection string (`backend = postgres`). */
     url: 'secret?',
+    /** Postgres schema of the tables. */
     schema: 'string=haraka_bulk_inject',
   },
 })

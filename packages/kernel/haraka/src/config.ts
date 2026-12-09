@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { type ConfigLoader, type Infer, preprocess, schema, v3True } from '@haraka/config/schema'
 import { HarakaError, type ListenerName, type LogFormat, type LogLevel } from '@haraka/core'
+import { DEFAULT_MAX_CONNECTIONS, DEFAULT_MAX_CONNECTIONS_PER_IP } from './service.ts'
 
 /** The directory the server reads config from: `<root>/config`, or the root itself; library mode: `./config`. */
 export function configDirOf(root: string | null): string {
@@ -19,12 +20,15 @@ export const smtpShape = {
     nodes: 'string=0',
     /** Graceful drain on SIGTERM: sessions get this long to finish. */
     drain_timeout: 'duration=30s',
+    /** Largest message accepted (the SIZE extension); larger ones get 552 5.3.4. */
     max_message_bytes: 'bytes=25MB',
     /** Message bodies held in memory by all SMTP sessions of a process; past it, 452 at end of data (0: no limit). */
     max_message_memory: 'bytes=512MB',
+    /** A message with more Received header fields is refused as a mail loop (550 5.4.6). */
     max_received: 'int=100',
     /** Accepted recipients per transaction, then 452 4.5.3 (RFC 5321 §4.5.3.1.10; at least 100); 0 no limit. */
     max_recipients: 'int=1000',
+    /** The 220 greeting text after the host name. */
     banner: 'string=ESMTP Haraka v4 ready',
     /** v3 `rcpt_to.in_host_list` without the plugin: domains accepted when no directory service is installed. */
     host_list: 'list=',
@@ -32,14 +36,19 @@ export const smtpShape = {
     plugin_timeout: 'duration=30s',
     /** The protocol bare-LF rule (2026 smuggling defence): reject, or normalise to CRLF. */
     bare_lf: 'enum:reject|normalise=reject',
+    /** 5xx replies to the client before 421 and a close; 0 no limit. */
     max_errors: 'int=10',
+    /** The greeting waits this long; a client that sends before it is logged as an early talker (`early=Y`). */
     early_talker_delay: 'duration=0ms',
+    /** A session with no client input for this long is closed (421). */
     idle_timeout: 'duration=5m',
     /** Recent transactions `haraka explain` can still show after their session ended (00 §6). */
     explain_keep: 'int=10000',
   },
   headers: {
+    /** Add a Received header field to each accepted message. */
     add_received: 'bool=true',
+    /** Remove Authentication-Results fields that claim this server (its authserv-id) from arriving mail. */
     clean_auth_results: 'bool=true',
   },
   xclient: {
@@ -110,13 +119,17 @@ export const connectionShape = {
   },
   /** Booleans read as v3 read them (`v3True`). */
   headers: {
+    /** v3; read as smtp.ini `[headers] add_received` when that is unset. */
     add_received: 'string?',
+    /** v3; read as smtp.ini `[headers] clean_auth_results` when that is unset. */
     clean_auth_results: 'string?',
+    /** v3; read as smtp.ini `[main] max_received` when that is unset. */
     max_received: 'int?',
     /** false: v4's default banner names no version. */
     show_version: 'string?',
   },
   max: {
+    /** v3; read as smtp.ini `[main] max_message_bytes` when that is unset. */
     bytes: 'bytes?',
     /** Command line limit, then 421 and a close (RFC 5321 §4.5.3.1.4: at least 512). Bounded: the line is held in memory. */
     line_length: { type: 'int', default: 512, min: 512, max: 65536 },
@@ -131,7 +144,9 @@ export const connectionShape = {
   message: {
     /** Lines of the 220 greeting after `<host> ESMTP`. */
     greeting: 'list=',
+    /** The text of the HELO/EHLO reply after the host name. */
     helo: 'string=Haraka is at your service.',
+    /** The text of the 221 reply to QUIT. */
     close: 'string=closing connection. Have a jolly good day.',
   },
   uuid: {
@@ -144,7 +159,9 @@ export const connectionSchema = schema(connectionShape)
 
 /** One `[listener:<name>]` section of smtp.ini. */
 export const listenerShape = {
+  /** Bind address; a comma-separated list binds each address on the same port. */
   host: 'string=0.0.0.0',
+  /** TCP port. */
   port: 'int',
   /** `starttls` needs a certificate (tls.ini); `implicit` is RFC 8314 (465). */
   tls: 'enum:none|starttls|implicit=starttls',
@@ -155,7 +172,9 @@ export const listenerShape = {
    * they hold a send right for (550 5.7.1). Unset: on when `auth = required` (submission).
    */
   sender_check: 'bool?',
+  /** Accept a HAProxy PROXY header (v1 or v2) from the `proxy_trusted` hosts. */
   proxy: 'bool=false',
+  /** Addresses and CIDRs allowed to send a PROXY header. */
   proxy_trusted: 'list=',
   /** Open connections on this listener; 0 no cap. */
   max_connections: 'int=2000',
@@ -166,11 +185,32 @@ export const listenerShape = {
 export type ListenerConfig = Infer<typeof listenerShape> & { readonly name: ListenerName }
 const listenerSchema = schema(listenerShape)
 
+/** One `[listener:<name>]` section of a service's own ini file (`imap.ini [listener:imaps]`). */
+export const serviceListenerShape = {
+  /** Bind address. */
+  host: 'string=0.0.0.0',
+  /** TCP port. */
+  port: 'int',
+  /** `starttls` needs a certificate (tls.ini); `implicit` is TLS from the first byte. */
+  tls: 'enum:none|starttls|implicit=none',
+  /** Addresses and CIDRs allowed to send a HAProxy PROXY header; empty: PROXY is off. */
+  proxy_trusted: 'list=',
+  /** The service's protocol on this listener, when it speaks more than one (deliver: `lmtp`). */
+  protocol: 'string?',
+  /** Open connections on this listener; 0 no cap. */
+  max_connections: `int=${DEFAULT_MAX_CONNECTIONS}`,
+  /** Open connections from one address, IPv6 by /64; 0 no cap. */
+  max_connections_per_ip: `int=${DEFAULT_MAX_CONNECTIONS_PER_IP}`,
+} as const
+export const serviceListenerSchema = schema(serviceListenerShape)
+
 export const tlsShape = {
   main: {
     /** PEM files, relative to the config dir. */
     key: 'string=tls_key.pem',
+    /** PEM certificate chain, relative to the config dir. */
     cert: 'string=tls_cert.pem',
+    /** Oldest TLS version offered. */
     min_version: 'enum:TLSv1.2|TLSv1.3=TLSv1.2',
     /** Staple the OCSP response of a certificate that names a responder (v3 `requestOCSP`). */
     ocsp_stapling: 'bool=false',
@@ -188,8 +228,11 @@ export const httpShape = {
   main: {
     /** Unset: on, except in a v3 install (a daemon without config/services), which had no HTTP listener (`httpEnabled`). */
     enabled: 'bool?',
+    /** Bind address of the HTTP listener (admin API, web apps, JMAP, DAV). */
     host: 'string=127.0.0.1',
+    /** TCP port of the HTTP listener. */
     port: 'int=8080',
+    /** Serve HTTPS with tls.ini's certificate. */
     tls: 'bool=false',
     /** One info line per request (method, path, status, time, Basic user, client address) under the connection id. */
     access_log: 'bool=false',
@@ -235,6 +278,7 @@ export const queueShape = {
   postgres: {
     /** `postgres://user:pass@host:port/db`; required with `store = postgres`. */
     url: 'secret?',
+    /** Postgres schema of the queue tables. */
     schema: 'string=haraka_queue',
     /** Connections per process. */
     pool: 'int=10',
@@ -249,12 +293,17 @@ export const queueShape = {
     dir: 'string=queue-postgres',
     /** `dir` is a filesystem every host mounts (NFS, EFS), so a shared queue may keep its bodies there. */
     shared: 'bool=false',
+    /** S3 endpoint URL (`store = s3`). */
     endpoint: 'string?',
+    /** S3 bucket (`store = s3`). */
     bucket: 'string?',
+    /** S3 region. */
     region: 'string=us-east-1',
     /** Key prefix in the bucket. */
     prefix: 'string=',
+    /** S3 access key; unset: the AWS default credential chain. */
     access_key_id: 'string?',
+    /** S3 secret key. */
     secret_access_key: 'secret?',
     /** `<endpoint>/<bucket>/<key>` URLs, which most S3-compatible servers other than AWS need. */
     path_style: 'bool=false',
@@ -265,8 +314,11 @@ export type QueueConfig = Infer<typeof queueShape>
 
 export const logShape = {
   main: {
+    /** Lowest level logged. */
     level: 'enum:data|protocol|debug|info|notice|warn|error|crit|alert|emerg=info',
+    /** Line format: text, JSON or logfmt. */
     format: 'enum:text|json|logfmt=text',
+    /** Prefix each line with its time (off when a supervisor such as systemd adds one). */
     timestamps: 'bool=false',
   },
 } as const

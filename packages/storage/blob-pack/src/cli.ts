@@ -17,11 +17,13 @@ export async function rebuildPackIndex(dir: string): Promise<string> {
   return aside
 }
 
-const USAGE = 'usage: blob-pack verify|repair|rebuild <dir>'
+const USAGE = `usage: haraka blob verify|repair|rebuild <dir>
 
-/** `verify` is read-only; `repair` and `rebuild` need every other process using the directory stopped. */
+verify is read-only; repair and rebuild need every other process using the directory stopped.`
+
 export async function packCli(argv: readonly string[]): Promise<{ code: number; output: string }> {
   const [command, dir] = argv
+  if (command === '-h' || command === '--help') return { code: 0, output: USAGE }
   if (!dir || !['verify', 'repair', 'rebuild'].includes(command as string)) return { code: 2, output: USAGE }
   if (command === 'rebuild') return { code: 0, output: `index rebuilt; old index in ${await rebuildPackIndex(dir)}` }
   const store = await createPackBlobStore({ dir })

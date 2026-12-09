@@ -60,23 +60,35 @@ import { type Factory, type StoreDriverRegistry, storeDriverRegistry } from './s
 
 // blob-s3, store-postgres and search-postgres are imported only when store.ini selects them: a worker without them
 // does not load their code
-const storeShape = {
+export const storeShape = {
   ...storeConfigShape,
-  sqlite: { dir: 'string=store/accounts', fullfsync: 'bool=false' },
-  fs: { dir: 'string=store/blobs' },
+  sqlite: {
+    /** The account databases (`driver = sqlite`), relative to the install root. */
+    dir: 'string=store/accounts',
+    /** macOS: F_FULLFSYNC on commit, which survives a power loss on drives that cache writes. */
+    fullfsync: 'bool=false',
+  },
+  fs: {
+    /** The blob files (`blob = fs`), relative to the install root. */
+    dir: 'string=store/blobs',
+  },
   pack: packConfigShape,
   search: {
+    /** The FTS5 index files (`search = fts5`), relative to the install root. */
     dir: 'string=store/search',
     /** FTS5 indexer process shards in the supervisor; 0 matches `[processes] count`. */
     processes: 'int=0',
     /** search = postgres: the database, when it is not `[postgres] url`. */
     url: 'secret?',
+    /** Postgres schema of the search tables (`search = postgres`). */
     schema: 'string=haraka_search',
+    /** `search = postgres` ranking: `tsvector` (`ts_rank`) or `bm25` (needs the pg_textsearch extension). */
     ranking: 'enum:tsvector|bm25=tsvector',
   },
   postgres: {
     /** `postgres://user:password@host:5432/db`: driver, notifier and search = postgres. */
     url: 'secret?',
+    /** Postgres schema of the mail store tables. */
     schema: 'string=haraka_store',
     /** Mail store connections per process. */
     pool_max: 'int=10',
@@ -84,13 +96,21 @@ const storeShape = {
     channel: 'string=haraka_store',
   },
   s3: {
+    /** S3 endpoint URL (`blob = s3`). */
     endpoint: 'string?',
+    /** S3 bucket. */
     bucket: 'string?',
+    /** S3 region. */
     region: 'string=us-east-1',
+    /** S3 access key; unset: the AWS default credential chain. */
     access_key_id: 'string?',
+    /** S3 secret key. */
     secret_access_key: 'secret?',
+    /** S3 session token of temporary credentials. */
     session_token: 'secret?',
+    /** Key prefix in the bucket. */
     prefix: 'string=',
+    /** `<endpoint>/<bucket>/<key>` URLs, which most S3-compatible servers other than AWS need. */
     force_path_style: 'bool=false',
     /** Writers spool messages above 1 MiB here (default: the OS temp dir). */
     spool_dir: 'path?',

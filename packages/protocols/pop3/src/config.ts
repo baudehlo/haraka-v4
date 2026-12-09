@@ -3,6 +3,7 @@ import type { Infer, Shape } from '@haraka/config/schema'
 /** `pop3.ini`. Listener sections are `[listener:<name>]` in the daemon, as for IMAP. */
 export const pop3ConfigShape = {
   main: {
+    /** The text of the `+OK` greeting. */
     greeting: 'string=Haraka POP3 ready',
     /** The `IMPLEMENTATION` CAPA line (RFC 2449 §6.9); empty hides it. */
     implementation: 'string=Haraka',
@@ -18,19 +19,25 @@ export const pop3ConfigShape = {
     exclusive: 'bool=false',
   },
   listener: {
+    /** Plaintext listener (STLS), `[address]:port`. */
     pop3: 'string=[::]:110',
+    /** Implicit TLS listener (RFC 8314). */
     pop3s: 'string=[::]:995',
   },
   limits: {
     /** RFC 2449 §4: 255 octets; real clients send longer USER/PASS lines. */
     max_line: 'bytes=1KB',
+    /** Longest SASL response line. */
     max_auth_line: 'bytes=16KB',
+    /** Unknown or invalid commands before the session is closed. */
     max_bad_commands: 'int=10',
+    /** Failed logins before the session is closed. */
     max_auth_failures: 'int=3',
     /** 0 = unlimited. */
     sessions_per_ip: 'int=20',
   },
   timeouts: {
+    /** A session not authenticated within this is closed. */
     pre_auth: 'duration=60s',
     /** RFC 1939 §3: the autologout timer is at least 10 minutes; lower values are raised to that. */
     autologout: 'duration=10m',

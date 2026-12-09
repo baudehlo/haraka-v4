@@ -36,11 +36,13 @@ export const suppressionShape = {
   postgres: {
     /** Unset: queue.ini `[postgres] url`. */
     url: 'secret?',
+    /** Postgres schema of the suppression tables. */
     schema: 'string=haraka_suppression',
   },
   bounce: {
     /** Hard bounces of one address within `window` that suppress it; 0 turns bounce suppression off. */
     threshold: { type: 'int', default: 1, min: 0 },
+    /** The window `threshold` counts hard bounces in. */
     window: 'duration=30d',
     /** Bounce categories (`@haraka/outbound` README) of a 5xx reply that count. */
     categories: 'list=invalid_recipient',

@@ -25,6 +25,7 @@ export const listsSchema = schema({
     url: 'url?',
     /** Hard bounces within `bounce_window` that disable a member. */
     bounce_limit: { type: 'int', default: 3, min: 1 },
+    /** The window `bounce_limit` counts hard bounces in. */
     bounce_window: 'duration=30d',
     /** Held posts per list; more are deferred. */
     max_held: { type: 'int', default: 1000, min: 0 },
@@ -38,15 +39,19 @@ export const listsSchema = schema({
     per_ip: { type: 'int', default: 10, min: 0 },
     /** Per address asked for (the form's address, the command's sender), over every list. */
     per_address: { type: 'int', default: 3, min: 0 },
+    /** Over all clients and addresses. */
     global: { type: 'int', default: 200, min: 0 },
+    /** The window the limits count in. */
     window: 'duration=1h',
   },
   store: {
+    /** Where lists, members and held posts live. */
     backend: 'enum:sqlite|postgres=sqlite',
     /** SQLite file; a relative path is relative to the working directory. */
     path: 'path=data/lists.sqlite',
     /** Postgres connection string. */
     url: 'secret?',
+    /** Postgres schema of the list tables. */
     schema: 'string=haraka_lists',
   },
 })

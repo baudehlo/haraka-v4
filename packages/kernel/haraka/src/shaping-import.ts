@@ -3,8 +3,12 @@ import path from 'node:path'
 import { compileShaping, mergeLayers, parseRate, parseSpan, type ShapingLayer, SHAPING_VERSION } from '@haraka/outbound'
 import { RE2JS } from 're2js'
 import type { CliIo } from './cli.ts'
-import { classifyCommand } from './shaping-classify.ts'
-import { usageFor } from './usage.ts'
+import { CLASSIFY_SYNOPSIS, classifyCommand } from './shaping-classify.ts'
+import { usageFor, wantsHelp } from './usage.ts'
+
+const SHAPING_USAGE = `usage: haraka shaping import kumo <shaping.toml>... > config/shaping.yaml
+       ${CLASSIFY_SYNOPSIS}
+`
 
 /**
  * `haraka shaping import kumo <shaping.toml>...`: KumoMTA's traffic shaping files (its shipped one and the community
@@ -202,10 +206,14 @@ export async function importKumo(files: readonly string[], today = new Date().to
 
 /** `haraka shaping import kumo <file>...`, `haraka shaping classify …` */
 export async function shapingCommand(args: readonly string[], io: CliIo): Promise<number> {
+  if (wantsHelp(args)) {
+    io.out(usageFor(io, SHAPING_USAGE))
+    return 0
+  }
   if (args[0] === 'classify') return classifyCommand(args.slice(1), io)
   const [verb, format, ...files] = args
   if (verb !== 'import' || format !== 'kumo' || files.length === 0) {
-    io.err(usageFor(io, 'usage: haraka shaping import kumo <shaping.toml>... > config/shaping.yaml\n'))
+    io.err(usageFor(io, SHAPING_USAGE))
     return 2
   }
   try {

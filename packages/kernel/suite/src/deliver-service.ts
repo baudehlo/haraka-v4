@@ -20,7 +20,7 @@ import type { HarakaService, ServiceContext, TcpMount } from 'haraka'
 import { connectionSchema } from 'haraka/extension'
 import { arcForwardSeal } from './signing.ts'
 
-const deliverSchema = schema({
+export const deliverSchema = schema({
   main: {
     /**
      * Local deliveries in flight at once per process. Each waits on device flushes (blob, store commit, queue); more in

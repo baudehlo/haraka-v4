@@ -14,6 +14,7 @@ export const rspamdConfigShape = {
     controller_url: 'url=http://127.0.0.1:11334',
     /** The controller password, sent as the `Password` header. */
     password: 'secret?',
+    /** One request to Rspamd may take this long. */
     timeout: 'duration=30s',
     /** Messages above this are not scanned (finding `action=skipped`). */
     max_size: 'bytes=20MB',

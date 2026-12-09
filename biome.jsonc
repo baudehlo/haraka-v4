@@ -18,7 +18,9 @@
       "!conformance/work",
       "!package-lock.json",
       // written by `npm run licences:update`
-      "!licences.record.json"
+      "!licences.record.json",
+      // written by `npm run docs:gen`
+      "!docs/reference/generated/plugins.json"
     ]
   },
   "formatter": {

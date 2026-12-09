@@ -7,7 +7,9 @@ export const onboardConfigShape = {
     mx: 'list=',
     /** This server's public addresses: SPF `ip4:`/`ip6:`, the mail host's A/AAAA and the PTR check. */
     ipv4: 'list=',
+    /** IPv6 addresses, as `ipv4`. */
     ipv6: 'list=',
+    /** TTL of the DNS records onboard proposes and publishes. */
     ttl: { type: 'int', default: 3600, min: 60, max: 86_400 },
     /** Where DMARC and TLS-RPT aggregate reports go; empty = postmaster@<domain>. */
     report_address: 'string=',
@@ -19,13 +21,17 @@ export const onboardConfigShape = {
     include: 'list=',
   },
   dmarc: {
+    /** The published DMARC `p=`. */
     policy: 'enum:none|quarantine|reject=quarantine',
     /** `pct` is obsolete in DMARCbis (RFC 9989); only the policy, alignment and reports are published. */
     adkim: 'enum:r|s=r',
+    /** SPF alignment: `r` relaxed, `s` strict. */
     aspf: 'enum:r|s=r',
   },
   dkim: {
+    /** Algorithm of new DKIM keys. */
     algorithm: 'enum:rsa-sha256|ed25519-sha256=rsa-sha256',
+    /** RSA key size of new DKIM keys. */
     bits: { type: 'int', default: 2048, min: 1024, max: 4096 },
     /** Key directory; empty = dkim_sign.ini `keys_dir` relative to the config directory. */
     dir: 'string=',
@@ -40,6 +46,7 @@ export const onboardConfigShape = {
     enabled: 'bool=false',
   },
   doctor: {
+    /** Each DNS and network check of the doctor may take this long. */
     timeout: 'duration=5s',
     /** A public MX the doctor connects to on port 25, to tell whether outbound SMTP is blocked; empty = no probe. */
     port25_probe: 'string=gmail-smtp-in.l.google.com:25',
@@ -55,13 +62,17 @@ export const onboardConfigShape = {
     dir: 'string=',
   },
   acme: {
+    /** Get and renew TLS certificates from an ACME CA (Let's Encrypt) for the mail hosts. */
     enabled: 'bool=false',
+    /** The ACME directory; the default is Let's Encrypt production. */
     directory_url: 'string=https://acme-v02.api.letsencrypt.org/directory',
+    /** Contact address of the ACME account; empty: none. */
     email: 'string=',
     /** Certificates and the account key; empty = `<config>/acme`. */
     dir: 'string=',
     /** A standalone HTTP-01 responder (`0.0.0.0:80`) when the shared listener is not on port 80; empty = none. */
     listen: 'string=',
+    /** Renew a certificate this many days before it expires. */
     renew_before_days: { type: 'int', default: 30, min: 1, max: 60 },
   },
 } as const satisfies Shape

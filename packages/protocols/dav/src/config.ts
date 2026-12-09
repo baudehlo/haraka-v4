@@ -11,6 +11,7 @@ export const davConfigShape = {
     max_resource_size: 'bytes=10MB',
     /** Calendars plus address books per account. */
     max_collections: 'int=100',
+    /** Calendar objects or contacts per collection. */
     max_objects_per_collection: 'int=100000',
     /** Responses per REPORT or sync-collection page; beyond it 507 DAV:number-of-matches-within-limits (RFC 6578 §3.6). */
     max_results: 'int=5000',
@@ -20,14 +21,17 @@ export const davConfigShape = {
   index: {
     /** The instance index window around now (09 §4); outside it time-range queries re-check with the expander. */
     past: 'duration=730d',
+    /** How far ahead of now the instance index reaches. */
     future: 'duration=730d',
   },
   calendar: {
+    /** Name of the calendar a new account gets. */
     default_name: 'string=Calendar',
     /** IANA zone for the default calendar and floating times; empty = UTC. */
     default_timezone: 'string=',
   },
   addressbook: {
+    /** Name of the address book a new account gets. */
     default_name: 'string=Contacts',
   },
   scheduling: {

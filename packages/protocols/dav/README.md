@@ -18,6 +18,8 @@ store it reads.
   `address-data` with vCard 3.0/4.0 conversion and property selection, GET content negotiation, `no-uid-conflict`.
 - CalDAV: calendar homes, calendar collections and the scheduling inbox/outbox paths; calendar objects through
   PUT/GET/DELETE and `sync-collection`.
+- `imip` plugin (`delivered_local`, haraka-suite): applies the iTIP part of a mail stored for a local recipient to
+  the recipient's calendars; a failure is logged and never affects the delivery.
 - Sharing (docs/reference/sharing.md §5.3): every account, the user's own included, is opened through the
   `SharingService` (`sharingServiceRef`) as a `GroupwareView`, so other users' homes answer with the user's rights and
   unknown objects are 404. Shared collections the user subscribed are mounted in its own home as

@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { directoryServiceRef, saslServiceRef } from '@haraka/sasl'
-import { type ConfigLoader, createConfigLoader, schema } from '@haraka/config/schema'
+import { type ConfigLoader, createConfigLoader } from '@haraka/config/schema'
 import type { BlobStore } from '@haraka/core/blob'
 import {
   type AnyPluginDefinition,
@@ -75,6 +75,7 @@ import {
   httpEnabled,
   readServices,
   readSmtpConfig,
+  serviceListenerSchema,
   tlsSchema,
 } from './config.ts'
 import { systemResolver } from './dns.ts'
@@ -714,15 +715,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     const section = raw[`listener:${mount.listener}`]
     if (section === undefined)
       throw new HarakaError('CONFIG_INVALID', `${service.name}.ini has no [listener:${mount.listener}]`)
-    const v = (await schema({
-      host: 'string=0.0.0.0',
-      port: 'int',
-      tls: 'enum:none|starttls|implicit=none',
-      proxy_trusted: 'list=',
-      protocol: 'string?',
-      max_connections: `int=${DEFAULT_MAX_CONNECTIONS}`,
-      max_connections_per_ip: `int=${DEFAULT_MAX_CONNECTIONS_PER_IP}`,
-    })['~standard'].validate(section)) as {
+    const v = (await serviceListenerSchema['~standard'].validate(section)) as {
       value?: {
         host: string
         port: number
