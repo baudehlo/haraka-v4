@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- build(suite): pin haraka at the same version
+- fix(bundle): print haraka-suite start command
+- test: npm installs of packed tarballs
+- docs: global install of haraka-suite
 - feat(docs): HTML benchmark pages with SVG charts
 - feat(tools): add npm run bench:html
 - refactor(lanes): queue hooks take whole message
