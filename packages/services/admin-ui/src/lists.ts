@@ -13,6 +13,8 @@ export interface MailingListSettings {
   readonly moderators: readonly string[]
   readonly subscription: 'open' | 'closed'
   readonly archive: string | null
+  /** The web archive at `/lists/<address>/archive/`. */
+  readonly archiveAccess: 'public' | 'members' | 'off'
   readonly description: string
 }
 
@@ -56,6 +58,7 @@ export function settingsFromForm(f: Readonly<Record<string, string>>): Partial<M
     owners: addresses(f.owners),
     moderators: addresses(f.moderators),
     archive: (f.archive ?? '').trim() || null,
+    archiveAccess: f.archiveAccess as MailingListSettings['archiveAccess'],
   }
 }
 
