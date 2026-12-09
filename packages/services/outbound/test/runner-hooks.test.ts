@@ -278,13 +278,15 @@ describe('routing', () => {
 
   it('a laned item takes its hop from get_mx on each attempt, never the smarthost or DNS; no answer defers', async () => {
     const s = await sink()
-    let port: number | null = null
+    // the owner answers from its second call on: the retry comes 10 ms after the first attempt, too soon to change
+    // the answer from the test
+    let calls = 0
     const owner = definePlugin({
       name: 'owner',
       hooks: {
         get_mx: (ctx) =>
-          ctx.delivery.item.destination.lane === 'vault' && port !== null
-            ? [{ exchange: 'relay.test', priority: 0, port, lmtp: false, fromDns: false }]
+          ctx.delivery.item.destination.lane === 'vault' && ++calls > 1
+            ? [{ exchange: 'relay.test', priority: 0, port: s.port, lmtp: false, fromDns: false }]
             : undefined,
       },
     })
@@ -298,12 +300,14 @@ describe('routing', () => {
       async (h) => {
         await enqueue(h.store, { to: ['x@example.test'], destination: { lane: 'vault', laneKey: 'k' } })
         h.runner.start()
-        await waitFor(() => rec.events.length >= 1, 'the first attempt')
-        assert.deepEqual(rec.events.slice(0, 1), ['deferred:x@example.test'])
-        assert.equal(s.messages.length, 0, 'example.test has an MX, but a lane never falls back to DNS')
-        port = s.port
         await waitFor(() => rec.events.includes('delivered:x@example.test'), 'the attempt after the owner answered')
-        assert.deepEqual(s.messages[0]?.to, ['x@example.test'])
+        // example.test has an MX, but a lane never falls back to DNS: without the owner's answer the first attempt
+        // deferred
+        assert.deepEqual(rec.events, ['deferred:x@example.test', 'delivered:x@example.test'])
+        assert.deepEqual(
+          s.messages.map((m) => m.to),
+          [['x@example.test']],
+        )
       },
     )
   })
