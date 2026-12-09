@@ -60,7 +60,7 @@ import { type Factory, type StoreDriverRegistry, storeDriverRegistry } from './s
 
 // blob-s3, store-postgres and search-postgres are imported only when store.ini selects them: a worker without them
 // does not load their code
-const storeShape = {
+export const storeShape = {
   ...storeConfigShape,
   sqlite: { dir: 'string=store/accounts', fullfsync: 'bool=false' },
   fs: { dir: 'string=store/blobs' },

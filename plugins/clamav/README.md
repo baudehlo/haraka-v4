@@ -5,7 +5,7 @@ ClamAV virus scanning as a check, over clamd's INSTREAM command. The plugin ship
 
 ## What it does
 
-- Streams the received message (unedited) to clamd over TCP or a unix socket as INSTREAM chunks.
+- `clamav` check (`data_post`): streams the received message (unedited) to clamd over TCP or a unix socket as INSTREAM chunks.
 - Findings: `result` (`clean`, `virus`, `error`, `skipped`) and `virus` (the signature name).
 - Defaults: `result=virus` → 554 5.7.1; `result=error` → 451 4.3.0, so mail is never accepted unscanned (set
   `result=error = ignore` under `[policy]` to let it through).

@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { type ConfigLoader, type Infer, preprocess, schema, v3True } from '@haraka/config/schema'
 import { HarakaError, type ListenerName, type LogFormat, type LogLevel } from '@haraka/core'
+import { DEFAULT_MAX_CONNECTIONS, DEFAULT_MAX_CONNECTIONS_PER_IP } from './service.ts'
 
 /** The directory the server reads config from: `<root>/config`, or the root itself; library mode: `./config`. */
 export function configDirOf(root: string | null): string {
@@ -165,6 +166,18 @@ export const listenerShape = {
 
 export type ListenerConfig = Infer<typeof listenerShape> & { readonly name: ListenerName }
 const listenerSchema = schema(listenerShape)
+
+/** One `[listener:<name>]` section of a service's own ini file (`imap.ini [listener:imaps]`). */
+export const serviceListenerShape = {
+  host: 'string=0.0.0.0',
+  port: 'int',
+  tls: 'enum:none|starttls|implicit=none',
+  proxy_trusted: 'list=',
+  protocol: 'string?',
+  max_connections: `int=${DEFAULT_MAX_CONNECTIONS}`,
+  max_connections_per_ip: `int=${DEFAULT_MAX_CONNECTIONS_PER_IP}`,
+} as const
+export const serviceListenerSchema = schema(serviceListenerShape)
 
 export const tlsShape = {
   main: {

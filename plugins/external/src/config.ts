@@ -14,14 +14,14 @@ import { type Infer, schema } from '@haraka/config/schema'
 
 const MILTER_STAGES: readonly MilterStage[] = ['connect', 'ehlo', 'mail', 'rcpt', 'data']
 
-const milterSection = schema({
+export const milterSection = schema({
   socket: 'string',
   stages: 'list=connect,ehlo,mail,rcpt,data',
   timeout_ms: { type: 'int', default: 10_000, min: 1 },
   on_error: 'enum:tempfail|continue=tempfail',
 })
 
-const policySection = schema({
+export const policySection = schema({
   socket: 'string',
   stage: 'enum:mail|rcpt|data=rcpt',
   timeout_ms: { type: 'int', default: 10_000, min: 1 },
@@ -30,7 +30,7 @@ const policySection = schema({
 
 const MTA_HOOKS_STAGES: readonly MtaHooksStage[] = ['connect', 'ehlo', 'mail', 'rcpt', 'data']
 
-const mtaHooksShape = {
+export const mtaHooksShape = {
   discovery: 'string?',
   registration: 'string?',
   socket: 'string?',

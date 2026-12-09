@@ -71,7 +71,7 @@ the server process and, when configured, an LMTP listener for an external MTA.
 - It provides `@haraka/queue`'s `recipientCheckRef` and `directDeliverRef` and reads a message from its
   `MessageSource` and `PendingMessage`: the SMTP session's side of local delivery lives in the MTA.
 - `SieveInput.body()` and `ForwardRequest.body()` may return a promise: a large message is opened from its source.
-- `junkClassify` (`junk_classify` plugin, `deliver_classify`): a message `@haraka/queue`'s `junkNote` marks goes to
+- `junk_classify` plugin (`junkClassify`, `deliver_classify`): files a message `@haraka/queue`'s `junkNote` marks in
   the note's mailbox.
 - `sharedFolders({ sharing, directory, namespaces? })` → `SharedFolders` (`target(principal, name)`: a `PostTarget`,
   `personal`, or null).

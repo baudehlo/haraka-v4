@@ -28,6 +28,8 @@ export interface V3Signature {
   readonly on: V3Target
   /** v3's positional params, from the v4 hook arguments and the compat object. */
   readonly params: (args: readonly unknown[], on: any, shape: AddressShape) => unknown
+  /** What `params` gives, for the hooks reference; needed unless params is `v3FirstArg` or `v3NoParams`. */
+  readonly doc?: string
   /** The decision (or provided value) v3's `<hook>_respond` acted on; undefined continues. */
   readonly answer?: (r: LegacyResult, args: readonly unknown[]) => Decision | readonly MxHost[] | undefined
 }
@@ -92,14 +94,26 @@ function laneChoice(msg: unknown): { lane?: string; key?: string } | undefined {
  * call shape. A v3 plugin's hook outside this table never ran in v3 and is not wrapped. Compat objects are built from
  * the v4 hook context: a session's Connection, the server, or an HMailItem over the delivery attempt.
  */
+export const v3FirstArg = (args: readonly unknown[]): unknown => args[0]
+export const v3NoParams = (): undefined => undefined
+
 export function v3Hooks(verdicts: WeakMap<object, LegacyResult>): Readonly<Record<string, V3Signature>> {
-  const first = (args: readonly unknown[]) => args[0]
-  const none = () => undefined
-  const conn = (params: V3Signature['params'] = first): V3Signature => ({ on: 'connection', params })
-  const server = (params: V3Signature['params'] = first): V3Signature => ({ on: 'server', params })
+  const first = v3FirstArg
+  const none = v3NoParams
+  const conn = (params: V3Signature['params'] = first, doc?: string): V3Signature => ({
+    on: 'connection',
+    params,
+    ...(doc && { doc }),
+  })
+  const server = (params: V3Signature['params'] = first, doc?: string): V3Signature => ({
+    on: 'server',
+    params,
+    ...(doc && { doc }),
+  })
+  const theServer = (_args: readonly unknown[], s: unknown) => s
   return {
-    init_master: server((_args, s) => s),
-    init_child: server((_args, s) => s),
+    init_master: server(theServer, 'the server object'),
+    init_child: server(theServer, 'the server object'),
     init_http: server(),
     init_wss: server(),
     // v3 passes the logger; v4 never runs `log` for v3 plugins (they log through the v3 logger)
@@ -108,22 +122,25 @@ export function v3Hooks(verdicts: WeakMap<object, LegacyResult>): Readonly<Recor
     lookup_rdns: conn(),
     connect: conn(),
     capabilities: conn(),
-    unrecognized_command: conn((args) => [args[0], args[1]]),
+    unrecognized_command: conn((args) => [args[0], args[1]], '`[verb, rest]`'),
     helo: conn(),
     ehlo: conn(),
     vrfy: conn(),
     noop: conn(),
     rset: conn(),
     quit: conn(),
-    mail: conn((args, c, shape) => [
-      toShape(c.transaction.mail_from, shape),
-      v3Params(args[1] as Record<string, string | true>),
-    ]),
+    mail: conn(
+      (args, c, shape) => [toShape(c.transaction.mail_from, shape), v3Params(args[1] as Record<string, string | true>)],
+      '`[from, esmtp_params]`',
+    ),
     rcpt: {
-      ...conn((args, c, shape) => [
-        toShape(lastRcpt(c.transaction), shape),
-        v3Params((args[0] as { params: Record<string, string | true> }).params),
-      ]),
+      ...conn(
+        (args, c, shape) => [
+          toShape(lastRcpt(c.transaction), shape),
+          v3Params((args[0] as { params: Record<string, string | true> }).params),
+        ],
+        '`[rcpt, esmtp_params]`',
+      ),
       // connection.js rcpt_respond: OK may give the recipient's targets, or name its lane and key; neither is reply text
       answer: (r) => {
         if (r.retval !== ok) return legacyDecision('rcpt', r)
@@ -134,16 +151,19 @@ export function v3Hooks(verdicts: WeakMap<object, LegacyResult>): Readonly<Recor
       },
     },
     // the recipient the client sent, which an expansion replaced in rcpt_to by its targets
-    rcpt_ok: conn((args, _c, shape) => toShape((args[0] as { address: unknown }).address, shape)),
+    rcpt_ok: conn((args, _c, shape) => toShape((args[0] as { address: unknown }).address, shape), 'the recipient'),
     data: conn(),
     data_post: conn(),
     max_data_exceeded: conn(),
     queue: conn(),
     queue_outbound: conn(),
-    queue_ok: conn((args) => (args[0] as { text?: string } | undefined)?.text),
+    queue_ok: conn((args) => (args[0] as { text?: string } | undefined)?.text, 'the queue reply text'),
     reset_transaction: conn(),
     disconnect: conn(),
-    deny: conn((args) => denyParams(args[0] as RecordedDecision, verdicts)),
+    deny: conn(
+      (args) => denyParams(args[0] as RecordedDecision, verdicts),
+      '`[retval, msg, plugin, method, params, hook]`',
+    ),
     // v3 ran it on `{ transaction }` (outbound/index.js send_trans_email): a session's Connection carries the same, and
     // generated mail gets that object (legacy/outbound.ts)
     pre_send_trans_email: conn(none),
@@ -171,6 +191,7 @@ export function v3Hooks(verdicts: WeakMap<object, LegacyResult>): Readonly<Recor
     deferred: {
       on: 'hmail',
       params: (args, h: HMailItem) => deferredParams(h, args[0] as { delayMs: number; error: string }),
+      doc: '`{ delay, err }`: seconds until the retry, the error text',
       // hmail.js deferred_respond: CONT keeps the delay, DENYSOFT <seconds> replaces it, any other verdict drops the mail
       answer: (r) => {
         if (r.retval === cont) return undefined
@@ -182,9 +203,14 @@ export function v3Hooks(verdicts: WeakMap<object, LegacyResult>): Readonly<Recor
     bounce: {
       on: 'hmail',
       params: (args, h: HMailItem, shape) => bounceParams(h, args[0] as never, args[1] as never, shape),
+      doc: 'an Error with the reply text and `bounced_rcpt`',
       // hmail.js bounce_respond: any verdict but CONT sends no bounce
       answer: (r) => (r.retval === cont ? undefined : discard(`bounce: ${r.plugin} suppressed the DSN`)),
     },
-    delivered: { on: 'hmail', params: (args, h: HMailItem, shape) => deliveredParams(h, args[0] as never, shape) },
+    delivered: {
+      on: 'hmail',
+      params: (args, h: HMailItem, shape) => deliveredParams(h, args[0] as never, shape),
+      doc: '`[host, ip, response, delay, port, mode, ok_recips, secured, authenticated]`',
+    },
   }
 }

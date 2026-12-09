@@ -20,7 +20,7 @@ as before.
   the recipient; `threshold` of them within `window` add a `bounce` entry. The default, `invalid_recipient`, is a
   mailbox or domain that does not exist or is disabled (RFC 3463 X.1.x and 5.2.1, and the providers' wording for
   them); a refusal for the message, the sender or its IP says nothing certain about the address.
-- **Feedback loops**: the `fbl` plugin (in `config/plugins`) takes mail to `[fbl] addresses` in the session (its
+- `fbl` plugin (feedback loops, in `config/plugins`): takes mail to `[fbl] addresses` in the session (its
   `queue` hook, which takes the message for every recipient), reads the ARF report (also when forwarded inside another message), and adds a `complaint` entry for
   each complaining recipient when the feedback type is in `[fbl] types`. The recipient is `Original-Rcpt-To` or
   `Removal-Recipient`, else the reported message's `To` when it names one address; reporters that redact it add

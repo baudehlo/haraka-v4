@@ -45,7 +45,7 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 - An item in the bounce lane (an operator's `bounceMatching`) bounces every pending
   recipient with `550 5.3.0 <reason>` before `send_email` or shaping: the `bounce` hook and DSNs run as for any
   permanent failure.
-- DKIM signing: the native `dkim_sign` plugin on `queue_outbound` signs for the From domain (else the envelope
+- `dkim_sign` plugin (`queue_outbound`): DKIM-signs relayed mail for the From domain (else the envelope
   sender's) with every key of that domain: RSA-SHA256 and Ed25519-SHA256, simple/relaxed, oversigning, `x=`; keys from
   `dkimKeyStoreRef` or `config/dkim/<domain>/<selector>.pem`.
 - Log lines of a delivery carry `queue_id`, `trace_id`, the original `txn_id` and `tenant`; `haraka:delivery:start`/`end`
