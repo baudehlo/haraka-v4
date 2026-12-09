@@ -6,8 +6,9 @@ import type { SessionStore } from './web/sessions.ts'
 /**
  * Why a principal's credentials changed. Every kind but `app-password` starts a new credential generation, which ends
  * the principal's web sessions (except the one that made the change), OAuth grants and protocol logins made with the
- * password or a token; app passwords are separate credentials and stay. `app-password` ends what that one app
- * password opened; `sign-out-everywhere` also revokes every app password.
+ * password or a token; app passwords are separate credentials and stay unless `revokeAppPasswords` asks for it (each
+ * is listed and revocable on its own, and a new password should not silently sign every phone's mail app out).
+ * `app-password` ends what that one app password opened; `sign-out-everywhere` always revokes every app password.
  */
 export type CredentialChange =
   /** Set by the user, an admin or the CLI. */
@@ -53,17 +54,23 @@ export class Credentials implements CredentialEvents {
   async changed(
     principal: PrincipalId,
     change: CredentialChange,
-    options: { readonly keep?: string | null; readonly signal?: Cancellable } = {},
+    options: {
+      readonly keep?: string | null
+      readonly revokeAppPasswords?: boolean
+      readonly signal?: Cancellable
+    } = {},
   ): Promise<void> {
     const { keep = null, signal } = options
-    if (change === 'sign-out-everywhere') {
+    const revokeAppPasswords = change === 'sign-out-everywhere' || options.revokeAppPasswords === true
+    if (revokeAppPasswords) {
       const admin = this.#directory.admin
       for (const c of (await this.#directory.credentials?.(principal, signal)) ?? [])
         if (c.kind === 'app-password') await admin?.revokeCredential(principal, c.id, signal)
     }
     if (change !== 'app-password')
       await this.#sessions.revokeAll(principal, change === 'sign-out-everywhere' ? null : keep, signal)
-    this.#log.notice(`credentials changed principal=${principal} change=${change}`)
+    const choice = change === 'password' ? ` app-passwords=${revokeAppPasswords ? 'revoked' : 'kept'}` : ''
+    this.#log.notice(`credentials changed principal=${principal} change=${change}${choice}`)
     for (const listener of this.#listeners) listener(principal)
   }
 

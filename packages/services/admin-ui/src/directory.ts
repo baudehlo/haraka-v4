@@ -1,4 +1,5 @@
 import { type ApiClient, seg } from './api.ts'
+import type { PasswordChangeOptions } from './auth.ts'
 
 /** The shapes of s-auth's admin API (`packages/services/auth/src/directory.ts`), as JSON. */
 export type PrincipalKind = 'individual' | 'group' | 'list' | 'shared' | 'resource' | 'domain' | 'tenant'
@@ -130,8 +131,11 @@ export class DirectoryApi {
   updatePrincipal = (id: string, p: PrincipalInput): Promise<Principal> =>
     this.#api.patch(`/directory/principals/${seg(id)}`, p)
   deletePrincipal = (id: string): Promise<void> => this.#api.delete(`/directory/principals/${seg(id)}`)
-  setPassword = (id: string, password: string): Promise<void> =>
-    this.#api.put(`/directory/principals/${seg(id)}/password`, { password })
+  setPassword = (id: string, password: string, options: PasswordChangeOptions = {}): Promise<void> =>
+    this.#api.put(`/directory/principals/${seg(id)}/password`, {
+      password,
+      revokeAppPasswords: options.revokeAppPasswords ?? false,
+    })
   /** Ends every session, OAuth grant and app password of the account. */
   signOutEverywhere = (id: string): Promise<void> =>
     this.#api.post(`/directory/principals/${seg(id)}/sign-out-everywhere`)

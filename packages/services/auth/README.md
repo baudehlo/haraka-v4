@@ -32,9 +32,12 @@ the directory interface live in `@haraka/sasl`, which this package re-exports.
   lifetimes. Basic needs the client's IP and TLS, or a loopback peer.
 - Credential changes: every one (password set or reset, TOTP enrolled or removed, passkey or app password revoked,
   account disabled or deleted, sign out everywhere; admin API, `/auth` and CLI) goes through
-  `Credentials.changed(principal, change, { keep })`. It starts a new credential generation: web sessions (except the
-  one that made the change), OAuth grants and password or token logins made before end; app passwords stay, and
-  revoking one ends only what it opened; sign out everywhere also revokes every app password.
+  `Credentials.changed(principal, change, { keep, revokeAppPasswords })`. It starts a new credential generation: web
+  sessions (except the one that made the change), OAuth grants and password or token logins made before end; app
+  passwords stay, and revoking one ends only what it opened. Sign out everywhere also revokes every app password, and
+  so does a password change with `revokeAppPasswords: true` (`POST /auth/password`, `PUT
+  /api/v1/directory/principals/:id/password`) or `user passwd --revoke-app-passwords`; the log line records
+  `app-passwords=kept|revoked` for every password change.
   `Authenticator.current(identity)` / `SaslService.holds(identity)` tell whether a login still holds; IMAP and JMAP
   push channels ask on each change (`credentialEventsRef`, in process) and every 60 s.
 - LDAP: an unknown login makes the LDAP server do what a wrong password does (the same searches, then a bind on a
@@ -96,7 +99,8 @@ node packages/services/auth/src/cli.ts -c <config-dir> user add alice@example.co
 node packages/services/auth/src/cli.ts -c <config-dir> user role bob@example.com --add operator --remove tenant-admin
 # user passwd|enable|disable|del|sign-out-everywhere|list, domain add|list, alias add|del, app-password, resolve
 # user list: name, kind, status, addresses, then the roles when it has any
-# (passwd, disable, del and sign-out-everywhere end the running server's sessions through the shared KV)
+# (passwd, disable, del and sign-out-everywhere end the running server's sessions through the shared KV;
+#  passwd --revoke-app-passwords also revokes every app password)
 # a bad command prints the usage before anything is opened: no config load, no directory database
 ```
 

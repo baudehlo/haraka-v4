@@ -85,7 +85,7 @@ usage: haraka shaping import kumo <shaping.toml>... > config/shaping.yaml
 ```text
 usage: haraka auth -c <dir> <command>
   user add <login> [--email <addr>]... [--password-stdin] [--display-name <n>] [--tenant <t>] [--operator|--tenant-admin]
-  user passwd <login> --password-stdin
+  user passwd <login> --password-stdin [--revoke-app-passwords]
   user role <login> (--add <role>)... (--remove <role>)...   roles: operator, tenant-admin
   user enable|disable|del <login>
   user sign-out-everywhere <login>

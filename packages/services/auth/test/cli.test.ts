@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, test } from 'node:test'
-import { openSqliteDb, runAuthCli, SessionStore, SqlKeyValueStore } from '@haraka/auth'
+import { openSqliteDb, type Principal, runAuthCli, SessionStore, SqlDirectory, SqlKeyValueStore } from '@haraka/auth'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-auth-cli-'))
 fs.mkdirSync(path.join(root, 'config'))
@@ -179,6 +179,14 @@ test('credential changes end the sessions a running server holds', async () => {
     assert.match(app, /\t/)
     await cli('user sign-out-everywhere dave@example.org')
     assert.match((await cli('app-password dave@example.org')).out, /\t/, 'new ones can be made')
+    const dir = new SqlDirectory({ db })
+    const dave = (await dir.lookup('dave@example.org')) as Principal
+    const apps = async () => (await dir.credentials(dave.id)).filter((c) => c.kind === 'app-password').length
+    assert.equal((await cli('user passwd dave@example.org --password-stdin', 'dave-password-3')).code, 0)
+    assert.equal(await apps(), 1, 'a password change keeps app passwords')
+    const revoked = await cli('user passwd dave@example.org --password-stdin --revoke-app-passwords', 'dave-password-4')
+    assert.equal(revoked.out, 'password set for dave@example.org; app passwords revoked\n', revoked.err)
+    assert.equal(await apps(), 0)
     const token = await session()
     assert.equal((await cli('user del dave@example.org')).code, 0)
     assert.equal(await sessions.get(token), null, 'user del')

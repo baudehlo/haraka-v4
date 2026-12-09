@@ -193,6 +193,27 @@ describe('session', () => {
     assert.equal(d.state.status, 'signed-out')
     await assert.rejects(e.me.me(), /unauthenticated/)
   })
+
+  test('a password change or reset revokes app passwords only when asked', async () => {
+    const op = await signedIn()
+    const name = `${unique('pw')}@admin.test`
+    const { id } = await op.directory.createPrincipal({ name, emails: [name], password: 'first-password' })
+    const a = await signedIn(name, 'first-password')
+    const apps = async () => (await a.me.credentials()).filter((c) => c.kind === 'app-password').length
+    await a.me.createAppPassword({ label: 'phone', scopes: [] })
+    await a.auth.changePassword('first-password', 'second-password')
+    assert.equal(await apps(), 1)
+    await a.auth.changePassword('second-password', 'third-password', { revokeAppPasswords: true })
+    assert.equal(await apps(), 0)
+    await a.me.createAppPassword({ label: 'phone', scopes: [] })
+    await op.directory.setPassword(id, 'fourth-password')
+    assert.equal((await op.directory.credentials(id)).filter((c) => c.kind === 'app-password').length, 1)
+    await op.directory.setPassword(id, 'fifth-password', { revokeAppPasswords: true })
+    assert.deepEqual(
+      (await op.directory.credentials(id)).filter((c) => c.kind === 'app-password'),
+      [],
+    )
+  })
 })
 
 describe('directory', () => {

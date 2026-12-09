@@ -21,14 +21,6 @@ The plan: prereleases go to the `next` dist-tag, and `latest` moves to v4 at 4.0
 
 ## Behaviour to confirm
 
-### Password change keeps app passwords
-
-A password change ends web sessions, OAuth grants and protocol logins, but keeps app passwords: they are listed
-credentials the user revokes one by one, or all with "sign out everywhere".
-
-- Options: keep; also revoke app passwords; ask the user on the password form.
-- Decides: Matt.
-
 ### Sharing and calendar defaults
 
 These defaults were built as proposed and flagged for review; none was explicitly confirmed:
