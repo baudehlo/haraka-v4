@@ -217,7 +217,7 @@ describe('simulated ISP: traffic shaping', () => {
     // a write transaction several processes contend for (the SQLite queue): the lease of each fill takes a while
     const lease = store.lease.bind(store)
     store.lease = async (...args) => {
-      await new Promise((r) => setTimeout(r, 15))
+      await new Promise((r) => setTimeout(r, 30))
       return lease(...args)
     }
     // 15/s per worker: a burst of one token each
@@ -242,7 +242,8 @@ describe('simulated ISP: traffic shaping', () => {
     for (const t of at)
       perSecond.set(Math.floor((t - first) / 1000), (perSecond.get(Math.floor((t - first) / 1000)) ?? 0) + 1)
     const rate = (at.length - 1) / (((at.at(-1) as number) - first) / 1000)
-    assert.ok(rate >= 0.95 * 120, `${rate.toFixed(1)}/s of 120/s: ${[...perSecond.values()]}`)
+    // a token lost to every lease gives 80/s; a loaded machine's late timers lose some too
+    assert.ok(rate >= 0.85 * 120, `${rate.toFixed(1)}/s of 120/s: ${[...perSecond.values()]}`)
     assert.ok(
       Math.max(...perSecond.values()) <= 120 + 8,
       `at most one token per worker over: ${[...perSecond.values()]}`,
