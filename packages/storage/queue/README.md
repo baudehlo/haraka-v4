@@ -7,7 +7,7 @@ deliver step lease from it.
 ## What it does
 
 - Defines `QueueStore`: durable `enqueue` before the 250, per-destination `lease`/`ready`, `complete`/`defer`/
-  `release`/`quarantine`, the admin calls (`get`, `list`, `retryNow`, `remove`, `suspend`, `rebind`, `bounceMatching`, `stats`) and `onReady`
+  `release`/`quarantine`, the admin calls (`get`, `list`, `retryNow`, `remove`, `suspend`, `rebind`, `bounceMatching`, `stats`, `summary`) and `onReady`
   wake-ups. The contract (durability, leases, terminal events, no loss and no duplicates across crashes) is TSDoc on
   the interface.
 - Optional `hint(target)` for stores several processes share: a wake-up from outside (a change feed). `hintQueue(store,
@@ -40,6 +40,9 @@ deliver step lease from it.
   unbinds them); `bounceMatching(filter, reason)` moves them to the bounce lane, due now, so outbound bounces each
   pending recipient with a DSN as for a permanent failure. Leased and quarantined items are left as they are, and a
   suspension holds a bounce until it ends. The reason is one line of printable text, 1 to 512 characters.
+- `summary(by, filter, page)`: the queue grouped by `domain`, `tenant`, `campaign` or `pool` (null key first), each
+  group's items by state, its oldest item and next attempt, a page of groups at a time; the admin queue view. The FS
+  store counts its in-memory index; `summarize` does it for any store that holds its items in memory.
 - `haraka:queue:queued` (`QueueChannels`): every store publishes the items of an `enqueue` once durable, with the
   message's `Message-ID` (`queuedEvents`, `messageIdOf`); without a subscriber the body is not watched.
 
@@ -68,10 +71,12 @@ Each file is a 4-byte big-endian header length, a JSON header, then the raw mess
   `onAttemptEnd`, `commitMs` 5 min, `watch`, `exclusive`, `partition`, `rescanMs` 30 s, `tmpMaxAgeMs` 1 h);
   `partitionOf(id, count)`; `makeAddress` (the core `Address` over plain fields, for stores that keep items as data).
 - Campaign and pool helpers: `queuedDestination`, `withPool`, `bounceDestination`, `checkBounceReason`,
-  `suspendKey`, `suspendKeysOf`; `campaignOf(item)` and `poolOf(item)` also read the `bulk_inject` notes of items
+  `suspendKey`, `suspendKeysOf`; for `summary`: `summarize`, `groupKey`, `groupMatches`, `groupCursor`, `afterGroup`,
+  `compareKeys`, `GROUP_BY`; `campaignOf(item)` and `poolOf(item)` also read the `bulk_inject` notes of items
   queued before campaign and pool were fields.
 - Types: `QueueStore`, `QueueItem`, `EnqueueRequest`, `Destination`, `TrafficClass` (`remote`, `local`, `dsn`,
-  `report`), `QueueRecipient`, `Lease`, `QueueFilter`, `SuspendTarget`, `QueueStats`, `QueueErrorCode`, `TlsPolicy`,
+  `report`), `QueueRecipient`, `Lease`, `QueueFilter`, `SuspendTarget`, `QueueStats`, `QueueGroup`, `QueueGroupBy`,
+  `QueueGroupFilter`, `QueueErrorCode`, `TlsPolicy`,
   `TlsFailureType`, `MxHost`, `DeliveryReport`, `AttemptEnd`, `OutboundTransport`, `OutboundOptions`,
   `V3QueueFileName`.
 - Local delivery seam: `recipientCheckRef`, `directDeliverRef` (`DirectDeliverHandle`),

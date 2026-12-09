@@ -1,6 +1,7 @@
 import type { QueueId } from '@haraka/core'
 import { type EgressAdmin, ShapingError } from '@haraka/outbound'
 import type { QueueFilter, QueueStore } from '@haraka/queue'
+import { queueBulkRoutes, queueFilter } from './admin-queue.ts'
 import type { AdminRoute, Explanation, HealthReport } from './server.ts'
 import type { HttpMount } from './service.ts'
 
@@ -48,22 +49,6 @@ function compile(path: string): (p: string) => Record<string, string> | null {
     } catch {
       return null
     }
-  }
-}
-
-const QUEUE_STATES = new Set(['ready', 'deferred', 'leased', 'quarantined'])
-
-function queueFilter(url: URL): QueueFilter {
-  const q = url.searchParams
-  const state = q.get('state')
-  const olderThan = q.get('older_than')
-  return {
-    ...(q.get('class') && { class: q.get('class') as string }),
-    ...(q.get('domain') && { domain: q.get('domain') as string }),
-    ...(q.get('from') && { from: q.get('from') as string }),
-    ...(q.get('rcpt') && { rcpt: q.get('rcpt') as string }),
-    ...(state !== null && QUEUE_STATES.has(state) && { state: state as QueueFilter['state'] }),
-    ...(olderThan !== null && { olderThan: Number(olderThan) }),
   }
 }
 
@@ -129,7 +114,13 @@ export function adminCoreRoutes(core: AdminCore): AdminRoute[] {
           const url = new URL(req.url)
           const limit = Math.min(Number(url.searchParams.get('limit')) || 100, 1000)
           const cursor = url.searchParams.get('cursor')
-          return json(await q.list(queueFilter(url), cursor === null ? { limit } : { limit, cursor }))
+          let filter: QueueFilter
+          try {
+            filter = queueFilter(url)
+          } catch (err) {
+            return json({ error: (err as Error).message }, 400)
+          }
+          return json(await q.list(filter, cursor === null ? { limit } : { limit, cursor }))
         })(),
     },
     {
@@ -141,6 +132,8 @@ export function adminCoreRoutes(core: AdminCore): AdminRoute[] {
         return json({ ...s, byClass: Object.fromEntries(s.byClass) })
       }),
     },
+    // before `/queue/:id`, which would take `/queue/summary`
+    ...queueBulkRoutes(core),
     {
       method: 'GET',
       path: '/queue/:id',
@@ -152,29 +145,11 @@ export function adminCoreRoutes(core: AdminCore): AdminRoute[] {
         })(),
     },
     {
-      method: 'POST',
-      path: '/queue/retry',
-      scope: 'operator',
-      handle: (req) => withQueue(async (q) => json({ retried: await q.retryNow(queueFilter(new URL(req.url))) }))(),
-    },
-    {
       method: 'DELETE',
       path: '/queue/:id',
       scope: 'operator',
       handle: (_req, p) =>
         withQueue(async (q) => ((await q.remove(p.id as QueueId)) ? json({ removed: true }) : notFound()))(),
-    },
-    {
-      method: 'POST',
-      path: '/queue/suspend',
-      scope: 'operator',
-      handle: (req) =>
-        withQueue(async (q) => {
-          const body = (await req.json()) as { class?: string; domain?: string; until?: number | null }
-          if (typeof body.domain !== 'string') return json({ error: 'domain required' }, 400)
-          await q.suspend({ class: body.class ?? 'remote', domain: body.domain }, body.until ?? null)
-          return json({ suspended: true })
-        })(),
     },
     {
       method: 'GET',

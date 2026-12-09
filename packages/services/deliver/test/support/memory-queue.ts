@@ -222,6 +222,9 @@ export function memoryQueue(opts: { now?: () => number } = {}): MemoryQueue {
     async bounceMatching() {
       throw new Error('bounceMatching: not used by the delivery step')
     },
+    async summary() {
+      throw new Error('summary: not used by the delivery step')
+    },
     async stats(): Promise<QueueStats> {
       const byClass = new Map<TrafficClass, number>()
       let bytes = 0

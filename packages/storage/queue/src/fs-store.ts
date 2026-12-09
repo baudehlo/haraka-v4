@@ -17,7 +17,16 @@ import {
   type TrafficClass,
   withPool,
 } from './item.ts'
-import { type QueueState, type SuspendTarget, suspendKey, suspendKeysOf } from './store.ts'
+import {
+  type QueueGroup,
+  type QueueGroupBy,
+  type QueueGroupFilter,
+  type QueueState,
+  type SuspendTarget,
+  suspendKey,
+  suspendKeysOf,
+} from './store.ts'
+import { groupKey, groupMatches, summarize } from './summary.ts'
 import type { AttemptEnd } from './outbound.ts'
 import { queuedEvents } from './events.ts'
 import {
@@ -1678,6 +1687,27 @@ export class FsQueueStore implements QueueStore {
       oldest = oldest === null ? e.item.queuedAt : Math.min(oldest, e.item.queuedAt)
     }
     return { items: this.#entries.size, bytes, byClass, oldest, byClassState: [...byClassState.values()] }
+  }
+
+  async summary(
+    by: QueueGroupBy,
+    filter: QueueGroupFilter,
+    page: { readonly cursor?: string; readonly limit: number },
+    signal?: Cancellable,
+  ): Promise<{ readonly groups: readonly QueueGroup[]; readonly cursor: string | null }> {
+    await this.#ready(signal)
+    await this.#scan(true)
+    const now = this.#clock.now()
+    const stateOf = (e: Entry) => this.#stateOf(e, now)
+    const entries = this.#entries.values()
+    function* rows() {
+      for (const e of entries) {
+        const { destination: d, tenant } = e.item
+        if (groupMatches(d, tenant, filter))
+          yield { key: groupKey(d, tenant, by), state: stateOf(e), queuedAt: e.item.queuedAt, next: e.next }
+      }
+    }
+    return summarize(rows(), page)
   }
 
   onReady(listener: (destination: Destination) => void): () => void {

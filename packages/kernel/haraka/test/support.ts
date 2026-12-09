@@ -227,6 +227,7 @@ export function memoryQueue(): QueueStore & { items: Map<string, { item: QueueIt
     suspend: async () => undefined,
     rebind: async () => 0,
     bounceMatching: async () => 0,
+    summary: async () => ({ groups: [], cursor: null }),
     stats: async () => ({
       items: items.size,
       bytes: [...items.values()].reduce((a, b) => a + b.body.length, 0),

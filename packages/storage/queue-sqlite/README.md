@@ -21,8 +21,8 @@ server uses it when `queue.ini [main] store = sqlite`; the file queue stays the 
   and the other outcome calls resolve; concurrent callers share one fsync (group commit). A body is durable in the
   blob store before its row commits.
 - `suspend` (a domain, a campaign or a pool), `rebind`, `bounceMatching`, `retryNow`, `list`, `get`, `remove`,
-  `quarantine` and `stats` for the admin API. `ready()` and `stats()`
-  read per-destination counters that triggers keep, so they cost the number of destinations, not of items.
+  `quarantine`, `stats` and `summary` for the admin API. `ready()`, `stats()` and `summary()` read per-destination
+  counters that triggers keep, so they cost the number of destinations, not of items.
 
 ## Schema
 

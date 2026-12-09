@@ -15,14 +15,19 @@ import {
 import type { BlobStore } from '@haraka/core/blob'
 import {
   type AttemptEnd,
+  afterGroup,
   bounceDestination,
   checkBounceReason,
   type Destination,
   type EnqueueRequest,
+  groupCursor,
   type Lease,
   makeAddress,
   type QueueErrorCode,
   type QueueFilter,
+  type QueueGroup,
+  type QueueGroupBy,
+  type QueueGroupFilter,
   type QueueItem,
   type QueueRecipient,
   type QueueState,
@@ -222,6 +227,14 @@ const dataOf = (item: QueueItem): ItemData => {
 }
 
 const LEASED = 'EXISTS (SELECT 1 FROM leases l WHERE l.item_id = i.id)'
+
+/** A group's key over `items i JOIN dests d`. */
+const GROUP_SQL: Readonly<Record<QueueGroupBy, string>> = {
+  domain: 'lower(d.domain)',
+  tenant: 'i.tenant',
+  campaign: 'd.campaign',
+  pool: 'd.pool',
+}
 
 /** The SQL condition and parameters of a QueueFilter over `items i JOIN dests d`, numbered from `$<first>`. */
 function filterSql(
@@ -1409,6 +1422,67 @@ export class PostgresQueueStore implements QueueStore {
       const oldest = (await this.#pool.query<{ at: number | null }>('SELECT min(queued_at) AS at FROM items')).rows[0]
         ?.at as number | null
       return { items, bytes, byClass, oldest, byClassState }
+    })
+  }
+
+  /**
+   * One aggregate over the matching items in the database (it holds no per-destination counters); only the page of
+   * groups comes back. `COLLATE "C"` orders keys by code point, as the other stores do, whatever the database locale.
+   */
+  async summary(
+    by: QueueGroupBy,
+    filter: QueueGroupFilter,
+    page: { readonly cursor?: string; readonly limit: number },
+    signal?: Cancellable,
+  ): Promise<{ readonly groups: readonly QueueGroup[]; readonly cursor: string | null }> {
+    // a bad cursor is the caller's error: a RangeError, not a store failure
+    const after = afterGroup(page.cursor)
+    return this.#call(signal, async () => {
+      const key = `${GROUP_SQL[by]} COLLATE "C"`
+      const parts: string[] = []
+      const params: unknown[] = []
+      const p = (v: unknown) => {
+        params.push(v)
+        return `$${params.length}`
+      }
+      if (filter.class !== undefined) parts.push(`d.class = ${p(filter.class)}`)
+      if (filter.domain !== undefined) parts.push(`lower(d.domain) = ${p(filter.domain.toLowerCase())}`)
+      if (filter.tenant !== undefined) parts.push(`i.tenant = ${p(filter.tenant)}`)
+      if (filter.campaign !== undefined) parts.push(`d.campaign = ${p(filter.campaign)}`)
+      if (filter.pool !== undefined) parts.push(`d.pool = ${p(filter.pool)}`)
+      if (after?.key === null) parts.push(`${GROUP_SQL[by]} IS NOT NULL`)
+      else if (after) parts.push(`${key} > ${p(after.key)}`)
+      const { rows } = await this.#pool.query<{
+        key: string | null
+        ready: number
+        deferred: number
+        leased: number
+        quarantined: number
+        next_at: number | null
+        oldest: number
+      }>(
+        `SELECT ${key} AS key, count(*) FILTER (WHERE i.state = ${READY} AND l.item_id IS NULL)::int8 AS ready,
+           count(*) FILTER (WHERE i.state = ${WAITING})::int8 AS deferred, count(l.item_id)::int8 AS leased,
+           count(*) FILTER (WHERE i.state = ${QUARANTINED})::int8 AS quarantined,
+           min(i.next_at) FILTER (WHERE i.state = ${WAITING}) AS next_at, min(i.queued_at) AS oldest
+         FROM items i JOIN dests d ON d.id = i.dest_id LEFT JOIN leases l ON l.item_id = i.id
+         WHERE ${parts.length ? parts.join(' AND ') : 'true'}
+         GROUP BY 1 ORDER BY 1 NULLS FIRST LIMIT ${p(page.limit + 1)}`,
+        params,
+      )
+      const groups = rows.slice(0, page.limit).map((r) => ({
+        key: r.key,
+        ready: r.ready,
+        deferred: r.deferred,
+        leased: r.leased,
+        quarantined: r.quarantined,
+        oldest: r.oldest,
+        nextAttempt: r.next_at,
+      }))
+      return {
+        groups,
+        cursor: rows.length > page.limit ? groupCursor((groups.at(-1) as QueueGroup).key) : null,
+      }
     })
   }
 

@@ -47,6 +47,26 @@ export function suspendKeysOf(d: Destination): string[] {
 
 export type QueueState = 'ready' | 'deferred' | 'leased' | 'quarantined'
 
+/** What `summary` groups the queue by. */
+export type QueueGroupBy = 'domain' | 'tenant' | 'campaign' | 'pool'
+
+/** The destination fields `summary` filters on. */
+export type QueueGroupFilter = Pick<QueueFilter, 'class' | 'domain' | 'tenant' | 'campaign' | 'pool'>
+
+/** One group of `summary`. */
+export interface QueueGroup {
+  /** The group's domain, tenant, campaign or pool; null for the items that have none. */
+  readonly key: string | null
+  readonly ready: number
+  readonly deferred: number
+  readonly leased: number
+  readonly quarantined: number
+  /** When its oldest item was queued. */
+  readonly oldest: number
+  /** The earliest next attempt of its deferred items; null when none waits. */
+  readonly nextAttempt: number | null
+}
+
 /** A destination of a shared store: its id in that store, its key, or `'*'` for every destination. */
 export type QueueHintTarget = number | string
 
@@ -121,6 +141,17 @@ export interface QueueStore {
    */
   bounceMatching(filter: QueueFilter, reason: string, signal?: Cancellable): Promise<number>
   stats(signal?: Cancellable): Promise<QueueStats>
+  /**
+   * The queue grouped by domain, tenant, campaign or egress pool, ordered by key (null first), a page of groups at a
+   * time: the admin view of a million-item queue. The SQL stores count in the database and load no item. `cursor`
+   * comes from the previous page; a malformed one is a RangeError.
+   */
+  summary(
+    by: QueueGroupBy,
+    filter: QueueGroupFilter,
+    page: { readonly cursor?: string; readonly limit: number },
+    signal?: Cancellable,
+  ): Promise<{ readonly groups: readonly QueueGroup[]; readonly cursor: string | null }>
   /** Wake-ups when items become ready, so schedulers do not poll. */
   onReady(listener: (destination: Destination) => void): () => void
   /**

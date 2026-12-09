@@ -4,6 +4,8 @@ import {
   bounceDestination,
   checkBounceReason,
   type Destination,
+  groupKey,
+  groupMatches,
   type EnqueueRequest,
   type Lease,
   type QueueFilter,
@@ -15,6 +17,7 @@ import {
   queuedDestination,
   suspendKey,
   suspendKeysOf,
+  summarize,
   type TrafficClass,
   withPool,
 } from '@haraka/queue'
@@ -283,6 +286,24 @@ export function memoryQueue(opts: { readonly now?: () => number } = {}): MemoryQ
         byClassState.set(k, row)
       }
       return { items: items.size, bytes, byClass, oldest, byClassState: [...byClassState.values()] }
+    },
+    async summary(by, filter, page) {
+      const at = now()
+      const rows = [...items.values()]
+        .filter(({ item }) => groupMatches(item.destination, item.tenant, filter))
+        .map(({ item, lease }) => ({
+          key: groupKey(item.destination, item.tenant, by),
+          state: (item.quarantined
+            ? 'quarantined'
+            : lease
+              ? 'leased'
+              : item.nextAttemptAt > at
+                ? 'deferred'
+                : 'ready') as QueueState,
+          queuedAt: item.queuedAt,
+          next: item.nextAttemptAt,
+        }))
+      return summarize(rows, page)
     },
     onReady(listener) {
       listeners.add(listener)

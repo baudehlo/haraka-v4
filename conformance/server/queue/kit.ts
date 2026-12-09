@@ -10,6 +10,7 @@ import {
   type Lease,
   type QueueChannels,
   type QueueFilter,
+  type QueueGroup,
   type QueueItem,
   type QueueRecipient,
   type QueueStore,
@@ -720,6 +721,67 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     const bounced = { ...remote('y.example'), campaign: 'promo', lane: BOUNCE_LANE, laneKey: 'campaign cancelled' }
     assert.equal((await store.lease(bounced, 10, 60_000)).length, 1)
     assert.equal(((await store.get((keep as QueueItem).id)) as QueueItem).destination.lane, undefined)
+  })
+
+  t('admin: summary groups by domain, tenant, campaign and pool, a page at a time', async ({ store, clock }) => {
+    const t0 = clock.now()
+    await store.enqueue(
+      request({ rcpts: ['a@x.example', 'b@y.example'], tenant: 't1', campaign: 'promo', pool: 'bulk' }),
+    )
+    clock.advance(1000)
+    await store.enqueue(request({ rcpts: ['c@x.example'], tenant: 't1', campaign: 'news' }))
+    const [later] = await store.enqueue(request({ rcpts: ['d@y.example'], tenant: 't2', campaign: 'promo' }))
+    const [stuck] = await store.enqueue(request({ rcpts: ['e@z.example'] }))
+    const [l] = await store.lease({ ...remote('y.example'), tenant: 't2', campaign: 'promo' } as Destination, 1, 60_000)
+    assert.equal(l?.item.id, (later as QueueItem).id)
+    const retry = clock.now() + 3_600_000
+    await store.defer(l as Lease, retry, (later as QueueItem).rcpts.map(deferred))
+    const [x] = await store.lease({ ...remote('x.example'), tenant: 't1', campaign: 'news' } as Destination, 1, 60_000)
+    assert.ok(x)
+    await store.quarantine((stuck as QueueItem).id, 'crashed')
+    const counts = (g: QueueGroup) => [g.key, g.ready, g.deferred, g.leased, g.quarantined]
+    const page = await store.summary('domain', {}, { limit: 10 })
+    assert.deepEqual(page.groups.map(counts), [
+      ['x.example', 1, 0, 1, 0],
+      ['y.example', 1, 1, 0, 0],
+      ['z.example', 0, 0, 0, 1],
+    ])
+    assert.equal(page.cursor, null)
+    const y = page.groups[1] as QueueGroup
+    assert.ok(y.oldest >= t0 && y.oldest < t0 + 1000, 'the oldest is the first enqueue')
+    assert.ok(Math.abs((y.nextAttempt as number) - retry) < 1000)
+    assert.equal(page.groups[0]?.nextAttempt, null)
+    assert.deepEqual(
+      (await store.summary('tenant', {}, { limit: 10 })).groups.map((g) => [
+        g.key,
+        g.ready + g.deferred + g.leased + g.quarantined,
+      ]),
+      [
+        [null, 1],
+        ['t1', 3],
+        ['t2', 1],
+      ],
+    )
+    assert.deepEqual(
+      (await store.summary('campaign', { tenant: 't1' as never }, { limit: 10 })).groups.map((g) => g.key),
+      ['news', 'promo'],
+    )
+    assert.deepEqual((await store.summary('pool', { domain: 'X.example' }, { limit: 10 })).groups.map(counts), [
+      [null, 0, 0, 1, 0],
+      ['bulk', 1, 0, 0, 0],
+    ])
+    assert.deepEqual((await store.summary('domain', { class: 'local' }, { limit: 10 })).groups, [])
+    assert.deepEqual((await store.summary('pool', { campaign: 'promo', pool: 'bulk' }, { limit: 10 })).groups.length, 1)
+    const keys: (string | null)[] = []
+    let cursor: string | undefined
+    for (let n = 0; n < 5; n++) {
+      const p = await store.summary('tenant', {}, { limit: 1, ...(cursor === undefined ? {} : { cursor }) })
+      keys.push(...p.groups.map((g) => g.key))
+      if (p.cursor === null) break
+      cursor = p.cursor
+    }
+    assert.deepEqual(keys, [null, 't1', 't2'], 'pages after a null key and after a named one')
+    await assert.rejects(store.summary('domain', {}, { limit: 1, cursor: 'garbage' }), RangeError)
   })
 
   t('admin: suspend a campaign or a pool, then resume it', async ({ store, clock }) => {
