@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
+import { definePluginFor } from '@haraka/core'
+import type { OutboundHooks } from '@haraka/queue'
 import { waitFor } from '@haraka/testing'
 import { type IspSink, startIspSink } from '../../../../conformance/outbound/isp-sink.ts'
 import { MemoryShapingCoordinator } from '../src/index.ts'
@@ -47,6 +49,44 @@ describe('simulated ISP: traffic shaping', () => {
     assert.equal(h.runner.counts.delivered, 70)
     assert.equal(g.stats.peak, 3, 'one limit for the whole site, never one per domain')
     assert.ok(m.stats.peak >= 2, `msim was not starved: peak ${m.stats.peak}`)
+  })
+
+  it('shares a busy site fairly: a huge campaign does not starve a small one, and weights split the share', async () => {
+    const g = site('gsim')
+    const order: string[] = []
+    const watch = definePluginFor<OutboundHooks>()({
+      name: 'order',
+      hooks: {
+        delivered: (ctx) => {
+          const d = ctx.delivery.item.destination
+          order.push(`${d.tenant ?? '-'}/${d.campaign ?? '-'}`)
+        },
+      },
+    })
+    const [d0, d1] = g.domains
+    g.stats.peak = g.stats.open
+    const h = harness({
+      zone: isp.zone,
+      ports: isp.ports,
+      plugins: [watch],
+      settings: { maxPerDestination: 5, fairWeights: new Map([['acme/big', 3]]) },
+      shaping: { sites: { ...sites, gsim: { ...sites.gsim, max_connections: 1 } } },
+    })
+    for (let i = 0; i < 40; i++) await enqueue(h.store, { to: [`b${i}@${d0}`], tenant: 'acme', campaign: 'big' })
+    for (let i = 0; i < 40; i++) await enqueue(h.store, { to: [`o${i}@${d0}`], tenant: 'acme', campaign: 'other' })
+    for (let i = 0; i < 4; i++) await enqueue(h.store, { to: [`t${i}@${d0}`], tenant: 'shop' })
+    for (let i = 0; i < 4; i++) await enqueue(h.store, { to: [`x${i}@${d1}`] })
+    h.runner.start()
+    await waitFor(() => h.store.size === 0, 'all delivered', { timeoutMs: 30_000 })
+    await h.close()
+    assert.equal(g.stats.peak, 1)
+    // queued last behind 80 campaign messages, the small tenant gets a fifth of its domain's turns from the start
+    assert.ok(order.lastIndexOf('shop/-') < 30, `the small tenant is not starved: ${order}`)
+    assert.ok(order.lastIndexOf('-/-') < 20, `nor the site's other domain: ${order}`)
+    const first = order.slice(0, 20)
+    const count = (k: string) => first.filter((o) => o === k).length
+    assert.ok(count('acme/big') >= 2 * count('acme/other'), `weight 3 against 1: ${first}`)
+    assert.ok(count('acme/other') >= 1, `weight 1 still sends: ${first}`)
   })
 
   it('backs off on repeated 421 4.7.28 within one second, and delivers again once the override expires', async () => {

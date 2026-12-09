@@ -97,6 +97,32 @@ describe('scheduler', () => {
     await h.close()
   })
 
+  it('without shaping, shares one destination between tenants and campaigns by weight', async () => {
+    const order: string[] = []
+    const t = slowTransport(2, (item) => {
+      order.push(item.destination.campaign ?? item.destination.tenant ?? '-')
+      return 'delivered'
+    })
+    const h = harness({
+      zone,
+      transports: [t],
+      settings: { maxPerDestination: 2, fairWeights: new Map([['acme', 2]]) },
+    })
+    for (let i = 0; i < 30; i++)
+      await enqueue(h.store, { to: [`b${i}@a.test`], destination: slowDest, campaign: 'big' })
+    for (let i = 0; i < 30; i++) await enqueue(h.store, { to: [`t${i}@a.test`], destination: slowDest, tenant: 'acme' })
+    for (let i = 0; i < 3; i++) await enqueue(h.store, { to: [`s${i}@a.test`], destination: slowDest, pool: 'x' })
+    h.runner.start()
+    await waitFor(() => h.store.size === 0, 'all delivered')
+    await h.close()
+    assert.equal(t.peak, 2)
+    // the first fill knows only the queue whose kick came first; from the next one on, every queue takes turns
+    const turns = order.slice(2, 18)
+    const count = (k: string) => turns.filter((o) => o === k).length
+    assert.equal(count('-'), 3, `${order}`)
+    assert.ok(count('acme') >= 2 * count('big') - 1, `weight 2 against 1: ${order}`)
+  })
+
   it('keeps concurrent attempts per destination and in total within the limits', async () => {
     const { promise: held, resolve: release } = Promise.withResolvers<void>()
     const slow = slowTransport(held)

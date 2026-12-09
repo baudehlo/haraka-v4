@@ -29,6 +29,7 @@ import type {
 import { headerValue, readHeaderBlock, stripHeader, tlsRequiredNo } from './headers.ts'
 import { messageIdOf } from '@haraka/queue'
 import { classify, type ClassRule, defaultClassRules, planRetry } from './classify.ts'
+import { WeightedRotation } from './egress.ts'
 import { providerOf } from './providers.ts'
 import { isLocal, localReply } from './client.ts'
 import type { DsnAction } from './dsn.ts'
@@ -70,6 +71,11 @@ export interface RunnerSettings {
   /** Smarthost for every remote destination without its own relay. */
   readonly relay: RelaySettings | null
   readonly quarantineAfterCrashes: number
+  /**
+   * Shares of a busy destination by `<tenant>/<campaign>` or `<tenant>` (outbound.ini `[fairness] weights`); 1 when
+   * unlisted.
+   */
+  readonly fairWeights?: ReadonlyMap<string, number>
 }
 
 export interface RunnerOptions {
@@ -181,6 +187,17 @@ const endedSubscribed = () =>
 const ok = (r: Reply) => r.code >= 200 && r.code < 300
 const destKey = (d: Destination) =>
   `${d.class}\0${d.domain}\0${d.transport}\0${d.relay?.host ?? ''}:${d.relay?.port ?? ''}\0${d.lane ?? ''}\0${d.laneKey ?? ''}`
+/** A destination's ready queue within it (`Destination.tenant`, `campaign`, `pool`); the runner's `destKey` omits these. */
+const queueKey = (d: Destination) => `${d.tenant ?? ''}\0${d.campaign ?? ''}\0${d.pool ?? ''}`
+const groupKey = (d: Destination) => `${d.tenant ?? ''}/${d.campaign ?? ''}`
+
+/** The share of a tenant's campaign by `<tenant>/<campaign>`, else of the tenant by `<tenant>`, else 1. */
+function weightOf(d: Destination, weights: ReadonlyMap<string, number> | undefined): number {
+  if (!weights?.size) return 1
+  const campaign = d.campaign === undefined ? undefined : weights.get(`${d.tenant ?? ''}/${d.campaign}`)
+  return campaign ?? (d.tenant === undefined ? undefined : weights.get(d.tenant)) ?? 1
+}
+
 const isPending = (r: QueueRecipient) => r.status === 'pending' || r.status === 'deferred'
 
 const replyOf = (d: { code: number; enhanced: EnhancedStatus; text: string | readonly string[] }): Reply => ({
@@ -200,6 +217,10 @@ export class OutboundRunner {
   readonly #active = new Map<string, number>()
   readonly #limits = new Map<string, number>()
   readonly #kicking = new Map<string, boolean>()
+  /** Per destination (`destKey`), its ready queues by tenant, campaign and pool that may have items (`#lease`). */
+  readonly #queues = new Map<string, Map<string, { d: Destination; kicked: number }>>()
+  readonly #rotations = new Map<string, WeightedRotation>()
+  #kicks = 0
   readonly #crashes = new Map<string, number>()
   readonly #inflight = new Set<Promise<void>>()
   /** Each attempt's outcomes by recipient and the host it reached, until its end is published. */
@@ -262,6 +283,12 @@ export class OutboundRunner {
     // `local` items belong to the delivery step (07 §4.2), which leases them itself
     if (!this.#running || d.class === 'local') return
     const key = destKey(d)
+    let queues = this.#queues.get(key)
+    if (!queues) {
+      queues = new Map()
+      this.#queues.set(key, queues)
+    }
+    queues.set(queueKey(d), { d, kicked: ++this.#kicks })
     if (this.#kicking.has(key)) {
       this.#kicking.set(key, true)
       return
@@ -305,15 +332,10 @@ export class OutboundRunner {
       }
       // slots are taken before the lease awaits, so concurrent fills of other destinations see them
       this.#take(key, n)
-      let leases: readonly Lease[] = []
-      try {
-        leases = await this.#o.store.lease(d, n, s.leaseMs, this.#abort.signal)
-      } catch (err) {
-        this.#o.log.warn(`lease for ${d.domain} failed: ${(err as Error).message}`)
-      }
+      const leases = await this.#lease(key, n, s)
       this.#take(key, -n)
       egress?.shaper.hold(egress.site, leases.length - n)
-      for (const lease of leases) this.#start(lease, key, d, egress)
+      for (const lease of leases) this.#start(lease, key, egress)
       if (leases.length < n) {
         egress?.shaper.passOn(egress.site)
         return
@@ -328,7 +350,69 @@ export class OutboundRunner {
     else this.#active.delete(key)
   }
 
-  #start(lease: Lease, key: string, d: Destination, egress: Egress | null): void {
+  /**
+   * Leases up to `n` items of destination `key` from its ready queues. One queue (no tenant, campaign or pool) is
+   * leased as it is; several share `n` in smooth weighted rotation by tenant and campaign (`fairWeights`), a campaign's
+   * share split over its pools, so a large campaign cannot starve a small one at a busy destination. A queue that
+   * gives less than its share is taken as empty until it is kicked again, and the rest goes to the others.
+   */
+  async #lease(key: string, n: number, s: RunnerSettings): Promise<Lease[]> {
+    const queues = this.#queues.get(key) as Map<string, { d: Destination; kicked: number }>
+    const out: Lease[] = []
+    while (out.length < n && queues.size > 0) {
+      const shares = this.#shares(key, queues, n - out.length, s)
+      const got = await Promise.all(
+        [...shares].map(async ([q, want]) => {
+          const { d, kicked } = queues.get(q) as { d: Destination; kicked: number }
+          let leases: readonly Lease[] = []
+          try {
+            leases = await this.#o.store.lease(d, want, s.leaseMs, this.#abort.signal)
+          } catch (err) {
+            this.#o.log.warn(`lease for ${d.domain} failed: ${(err as Error).message}`)
+          }
+          // a kick while the lease ran may have found more: the queue stays
+          if (leases.length < want && queues.get(q)?.kicked === kicked) queues.delete(q)
+          return leases
+        }),
+      )
+      out.push(...got.flat())
+      if (!this.#running) break
+    }
+    if (queues.size === 0) {
+      this.#queues.delete(key)
+      this.#rotations.delete(key)
+    }
+    return out
+  }
+
+  /** How many of `n` each ready queue of destination `key` takes. */
+  #shares(
+    key: string,
+    queues: ReadonlyMap<string, { d: Destination }>,
+    n: number,
+    s: RunnerSettings,
+  ): Map<string, number> {
+    if (queues.size === 1) return new Map([[queues.keys().next().value as string, n]])
+    const pools = new Map<string, number>()
+    for (const { d } of queues.values()) pools.set(groupKey(d), (pools.get(groupKey(d)) ?? 0) + 1)
+    const members = [...queues].map(([q, { d }]) => ({
+      source: q,
+      weight: weightOf(d, s.fairWeights) / (pools.get(groupKey(d)) as number),
+    }))
+    let rotation = this.#rotations.get(key)
+    if (!rotation) {
+      rotation = new WeightedRotation()
+      this.#rotations.set(key, rotation)
+    }
+    const shares = new Map<string, number>()
+    for (let i = 0; i < n; i++) {
+      const q = rotation.pick(members) as string
+      shares.set(q, (shares.get(q) ?? 0) + 1)
+    }
+    return shares
+  }
+
+  #start(lease: Lease, key: string, egress: Egress | null): void {
     this.#take(key, 1)
     const p = this.#attempt(lease, egress)
       .catch((err: unknown) => this.#schedulerFailed('attempt', err))
@@ -336,7 +420,7 @@ export class OutboundRunner {
         this.#inflight.delete(p)
         this.#take(key, -1)
         egress?.shaper.release(lease.item)
-        this.kick(d)
+        this.kick(lease.item.destination)
       })
     this.#inflight.add(p)
   }

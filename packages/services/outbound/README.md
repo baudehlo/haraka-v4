@@ -87,6 +87,7 @@ timeouts apply at start). `enabled=false` on a reload stops new deliveries; atte
 | `[dsn]` | `ret` (`HDRS`), `max_full` (10MB), `unverified` (`drop`; `send`): automatic mail to an unverified envelope sender, see below |
 | `[tls]` | `mode` (`opportunistic`; `none`, `required`: STARTTLS with any certificate, else the next MX; `verify`), `verify_domains`, `no_tls_domains` (recipient domains), `verify_hosts`, `no_tls_hosts` (MX names, addresses, CIDRs), `key`, `cert` (client certificate PEM files in config/, read at start, sent when an MX asks), `mta_sts` (true), `dane` (false), `dane_resolver`, `min_version` (`TLSv1.2`), `ca` |
 | `[tls_rpt]` | `enabled` (false), `org`, `contact`, `from` |
+| `[fairness]` | `weights` (none): shares of a busy destination, `<tenant>/<campaign>:<n>` or `<tenant>:<n>` (`/<campaign>` without a tenant), 1 to 1000; unlisted 1 |
 | `[relay]` | `host`, `port` (25), `user`, `pass` (sent only over TLS unless `[tls] mode=none`), `lmtp` (false), `implicit_tls` (false) |
 | `[shaping]` | `enabled` (false): traffic shaping, see below; `backend` (`memory`; `postgres`: shared by a cluster), `url` (required for `postgres`), `schema` (`haraka_shaping`), `poll` (1s) |
 
@@ -99,6 +100,12 @@ the client certificate.
 Per MX address, strictest wins (`hostPolicy`): a `verify_hosts` match raises the policy to at least `verify`; a
 `no_tls_hosts` match, else a `get_mx` answer's `tls` (v3 `mx.tls`), replaces `[tls] mode` for that MX, but never a
 policy a domain list, MTA-STS, REQUIRETLS, DANE or a `tls_policy` plugin set.
+
+**Fair scheduling.** The queue keeps each tenant, campaign and egress pool of a destination as a ready queue of its
+own. When several have mail for one destination, each lease is shared between them in smooth weighted rotation by
+`[fairness] weights` (a campaign's share split over its pools), so a large campaign cannot starve a small one or
+another tenant's mail. It applies wherever the destination's room is short: `max_per_destination`, or with shaping the
+room of its MX site, whose domains take turns. Mail with no tenant, campaign or pool is one queue, scheduled as before.
 
 **Backscatter rule.** `queueDsn` makes
 every DSN, from this runner and from the delivery step's `DsnReporter`. When the queue item's envelope sender is not
