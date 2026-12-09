@@ -30,7 +30,11 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
 - DNS publishing (wizard records step and domain page): "Your DNS is hosted at …" with the zone apex; for Route 53
   and Cloudflare, credentials (Route 53 access key or the server's AWS role, with the zone-scoped IAM policy;
   Cloudflare zone-scoped API token), then Preview changes (create / update / unchanged / conflict / by hand, with the
-  reason and the value written), a Replace checkbox per conflict, Apply, and the DNS check. Other hosts: the
+  reason and the value written), a Replace checkbox per conflict, Apply, then a window that waits for the written
+  records: each publishing → published (on the zone's name servers) → visible (through the server's resolver), with
+  an elapsed timer, the client host certificate when ACME is on, and checks with backoff (2, 4, 8, 16, then every
+  30 s); after 5 minutes it names the records still waiting and the zone's negative TTL, with Keep waiting 5 more
+  minutes or Close (the DNS check keeps them pending). Other hosts: the
   host's instructions link, copy buttons, and a zone file to copy or download.
 - DNS warnings from onboard's scheduled checks (`/api/v1/onboard/dns-status`, scoped server-side to the user's
   tenant): a banner on every page while any domain has problems, red for missing or wrong required records and

@@ -24,6 +24,15 @@ export function service(ctx: ServiceContext): HarakaService {
       for (const r of records) zone.publish(r.name, r.type, r.value)
       return Response.json({ published: records.length })
     }
+    // a resolver cache still holding "no record" for these names; DELETE lets it expire
+    if (request.method === 'POST' && path === '/__test/dns/hold') {
+      zone.hold(((await request.json()) as { names: string[] }).names)
+      return new Response(null, { status: 204 })
+    }
+    if (request.method === 'DELETE' && path === '/__test/dns/hold') {
+      zone.release()
+      return new Response(null, { status: 204 })
+    }
     if (request.method === 'DELETE' && path === '/__test/dns') {
       zone.clear()
       return new Response(null, { status: 204 })
