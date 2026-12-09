@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- docs(haraka): size nodes for bulk sending
 - fix(shaping-cluster): count matches up to report time
 - fix(outbound): lend small limits to file-queue workers
 - fix(outbound): keep the site rate while leasing
