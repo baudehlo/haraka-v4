@@ -230,6 +230,14 @@ function SettingsForm({
         Archive mailbox address
         <input name="archive" type="email" value={s.archive ?? ''} autocomplete="off" />
       </label>
+      <label>
+        Web archive
+        <select name="archiveAccess" value={s.archiveAccess}>
+          <option value="off">Off</option>
+          <option value="members">Members only (signed in)</option>
+          <option value="public">Public</option>
+        </select>
+      </label>
       <button class="primary" type="submit" disabled={busy}>
         Save
       </button>

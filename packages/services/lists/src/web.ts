@@ -12,6 +12,8 @@ export interface ListsHttpOptions {
   readonly directory: Pick<DirectoryBackend, 'principal' | 'resolveAddress'>
   /** Bounds the subscribe form; without it only the per-address cooldown holds. */
   readonly limiter?: RequestLimiter
+  /** Serves `/lists/<address>/archive/` (`listsArchiveHandler`); without it those pages are 404. */
+  readonly archive?: (request: Request, signal: Cancellable) => Promise<Response>
 }
 
 const html = (s: string) =>
@@ -60,6 +62,8 @@ function sameOrigin(request: Request, url: URL): boolean {
   return site === null || site === 'same-origin' || site === 'none'
 }
 
+const ARCHIVE_PATH = /^\/lists\/[^/]+\/archive(?:\/|$)/
+
 /**
  * The public pages under `/lists`: RFC 8058 one-click unsubscribe (`POST`), confirmation links and a subscribe
  * form. A `GET` never changes anything: mail scanners and link previews fetch URLs from messages.
@@ -67,6 +71,7 @@ function sameOrigin(request: Request, url: URL): boolean {
 export function listsPublicHandler(o: ListsHttpOptions) {
   return async (request: Request, signal: Cancellable, client?: { readonly ip: string }): Promise<Response> => {
     const url = new URL(request.url)
+    if (o.archive && ARCHIVE_PATH.test(url.pathname)) return o.archive(request, signal)
     const q = url.searchParams
     const post = request.method === 'POST'
     if (request.method !== 'GET' && !post) return new Response(null, { status: 405, headers: { allow: 'GET, POST' } })

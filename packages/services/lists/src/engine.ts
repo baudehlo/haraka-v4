@@ -13,6 +13,8 @@ import type {
 import type { DirectoryBackend, Principal } from '@haraka/auth'
 import type { ListDelivery, MailingLists, RecipientOutcome } from '@haraka/deliver'
 import type { QueueItem } from '@haraka/queue'
+import { messageIds } from '@haraka/message-index'
+import { archiveSegment, archiveUrl } from './archive-url.ts'
 import { hardBounce } from './bounce.ts'
 import type { RequestLimiter } from './limits.ts'
 import { ListMessage, mailbox, phrase, prefixSubject } from './message.ts'
@@ -80,6 +82,8 @@ export interface ListEngine extends MailingLists {
   ): Promise<{ readonly list: PrincipalId; readonly address: string; readonly action: ConfirmAction } | null>
   /** RFC 8058 one-click: unsubscribes `address` when `mac` is the one its copies carried. */
   unsubscribe(list: PrincipalId, address: string, mac: string, signal?: Cancellable): Promise<boolean>
+  /** One of `addresses` gets the list's posts, or owns or moderates it: who reads a members-only archive. */
+  member(list: PrincipalId, addresses: readonly string[], signal?: Cancellable): Promise<boolean>
 }
 
 const DAY = 86_400_000
@@ -124,6 +128,9 @@ function automatic(msg: ListMessage, post = false): boolean {
   if (auto && !auto.startsWith('no')) return true
   return (post ? /^(bulk|junk)$/i : /^(bulk|junk|list)$/i).test(msg.get('Precedence') ?? '')
 }
+
+/** The de facto `X-No-Archive: yes` of an author who wants the post kept out of archives. */
+const archived = (msg: ListMessage) => msg.get('X-No-Archive')?.toLowerCase() !== 'yes'
 
 export function createListEngine(o: ListEngineOptions): ListEngine {
   const sep = o.separator ?? '+'
@@ -263,7 +270,17 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
         `<mailto:${command(list, 'subscribe')}?subject=subscribe>,\r\n <${url}/lists/subscribe?l=${encodeURIComponent(primary)}>`,
       )
     msg.add('List-Owner', `<mailto:${command(list, 'owner')}>`)
-    if (s.archive) msg.add('List-Archive', `<${url}/webmail/>`)
+    const web = s.archive !== null && s.archiveAccess !== 'off'
+    if (s.archive) msg.add('List-Archive', web ? `<${archiveUrl(url, primary)}>` : `<${url}/webmail/>`)
+    if (web && archived(msg)) {
+      // RFC 5064: the permalink is keyed by Message-ID, so a post without one gets one here
+      let id = messageIds(msg.get('Message-ID') ?? '')[0]
+      if (!id) {
+        id = `<${randomBytes(12).toString('hex')}@${domain}>`
+        msg.add('Message-ID', id)
+      }
+      msg.add('Archived-At', `<${archiveUrl(url, primary, `msg/${archiveSegment(id.slice(1, -1))}`)}>`)
+    }
     msg.add('Precedence', 'list')
     msg.add('X-Loop', primary)
     return msg
@@ -306,8 +323,9 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
       const top = `List-Unsubscribe: <${web}>,\r\n <mailto:${command(list, `unsubscribe-${mac}`)}>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n`
       await out(member, command(list, `bounces-${memberMac('bounce', list, member)}`), top)
     }
-    if (s.archive) await out(s.archive, command(list, 'bounces'), '')
-    log.info(`${parts(list).primary}: post sent to ${all.length} members${s.archive ? ' and the archive' : ''}`)
+    const archive = s.archive && archived(msg) ? s.archive : null
+    if (archive) await out(archive, command(list, 'bounces'), '')
+    log.info(`${parts(list).primary}: post sent to ${all.length} members${archive ? ' and the archive' : ''}`)
     return ids
   }
 
@@ -586,6 +604,15 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
       await o.store.setStatus(list, a, 'unsubscribed', signal)
       o.log.info(`${a}: unsubscribed from ${list} (one-click)`)
       return true
+    },
+
+    async member(list, addresses, signal) {
+      const s = await o.store.settings(list, signal)
+      if (!s) return false
+      const wanted = addresses.map((a) => a.toLowerCase())
+      if (wanted.some((a) => s.owners.includes(a) || s.moderators.includes(a))) return true
+      const all = await roster(await principalOf(list, signal), s, null, signal)
+      return wanted.some((a) => all.includes(a))
     },
   }
 

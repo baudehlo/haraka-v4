@@ -67,6 +67,8 @@ describe('listSettings', () => {
     assert.equal(s.archive, 'arch@example.com')
     assert.equal(listSettings({ archive: '' }, s).archive, null)
     assert.equal(listSettings({}, s).archive, 'arch@example.com')
+    assert.equal(s.archiveAccess, 'off')
+    assert.equal(listSettings({ archiveAccess: 'members' }, s).archiveAccess, 'members')
   })
 
   it('refuses header injection, bad addresses and out-of-range values', () => {
@@ -78,6 +80,7 @@ describe('listSettings', () => {
       { owners: 'owner@example.com' },
       { moderators: Array.from({ length: 101 }, (_, i) => `m${i}@x.test`) },
       { archive: 'a@b' },
+      { archiveAccess: 'everyone' },
       { post: 'everyone' },
       { replyTo: 'nobody' },
       { subscription: 'invite' },

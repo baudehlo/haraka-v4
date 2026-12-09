@@ -4,6 +4,8 @@ import { HarakaError } from '@haraka/core'
 /** Who may post without moderation: the members (and owners), anyone, or nobody (every post is held). */
 export type PostPolicy = 'members' | 'anyone' | 'moderated'
 
+export type ArchiveAccess = 'public' | 'members' | 'off'
+
 export interface ListSettings {
   /** The directory principal (kind `list`) whose address the list is. */
   readonly list: PrincipalId
@@ -21,6 +23,8 @@ export interface ListSettings {
   readonly subscription: 'open' | 'closed'
   /** A shared mailbox's address that gets a copy of each post, for members to read over IMAP, JMAP or webmail. */
   readonly archive: string | null
+  /** Who reads the `archive` mailbox on the web at `/lists/<address>/archive/`: anyone, signed-in members, or nobody. */
+  readonly archiveAccess: ArchiveAccess
   readonly description: string
 }
 
@@ -36,6 +40,7 @@ export const listSettingsDefaults = (list: PrincipalId): ListSettings => ({
   moderators: [],
   subscription: 'open',
   archive: null,
+  archiveAccess: 'off',
   description: '',
 })
 
@@ -88,6 +93,9 @@ export function listSettings(input: Record<string, unknown>, base: ListSettings)
         ? null
         : listAddress(input.archive, 'archive')
       : base.archive,
+    archiveAccess: has('archiveAccess')
+      ? oneOf(input.archiveAccess, 'archiveAccess', ['public', 'members', 'off'])
+      : base.archiveAccess,
     description: has('description') ? headerText(input.description, 'description', 200) : base.description,
   }
 }

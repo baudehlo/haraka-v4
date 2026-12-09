@@ -883,12 +883,13 @@ describe('mailing lists', () => {
         maxSizeMb: '2',
         owners: 'Owner@admin.test, mod@admin.test',
         moderators: '',
-        archive: '',
+        archive: 'shared@admin.test',
+        archiveAccess: 'members',
       }),
     )
     assert.deepEqual(
-      [saved.post, saved.maxSize, saved.owners, saved.archive],
-      ['moderated', 2 * 1024 * 1024, ['owner@admin.test', 'mod@admin.test'], null],
+      [saved.post, saved.maxSize, saved.owners, saved.archive, saved.archiveAccess],
+      ['moderated', 2 * 1024 * 1024, ['owner@admin.test', 'mod@admin.test'], 'shared@admin.test', 'members'],
     )
     await assert.rejects(s.lists.put(p.id, { subjectPrefix: 'a\r\nBcc: x@y.test' }), (e: ApiError) => e.status === 400)
     await s.lists.setSubscriber(p.id, 'far@remote.test', 'active')

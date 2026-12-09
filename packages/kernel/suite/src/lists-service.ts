@@ -1,7 +1,14 @@
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { directoryServiceRef, openPostgresDb, openSqliteDb, type SqlDb, SqlKeyValueStore } from '@haraka/auth'
+import {
+  directoryServiceRef,
+  openPostgresDb,
+  openSqliteDb,
+  type SqlDb,
+  SqlKeyValueStore,
+  webAuthServiceRef,
+} from '@haraka/auth'
 import { schema } from '@haraka/config/schema'
 import { clockServiceRef, dnsServiceRef, type TraceId } from '@haraka/core'
 import { mailingListsRef } from '@haraka/deliver'
@@ -9,6 +16,7 @@ import {
   createListEngine,
   createRequestLimiter,
   ListStore,
+  listsArchiveHandler,
   listsAdminHandler,
   listsPublicHandler,
   migrateLists,
@@ -16,12 +24,13 @@ import {
 import { dmarcPolicy } from '@haraka/mailauth'
 import { signMessage } from '@haraka/outbound'
 import { type Destination, type QueueItem, queueStoreRef } from '@haraka/queue'
+import { storeServiceRef } from '@haraka/store'
 import type { HarakaService, ServiceContext } from 'haraka'
 import { arcForwardSeal, dkimKeys } from './signing.ts'
 
 export const listsSchema = schema({
   main: {
-    /** The HTTPS origin of the one-click unsubscribe and confirmation pages; `https://<me>` when unset. */
+    /** The HTTPS origin of the one-click unsubscribe, confirmation and archive pages; `https://<me>` when unset. */
     url: 'url?',
     /** Hard bounces within `bounce_window` that disable a member. */
     bounce_limit: { type: 'int', default: 3, min: 1 },
@@ -148,7 +157,20 @@ export async function listsService(ctx: ServiceContext): Promise<HarakaService> 
     maxHeld: cfg.main.max_held,
     ...(now && { now }),
   })
-  const http = { engine, store, directory, limiter }
+  const mail = ctx.services.find(storeServiceRef)
+  const archive =
+    mail &&
+    listsArchiveHandler({
+      engine,
+      store,
+      directory,
+      mail,
+      async viewer(request, signal) {
+        const verified = await ctx.services.find(webAuthServiceRef)?.verifyRequest(request, undefined, signal)
+        return verified?.ok ? verified.principal.emails : null
+      },
+    })
+  const http = { engine, store, directory, limiter, ...(archive && { archive }) }
   return {
     name: 'lists',
     http: [

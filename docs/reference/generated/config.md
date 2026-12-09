@@ -528,7 +528,7 @@ Keys from [`listsSchema`](../../../packages/kernel/suite/src/lists-service.ts).
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `[main] url` | `url` | unset | The HTTPS origin of the one-click unsubscribe and confirmation pages; `https://<me>` when unset. |
+| `[main] url` | `url` | unset | The HTTPS origin of the one-click unsubscribe, confirmation and archive pages; `https://<me>` when unset. |
 | `[main] bounce_limit` | `int` (≥ 1) | `3` | Hard bounces within `bounce_window` that disable a member. |
 | `[main] bounce_window` | `duration` | `30d` | The window `bounce_limit` counts hard bounces in. |
 | `[main] max_held` | `int` (≥ 0) | `1000` | Held posts per list; more are deferred. |
