@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- test: keep quickstart tests off the real ui-dist
+- fix(webmail,admin-ui): swap rebuilt app in safely
 - test(wire): close a failed test's handles
 - test: build the browser apps once before a run
 - fix(queue-postgres): a refused pool halves its size
