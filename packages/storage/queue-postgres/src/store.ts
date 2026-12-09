@@ -603,20 +603,28 @@ export class PostgresQueueStore implements QueueStore {
     await this.#announce(a.announce)
   }
 
-  /** onReady for each destination with unleased ready items that is not suspended. */
+  /**
+   * onReady for each destination with unleased ready items that is not suspended. It runs after a commit, so it never
+   * throws: a caller told that its committed call failed would do it again (an enqueue twice), and a lost wake-up
+   * costs only latency until the timer or the scheduler's poll.
+   */
   async #announce(destIds: Iterable<number>): Promise<void> {
     const ids = [...destIds]
     if (this.#closed || this.#listeners.size === 0 || ids.length === 0) return
-    const { rows } = await this.#pool.query<{ data: string }>(
-      `SELECT d.data FROM dests d WHERE d.id = ANY($1::bigint[])
-         AND NOT EXISTS (SELECT 1 FROM suspended s WHERE s.class = d.class AND s.domain = d.domain
-           AND (s.until IS NULL OR s.until > $2))
-         AND EXISTS (SELECT 1 FROM items i WHERE i.dest_id = d.id AND i.state = ${READY} AND NOT ${LEASED})`,
-      [ids, this.#clock.now()],
-    )
-    const dests = rows.map((r) => JSON.parse(r.data) as Destination)
-    const holds = await this.#groupHolds(dests, this.#clock.now())
-    for (const d of dests) if (!suspendKeysOf(d).some((k) => holds.has(k))) this.#fire(d)
+    try {
+      const { rows } = await this.#pool.query<{ data: string }>(
+        `SELECT d.data FROM dests d WHERE d.id = ANY($1::bigint[])
+           AND NOT EXISTS (SELECT 1 FROM suspended s WHERE s.class = d.class AND s.domain = d.domain
+             AND (s.until IS NULL OR s.until > $2))
+           AND EXISTS (SELECT 1 FROM items i WHERE i.dest_id = d.id AND i.state = ${READY} AND NOT ${LEASED})`,
+        [ids, this.#clock.now()],
+      )
+      const dests = rows.map((r) => JSON.parse(r.data) as Destination)
+      const holds = await this.#groupHolds(dests, this.#clock.now())
+      for (const d of dests) if (!suspendKeysOf(d).some((k) => holds.has(k))) this.#fire(d)
+    } catch (err) {
+      this.#log.error('wake-up failed', err as Error)
+    }
   }
 
   #fire(d: Destination): void {
