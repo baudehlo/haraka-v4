@@ -29,20 +29,6 @@ credentials the user revokes one by one, or all with "sign out everywhere".
 - Options: keep; also revoke app passwords; ask the user on the password form.
 - Decides: Matt.
 
-### Sharing and calendar defaults
-
-These defaults were built as proposed and flagged for review; none was explicitly confirmed:
-
-- SMTP submission enforces From/Sender against the user's addresses and send rights by default.
-- `\Seen` is per user in a person's shared mailboxes, shared in a shared account's (settable per account).
-- Shares appear mounted in the sharee's own DAV home as well as at the owner's URLs.
-- Inbound iMIP applies only replies, cancellations and updates to known events; new invitations wait for the user.
-- Calendar and contact data counts toward the account's storage quota.
-
-[reference/sharing.md](reference/sharing.md) describes the sharing model.
-
-- Decides: Matt.
-
 ### Mixed versions in a cluster
 
 During a rolling upgrade the first upgraded node migrates the shared Postgres schemas. An older node then refuses to
