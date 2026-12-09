@@ -19,6 +19,7 @@ import type { AcmeManagerLike } from './certificates.ts'
 import { type OnboardConfig, onboardConfigShape } from './config.ts'
 import type { DkimKeyFile } from './dkim.ts'
 import { dkimKeysRef, openDkimKeys } from './dkim-service.ts'
+import { dnsAuthorityRef, findAuthority } from './authority.ts'
 import { detectDnsHost } from './dns-host.ts'
 import { type PolicyFetcher, port25Probe, type RedirectFetcher, runDoctor } from './doctor.ts'
 import { DnsMonitor } from './monitor.ts'
@@ -176,6 +177,7 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
 
     const doctorOptions = () => ({
       dns: dns(),
+      authority: ctx.services.find(dnsAuthorityRef) ?? findAuthority(dns()),
       timeoutMs: cfg().doctor.timeout,
       ...(opts.fetchPolicy ? { fetchPolicy: opts.fetchPolicy } : {}),
       ...(opts.fetchRedirect ? { fetchRedirect: opts.fetchRedirect } : {}),

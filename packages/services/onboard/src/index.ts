@@ -1,4 +1,5 @@
 export * from './acme/index.ts'
+export * from './authority.ts'
 export * from './certificates.ts'
 export * from './config.ts'
 export * from './dkim.ts'

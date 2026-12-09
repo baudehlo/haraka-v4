@@ -28,7 +28,7 @@ interface DnsRecord {
   purpose: string       // one line for humans
   required: boolean     // false = recommended / optional
 }
-type CheckStatus = 'ok' | 'missing' | 'wrong' | 'warn' | 'error'
+type CheckStatus = 'ok' | 'pending' | 'missing' | 'wrong' | 'warn' | 'error'  // pending: on the zone's name servers, not yet through resolver caches
 interface DoctorCheck {
   id: string            // the record id, or 'ptr:<ip>', 'mta-sts-policy', 'well-known:<kind>', 'spf-lookups',
                         // 'dmarc-dkim', 'apex-cname', 'port25'
@@ -39,7 +39,12 @@ interface DoctorCheck {
   fix?: string          // the exact value to set (record value, merged SPF record, PTR name)
   required: boolean     // a failing required check fails the report (required records and reverse DNS)
 }
-interface DoctorReport { domain: string; checkedAt: string; ok: boolean; checks: DoctorCheck[] }  // ok = no required check failed
+interface DoctorReport {
+  domain: string; checkedAt: string
+  ok: boolean           // no required check failed or is pending
+  checks: DoctorCheck[]
+  negativeTtl?: number  // with a pending check: seconds resolvers may cache "no record" (min of SOA TTL and MINIMUM)
+}
 interface DkimKeyInfo {
   selector: string
   algorithm: 'rsa-sha256' | 'ed25519-sha256'
@@ -74,7 +79,7 @@ interface AcmeOrder { id: string; names: string[]; status: 'pending' | 'ready' |
 | Method | Path | Body | Answer |
 |---|---|---|---|
 | GET | `/api/v1/onboard/domains/:domain/records` | | `{ domain, records: DnsRecord[] }` |
-| GET | `/api/v1/onboard/domains/:domain/doctor` | | `DoctorReport` (live DNS lookups) |
+| GET | `/api/v1/onboard/domains/:domain/doctor` | | `DoctorReport` (live DNS lookups; records the resolver does not show are asked again from the zone's name servers) |
 | GET | `/api/v1/onboard/domains/:domain/report` | | `{ report: DoctorReport \| null }`: the latest scheduled or manual check |
 | GET | `/api/v1/onboard/dns-status` | | `{ domains: (DoctorReport & { tenant })[] }`, only the checks not `ok`; tenant admins get their tenant's domains |
 | GET | `/api/v1/onboard/domains/:domain/dns-host` | | `DnsHost`; 502 `dns-lookup-failed` |
