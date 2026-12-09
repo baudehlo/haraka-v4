@@ -4,7 +4,7 @@ import { request as httpRequest } from 'node:http'
 import { getCACertificates } from 'node:tls'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir, userInfo } from 'node:os'
 import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
@@ -16,7 +16,7 @@ import { createServer } from 'haraka-suite'
 import { buildCommand, buildFailed, buildUi, uiIsStale, userNameOf } from '../src/build.ts'
 import { appCsp, runtimeConfig, webmailConfigShape } from '../src/config.ts'
 import { DEFAULT_ASSETS, webmailService } from '../src/index.ts'
-import { asset, assetName, pickEncoding } from '../src/static.ts'
+import { asset, assetName, loadAssets, pickEncoding } from '../src/static.ts'
 
 /** Config directories made by `service()`, removed after the suite. */
 const confDirs: string[] = []
@@ -200,6 +200,36 @@ describe('webmail service', () => {
     // another user's directory names that user; a uid without a name is named by number
     assert.match(buildFailed('/', new Error('EACCES')), /as root \(the owner of \/\), then restart the server$/)
     assert.equal(userNameOf(999999999), 'uid 999999999')
+  })
+
+  test('a load while a rebuild swaps the app in reads one whole build, and the old one goes', async () => {
+    const tmp = await mkdtemp(path.join(tmpdir(), 'webmail-swap-'))
+    const out = path.join(tmp, 'ui-dist')
+    try {
+      await buildUi({ outDir: out, minify: false })
+      for (let round = 0; round < 2; round++) {
+        let building = true
+        const rebuilt = buildUi({ outDir: out, minify: false }).finally(() => {
+          building = false
+        })
+        try {
+          while (building) {
+            const assets = await loadAssets(out)
+            const index = new TextDecoder().decode(assets.get('index.html')?.body)
+            const script = /src="\.\/(assets\/app-[A-Z0-9]+\.js)"/.exec(index)?.[1] as string
+            assert.ok(assets.has(script), `${script} missing beside its index.html`)
+          }
+        } finally {
+          await rebuilt
+        }
+      }
+      assert.deepEqual(await readdir(tmp), ['ui-dist'])
+      // a directory that stays missing, or is not one, still fails the load
+      await assert.rejects(loadAssets(path.join(tmp, 'gone')), { code: 'ENOENT' })
+      await assert.rejects(loadAssets(path.join(out, 'index.html')), { code: 'ENOTDIR' })
+    } finally {
+      await rm(tmp, { recursive: true, force: true })
+    }
   })
 
   test('rebuilds at start when the sources are newer than the built app', async () => {
