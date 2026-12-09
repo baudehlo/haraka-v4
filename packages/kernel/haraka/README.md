@@ -86,6 +86,10 @@ host_list`; authenticated sessions relay. Without the suite, local mail goes to 
   only the items whose id hashes to it (`@haraka/queue` `partition`). A `QUEUE_HINT` a worker sends (`hintQueue`) goes
   to every worker's queue store. Workers run with `--max-semi-space-size=8` unless the operator's flags or
   `NODE_OPTIONS` set it.
+- Sizing `nodes`: each worker holds its own V8 heap, loaded modules, SQLite page cache and connection pools (about
+  85 MB at rest). For bulk sending on the SQLite queue, 2 to 4 workers deliver as fast as one per CPU with less CPU
+  per message: every worker shares the file's one write lock, and with traffic shaping a site's connections go to
+  workers 4 at a time, so workers beyond that only wait for the lock.
 - Crash containment: a plugin crash is a 4xx; an unhandled rejection is logged at crit and counted
   (`haraka_unhandled_rejections_total`); an uncaught exception exits for the supervisor to restart.
 - Drain order: protocol services drain beside their listeners (SMTP 421, IMAP/ManageSieve BYE), the rest in reverse

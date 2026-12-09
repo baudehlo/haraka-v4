@@ -6,7 +6,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
-import { createLogger, type QueueId } from '@haraka/core'
+import { createLogger, type QueueId, textSink } from '@haraka/core'
 import type { Destination, Lease, QueueItem } from '@haraka/queue'
 import { waitFor } from '@haraka/testing'
 import { delivered, EventLog, readBody, remote, request, testClock } from '../../../../conformance/server/queue/kit.ts'
@@ -639,6 +639,26 @@ test('a write rolled back whole takes the writes of its round with it; a failed 
       await store.enqueue(request({ rcpts: ['d@x.example'] }))
       assert.equal((await store.stats()).items, 1)
     } finally {
+      await store.close()
+    }
+  }))
+
+test('a write round that fails at open takes the body sweep claim with it, logged and not left unhandled', async () =>
+  withDir(async (dir) => {
+    await (await open({ dir })).close()
+    const clock = testClock()
+    const lines: string[] = []
+    const log = createLogger({ sinks: [textSink((l) => void lines.push(l))] }, { scope: 'boot' })
+    const release = holdWriteLock(dir)
+    const store = createSqliteQueueStore({ dir, clock, log })
+    try {
+      await new Promise((r) => setTimeout(r, 50))
+      // the first round (the sweep claim, the first wake) waits for the lock past its limit and fails whole
+      clock.advance(30_001)
+      await store.opened
+      await waitFor(() => lines.some((l) => /body sweep skipped/.test(l)), 'the failed claim is logged')
+    } finally {
+      release()
       await store.close()
     }
   }))

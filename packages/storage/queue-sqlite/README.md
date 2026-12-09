@@ -113,5 +113,6 @@ trigger-kept counters and the body references.
   1.2 ms, `ready` p99 1.3 ms, `complete` p99 10 ms (WAL fsync), list of a domain 1 ms, 871 MB on disk.
 - A promotion or expiry pass changes at most 5000 rows per transaction and continues on the next tick.
 - Orphaned bodies (a crash between the blob commit and the row commit) are swept at open, at most every 6 hours over
-  all processes, once they are an hour old.
+  all processes, once they are an hour old. A start whose first write fails (a full disk, a write lock held past the
+  wait) skips the sweep and logs why.
 - Postgres/YugabyteDB, for a queue shared between hosts, is a separate store (`@haraka/queue-postgres`, not built).
