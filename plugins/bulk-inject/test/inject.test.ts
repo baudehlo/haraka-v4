@@ -28,13 +28,16 @@ describe('POST /api/v1/inject', () => {
       a.item.rcpts.map((r) => r.address.address),
       ['ann@dest.example'],
     )
-    assert.deepEqual(a.item.notes, { bulk_inject: { token: 'acme', campaign: 'dec-promo', pool: 'bulk' } })
+    assert.equal(a.item.destination.campaign, 'dec-promo')
+    assert.equal(a.item.destination.pool, 'bulk')
+    assert.equal(a.item.destination.tenant, 'acme')
+    assert.deepEqual(a.item.notes, { bulk_inject: { token: 'acme' } })
     assert.equal(a.item.origin.auth?.credential, 'token')
     assert.equal(a.item.origin.remoteIp, '192.0.2.1')
     assert.equal(a.item.traceId, res.body.trace_id)
     assert.match(
       a.message,
-      /^X-Haraka-Pool: bulk\r\nDKIM-Signature: v=1; d=acme\.example; b=test\r\nFrom: Acme News <news@acme\.example>\r\nTo: ann@dest\.example\r\n/,
+      /^DKIM-Signature: v=1; d=acme\.example; b=test\r\nFrom: Acme News <news@acme\.example>\r\nTo: ann@dest\.example\r\n/,
     )
     assert.match(a.message, /\r\nSubject: Hello Ann\r\n/)
     assert.match(a.message, /Message-ID: <[^@]+@acme\.example>/)
@@ -287,8 +290,12 @@ describe('inject: tokens and tenants', () => {
     assert.equal(res.status, 403)
     assert.equal((await h.post(structured({ pool: 'bad pool!' }))).status, 400)
     h.settings = { ...SETTINGS, poolHeader: null }
-    assert.equal((await h.post(structured({ pool: 'bulk' }))).status, 400)
+    const named = await h.post(structured({ pool: 'bulk' }))
     h.settings = SETTINGS
+    assert.equal(named.status, 200)
+    const { item, message } = await h.item(rcpts(named.body)[0]?.queue_id as string)
+    assert.equal(item.destination.pool, 'bulk')
+    assert.doesNotMatch(message, /X-Haraka-Pool/i)
   })
 
   it('checks suppression per tenant: address and domain entries, reported and not queued', async () => {

@@ -129,8 +129,7 @@ function checkAddress(email: string): string | null {
 
 /**
  * `POST /api/v1/inject`: one template, many recipients. Each recipient's copy is rendered, DKIM-signed for its From
- * domain and queued on its own (a per-recipient body cannot be shared), with the token's tenant, the campaign in its
- * notes and the pool header for outbound's pool selection.
+ * domain and queued on its own (a per-recipient body cannot be shared), with the token's tenant, campaign and pool.
  */
 export function createInjector(deps: InjectorDeps) {
   const now = deps.now ?? Date.now
@@ -276,7 +275,6 @@ export function createInjector(deps: InjectorDeps) {
       tenant: token.tenant,
       domain: null,
     }
-    const pool = req.pool !== null && s.poolHeader !== null ? `${s.poolHeader}: ${req.pool}${CRLF}` : ''
     const failed = (r: InjectRecipient, step: string, err: unknown): RecipientResult => {
       log.error(`${step} the message to ${r.email} failed: ${(err as Error).message}`)
       return { email: r.email, status: 'failed', error: `${step} failed; retry this recipient` }
@@ -288,7 +286,7 @@ export function createInjector(deps: InjectorDeps) {
         const { message, fromDomain } = await build(token, req, templates, attachments, r, limits)
         const signed = Buffer.from(message)
         if (signed.length > s.maxMessageSize) throw new MessageError(`message over ${s.maxMessageSize} bytes`)
-        bytes = Buffer.concat([Buffer.from(pool + (await deps.sign(signed, fromDomain))), signed])
+        bytes = Buffer.concat([Buffer.from(await deps.sign(signed, fromDomain)), signed])
       } catch (err) {
         if (err instanceof MessageError || err instanceof TemplateError)
           return { email: r.email, status: 'invalid', error: err.message }
@@ -309,7 +307,9 @@ export function createInjector(deps: InjectorDeps) {
               destination: await deps.route((address.host as string).toLowerCase()),
             },
           ],
-          notes: { bulk_inject: { token: token.name, campaign: req.campaign, pool: req.pool } },
+          ...(req.campaign !== null && { campaign: req.campaign }),
+          ...(req.pool !== null && { pool: req.pool }),
+          notes: { bulk_inject: { token: token.name } },
           origin: { session: null, txn: null, remoteIp, auth },
           dsn: {},
           body: new ReadableStream({
@@ -376,8 +376,6 @@ export function createInjector(deps: InjectorDeps) {
         if (req.content.kind === 'structured')
           for (const [n] of req.content.headers)
             if (pools.has(n.toLowerCase())) throw new RequestError(`content.headers: ${n} is set by the pool field`)
-        if (req.pool !== null && s.poolHeader === null)
-          throw new RequestError('pool hints are off (bulk-inject.ini [main] pool_header)')
       } catch (err) {
         // RequestError, TemplateError: the checks above are pure, so whatever they throw is about this request
         return problem(400, (err as Error).message)
