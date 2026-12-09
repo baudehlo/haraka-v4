@@ -41,9 +41,12 @@ server uses it when `queue.ini [main] store = sqlite`; the file queue stays the 
   it; the items are not rewritten.
 - A waiting item becomes ready (state 1 → 0) when its time comes; the lease index then holds only ready items, so a
   lease reads `limit` rows whatever the backlog.
-- `bodies`: how many items share a body blob (the items one enqueue splits per destination). The blob is deleted after
-  the last of them is gone and that deletion is durable. Each blob starts with 16 random bytes, so no two enqueues
-  share one (blob ids are content hashes); `body()` skips them.
+- `bodies`: how many items share a body blob (the items one enqueue splits per destination, or all the items of an
+  `enqueueMany`). The blob is deleted after the last of them is gone and that deletion is durable. Each blob starts
+  with 16 random bytes, so no two enqueues share one (blob ids are content hashes); `body()` skips them.
+- `items.body_at` (schema 3): where the item's body starts in its blob. `enqueueMany` writes the bodies of a batch one
+  after another into one blob and commits all its items in one transaction with one WAL fsync; a deferred item keeps
+  the whole blob on disk until the last item of its batch is gone.
 - `dests.campaign` and `dests.pool` (schema 2): the campaign and pool filters match `dests` rows, as the domain
   filter does. `rebind` and `bounceMatching` move items to another `dests` row.
 - `suspended`: per class and domain; `suspended_groups`: per campaign or pool (`suspendKey`). Both are read by every

@@ -177,6 +177,11 @@ export function memoryQueue(): QueueStore & { items: Map<string, { item: QueueIt
   return {
     name: 'memory',
     items,
+    async enqueueMany(reqs) {
+      const out: (readonly QueueItem[])[] = []
+      for (const req of reqs) out.push(await this.enqueue(req))
+      return out
+    },
     async enqueue(req: EnqueueRequest) {
       const chunks: Uint8Array[] = []
       for await (const c of req.body) chunks.push(c)

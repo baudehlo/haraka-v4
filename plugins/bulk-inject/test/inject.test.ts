@@ -493,6 +493,40 @@ describe('inject: bounds', () => {
   })
 })
 
+describe('inject: batches', () => {
+  it('queues a large request in batches of at most 8 MiB of messages', async () => {
+    let h: Harness | null = null
+    const batches: number[] = []
+    h = await harness({
+      queue: () =>
+        new Proxy(h?.queue as QueueStore, {
+          get(target, prop, receiver) {
+            if (prop !== 'enqueueMany') return Reflect.get(target, prop, receiver)
+            return (async (reqs, signal) => {
+              batches.push(reqs.length)
+              return target.enqueueMany(reqs, signal)
+            }) as QueueStore['enqueueMany']
+          },
+        }),
+    })
+    h.settings = { ...SETTINGS, maxRecipients: 300, rate: 300 }
+    try {
+      const recipients = Array.from({ length: 300 }, (_, i) => `r${i}@dest.example`)
+      const res = await h.post(
+        structured({ recipients, content: { ...structured().content, text: 'x'.repeat(40_000) } }),
+      )
+      assert.equal(res.body.queued, 300)
+      assert.equal(batches.length, 2)
+      assert.equal(
+        batches.reduce((a, b) => a + b, 0),
+        300,
+      )
+    } finally {
+      await h.close()
+    }
+  })
+})
+
 describe('inject: failures while queueing', () => {
   it('gives the idempotency key up when the batch fails before queueing anything', async () => {
     let down = true
@@ -519,17 +553,17 @@ describe('inject: failures while queueing', () => {
     }
   })
 
-  it('reports a recipient whose copy could not be signed or queued as failed, and goes on', async () => {
+  it('fails every recipient of a batch the queue refused, none queued, and a copy that could not be signed', async () => {
     let h: Harness | null = null
     const failing = {
       queue: () =>
         new Proxy(h?.queue as QueueStore, {
           get(target, prop, receiver) {
-            if (prop !== 'enqueue') return Reflect.get(target, prop, receiver)
-            return (async (req, signal) => {
-              if (req.rcpts[0]?.address.address === 'q@dest.example') throw new Error('disk full')
-              return target.enqueue(req, signal)
-            }) as QueueStore['enqueue']
+            if (prop !== 'enqueueMany') return Reflect.get(target, prop, receiver)
+            return (async (reqs, signal) => {
+              if (reqs.some((r) => r.rcpts[0]?.address.address === 'q@dest.example')) throw new Error('disk full')
+              return target.enqueueMany(reqs, signal)
+            }) as QueueStore['enqueueMany']
           },
         }),
       sign: async (_m: Uint8Array, domain: string) => {
@@ -541,10 +575,13 @@ describe('inject: failures while queueing', () => {
     try {
       const res = await h.post(structured({ recipients: ['p@dest.example', 'q@dest.example'] }))
       assert.deepEqual(
-        rcpts(res.body).map((r) => r.status),
-        ['queued', 'failed'],
+        rcpts(res.body).map((r) => [r.status, r.error]),
+        [
+          ['failed', 'queueing failed; retry this recipient'],
+          ['failed', 'queueing failed; retry this recipient'],
+        ],
       )
-      assert.equal(res.body.failed, 1)
+      assert.equal((await h.queue.stats()).items, 0)
       const signing = await h.post({
         ...structured({ recipients: ['p@dest.example'] }),
         content: { ...structured().content, from: 'n@news.example' },

@@ -84,6 +84,7 @@ export function memoryQueue(opts: { now?: () => number } = {}): MemoryQueue {
     log,
     failBody: false,
     failReady: false,
+    enqueueMany: () => Promise.reject(new Error('not in the deliver tests')),
     async enqueue(req) {
       const body = new Uint8Array(await new Response(req.body).arrayBuffer())
       const groups = new Map<string, { destination: Destination; rcpts: QueueRecipient[] }>()

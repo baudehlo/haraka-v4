@@ -282,6 +282,69 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     assert.equal((await store.stats()).items, 0)
   })
 
+  t('enqueueMany queues each request as enqueue does, all durable when it resolves', async ({ q, store, opts }) => {
+    const seen: QueueChannels['haraka:queue:queued'][] = []
+    const onQueued = (m: unknown) => void seen.push(m as QueueChannels['haraka:queue:queued'])
+    diagnostics_channel.subscribe('haraka:queue:queued', onQueued)
+    let batch: readonly (readonly QueueItem[])[]
+    try {
+      batch = await store.enqueueMany([
+        request({ rcpts: ['a@one.example', 'b@two.example'], body: 'Message-ID: <1@x>\r\n\r\nfirst\r\n' }),
+        request({ rcpts: [] }),
+        request({ rcpts: ['c@one.example'], body: '' }),
+        request({ rcpts: ['d@one.example'], body: 'X: 3\r\n\r\nthird\r\n' }),
+      ])
+    } finally {
+      diagnostics_channel.unsubscribe('haraka:queue:queued', onQueued)
+    }
+    assert.deepEqual(
+      batch.map((items) => items.map((i) => i.rcpts.map((r) => r.address.address))),
+      [[['a@one.example'], ['b@two.example']], [], [['c@one.example']], [['d@one.example']]],
+    )
+    assert.deepEqual(
+      seen.map((s) => [s.items.length, s.messageId]),
+      [
+        [2, '<1@x>'],
+        [1, null],
+        [1, null],
+      ],
+    )
+    const [[a, b], , [c], [d]] = batch as [QueueItem[], QueueItem[], [QueueItem], [QueueItem]]
+    assert.deepEqual(
+      [a, b, c, d].map((i) => i?.size),
+      [28, 28, 0, 15],
+    )
+    const again = await q.restart(opts)
+    for (const [item, text] of [
+      [a, 'Message-ID: <1@x>\r\n\r\nfirst\r\n'],
+      [b, 'Message-ID: <1@x>\r\n\r\nfirst\r\n'],
+      [c, ''],
+      [d, 'X: 3\r\n\r\nthird\r\n'],
+    ] as const)
+      assert.equal(await readBody(await again.body((item as QueueItem).id)), text)
+    for (const domain of ['one.example', 'two.example'])
+      for (const l of await again.lease(remote(domain), 10, 60_000))
+        await again.complete(l, l.item.rcpts.map(delivered))
+    assert.equal((await again.stats()).items, 0)
+  })
+
+  t('enqueueMany queues none of the requests when one fails', async ({ store }) => {
+    const broken = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.error(new Error('body lost'))
+      },
+    })
+    await assert.rejects(
+      store.enqueueMany([
+        request({ rcpts: ['a@x.example'] }),
+        { ...request({ rcpts: ['b@x.example'] }), body: broken },
+      ]),
+      /body lost/,
+    )
+    assert.equal((await store.stats()).items, 0)
+    assert.deepEqual(await store.lease(remote('x.example'), 10, 60_000), [])
+  })
+
   t('ready() and onReady() announce ready destinations; deferred items wake on time', async ({ store, clock }) => {
     const woke: string[] = []
     const off = store.onReady((d) => woke.push(d.domain))

@@ -116,7 +116,9 @@ pools = bulk
 ```
 
 `invalid` (a bad or duplicate address, a render past a limit, a bad unsubscribe URL or raw message) comes with `error`.
-`failed` means signing or queueing failed: retry that recipient (with a new idempotency key). `trace_id` is the queue items' trace id
+`failed` means signing or queueing failed: retry that recipient (with a new idempotency key). The copies are queued
+in batches of up to 8 MiB, each with one commit and one fsync (`QueueStore.enqueueMany`); a batch the queue refuses
+fails all its recipients and queues none of them. `trace_id` is the queue items' trace id
 (`haraka explain`, delivery events).
 
 | Status | |

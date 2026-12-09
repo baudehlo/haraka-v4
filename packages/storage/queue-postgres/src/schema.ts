@@ -95,7 +95,15 @@ CREATE TABLE suspended_groups (
 );
 `
 
-export const MIGRATIONS: readonly string[] = [SCHEMA_V1, SCHEMA_V2]
+/**
+ * `enqueueMany` writes the bodies of its batch into one blob: `body_at` is where an item's body starts in it, past the
+ * nonce. `bodies.refs` counts the batch's items, so the blob goes with the last of them.
+ */
+export const SCHEMA_V3 = `
+ALTER TABLE items ADD COLUMN body_at bigint NOT NULL DEFAULT 0;
+`
+
+export const MIGRATIONS: readonly string[] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3]
 export const SCHEMA_VERSION = MIGRATIONS.length
 
 /** A schema name that needs no quoting: it comes from config. */
