@@ -159,6 +159,20 @@ export function shapingStoreConformance(name: string, target: ShapingStoreTarget
         await waitFor(() => held(b), 'the override')
       }))
 
+    it('a report written after a later one does not count that later match', async () =>
+      withBackends(1, async ([a], _cluster, clock) => {
+        const b = a as ClusterShapingBackend
+        const e = shapingEvent({ threshold: 2, windowMs: 1000 })
+        const start = clock.t
+        clock.t = start + 1001
+        b.report(e)
+        await sleep(50)
+        clock.t = start
+        b.report(e)
+        await sleep(100)
+        assert.deepEqual(b.overrides(), [])
+      }))
+
     it("quarantine: a source's matches at every site count together and suspend it everywhere", async () =>
       withBackends(2, async ([a, b]) => {
         const e = shapingEvent({ action: 'suspend_source', threshold: 2, set: {} })

@@ -1,4 +1,5 @@
 import { SendCounter } from './egress.ts'
+import { ConnectionLoans, type LoanLimit } from './loans.ts'
 import { parseSpan } from './rate.ts'
 import { ACTIONS, type AutomationAction, type Limits, parseLimits, ShapingError } from './shaping.ts'
 
@@ -52,6 +53,11 @@ export interface ShapingBackend {
   clear(id: string): Promise<boolean>
   /** Takes up to `n` sends of a warm-up source from its caps, counted over every process sharing this backend. */
   warmup(request: WarmupRequest): Promise<WarmupGrant>
+  /**
+   * One connection of limits too small to give every worker a part (`ConnectionLoans`), shared by the processes of
+   * this host; resolves with its repayment once lent. A backend for one process alone has none.
+   */
+  borrow?(limits: readonly LoanLimit[]): Promise<() => void>
   close(): void
 }
 
@@ -227,6 +233,8 @@ export class MemoryShapingCoordinator implements ShapingBackend {
   readonly #live = new Map<string, ShapingOverride>()
   readonly #subs = new Set<(o: readonly ShapingOverride[]) => void>()
   readonly #sent = new Map<string, SendCounter>()
+  readonly #loans = new ConnectionLoans<null>()
+  #loanId = 0
   #timer: NodeJS.Timeout | null = null
 
   constructor(now: () => number = Date.now) {
@@ -300,6 +308,14 @@ export class MemoryShapingCoordinator implements ShapingBackend {
     }
   }
 
+  /** Loans to the processes that share this coordinator in-process (tests); the supervisor keeps its own. */
+  borrow(limits: readonly LoanLimit[]): Promise<() => void> {
+    const id = ++this.#loanId
+    return new Promise((resolve) =>
+      this.#loans.borrow(null, id, limits, () => resolve(() => this.#loans.repay(null, id))),
+    )
+  }
+
   close(): void {
     if (this.#timer) clearTimeout(this.#timer)
     this.#timer = null
@@ -313,6 +329,9 @@ export const SHAPING_WARMUP = 'haraka:shaping:warmup'
 export const SHAPING_GRANT = 'haraka:shaping:grant'
 export const SHAPING_SET = 'haraka:shaping:set'
 export const SHAPING_CLEAR = 'haraka:shaping:clear'
+export const SHAPING_BORROW = 'haraka:shaping:borrow'
+export const SHAPING_LENT = 'haraka:shaping:lent'
+export const SHAPING_REPAY = 'haraka:shaping:repay'
 
 export interface ShapingChannel {
   send(msg: unknown): void
@@ -331,6 +350,7 @@ export function ipcShapingBackend(
   let live: readonly ShapingOverride[] = []
   const subs = new Set<(o: readonly ShapingOverride[]) => void>()
   const asked = new Map<number, (grant: WarmupGrant) => void>()
+  const borrowing = new Map<number, (repay: () => void) => void>()
   let lastId = 0
   // an operator's change applies here at once, so the admin API that made it shows it; the supervisor's next list
   // (which every worker gets) replaces it
@@ -343,6 +363,12 @@ export function ipcShapingBackend(
     if (m?.type === SHAPING_GRANT) {
       asked.get(m.id as number)?.(m.grant as WarmupGrant)
       asked.delete(m.id as number)
+      return
+    }
+    if (m?.type === SHAPING_LENT) {
+      const id = m.id as number
+      borrowing.get(id)?.(() => channel.send({ type: SHAPING_REPAY, id }))
+      borrowing.delete(id)
       return
     }
     if (m?.type !== SHAPING_OVERRIDES || !Array.isArray(m.overrides)) return
@@ -373,11 +399,21 @@ export function ipcShapingBackend(
         channel.send({ type: SHAPING_WARMUP, id, request })
       })
     },
+    borrow(limits) {
+      const id = ++lastId
+      return new Promise((resolve) => {
+        borrowing.set(id, resolve)
+        channel.send({ type: SHAPING_BORROW, id, limits })
+      })
+    },
     close() {
       channel.off('message', onMessage)
       subs.clear()
       for (const resolve of asked.values()) resolve({ granted: 0, waitMs: 0 })
       asked.clear()
+      // the supervisor takes this worker's loans back when it exits
+      for (const resolve of borrowing.values()) resolve(() => {})
+      borrowing.clear()
     },
   }
 }
@@ -387,13 +423,30 @@ export function ipcShapingBackend(
  * brings a new worker up to date, and every change goes to all workers through `broadcast`.
  */
 export function shapingHub(coordinator: ShapingBackend, broadcast: (msg: unknown) => void) {
+  const loans = new ConnectionLoans<(msg: unknown) => void>()
   const unsubscribe = coordinator.subscribe((overrides) => broadcast({ type: SHAPING_OVERRIDES, overrides }))
   return {
     /** True when `msg` was a shaping message: a report, a warm-up request (answered through `reply`), or an operator's change. */
     message(msg: unknown, reply: (msg: unknown) => void): boolean {
-      const m = msg as { type?: unknown; event?: unknown; override?: unknown; id?: unknown; request?: unknown }
+      const m = msg as {
+        type?: unknown
+        event?: unknown
+        override?: unknown
+        id?: unknown
+        request?: unknown
+        limits?: unknown
+      }
       if (m?.type === SHAPING_REPORT && typeof m.event === 'object' && m.event !== null) {
         coordinator.report(m.event as ShapingEvent)
+        return true
+      }
+      if (m?.type === SHAPING_BORROW && typeof m.id === 'number' && Array.isArray(m.limits)) {
+        const id = m.id
+        loans.borrow(reply, id, m.limits as LoanLimit[], () => reply({ type: SHAPING_LENT, id }))
+        return true
+      }
+      if (m?.type === SHAPING_REPAY && typeof m.id === 'number') {
+        loans.repay(reply, m.id)
         return true
       }
       if (m?.type === SHAPING_WARMUP && typeof m.request === 'object' && m.request !== null) {
@@ -414,6 +467,10 @@ export function shapingHub(coordinator: ShapingBackend, broadcast: (msg: unknown
     },
     ready(send: (msg: unknown) => void): void {
       send({ type: SHAPING_OVERRIDES, overrides: coordinator.overrides() })
+    },
+    /** A worker exited: the connections lent to it (`send` is the `reply` of its messages) come back. */
+    gone(send: (msg: unknown) => void): void {
+      loans.gone(send)
     },
     close(): void {
       unsubscribe()

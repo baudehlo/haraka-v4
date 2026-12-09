@@ -27,7 +27,7 @@ const COUNT = `
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
 redis.call('ZADD', KEYS[1], ARGV[2], ARGV[3])
 redis.call('PEXPIRE', KEYS[1], ARGV[4])
-if redis.call('ZCARD', KEYS[1]) < tonumber(ARGV[5]) then return false end
+if redis.call('ZCOUNT', KEYS[1], '-inf', ARGV[2]) < tonumber(ARGV[5]) then return false end
 redis.call('DEL', KEYS[1])
 return redis.call('HGET', KEYS[2], ARGV[6]) or ''
 `
