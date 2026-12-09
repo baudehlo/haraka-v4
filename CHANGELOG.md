@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix: config check resolves config/services
+- fix(admin-ui): say when lists service is missing
+- feat(lists): public list homepage
 - feat(lists): render archive HTML in the browser
 - feat(lists): web archive pages for list posts
 - feat(lists): add Archived-At, honour X-No-Archive
