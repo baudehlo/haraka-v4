@@ -79,28 +79,28 @@ Keys from [`smtpShape`](../../../packages/kernel/haraka/src/config.ts), [`listen
 | --- | --- | --- | --- |
 | `[main] nodes` | `string` | `0` | 0: one process (the default for small installs); N: N workers; `cpus`: one per CPU. |
 | `[main] drain_timeout` | `duration` | `30s` | Graceful drain on SIGTERM: sessions get this long to finish. |
-| `[main] max_message_bytes` | `bytes` | `25MB` |  |
+| `[main] max_message_bytes` | `bytes` | `25MB` | Largest message accepted (the SIZE extension); larger ones get 552 5.3.4. |
 | `[main] max_message_memory` | `bytes` | `512MB` | Message bodies held in memory by all SMTP sessions of a process; past it, 452 at end of data (0: no limit). |
-| `[main] max_received` | `int` | `100` |  |
+| `[main] max_received` | `int` | `100` | A message with more Received header fields is refused as a mail loop (550 5.4.6). |
 | `[main] max_recipients` | `int` | `1000` | Accepted recipients per transaction, then 452 4.5.3 (RFC 5321 §4.5.3.1.10; at least 100); 0 no limit. |
-| `[main] banner` | `string` | `ESMTP Haraka v4 ready` |  |
+| `[main] banner` | `string` | `ESMTP Haraka v4 ready` | The 220 greeting text after the host name. |
 | `[main] host_list` | `list` | empty | v3 `rcpt_to.in_host_list` without the plugin: domains accepted when no directory service is installed. |
 | `[main] plugin_timeout` | `duration` | `30s` | Plugin phase deadline (v3 `plugin_timeout`). |
 | `[main] bare_lf` | `reject` \| `normalise` | `reject` | The protocol bare-LF rule (2026 smuggling defence): reject, or normalise to CRLF. |
-| `[main] max_errors` | `int` | `10` |  |
-| `[main] early_talker_delay` | `duration` | `0ms` |  |
-| `[main] idle_timeout` | `duration` | `5m` |  |
+| `[main] max_errors` | `int` | `10` | 5xx replies to the client before 421 and a close; 0 no limit. |
+| `[main] early_talker_delay` | `duration` | `0ms` | The greeting waits this long; a client that sends before it is logged as an early talker (`early=Y`). |
+| `[main] idle_timeout` | `duration` | `5m` | A session with no client input for this long is closed (421). |
 | `[main] explain_keep` | `int` | `10000` | Recent transactions `haraka explain` can still show after their session ended. |
-| `[headers] add_received` | `bool` | `true` |  |
-| `[headers] clean_auth_results` | `bool` | `true` |  |
+| `[headers] add_received` | `bool` | `true` | Add a Received header field to each accepted message. |
+| `[headers] clean_auth_results` | `bool` | `true` | Remove Authentication-Results fields that claim this server (its authserv-id) from arriving mail. |
 | `[xclient] hosts` | `list` | empty | CIDRs allowed to send XCLIENT; empty disables it. |
-| `[listener:<name>] host` | `string` | `0.0.0.0` |  |
-| `[listener:<name>] port` | `int` | required |  |
+| `[listener:<name>] host` | `string` | `0.0.0.0` | Bind address; a comma-separated list binds each address on the same port. |
+| `[listener:<name>] port` | `int` | required | TCP port. |
 | `[listener:<name>] tls` | `none` \| `starttls` \| `implicit` | `starttls` | `starttls` needs a certificate (tls.ini); `implicit` is RFC 8314 (465). |
 | `[listener:<name>] auth` | `none` \| `optional` \| `required` | `optional` | `required`: submission (RFC 6409): MAIL needs AUTH or a plugin's relay grant; `none` hides AUTH. |
 | `[listener:<name>] sender_check` | `bool` | unset | Authenticated sessions may use as MAIL FROM, From and Sender only their own addresses and those of accounts they hold a send right for (550 5.7.1). Unset: on when `auth = required` (submission). |
-| `[listener:<name>] proxy` | `bool` | `false` |  |
-| `[listener:<name>] proxy_trusted` | `list` | empty |  |
+| `[listener:<name>] proxy` | `bool` | `false` | Accept a HAProxy PROXY header (v1 or v2) from the `proxy_trusted` hosts. |
+| `[listener:<name>] proxy_trusted` | `list` | empty | Addresses and CIDRs allowed to send a PROXY header. |
 | `[listener:<name>] max_connections` | `int` | `2000` | Open connections on this listener; 0 no cap. |
 | `[listener:<name>] max_connections_per_ip` | `int` | `100` | Open connections from one address, IPv6 by /64; 0 no cap. |
 
@@ -118,17 +118,17 @@ Keys from [`connectionShape`](../../../packages/kernel/haraka/src/config.ts).
 | --- | --- | --- | --- |
 | `[main] spool_after` | `int` | `26214400` | Body bytes kept in memory; past them the body goes to an encrypted spool file. -1: never (v3 message-stream). |
 | `[main] spool_dir` | `string` | unset | Where spool files are made; they are unlinked as soon as they are open. Default: the OS temp directory. |
-| `[headers] add_received` | `string` | unset |  |
-| `[headers] clean_auth_results` | `string` | unset |  |
-| `[headers] max_received` | `int` | unset |  |
+| `[headers] add_received` | `string` | unset | v3; read as smtp.ini `[headers] add_received` when that is unset. |
+| `[headers] clean_auth_results` | `string` | unset | v3; read as smtp.ini `[headers] clean_auth_results` when that is unset. |
+| `[headers] max_received` | `int` | unset | v3; read as smtp.ini `[main] max_received` when that is unset. |
 | `[headers] show_version` | `string` | unset | false: v4's default banner names no version. |
-| `[max] bytes` | `bytes` | unset |  |
+| `[max] bytes` | `bytes` | unset | v3; read as smtp.ini `[main] max_message_bytes` when that is unset. |
 | `[max] line_length` | `int` (≥ 512, ≤ 65536) | `512` | Command line limit, then 421 and a close (RFC 5321 §4.5.3.1.4: at least 512). Bounded: the line is held in memory. |
 | `[max] data_line_length` | `int` (≥ 3) | `1000` | Longer DATA lines are wrapped (`CRLF SP` inserted), as Sendmail and v3 do. Counts the CRLF, not a stuffed dot; 1000 is the RFC 5321 §4.5.3.1.6 text line limit. |
 | `[max] rcpt_targets` | `int` (≥ 0) | `5` | The most targets one recipient may expand to, nested aliases counted; 0 turns expansion off. |
 | `[message] greeting` | `list` | empty | Lines of the 220 greeting after `<host> ESMTP`. |
-| `[message] helo` | `string` | `Haraka is at your service.` |  |
-| `[message] close` | `string` | `closing connection. Have a jolly good day.` |  |
+| `[message] helo` | `string` | `Haraka is at your service.` | The text of the HELO/EHLO reply after the host name. |
+| `[message] close` | `string` | `closing connection. Have a jolly good day.` | The text of the 221 reply to QUIT. |
 | `[uuid] banner_chars` | `int` | `0` | Characters of the session id, in parentheses, after the first greeting line; 0 none. |
 
 ### `tls.ini`
@@ -140,14 +140,14 @@ Keys from [`tlsShape`](../../../packages/kernel/haraka/src/config.ts), [`v3TlsIn
 | Key | Type | Default | Description | Package |
 | --- | --- | --- | --- | --- |
 | `[main] key` | `string` | `tls_key.pem` | PEM files, relative to the config dir. | `haraka` |
-| `[main] cert` | `string` | `tls_cert.pem` |  | `haraka` |
-| `[main] min_version` | `TLSv1.2` \| `TLSv1.3` | `TLSv1.2` |  | `haraka` |
+| `[main] cert` | `string` | `tls_cert.pem` | PEM certificate chain, relative to the config dir. | `haraka` |
+| `[main] min_version` | `TLSv1.2` \| `TLSv1.3` | `TLSv1.2` | Oldest TLS version offered. | `haraka` |
 | `[main] ocsp_stapling` | `bool` | `false` | Staple the OCSP response of a certificate that names a responder (v3 `requestOCSP`). | `haraka` |
-| `[main] force_tls_hosts` | `list` | unset |  | `@haraka/outbound` |
-| `[outbound] no_tls_hosts` | `list` | empty |  | `@haraka/outbound` |
-| `[outbound] force_tls_hosts` | `list` | unset |  | `@haraka/outbound` |
-| `[outbound] key` | `string` | unset |  | `@haraka/outbound` |
-| `[outbound] cert` | `string` | unset |  | `@haraka/outbound` |
+| `[main] force_tls_hosts` | `list` | unset | v3; outbound `verify` for these hosts and domains when `[outbound] force_tls_hosts` is unset. | `@haraka/outbound` |
+| `[outbound] no_tls_hosts` | `list` | empty | v3; read as outbound.ini `[tls] no_tls_domains` and `no_tls_hosts` when those are unset. | `@haraka/outbound` |
+| `[outbound] force_tls_hosts` | `list` | unset | v3; read as outbound.ini `[tls] verify_domains` and `verify_hosts` when those are unset. | `@haraka/outbound` |
+| `[outbound] key` | `string` | unset | v3; read as outbound.ini `[tls] key` when that is unset. | `@haraka/outbound` |
+| `[outbound] cert` | `string` | unset | v3; read as outbound.ini `[tls] cert` when that is unset. | `@haraka/outbound` |
 
 Also read without a schema (`@haraka/onboard`): `[main] cert`, the certificate an MX host presents when ACME has none for it.
 
@@ -160,9 +160,9 @@ Keys from [`httpShape`](../../../packages/kernel/haraka/src/config.ts).
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `[main] enabled` | `bool` | unset | Unset: on, except in a v3 install (a daemon without config/services), which had no HTTP listener (`httpEnabled`). |
-| `[main] host` | `string` | `127.0.0.1` |  |
-| `[main] port` | `int` | `8080` |  |
-| `[main] tls` | `bool` | `false` |  |
+| `[main] host` | `string` | `127.0.0.1` | Bind address of the HTTP listener (admin API, web apps, JMAP, DAV). |
+| `[main] port` | `int` | `8080` | TCP port of the HTTP listener. |
+| `[main] tls` | `bool` | `false` | Serve HTTPS with tls.ini's certificate. |
 | `[main] access_log` | `bool` | `false` | One info line per request (method, path, status, time, Basic user, client address) under the connection id. |
 | `[main] max_connections` | `int` | `2000` | Open connections; 0 no cap. |
 | `[main] max_connections_per_ip` | `int` | `500` | Open connections from one address, IPv6 by /64; browsers open several, NAT puts many users behind one. |
@@ -185,18 +185,18 @@ Keys from [`queueShape`](../../../packages/kernel/haraka/src/config.ts).
 | `[main] fsync` | `bool` | `true` | Off only for benchmarks and tests: an acknowledged message may be lost on power failure. |
 | `[sqlite] dir` | `string` | `queue-sqlite` | `queue.sqlite` and the bodies, relative to the install root (the working directory in library mode). |
 | `[postgres] url` | `secret` | unset | `postgres://user:pass@host:port/db`; required with `store = postgres`. |
-| `[postgres] schema` | `string` | `haraka_queue` |  |
+| `[postgres] schema` | `string` | `haraka_queue` | Postgres schema of the queue tables. |
 | `[postgres] pool` | `int` | `10` | Connections per process. |
 | `[postgres] shared` | `bool` | `false` | Several hosts lease from this queue; its `[bodies]` must then be S3 or a directory every host mounts. |
 | `[bodies] store` | `fs` \| `s3` | `fs` | `fs`: `@haraka/blob-fs` in `dir`. `s3`: `@haraka/blob-s3`, any S3-compatible endpoint. |
 | `[bodies] dir` | `string` | `queue-postgres` | `bodies/` goes here, relative to the install root. |
 | `[bodies] shared` | `bool` | `false` | `dir` is a filesystem every host mounts (NFS, EFS), so a shared queue may keep its bodies there. |
-| `[bodies] endpoint` | `string` | unset |  |
-| `[bodies] bucket` | `string` | unset |  |
-| `[bodies] region` | `string` | `us-east-1` |  |
+| `[bodies] endpoint` | `string` | unset | S3 endpoint URL (`store = s3`). |
+| `[bodies] bucket` | `string` | unset | S3 bucket (`store = s3`). |
+| `[bodies] region` | `string` | `us-east-1` | S3 region. |
 | `[bodies] prefix` | `string` | empty | Key prefix in the bucket. |
-| `[bodies] access_key_id` | `string` | unset |  |
-| `[bodies] secret_access_key` | `secret` | unset |  |
+| `[bodies] access_key_id` | `string` | unset | S3 access key; unset: the AWS default credential chain. |
+| `[bodies] secret_access_key` | `secret` | unset | S3 secret key. |
 | `[bodies] path_style` | `bool` | `false` | `<endpoint>/<bucket>/<key>` URLs, which most S3-compatible servers other than AWS need. |
 
 Also read without a schema (`@haraka/suppression`): `[main] store` and `[postgres] url`, the defaults of suppression.ini `store = auto`.
@@ -209,9 +209,9 @@ Keys from [`logShape`](../../../packages/kernel/haraka/src/config.ts).
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `[main] level` | `data` \| `protocol` \| `debug` \| `info` \| `notice` \| `warn` \| `error` \| `crit` \| `alert` \| `emerg` | `info` |  |
-| `[main] format` | `text` \| `json` \| `logfmt` | `text` |  |
-| `[main] timestamps` | `bool` | `false` |  |
+| `[main] level` | `data` \| `protocol` \| `debug` \| `info` \| `notice` \| `warn` \| `error` \| `crit` \| `alert` \| `emerg` | `info` | Lowest level logged. |
+| `[main] format` | `text` \| `json` \| `logfmt` | `text` | Line format: text, JSON or logfmt. |
+| `[main] timestamps` | `bool` | `false` | Prefix each line with its time (off when a supervisor such as systemd adds one). |
 
 ### `me`
 
@@ -251,13 +251,13 @@ Keys from [`serviceListenerShape`](../../../packages/kernel/haraka/src/config.ts
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `[listener:<name>] host` | `string` | `0.0.0.0` |  |
-| `[listener:<name>] port` | `int` | required |  |
-| `[listener:<name>] tls` | `none` \| `starttls` \| `implicit` | `none` |  |
-| `[listener:<name>] proxy_trusted` | `list` | empty |  |
-| `[listener:<name>] protocol` | `string` | unset |  |
-| `[listener:<name>] max_connections` | `int` | `2000` |  |
-| `[listener:<name>] max_connections_per_ip` | `int` | `100` |  |
+| `[listener:<name>] host` | `string` | `0.0.0.0` | Bind address. |
+| `[listener:<name>] port` | `int` | required | TCP port. |
+| `[listener:<name>] tls` | `none` \| `starttls` \| `implicit` | `none` | `starttls` needs a certificate (tls.ini); `implicit` is TLS from the first byte. |
+| `[listener:<name>] proxy_trusted` | `list` | empty | Addresses and CIDRs allowed to send a HAProxy PROXY header; empty: PROXY is off. |
+| `[listener:<name>] protocol` | `string` | unset | The service's protocol on this listener, when it speaks more than one (deliver: `lmtp`). |
+| `[listener:<name>] max_connections` | `int` | `2000` | Open connections on this listener; 0 no cap. |
+| `[listener:<name>] max_connections_per_ip` | `int` | `100` | Open connections from one address, IPv6 by /64; 0 no cap. |
 
 ### `outbound.ini`
 
@@ -279,58 +279,58 @@ Keys from [`outboundConfigShape`](../../../packages/services/outbound/src/config
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `[main] enabled` | `bool` | `true` |  |
+| `[main] enabled` | `bool` | `true` | Deliver queued remote mail; false on a reload stops new deliveries, attempts in flight finish. |
 | `[main] me` | `host` | unset | HELO name, DSN Reporting-MTA and MAILER-DAEMON domain; the host name when unset. |
-| `[main] max_connections` | `int` | `100` |  |
-| `[main] max_per_destination` | `int` | `10` |  |
-| `[main] address_preference` | `prefer-ipv4` \| `prefer-ipv6` \| `ipv4` \| `ipv6` | `prefer-ipv4` |  |
+| `[main] max_connections` | `int` | `100` | Concurrent delivery attempts of the process. |
+| `[main] max_per_destination` | `int` | `10` | Concurrent attempts to one destination (domain, or MX site with shaping). |
+| `[main] address_preference` | `prefer-ipv4` \| `prefer-ipv6` \| `ipv4` \| `ipv6` | `prefer-ipv4` | Which address family of an MX host is tried first, or only. |
 | `[main] local_mx_ok` | `bool` | `false` | Deliver to MX hosts on this host (tests, a local relay). Off: an MX on a loopback, link-local or interface address ends the MX list, so only the hosts preferred over it are tried (RFC 5321 §5.1). |
 | `[main] mx_address_limit` | `int` | `10` | MX hosts looked up and addresses tried per delivery attempt (RFC 5321 §5.1: a configurable limit, at least two); the recipient domain's DNS chooses how many there are. 0: no limit. |
-| `[main] lease` | `duration` | `10m` |  |
-| `[main] poll` | `duration` | `5s` |  |
-| `[classes] dsn` | `int` | `2` |  |
-| `[classes] report` | `int` | `2` |  |
-| `[pool] max_messages` | `int` | `100` |  |
-| `[pool] idle` | `duration` | `30s` |  |
-| `[timeouts] connect` | `duration` | `30s` |  |
-| `[timeouts] greeting` | `duration` | `5m` |  |
-| `[timeouts] command` | `duration` | `5m` |  |
-| `[timeouts] data_end` | `duration` | `10m` |  |
+| `[main] lease` | `duration` | `10m` | How long a delivery attempt holds a queue item before another worker may take it. |
+| `[main] poll` | `duration` | `5s` | How often the queue is scanned for items whose retry time came. |
+| `[classes] dsn` | `int` | `2` | Concurrent DSN deliveries per destination. |
+| `[classes] report` | `int` | `2` | Concurrent report deliveries (TLS-RPT, DMARC) per destination. |
+| `[pool] max_messages` | `int` | `100` | Messages sent over one pooled connection before it is closed. |
+| `[pool] idle` | `duration` | `30s` | A pooled connection idle this long is closed with QUIT. |
+| `[timeouts] connect` | `duration` | `30s` | TCP connect to an MX address. |
+| `[timeouts] greeting` | `duration` | `5m` | Wait for the 220 greeting. |
+| `[timeouts] command` | `duration` | `5m` | Wait for the reply to a command. |
+| `[timeouts] data_end` | `duration` | `10m` | Wait for the reply to the end of DATA. |
 | `[retry] schedule` | `list` | `1m,5m,10m,20m,40m,1h*2,2h*2,4h*4,8h*12` | One delay per attempt; `*n` repeats one. Past the end the message bounces. About 5 days. |
-| `[retry] max_age` | `duration` | `5d` |  |
+| `[retry] max_age` | `duration` | `5d` | A message still deferred this long after it was queued bounces (5.4.7). |
 | `[retry] delay_notice` | `duration` | `4h` | A delay DSN once a message is this old; 0 = none. |
-| `[retry] quarantine_after_crashes` | `int` | `5` |  |
+| `[retry] quarantine_after_crashes` | `int` | `5` | Attempts that crash on one message before it is quarantined. |
 | `[dsn] ret` | `FULL` \| `HDRS` | `HDRS` | RFC 3461 RET when the sender gave none. |
-| `[dsn] max_full` | `bytes` | `10MB` |  |
+| `[dsn] max_full` | `bytes` | `10MB` | A RET=FULL DSN carries the whole message up to this size, else its headers only. |
 | `[dsn] unverified` | `drop` \| `send` | `drop` | Automatic mail to an unverified envelope sender (received unauthenticated, no SPF pass, no aligned DKIM pass): `drop` logs it instead of sending failure and delay DSNs, vacation responses and relayed SRS bounces. |
-| `[tls] mode` | `none` \| `opportunistic` \| `required` \| `verify` | `opportunistic` |  |
+| `[tls] mode` | `none` \| `opportunistic` \| `required` \| `verify` | `opportunistic` | `none`; `opportunistic` (STARTTLS when offered, cleartext fallback); `required` (any certificate); `verify`. |
 | `[tls] verify_domains` | `list` | unset | Recipient domains whose MX hosts get `verify` (v3 tls.ini `[outbound] force_tls_hosts` when unset). |
 | `[tls] no_tls_domains` | `list` | unset | Recipient domains whose MX hosts get no STARTTLS (v3 tls.ini `[outbound] no_tls_hosts` when unset). |
 | `[tls] verify_hosts` | `list` | unset | MX host names, addresses and CIDRs that get `verify` (v3 `force_tls_hosts` when unset). |
 | `[tls] no_tls_hosts` | `list` | unset | MX host names, addresses and CIDRs that get no STARTTLS (v3 `no_tls_hosts` when unset). |
-| `[tls] mta_sts` | `bool` | `true` |  |
+| `[tls] mta_sts` | `bool` | `true` | Apply MTA-STS (RFC 8461) policies of recipient domains. |
 | `[tls] dane` | `bool` | `false` | DANE (RFC 7672): needs `dane_resolver`, a DNSSEC-validating resolver on a trusted path. |
 | `[tls] dane_resolver` | `string` | unset | `host` or `host:port` of the validating resolver, e.g. a local Unbound. |
-| `[tls] min_version` | `TLSv1.2` \| `TLSv1.3` | `TLSv1.2` |  |
+| `[tls] min_version` | `TLSv1.2` \| `TLSv1.3` | `TLSv1.2` | Oldest TLS version offered. |
 | `[tls] ca` | `path` | unset | Extra CA bundle (PEM) trusted next to the system roots. |
 | `[tls] key` | `string` | unset | Client certificate (PEM files in config/), sent when an MX asks for one (v3 tls.ini `[outbound] key`, `cert`). |
-| `[tls] cert` | `string` | unset |  |
-| `[tls_rpt] enabled` | `bool` | `false` |  |
+| `[tls] cert` | `string` | unset | Client certificate (PEM file in config/), with `key`. |
+| `[tls_rpt] enabled` | `bool` | `false` | Collect TLS-RPT results and send the daily reports. |
 | `[tls_rpt] org` | `string` | unset | organization-name; `main.me` when unset. |
 | `[tls_rpt] contact` | `string` | unset | contact-info; `postmaster@<me>` when unset. |
 | `[tls_rpt] from` | `string` | unset | From address of report mail; `noreply-tlsrpt@<me>` when unset. |
-| `[shaping] enabled` | `bool` | `false` |  |
+| `[shaping] enabled` | `bool` | `false` | Traffic shaping per MX site and egress source (config/shaping.yaml). |
 | `[shaping] backend` | `memory` \| `postgres` \| `redis` | `memory` | Where automated backoff state lives. `memory`: this host (the supervisor, or the process itself). `postgres`, `redis`: shared by every host that names the same database (`@haraka/shaping-cluster`). |
 | `[shaping] url` | `secret` | unset | `postgres://user:pass@host:port/db` or `redis://user:pass@host:port`; required with a shared backend. |
 | `[shaping] schema` | `string` | `haraka_shaping` | Postgres: the schema of its tables. |
 | `[shaping] prefix` | `string` | `haraka:shaping:` | Redis: the prefix of its keys. |
 | `[shaping] poll` | `duration` | `1s` | How often a host reads the shared overrides: the delay before another host's backoff applies here. |
-| `[fairness] weights` | `list` | empty |  |
-| `[relay] host` | `host` | unset |  |
-| `[relay] port` | `int` | `25` |  |
-| `[relay] user` | `string` | unset |  |
-| `[relay] pass` | `secret` | unset |  |
-| `[relay] lmtp` | `bool` | `false` |  |
+| `[fairness] weights` | `list` | empty | `<tenant>/<campaign>:<weight>` or `<tenant>:<weight>`, 1 to 1000. |
+| `[relay] host` | `host` | unset | Smarthost; unset: deliver by MX. |
+| `[relay] port` | `int` | `25` | Smarthost port. |
+| `[relay] user` | `string` | unset | AUTH user at the smarthost. |
+| `[relay] pass` | `secret` | unset | AUTH password; sent only over TLS unless `[tls] mode = none`. |
+| `[relay] lmtp` | `bool` | `false` | Speak LMTP to the smarthost. |
 | `[relay] implicit_tls` | `bool` | `false` | TLS from the first byte (RFC 8314 submissions port 465) instead of STARTTLS. |
 
 ### `shaping.yaml`
@@ -366,8 +366,8 @@ Keys from [`dkimSignConfigShape`](../../../packages/services/outbound/src/dkim/p
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `[main] canonicalization` | `relaxed/relaxed` \| `relaxed/simple` \| `simple/relaxed` \| `simple/simple` | `relaxed/relaxed` | `header/body` canonicalization (RFC 6376 §3.4). |
-| `[main] headers` | `list` | `from,sender,reply-to,subject,date,message-id,to,cc,mime-version,content-type,content-transfer-encoding,content-id,content-description,resent-date,resent-from,resent-sender,resent-to,resent-cc,resent-message-id,in-reply-to,references,list-id,list-help,list-unsubscribe,list-unsubscribe-post,list-subscribe,list-post,list-owner,list-archive` |  |
-| `[main] oversign` | `list` | `from,subject,to,cc,reply-to,date` |  |
+| `[main] headers` | `list` | `from,sender,reply-to,subject,date,message-id,to,cc,mime-version,content-type,content-transfer-encoding,content-id,content-description,resent-date,resent-from,resent-sender,resent-to,resent-cc,resent-message-id,in-reply-to,references,list-id,list-help,list-unsubscribe,list-unsubscribe-post,list-subscribe,list-post,list-owner,list-archive` | Header fields signed when present. |
+| `[main] oversign` | `list` | `from,subject,to,cc,reply-to,date` | Header fields signed once more than they occur, so none can be added after signing. |
 | `[main] expire` | `duration` | `0` | Signature lifetime; 0 = no `x=`. |
 | `[main] keys_dir` | `string` | `dkim` | Key directory for the file key store, relative to the config dir. |
 
@@ -398,35 +398,35 @@ Keys from [`storeShape`](../../../packages/kernel/suite/src/store-service.ts), [
 
 | Key | Type | Default | Description | Package |
 | --- | --- | --- | --- | --- |
-| `[sqlite] dir` | `string` | `store/accounts` |  | `haraka-suite` |
-| `[sqlite] fullfsync` | `bool` | `false` |  | `haraka-suite` |
-| `[fs] dir` | `string` | `store/blobs` |  | `haraka-suite` |
-| `[search] dir` | `string` | `store/search` |  | `haraka-suite` |
+| `[sqlite] dir` | `string` | `store/accounts` | The account databases (`driver = sqlite`), relative to the install root. | `haraka-suite` |
+| `[sqlite] fullfsync` | `bool` | `false` | macOS: F_FULLFSYNC on commit, which survives a power loss on drives that cache writes. | `haraka-suite` |
+| `[fs] dir` | `string` | `store/blobs` | The blob files (`blob = fs`), relative to the install root. | `haraka-suite` |
+| `[search] dir` | `string` | `store/search` | The FTS5 index files (`search = fts5`), relative to the install root. | `haraka-suite` |
 | `[search] processes` | `int` | `0` | FTS5 indexer process shards in the supervisor; 0 matches `[processes] count`. | `haraka-suite` |
 | `[search] url` | `secret` | unset | search = postgres: the database, when it is not `[postgres] url`. | `haraka-suite` |
-| `[search] schema` | `string` | `haraka_search` |  | `haraka-suite` |
-| `[search] ranking` | `tsvector` \| `bm25` | `tsvector` |  | `haraka-suite` |
+| `[search] schema` | `string` | `haraka_search` | Postgres schema of the search tables (`search = postgres`). | `haraka-suite` |
+| `[search] ranking` | `tsvector` \| `bm25` | `tsvector` | `search = postgres` ranking: `tsvector` (`ts_rank`) or `bm25` (needs the pg_textsearch extension). | `haraka-suite` |
 | `[postgres] url` | `secret` | unset | `postgres://user:password@host:5432/db`: driver, notifier and search = postgres. | `haraka-suite` |
-| `[postgres] schema` | `string` | `haraka_store` |  | `haraka-suite` |
+| `[postgres] schema` | `string` | `haraka_store` | Postgres schema of the mail store tables. | `haraka-suite` |
 | `[postgres] pool_max` | `int` | `10` | Mail store connections per process. | `haraka-suite` |
 | `[postgres] channel` | `string` | `haraka_store` | The LISTEN/NOTIFY channel of notifier = postgres. | `haraka-suite` |
-| `[s3] endpoint` | `string` | unset |  | `haraka-suite` |
-| `[s3] bucket` | `string` | unset |  | `haraka-suite` |
-| `[s3] region` | `string` | `us-east-1` |  | `haraka-suite` |
-| `[s3] access_key_id` | `string` | unset |  | `haraka-suite` |
-| `[s3] secret_access_key` | `secret` | unset |  | `haraka-suite` |
-| `[s3] session_token` | `secret` | unset |  | `haraka-suite` |
-| `[s3] prefix` | `string` | empty |  | `haraka-suite` |
-| `[s3] force_path_style` | `bool` | `false` |  | `haraka-suite` |
+| `[s3] endpoint` | `string` | unset | S3 endpoint URL (`blob = s3`). | `haraka-suite` |
+| `[s3] bucket` | `string` | unset | S3 bucket. | `haraka-suite` |
+| `[s3] region` | `string` | `us-east-1` | S3 region. | `haraka-suite` |
+| `[s3] access_key_id` | `string` | unset | S3 access key; unset: the AWS default credential chain. | `haraka-suite` |
+| `[s3] secret_access_key` | `secret` | unset | S3 secret key. | `haraka-suite` |
+| `[s3] session_token` | `secret` | unset | S3 session token of temporary credentials. | `haraka-suite` |
+| `[s3] prefix` | `string` | empty | Key prefix in the bucket. | `haraka-suite` |
+| `[s3] force_path_style` | `bool` | `false` | `<endpoint>/<bucket>/<key>` URLs, which most S3-compatible servers other than AWS need. | `haraka-suite` |
 | `[s3] spool_dir` | `path` | unset | Writers spool messages above 1 MiB here (default: the OS temp dir). | `haraka-suite` |
-| `[main] driver` | `string` | `sqlite` |  | `@haraka/store` |
-| `[main] blob` | `string` | `fs` |  | `@haraka/store` |
-| `[main] search` | `string` | `fts5` |  | `@haraka/store` |
-| `[main] notifier` | `string` | `in-process` |  | `@haraka/store` |
-| `[main] max_message_size` | `bytes` | `50MB` |  | `@haraka/store` |
+| `[main] driver` | `string` | `sqlite` | Mail store: `sqlite`, `postgres`, `memory`, or a driver a plugin registered. | `@haraka/store` |
+| `[main] blob` | `string` | `fs` | Message bodies: `fs`, `pack`, `s3`, `memory`, or a registered driver. | `@haraka/store` |
+| `[main] search` | `string` | `fts5` | Full-text search: `fts5`, `fts5-inline`, `postgres`, `none`, or a registered driver. | `@haraka/store` |
+| `[main] notifier` | `string` | `in-process` | Change notification between processes: `in-process` or `postgres`. | `@haraka/store` |
+| `[main] max_message_size` | `bytes` | `50MB` | Largest message the store accepts (IMAP APPEND, JMAP upload, delivery). | `@haraka/store` |
 | `[main] fsync` | `bool` | `true` | False: the mail store syncs nothing (store-sqlite `synchronous = OFF`, blob-fs and blob-pack without fsync). A process crash loses nothing; a power loss or kernel crash can lose recently stored mail. | `@haraka/store` |
 | `[processes] count` | `int` | `2` | store-sqlite only. One process measured ≥4,000 msg/s; the second spreads accounts. | `@haraka/store` |
-| `[processes] socket_dir` | `path` | unset |  | `@haraka/store` |
+| `[processes] socket_dir` | `path` | unset | The store processes' unix sockets; default `sockets` beside `[sqlite] dir`. | `@haraka/store` |
 | `[limits] page_size` | `int` | `500` | Rows per driver statement and per STORE page. | `@haraka/store` |
 | `[limits] group_commit_window` | `duration` | `2ms` | store-sqlite: the longest a commit group waits for more calls. | `@haraka/store` |
 | `[sharing] enabled` | `bool` | `true` | False: every protocol sees only the actor's own account, as before sharing. | `@haraka/store` |
@@ -436,11 +436,11 @@ Keys from [`storeShape`](../../../packages/kernel/suite/src/store-service.ts), [
 | `[sharing] freebusy` | `tenant` \| `none` | `tenant` | `tenant`: a new account's calendar template gives `anyone` free/busy. | `@haraka/store` |
 | `[sharing] directory_book` | `bool` | `true` | The read-only company address book. | `@haraka/store` |
 | `[defaults] mailboxes` | `list` | `INBOX,Sent,Drafts,Trash,Junk,Archive` | Created with each new account; Sent, Drafts, Trash, Junk and Archive get their RFC 6154 special use. | `@haraka/store` |
-| `[pack] dir` | `path` | `blobs-pack` |  | `@haraka/blob-pack` |
-| `[pack] segment_size` | `bytes` | `64MB` |  | `@haraka/blob-pack` |
-| `[pack] spool_size` | `bytes` | `1MB` |  | `@haraka/blob-pack` |
-| `[pack] batch_size` | `bytes` | `16MB` |  | `@haraka/blob-pack` |
-| `[pack] compact_below` | `number` (≥ 0, ≤ 1) | `0.5` |  | `@haraka/blob-pack` |
+| `[pack] dir` | `path` | `blobs-pack` | The segment files and index, relative to the install root. | `@haraka/blob-pack` |
+| `[pack] segment_size` | `bytes` | `64MB` | A segment file is sealed at this size. | `@haraka/blob-pack` |
+| `[pack] spool_size` | `bytes` | `1MB` | A writer holds a blob this large in memory, then spools it to `<dir>/tmp`. | `@haraka/blob-pack` |
+| `[pack] batch_size` | `bytes` | `16MB` | Bytes written per fsync batch (group commit). | `@haraka/blob-pack` |
+| `[pack] compact_below` | `number` (≥ 0, ≤ 1) | `0.5` | A sealed segment whose live share falls below this is compacted. | `@haraka/blob-pack` |
 
 Also read without a schema (`haraka-suite`): `[<driver>]`: the options of a store driver a plugin registers, by its name.
 
@@ -456,16 +456,16 @@ Keys from [`listsSchema`](../../../packages/kernel/suite/src/lists-service.ts).
 | --- | --- | --- | --- |
 | `[main] url` | `url` | unset | The HTTPS origin of the one-click unsubscribe and confirmation pages; `https://<me>` when unset. |
 | `[main] bounce_limit` | `int` (≥ 1) | `3` | Hard bounces within `bounce_window` that disable a member. |
-| `[main] bounce_window` | `duration` | `30d` |  |
+| `[main] bounce_window` | `duration` | `30d` | The window `bounce_limit` counts hard bounces in. |
 | `[main] max_held` | `int` (≥ 0) | `1000` | Held posts per list; more are deferred. |
 | `[limits] per_ip` | `int` (≥ 0) | `10` | Per client IP (IPv6: per /64): the web client, or the SMTP client that sent the command. |
 | `[limits] per_address` | `int` (≥ 0) | `3` | Per address asked for (the form's address, the command's sender), over every list. |
-| `[limits] global` | `int` (≥ 0) | `200` |  |
-| `[limits] window` | `duration` | `1h` |  |
-| `[store] backend` | `sqlite` \| `postgres` | `sqlite` |  |
+| `[limits] global` | `int` (≥ 0) | `200` | Over all clients and addresses. |
+| `[limits] window` | `duration` | `1h` | The window the limits count in. |
+| `[store] backend` | `sqlite` \| `postgres` | `sqlite` | Where lists, members and held posts live. |
 | `[store] path` | `path` | `data/lists.sqlite` | SQLite file; a relative path is relative to the working directory. |
 | `[store] url` | `secret` | unset | Postgres connection string. |
-| `[store] schema` | `string` | `haraka_lists` |  |
+| `[store] schema` | `string` | `haraka_lists` | Postgres schema of the list tables. |
 
 ### `retention.ini`
 
@@ -478,7 +478,7 @@ Keys from [`retentionConfigShape`](../../../packages/services/retention/src/conf
 | `[main] enabled` | `bool` | `false` | False: no hold is asked, no job runs, no API: the store behaves as without this package. |
 | `[main] interval` | `duration` | `24h` | Time between scheduled runs, counted from the last run of any node. |
 | `[archive] store` | `fs` \| `s3` | `fs` | `fs` (`dir`, under the install root) or `s3` (store.ini `[s3]` endpoint and credentials). |
-| `[archive] dir` | `string` | `store/archive` |  |
+| `[archive] dir` | `string` | `store/archive` | `fs`: the archive directory, relative to the install root. |
 | `[archive] bucket` | `string` | unset | s3: the bucket; default store.ini `[s3] bucket`. |
 | `[archive] prefix` | `string` | `retention/` | s3: the key prefix, empty or ending in `/`. |
 | `[hold] refresh` | `duration` | `10s` | How long a process trusts the holds it read; a hold set on another node applies within this. |
@@ -495,31 +495,31 @@ Keys from [`bulkEventsShape`](../../../plugins/bulk-events/src/config.ts).
 | `[main] types` | `list` | `queued,delivered,deferred,bounced,expired,dsn,fbl` | The event types exported. |
 | `[main] dir` | `path` | `queue/events` | The export log; each process writes `<dir>/<worker>`. Relative to the install root. |
 | `[main] max_bytes` | `bytes` | `1GiB` | The log's size cap; past it new events are dropped and counted (`haraka_events_dropped_total`). |
-| `[main] segment_bytes` | `bytes` | `16MiB` |  |
+| `[main] segment_bytes` | `bytes` | `16MiB` | The export log is written in segment files of this size. |
 | `[main] fsync` | `bool` | `true` | Off: a power loss can lose events written since the last write-back (a process crash cannot). |
 | `[main] fsync_interval` | `duration` | `1s` | Every worker fsyncs its own log this often, so the cost grows with `smtp.ini nodes`. An event waits about `batch_wait` in the log before a sink holds it anyway. |
-| `[main] batch_max` | `int` (≥ 1, ≤ 100000) | `500` |  |
-| `[main] batch_bytes` | `bytes` | `1MiB` |  |
-| `[main] batch_wait` | `duration` | `1s` |  |
-| `[main] retry_min` | `duration` | `1s` |  |
-| `[main] retry_max` | `duration` | `5m` |  |
+| `[main] batch_max` | `int` (≥ 1, ≤ 100000) | `500` | Events per sink batch. |
+| `[main] batch_bytes` | `bytes` | `1MiB` | Bytes per sink batch. |
+| `[main] batch_wait` | `duration` | `1s` | A batch is sent once its first event waited this long. |
+| `[main] retry_min` | `duration` | `1s` | First delay before a failed batch is sent again; it doubles per failure, with jitter. |
+| `[main] retry_max` | `duration` | `5m` | Longest delay between retries of a failed batch. |
 | `[main] modules` | `list` | empty | npm modules exporting `createSink(ctx)`, a third-party sink each (Kafka, ClickHouse). |
 | `[webhook] url` | `url` | unset | An https URL; unset: no webhook sink. |
 | `[webhook] secret` | `secret` | unset | The key of the `X-Haraka-Signature` HMAC; unset: unsigned. |
-| `[webhook] timeout` | `duration` | `30s` |  |
+| `[webhook] timeout` | `duration` | `30s` | One POST may take this long. |
 | `[webhook] allow` | `list` | empty | CIDRs reachable although not public (a collector on the LAN); everything else must be a public address. |
 | `[webhook] gzip` | `bool` | `false` | The body goes gzipped (`Content-Encoding: gzip`); the receiver must accept it. |
 | `[s3] bucket` | `string` | unset | Unset: no S3 sink. |
-| `[s3] endpoint` | `url` | unset |  |
-| `[s3] region` | `string` | `us-east-1` |  |
-| `[s3] access_key_id` | `secret` | unset |  |
-| `[s3] secret_access_key` | `secret` | unset |  |
-| `[s3] session_token` | `secret` | unset |  |
-| `[s3] prefix` | `string` | `events/` |  |
-| `[s3] force_path_style` | `bool` | `false` |  |
+| `[s3] endpoint` | `url` | unset | S3 endpoint URL; unset: AWS. |
+| `[s3] region` | `string` | `us-east-1` | S3 region. |
+| `[s3] access_key_id` | `secret` | unset | S3 access key; unset: the AWS default credential chain. |
+| `[s3] secret_access_key` | `secret` | unset | S3 secret key. |
+| `[s3] session_token` | `secret` | unset | S3 session token of temporary credentials. |
+| `[s3] prefix` | `string` | `events/` | Key prefix of the objects. |
+| `[s3] force_path_style` | `bool` | `false` | `<endpoint>/<bucket>/<key>` URLs, which most S3-compatible servers other than AWS need. |
 | `[s3] gzip` | `bool` | `true` | Objects are gzipped: `.ndjson.gz`, `Content-Encoding: gzip`. |
 | `[file] path` | `path` | unset | An NDJSON file, relative to the install root; unset: no file sink. |
-| `[file] rotate_bytes` | `bytes` | `100MiB` |  |
+| `[file] rotate_bytes` | `bytes` | `100MiB` | The file is rotated at this size. |
 | `[file] gzip` | `bool` | `false` | A rotated file is compressed to `<path>.<epoch ms>.gz`. |
 
 ### `bulk-inject.ini`
@@ -540,10 +540,10 @@ Keys from [`bulkInjectSchema`](../../../plugins/bulk-inject/src/config.ts).
 | `[main] pool_header` | `string` | unset | The header outbound picks the egress pool by: shaping `pool_selection.header`. Unset: requests name no pool. |
 | `[main] template_iterations` | `int` (≥ 1) | `10000` | `#each` turns one render may take, over every loop. |
 | `[main] template_depth` | `int` (≥ 1, ≤ 256) | `32` | Block nesting a template may use. |
-| `[store] backend` | `sqlite` \| `postgres` | `sqlite` |  |
+| `[store] backend` | `sqlite` \| `postgres` | `sqlite` | Where idempotency keys and rate counters live. |
 | `[store] path` | `path` | `data/bulk-inject.sqlite` | A relative path is relative to the install root. |
-| `[store] url` | `secret` | unset |  |
-| `[store] schema` | `string` | `haraka_bulk_inject` |  |
+| `[store] url` | `secret` | unset | Postgres connection string (`backend = postgres`). |
+| `[store] schema` | `string` | `haraka_bulk_inject` | Postgres schema of the tables. |
 
 Also read without a schema (`haraka-suite`): `[token:<name>]`: one API token each, with `secret_sha256`, `tenant`, `domains`, `pools`, `rate`; read on each request.
 
@@ -559,41 +559,41 @@ Keys from [`imapConfigShape`](../../../packages/protocols/imap/src/config.ts).
 | --- | --- | --- | --- |
 | `[main] rev2` | `bool` | `true` | Advertise IMAP4rev2 next to IMAP4rev1. |
 | `[main] login_requires_tls` | `bool` | `true` | LOGINDISABLED until TLS (06 M16). |
-| `[main] greeting` | `string` | `Haraka IMAP ready` |  |
+| `[main] greeting` | `string` | `Haraka IMAP ready` | The text of the `* OK` greeting. |
 | `[main] jmap_url` | `string` | unset | RFC 9698 JMAPACCESS: the JMAP session URL (`https://mail.example.com/.well-known/jmap`); unset hides it. |
 | `[main] sieve_url` | `string` | unset | RFC 6785 §3.1 IMAPSIEVE capability URL (`sieve://host[:port]`); unset defaults to `sieve://<hostname>`. |
-| `[listener] imap` | `string` | `[::]:143` |  |
-| `[listener] imaps` | `string` | `[::]:993` |  |
-| `[namespace] other` | `string` | `Other Users` |  |
-| `[namespace] shared` | `string` | `Shared Folders` |  |
-| `[limits] max_line` | `bytes` | `64KB` |  |
-| `[limits] max_non_sync_literal` | `bytes` | `4096` |  |
-| `[limits] append_limit` | `bytes` | `50MB` |  |
-| `[limits] max_literals` | `int` | `64` |  |
-| `[limits] max_nesting` | `int` | `32` |  |
-| `[limits] max_sequence_ranges` | `int` | `10000` |  |
-| `[limits] max_search_keys` | `int` | `1000` |  |
-| `[limits] sessions_per_account` | `int` | `50` |  |
-| `[limits] sessions_per_ip` | `int` | `20` |  |
-| `[limits] step_budget` | `duration` | `5ms` |  |
-| `[limits] stream_threshold` | `bytes` | `256KB` |  |
-| `[timeouts] pre_auth` | `duration` | `60s` |  |
+| `[listener] imap` | `string` | `[::]:143` | STARTTLS listener, `[address]:port`; a bracketed comma-separated list binds each address. |
+| `[listener] imaps` | `string` | `[::]:993` | Implicit TLS listener (RFC 8314). |
+| `[namespace] other` | `string` | `Other Users` | Prefix of other users' mailboxes. |
+| `[namespace] shared` | `string` | `Shared Folders` | Prefix of shared mailboxes. |
+| `[limits] max_line` | `bytes` | `64KB` | Longest command line. Not read yet: the built-in default applies. |
+| `[limits] max_non_sync_literal` | `bytes` | `4096` | Largest non-synchronizing literal (LITERAL-). Not read yet: the built-in default applies. |
+| `[limits] append_limit` | `bytes` | `50MB` | Largest message APPEND takes (the APPENDLIMIT capability). |
+| `[limits] max_literals` | `int` | `64` | Literals per command. Not read yet: the built-in default applies. |
+| `[limits] max_nesting` | `int` | `32` | Parenthesis nesting depth of a command. Not read yet: the built-in default applies. |
+| `[limits] max_sequence_ranges` | `int` | `10000` | Ranges in one sequence set. Not read yet: the built-in default applies. |
+| `[limits] max_search_keys` | `int` | `1000` | Keys in one SEARCH. Not read yet: the built-in default applies. |
+| `[limits] sessions_per_account` | `int` | `50` | Open sessions per account. |
+| `[limits] sessions_per_ip` | `int` | `20` | Open sessions per client address. |
+| `[limits] step_budget` | `duration` | `5ms` | Work one command does before it yields to other sessions. Not read yet: the built-in default applies. |
+| `[limits] stream_threshold` | `bytes` | `256KB` | Literals larger than this are streamed instead of buffered. Not read yet: the built-in default applies. |
+| `[timeouts] pre_auth` | `duration` | `60s` | A session not authenticated within this is closed. |
 | `[timeouts] auth_idle` | `duration` | `30m` | RFC 9051 §5.4: at least 30 minutes. |
-| `[timeouts] idle` | `duration` | `30m` |  |
+| `[timeouts] idle` | `duration` | `30m` | Idle time before an authenticated session is closed. Not read yet: `auth_idle` applies. |
 | `[extensions] compress` | `bool` | `true` | COMPRESS=DEFLATE is on by default. |
-| `[extensions] condstore` | `bool` | `true` |  |
-| `[extensions] qresync` | `bool` | `true` |  |
-| `[extensions] sort` | `bool` | `true` |  |
-| `[extensions] thread` | `bool` | `true` |  |
-| `[extensions] acl` | `bool` | `true` |  |
-| `[extensions] metadata` | `bool` | `true` |  |
-| `[extensions] notify` | `bool` | `true` |  |
-| `[extensions] catenate` | `bool` | `true` |  |
+| `[extensions] condstore` | `bool` | `true` | CONDSTORE (RFC 7162). |
+| `[extensions] qresync` | `bool` | `true` | QRESYNC (RFC 7162). |
+| `[extensions] sort` | `bool` | `true` | SORT (RFC 5256). |
+| `[extensions] thread` | `bool` | `true` | THREAD (RFC 5256). |
+| `[extensions] acl` | `bool` | `true` | ACL (RFC 4314). |
+| `[extensions] metadata` | `bool` | `true` | METADATA (RFC 5464). |
+| `[extensions] notify` | `bool` | `true` | NOTIFY (RFC 5465). |
+| `[extensions] catenate` | `bool` | `true` | CATENATE (RFC 4469). |
 | `[extensions] urlauth` | `bool` | `false` | Off by default: URLAUTH only serves BURL, which Haraka does not implement; less to attack. |
-| `[extensions] multisearch` | `bool` | `true` |  |
-| `[extensions] uidonly` | `bool` | `false` |  |
-| `[extensions] uidbatches` | `bool` | `true` |  |
-| `[extensions] disabled` | `list` | empty |  |
+| `[extensions] multisearch` | `bool` | `true` | MULTISEARCH (RFC 7377). |
+| `[extensions] uidonly` | `bool` | `false` | UIDONLY (RFC 9586). |
+| `[extensions] uidbatches` | `bool` | `true` | UIDBATCHES. |
+| `[extensions] disabled` | `list` | empty | Capabilities never advertised. |
 
 ### `pop3.ini`
 
@@ -603,21 +603,21 @@ Keys from [`pop3ConfigShape`](../../../packages/protocols/pop3/src/config.ts).
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `[main] greeting` | `string` | `Haraka POP3 ready` |  |
+| `[main] greeting` | `string` | `Haraka POP3 ready` | The text of the `+OK` greeting. |
 | `[main] implementation` | `string` | `Haraka` | The `IMPLEMENTATION` CAPA line (RFC 2449 §6.9); empty hides it. |
 | `[main] hostname` | `string` | unset | The SASL host name; unset is the OS host name. |
 | `[main] login_requires_tls` | `bool` | `true` | USER/PASS and PLAIN/LOGIN only after TLS (RFC 2595 §2.2, 06 M16), as IMAP's LOGINDISABLED. |
 | `[main] stls` | `bool` | `true` | Offer STLS on the plaintext listener. |
 | `[main] retr_sets_seen` | `bool` | `true` | RETR marks the message `\Seen` in the store, as IMAP FETCH BODY[] does. |
 | `[main] exclusive` | `bool` | `false` | One POP3 session per account at a time; a second login gets `-ERR [IN-USE]` (RFC 2449 §8.1.1). |
-| `[listener] pop3` | `string` | `[::]:110` |  |
-| `[listener] pop3s` | `string` | `[::]:995` |  |
+| `[listener] pop3` | `string` | `[::]:110` | Plaintext listener (STLS), `[address]:port`. |
+| `[listener] pop3s` | `string` | `[::]:995` | Implicit TLS listener (RFC 8314). |
 | `[limits] max_line` | `bytes` | `1KB` | RFC 2449 §4: 255 octets; real clients send longer USER/PASS lines. |
-| `[limits] max_auth_line` | `bytes` | `16KB` |  |
-| `[limits] max_bad_commands` | `int` | `10` |  |
-| `[limits] max_auth_failures` | `int` | `3` |  |
+| `[limits] max_auth_line` | `bytes` | `16KB` | Longest SASL response line. |
+| `[limits] max_bad_commands` | `int` | `10` | Unknown or invalid commands before the session is closed. |
+| `[limits] max_auth_failures` | `int` | `3` | Failed logins before the session is closed. |
 | `[limits] sessions_per_ip` | `int` | `20` | 0 = unlimited. |
-| `[timeouts] pre_auth` | `duration` | `60s` |  |
+| `[timeouts] pre_auth` | `duration` | `60s` | A session not authenticated within this is closed. |
 | `[timeouts] autologout` | `duration` | `10m` | RFC 1939 §3: the autologout timer is at least 10 minutes; lower values are raised to that. |
 
 ### `jmap.ini`
@@ -633,20 +633,20 @@ Keys from [`jmapConfigShape`](../../../packages/protocols/jmap/src/config.ts).
 | `[main] public_url` | `string` | empty | Absolute base URL clients reach (`https://mail.example.com`); empty = taken from each request. |
 | `[main] hostname` | `string` | `localhost` | Hostname for generated Message-IDs. |
 | `[main] allow_insecure` | `bool` | `false` | Allow credentials over plain http (development only). |
-| `[limits] max_size_upload` | `bytes` | `50MB` |  |
-| `[limits] max_concurrent_upload` | `int` | `4` |  |
-| `[limits] max_size_request` | `bytes` | `10MB` |  |
-| `[limits] max_concurrent_requests` | `int` | `4` |  |
-| `[limits] max_calls_in_request` | `int` | `32` |  |
-| `[limits] max_objects_in_get` | `int` | `500` |  |
-| `[limits] max_objects_in_set` | `int` | `500` |  |
+| `[limits] max_size_upload` | `bytes` | `50MB` | maxSizeUpload: the largest blob upload. |
+| `[limits] max_concurrent_upload` | `int` | `4` | maxConcurrentUpload per account. |
+| `[limits] max_size_request` | `bytes` | `10MB` | maxSizeRequest: the largest API request body. |
+| `[limits] max_concurrent_requests` | `int` | `4` | maxConcurrentRequests per account. |
+| `[limits] max_calls_in_request` | `int` | `32` | maxCallsInRequest: method calls per request. |
+| `[limits] max_objects_in_get` | `int` | `500` | maxObjectsInGet: ids per /get. |
+| `[limits] max_objects_in_set` | `int` | `500` | maxObjectsInSet: creates, updates and destroys per /set. |
 | `[limits] account_idle` | `duration` | `10m` | Idle accounts are dropped from memory after this. |
-| `[calendars] enabled` | `bool` | `true` |  |
+| `[calendars] enabled` | `bool` | `true` | Offer the JMAP calendars capability. |
 | `[push] max_ping` | `int` | `300` | Seconds between EventSource pings the server sends when the client asks for none. |
 | `[push] max_subscription_age` | `duration` | `7d` | PushSubscription lifetime cap (RFC 8620 §7.2). |
 | `[push] vapid_public_key` | `string` | empty | VAPID (RFC 8292, RFC 9749) P-256 key pair, base64url raw. Empty = a new pair at every start. |
-| `[push] vapid_private_key` | `secret` | unset |  |
-| `[push] vapid_subject` | `string` | `mailto:postmaster@localhost` |  |
+| `[push] vapid_private_key` | `secret` | unset | The private half of the VAPID key pair. |
+| `[push] vapid_subject` | `string` | `mailto:postmaster@localhost` | VAPID `sub` claim: a `mailto:` or `https:` contact for push services. |
 | `[push] allow_http_push` | `bool` | `false` | Push endpoints over plain http (tests and private push services only). |
 | `[push] allow` | `list` | empty | CIDRs a push endpoint may resolve to although not public (a private push relay); empty: public addresses only. |
 
@@ -660,16 +660,16 @@ Keys from [`managesieveConfigShape`](../../../packages/protocols/managesieve/src
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `[main] implementation` | `string` | `Haraka` |  |
+| `[main] implementation` | `string` | `Haraka` | The IMPLEMENTATION capability. |
 | `[main] max_line` | `bytes` | `8KB` | Octets of one command line, literals not counted. |
 | `[main] max_auth_failures` | `int` | `3` | Failed AUTHENTICATE commands before BYE. |
 | `[main] auth_idle` | `duration` | `30m` | RFC 5804 §1.2: at least 30 minutes once authenticated. Before that the listener's idle timeout applies. |
 | `[main] max_pipelined` | `int` | `64` | Unanswered pipelined commands before the server stops reading. |
 | `[main] max_redirects` | `int` | `4` | The MAXREDIRECTS capability; keep it equal to the delivery runner's limit. |
 | `[main] extensions` | `list` | empty | The SIEVE capability; empty = every extension @haraka/sieve implements. |
-| `[scripts] max_size` | `bytes` | `256KB` |  |
-| `[scripts] max_scripts` | `int` | `64` |  |
-| `[scripts] max_name` | `int` | `512` |  |
+| `[scripts] max_size` | `bytes` | `256KB` | Largest script. |
+| `[scripts] max_scripts` | `int` | `64` | Scripts per account. |
+| `[scripts] max_name` | `int` | `512` | Longest script name, in octets. |
 
 ### `mcp.ini`
 
@@ -686,9 +686,9 @@ Keys from [`mcpConfigShape`](../../../packages/protocols/mcp/src/config.ts).
 | `[main] origins` | `list` | empty | Browser origins allowed to call /mcp besides this server's own (e.g. http://localhost:6274 for the MCP Inspector). |
 | `[main] state_secret` | `secret` | unset | HMAC key for multi-round-trip state (send confirmation); empty = a new key at each start. |
 | `[limits] calls_per_minute` | `int` | `60` | tools/call per token per minute; 0 = unlimited. |
-| `[limits] max_results` | `int` | `50` |  |
+| `[limits] max_results` | `int` | `50` | Items one tool call returns. |
 | `[limits] max_body_chars` | `int` | `20000` | Message bodies are cut at this many characters. |
-| `[limits] max_request` | `bytes` | `1MB` |  |
+| `[limits] max_request` | `bytes` | `1MB` | Largest request body. |
 | `[send] confirm` | `bool` | `true` | Ask the user to confirm recipients and subject before mail_send, when the client supports elicitation. |
 
 ### `dav.ini`
@@ -702,14 +702,14 @@ Keys from [`davConfigShape`](../../../packages/protocols/dav/src/config.ts).
 | `[main] allow_insecure` | `bool` | `false` | Basic credentials over plain http (development only). |
 | `[limits] max_resource_size` | `bytes` | `10MB` | CALDAV:/CARDDAV:max-resource-size. |
 | `[limits] max_collections` | `int` | `100` | Calendars plus address books per account. |
-| `[limits] max_objects_per_collection` | `int` | `100000` |  |
+| `[limits] max_objects_per_collection` | `int` | `100000` | Calendar objects or contacts per collection. |
 | `[limits] max_results` | `int` | `5000` | Responses per REPORT or sync-collection page; beyond it 507 DAV:number-of-matches-within-limits (RFC 6578 §3.6). |
 | `[limits] max_instances` | `int` | `10000` | Instances one expansion may produce (CALDAV expand, free-busy, JMAP expandRecurrences). |
 | `[index] past` | `duration` | `730d` | The instance index window around now; outside it time-range queries re-check with the expander. |
-| `[index] future` | `duration` | `730d` |  |
-| `[calendar] default_name` | `string` | `Calendar` |  |
+| `[index] future` | `duration` | `730d` | How far ahead of now the instance index reaches. |
+| `[calendar] default_name` | `string` | `Calendar` | Name of the calendar a new account gets. |
 | `[calendar] default_timezone` | `string` | empty | IANA zone for the default calendar and floating times; empty = UTC. |
-| `[addressbook] default_name` | `string` | `Contacts` |  |
+| `[addressbook] default_name` | `string` | `Contacts` | Name of the address book a new account gets. |
 | `[scheduling] imip` | `bool` | `true` | Send iTIP by mail (RFC 6047) for external attendees and organizers. |
 | `[scheduling] inbound` | `off` \| `updates` \| `all` | `updates` | Incoming iTIP mail: `updates` applies REPLY/CANCEL/REQUEST to events already in a calendar and leaves new invitations for the user; `all` also adds new invitations as needs-action; `off` applies nothing. |
 | `[scheduling] require_aligned` | `bool` | `true` | Apply incoming iTIP only from mail whose From is DMARC/DKIM-aligned (RFC 6047 §5). |
@@ -737,51 +737,51 @@ Keys from [`authConfigShape`](../../../packages/services/auth/src/config.ts).
 | `[main] totp_blocks_passwords` | `bool` | `true` | An account with TOTP enrolled uses app passwords for IMAP/SMTP/POP3. |
 | `[main] impersonation` | `bool` | `false` | A SASL PLAIN authzid may name another user on IMAP, POP3 and ManageSieve: operators any user, a tenant-admin its tenant's users (mailbox migration with imapsync). Never SMTP. |
 | `[main] server_secret` | `secret` | unset | Keys SCRAM decoy salts for unknown users; generated and kept in the KV store when unset. |
-| `[main] scram_iterations` | `int` (≥ 4096) | `16384` |  |
+| `[main] scram_iterations` | `int` (≥ 4096) | `16384` | PBKDF2 iterations of new SCRAM credentials. |
 | `[main] scrypt_cost` | `int` (≥ 10, ≤ 20) | `15` | log2 of scrypt's N for new password hashes. |
 | `[main] separators` | `string` | `+` | RFC 5233 subaddress separators. |
-| `[directory] backend` | `sqlite` \| `postgres` \| `ldap` | `sqlite` |  |
+| `[directory] backend` | `sqlite` \| `postgres` \| `ldap` | `sqlite` | Where users, domains and aliases live; `ldap` is read-only. |
 | `[directory] path` | `path` | `data/directory.sqlite` | SQLite file; a relative path is relative to the working directory. |
 | `[directory] url` | `secret` | unset | Postgres connection string. |
-| `[directory] schema` | `string` | `haraka_directory` |  |
-| `[ldap] url` | `url` | unset |  |
-| `[ldap] start_tls` | `bool` | `false` |  |
+| `[directory] schema` | `string` | `haraka_directory` | Postgres schema of the directory tables. |
+| `[ldap] url` | `url` | unset | `ldap://` or `ldaps://` server URL. |
+| `[ldap] start_tls` | `bool` | `false` | StartTLS on an `ldap://` connection. |
 | `[ldap] ca` | `path` | unset | PEM CA bundle for ldaps/StartTLS; unset = the system CAs. |
-| `[ldap] bind_dn` | `string` | unset |  |
-| `[ldap] bind_password` | `secret` | unset |  |
-| `[ldap] base_dn` | `string` | unset |  |
+| `[ldap] bind_dn` | `string` | unset | The read-only service account searches run as. |
+| `[ldap] bind_password` | `secret` | unset | The service account's password. |
+| `[ldap] base_dn` | `string` | unset | Searches start here. |
 | `[ldap] domains` | `list` | empty | `example.com`, or `example.com:postmaster` for a catch-all. |
-| `[ldap] user_filter` | `string` | unset |  |
-| `[ldap] address_filter` | `string` | unset |  |
-| `[ldap] group_filter` | `string` | unset |  |
-| `[ldap] principal_filter` | `string` | unset |  |
+| `[ldap] user_filter` | `string` | unset | Finds a user by login; `{login}` is the escaped, lower-cased login. Unset: `uid` or `mail` of an inetOrgPerson. |
+| `[ldap] address_filter` | `string` | unset | Finds the user or group holding an address; `{address}` is the escaped, lower-cased address. |
+| `[ldap] group_filter` | `string` | unset | Finds the groups an entry is a member of; `{dn}` is the escaped member DN. |
+| `[ldap] principal_filter` | `string` | unset | Entries that are users or groups; an id, a member DN or a password check reaches only these. |
 | `[ldap] disabled_filter` | `string` | unset | `none` turns the disabled check off. |
-| `[ldap] email_attributes` | `list` | empty |  |
-| `[ldap] timeout` | `duration` | `5s` |  |
-| `[ldap] cache_ttl` | `duration` | `60s` |  |
-| `[kv] backend` | `auto` \| `sql` \| `memory` \| `redis` | `auto` |  |
-| `[kv] redis_url` | `secret` | unset |  |
+| `[ldap] email_attributes` | `list` | empty | Attributes holding the addresses; unset: `mail`, `mailAlternateAddress`. |
+| `[ldap] timeout` | `duration` | `5s` | Per operation and per TCP connect. |
+| `[ldap] cache_ttl` | `duration` | `60s` | Lookups are reused this long; password checks never are. |
+| `[kv] backend` | `auto` \| `sql` \| `memory` \| `redis` | `auto` | `redis` needs `redis_url`. |
+| `[kv] redis_url` | `secret` | unset | `redis://` URL (`backend = redis`). |
 | `[oidc] issuer` | `url` | unset | OAUTHBEARER/XOAUTH2 and Bearer JWTs from this issuer; unset = off. |
 | `[oidc] audience` | `list` | empty | Required with `issuer`: the `aud` values of tokens meant for this server. |
-| `[oidc] jwks_uri` | `url` | unset |  |
-| `[oidc] username_claim` | `string` | `email` |  |
-| `[oidc] required_scope` | `string` | unset |  |
-| `[web] cookie_name` | `string` | `__Host-haraka_session` |  |
+| `[oidc] jwks_uri` | `url` | unset | The issuer's signing keys; unset: from its discovery document. |
+| `[oidc] username_claim` | `string` | `email` | The token claim that names the user. |
+| `[oidc] required_scope` | `string` | unset | A scope every accepted token must carry. |
+| `[web] cookie_name` | `string` | `__Host-haraka_session` | Name of the session cookie. |
 | `[web] idle` | `duration` | `8h` | A session ends after this long unused, and this long after login in any case. |
-| `[web] absolute` | `duration` | `30d` |  |
-| `[web] allow_basic` | `bool` | `true` |  |
+| `[web] absolute` | `duration` | `30d` | A session ends this long after login. |
+| `[web] allow_basic` | `bool` | `true` | HTTP Basic (an app password) on the web APIs. |
 | `[web] origins` | `list` | empty | Extra origins allowed to send cookie-authenticated writes (the webmail's, if on another origin). |
-| `[web] issuer` | `string` | `Haraka` |  |
-| `[web] min_password_length` | `int` (≥ 1) | `8` |  |
+| `[web] issuer` | `string` | `Haraka` | The name authenticator apps (TOTP) and passkeys (WebAuthn relying party) show. |
+| `[web] min_password_length` | `int` (≥ 1) | `8` | Shortest password a user may set. |
 | `[web] rp_id` | `host` | unset | WebAuthn relying party id (a registrable domain suffix of the web host); unset = the request's host. |
-| `[oauth] enabled` | `bool` | `true` |  |
+| `[oauth] enabled` | `bool` | `true` | Run the OAuth authorization server. |
 | `[oauth] issuer` | `string` | empty | Issuer URL (`https://mail.example.com`); empty = each request's origin. |
-| `[oauth] access_ttl` | `duration` | `1h` |  |
-| `[oauth] refresh_ttl` | `duration` | `30d` |  |
+| `[oauth] access_ttl` | `duration` | `1h` | Access token lifetime. |
+| `[oauth] refresh_ttl` | `duration` | `30d` | Refresh token lifetime. |
 | `[oauth] dynamic_registration` | `bool` | `true` | RFC 7591 registration (most MCP clients in 2026 still use it). |
 | `[oauth] client_metadata_documents` | `bool` | `true` | Client ID metadata documents: an https client_id is fetched from the web. |
-| `[bootstrap] operator` | `email` | unset |  |
-| `[bootstrap] password` | `secret` | unset |  |
+| `[bootstrap] operator` | `email` | unset | Login of the operator created on first start. |
+| `[bootstrap] password` | `secret` | unset | The operator's password. |
 | `[bootstrap] accounts` | `path` | unset | JSON `{ domains: [...], accounts: [{ login, password, aliases?, roles? }] }`, imported into an empty directory. |
 
 ### `ban.ini`
@@ -792,15 +792,15 @@ Keys from [`banConfigShape`](../../../plugins/ban/src/config.ts).
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `[main] enabled` | `bool` | `true` |  |
+| `[main] enabled` | `bool` | `true` | Count authentication failures and ban. |
 | `[main] ip_window` | `duration` | `10m` | Failures from one IP (IPv6: one /64) counted over this window. |
-| `[main] ip_threshold` | `int` (≥ 1) | `10` |  |
+| `[main] ip_threshold` | `int` (≥ 1) | `10` | Failures from one IP within `ip_window` that ban it. |
 | `[main] ban_duration` | `duration` | `15m` | The first ban; each repeat offence within `repeat_window` doubles it, up to `max_ban`. |
-| `[main] max_ban` | `duration` | `24h` |  |
-| `[main] repeat_window` | `duration` | `24h` |  |
-| `[main] account_window` | `duration` | `1h` |  |
-| `[main] account_threshold` | `int` (≥ 1) | `30` |  |
-| `[main] account_lock` | `duration` | `15m` |  |
+| `[main] max_ban` | `duration` | `24h` | The longest ban. |
+| `[main] repeat_window` | `duration` | `24h` | A ban within this of the last one is a repeat offence. |
+| `[main] account_window` | `duration` | `1h` | Failures for one account counted over this window. |
+| `[main] account_threshold` | `int` (≥ 1) | `30` | Failures for one account within `account_window` that lock it. |
+| `[main] account_lock` | `duration` | `15m` | How long a locked account refuses logins. |
 | `[main] allowlist` | `list<cidr>` | `127.0.0.0/8,::1` | Never banned. |
 | `[main] key_prefix` | `string` | `ban:` | Namespaces the keys when several deployments share one Redis. |
 
@@ -812,9 +812,9 @@ Keys from [`adminConfigShape`](../../../packages/services/admin-ui/src/config.ts
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `[main] title` | `string` | `Haraka Admin` |  |
-| `[main] auth_url` | `string` | `/auth` |  |
-| `[main] api_url` | `string` | `/api/v1` |  |
+| `[main] title` | `string` | `Haraka Admin` | The app title. |
+| `[main] auth_url` | `string` | `/auth` | Where the sign-in endpoints live. |
+| `[main] api_url` | `string` | `/api/v1` | The admin API. |
 | `[main] webmail_url` | `string` | `/webmail/` | The webmail, linked from the header when it answers there; empty = no link. |
 | `[main] assets` | `string` | empty | The built app; empty = this package's `ui-dist`, built at start when missing. |
 | `[csp] connect` | `list` | empty | Extra `connect-src` origins, for an API on another origin. |
@@ -827,11 +827,11 @@ Keys from [`webmailConfigShape`](../../../packages/services/webmail/src/config.t
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `[main] title` | `string` | `Haraka Webmail` |  |
+| `[main] title` | `string` | `Haraka Webmail` | The app title. |
 | `[main] session_url` | `string` | `/.well-known/jmap` | The JMAP session resource (RFC 8620 §2.2). Another origin must also be listed in `[csp] connect`. |
 | `[main] auth_url` | `string` | `/auth` | Where the sign-in endpoints live (`POST <auth_url>/login`, `GET <auth_url>/session`, `POST <auth_url>/logout`). |
 | `[main] auth` | `cookie` \| `basic` | `cookie` | `cookie`: sign in through `auth_url`; `basic`: HTTP Basic straight to JMAP. |
-| `[main] undo_send` | `duration` (≥ 0, ≤ 60000) | `10s` |  |
+| `[main] undo_send` | `duration` (≥ 0, ≤ 60000) | `10s` | How long a sent message can still be recalled before it goes out; 0 turns undo off. |
 | `[main] admin_url` | `string` | `/admin/` | The admin UI, linked from the account menu for operators and tenant admins; empty = no link. |
 | `[main] assets` | `string` | empty | The built app; empty = this package's `ui-dist`, built at start when missing. |
 | `[csp] connect` | `list` | empty | Extra `connect-src` origins (a JMAP server on another origin). |
@@ -849,25 +849,25 @@ Keys from [`autoconfigConfigShape`](../../../packages/services/autoconfig/src/co
 | --- | --- | --- | --- |
 | `[main] host` | `string` | empty | The public host name clients connect to. |
 | `[main] name` | `string` | empty | Provider name shown by clients; empty = the mail domain. |
-| `[imap] enabled` | `bool` | `true` |  |
-| `[imap] host` | `string` | empty |  |
-| `[imap] port` | `int` | `993` |  |
-| `[imap] tls` | `implicit` \| `starttls` | `implicit` |  |
-| `[pop3] enabled` | `bool` | `false` |  |
-| `[pop3] host` | `string` | empty |  |
-| `[pop3] port` | `int` | `995` |  |
-| `[pop3] tls` | `implicit` \| `starttls` | `implicit` |  |
-| `[submission] enabled` | `bool` | `true` |  |
-| `[submission] host` | `string` | empty |  |
-| `[submission] port` | `int` | `465` |  |
-| `[submission] tls` | `implicit` \| `starttls` | `implicit` |  |
-| `[submission_starttls] enabled` | `bool` | `true` |  |
-| `[submission_starttls] port` | `int` | `587` |  |
-| `[jmap] enabled` | `bool` | `true` |  |
+| `[imap] enabled` | `bool` | `true` | Tell clients about IMAP. |
+| `[imap] host` | `string` | empty | IMAP host name; empty: `[main] host`. |
+| `[imap] port` | `int` | `993` | IMAP port. |
+| `[imap] tls` | `implicit` \| `starttls` | `implicit` | `implicit` (RFC 8314) or `starttls`. |
+| `[pop3] enabled` | `bool` | `false` | Tell clients about POP3. |
+| `[pop3] host` | `string` | empty | POP3 host name; empty: `[main] host`. |
+| `[pop3] port` | `int` | `995` | POP3 port. |
+| `[pop3] tls` | `implicit` \| `starttls` | `implicit` | `implicit` (RFC 8314) or `starttls`. |
+| `[submission] enabled` | `bool` | `true` | Tell clients about Submission. |
+| `[submission] host` | `string` | empty | Submission host name; empty: `[main] host`. |
+| `[submission] port` | `int` | `465` | Submission port. |
+| `[submission] tls` | `implicit` \| `starttls` | `implicit` | `implicit` (RFC 8314) or `starttls`. |
+| `[submission_starttls] enabled` | `bool` | `true` | Also offer STARTTLS submission. |
+| `[submission_starttls] port` | `int` | `587` | STARTTLS submission port. |
+| `[jmap] enabled` | `bool` | `true` | Tell clients about JMAP. |
 | `[jmap] url` | `string` | empty | The JMAP session resource; empty = `https://<host>/.well-known/jmap`. |
-| `[dav] enabled` | `bool` | `true` |  |
+| `[dav] enabled` | `bool` | `true` | Tell clients about CalDAV and CardDAV. |
 | `[dav] url` | `string` | empty | The CalDAV/CardDAV context path (RFC 6764 §5); empty = `https://<host>/dav/`. |
-| `[mta_sts] mode` | `none` \| `testing` \| `enforce` | `testing` |  |
+| `[mta_sts] mode` | `none` \| `testing` \| `enforce` | `testing` | The MTA-STS policy mode (RFC 8461) served for the domains. |
 | `[mta_sts] max_age` | `int` (≥ 86400, ≤ 31557600) | `604800` | Seconds (RFC 8461 §3.2: at most 31557600). |
 | `[mta_sts] mx` | `list` | empty | MX patterns; empty = the submission/IMAP host. |
 
@@ -881,30 +881,30 @@ Keys from [`onboardConfigShape`](../../../packages/services/onboard/src/config.t
 | --- | --- | --- | --- |
 | `[main] mx` | `list` | empty | Inbound MX host names, in preference order; empty = config/me. |
 | `[main] ipv4` | `list` | empty | This server's public addresses: SPF `ip4:`/`ip6:`, the mail host's A/AAAA and the PTR check. |
-| `[main] ipv6` | `list` | empty |  |
-| `[main] ttl` | `int` (≥ 60, ≤ 86400) | `3600` |  |
+| `[main] ipv6` | `list` | empty | IPv6 addresses, as `ipv4`. |
+| `[main] ttl` | `int` (≥ 60, ≤ 86400) | `3600` | TTL of the DNS records onboard proposes and publishes. |
 | `[main] report_address` | `string` | empty | Where DMARC and TLS-RPT aggregate reports go; empty = postmaster@<domain>. |
 | `[spf] all` | `-all` \| `~all` | `-all` | `-all` (fail) or `~all` (softfail) for everything not listed. |
 | `[spf] include` | `list` | empty | Other senders for the domain (`include:` targets). |
-| `[dmarc] policy` | `none` \| `quarantine` \| `reject` | `quarantine` |  |
+| `[dmarc] policy` | `none` \| `quarantine` \| `reject` | `quarantine` | The published DMARC `p=`. |
 | `[dmarc] adkim` | `r` \| `s` | `r` | `pct` is obsolete in DMARCbis (RFC 9989); only the policy, alignment and reports are published. |
-| `[dmarc] aspf` | `r` \| `s` | `r` |  |
-| `[dkim] algorithm` | `rsa-sha256` \| `ed25519-sha256` | `rsa-sha256` |  |
-| `[dkim] bits` | `int` (≥ 1024, ≤ 4096) | `2048` |  |
+| `[dmarc] aspf` | `r` \| `s` | `r` | SPF alignment: `r` relaxed, `s` strict. |
+| `[dkim] algorithm` | `rsa-sha256` \| `ed25519-sha256` | `rsa-sha256` | Algorithm of new DKIM keys. |
+| `[dkim] bits` | `int` (≥ 1024, ≤ 4096) | `2048` | RSA key size of new DKIM keys. |
 | `[dkim] dir` | `string` | empty | Key directory; empty = dkim_sign.ini `keys_dir` relative to the config directory. |
 | `[dkim] retire_after` | `duration` | `7d` | How long a replaced key's record stays published and the key cannot be deleted: mail signed before the switch may wait in a queue (outbound.ini `max_age`, 5 days) before a receiver verifies it. |
 | `[dane] enabled` | `bool` | `false` | Publish TLSA `3 1 1` for each MX host (RFC 7672). Needs DNSSEC on the zone. |
-| `[doctor] timeout` | `duration` | `5s` |  |
+| `[doctor] timeout` | `duration` | `5s` | Each DNS and network check of the doctor may take this long. |
 | `[doctor] port25_probe` | `string` | `gmail-smtp-in.l.google.com:25` | A public MX the doctor connects to on port 25, to tell whether outbound SMTP is blocked; empty = no probe. |
 | `[monitor] enabled` | `bool` | `true` | Run the doctor for every hosted domain on a schedule; the admin UI warns from the latest reports. |
 | `[monitor] interval` | `duration` (≥ 300000) | `1h` | Between checks of one domain, ± 10 % jitter; at least 5 minutes. |
 | `[publish] dir` | `string` | empty | Sealed DNS provider credentials and the ledger of published records; empty = `<config>/dns`. |
-| `[acme] enabled` | `bool` | `false` |  |
-| `[acme] directory_url` | `string` | `https://acme-v02.api.letsencrypt.org/directory` |  |
-| `[acme] email` | `string` | empty |  |
+| `[acme] enabled` | `bool` | `false` | Get and renew TLS certificates from an ACME CA (Let's Encrypt) for the mail hosts. |
+| `[acme] directory_url` | `string` | `https://acme-v02.api.letsencrypt.org/directory` | The ACME directory; the default is Let's Encrypt production. |
+| `[acme] email` | `string` | empty | Contact address of the ACME account; empty: none. |
 | `[acme] dir` | `string` | empty | Certificates and the account key; empty = `<config>/acme`. |
 | `[acme] listen` | `string` | empty | A standalone HTTP-01 responder (`0.0.0.0:80`) when the shared listener is not on port 80; empty = none. |
-| `[acme] renew_before_days` | `int` (≥ 1, ≤ 60) | `30` |  |
+| `[acme] renew_before_days` | `int` (≥ 1, ≤ 60) | `30` | Renew a certificate this many days before it expires. |
 
 ### `otel.ini`
 
@@ -928,9 +928,9 @@ Keys from [`suppressionShape`](../../../packages/services/suppression/src/servic
 | `[main] store` | `auto` \| `sqlite` \| `postgres` | `auto` | `auto`: Postgres when queue.ini `store = postgres` (with its `[postgres] url`), else SQLite. |
 | `[sqlite] path` | `path` | `data/suppression.sqlite` | Relative to the install root. |
 | `[postgres] url` | `secret` | unset | Unset: queue.ini `[postgres] url`. |
-| `[postgres] schema` | `string` | `haraka_suppression` |  |
+| `[postgres] schema` | `string` | `haraka_suppression` | Postgres schema of the suppression tables. |
 | `[bounce] threshold` | `int` (≥ 0) | `1` | Hard bounces of one address within `window` that suppress it; 0 turns bounce suppression off. |
-| `[bounce] window` | `duration` | `30d` |  |
+| `[bounce] window` | `duration` | `30d` | The window `threshold` counts hard bounces in. |
 | `[bounce] categories` | `list` | `invalid_recipient` | Bounce categories (`@haraka/outbound` README) of a 5xx reply that count. |
 | `[bounce] expire` | `duration` | `0` | How long a bounce entry lasts; 0: until removed. |
 | `[fbl] addresses` | `list` | empty | The feedback-loop addresses: the `fbl` plugin takes mail to them as ARF reports. |
@@ -1019,7 +1019,7 @@ Keys from [`junkConfigShape`](../../../plugins/mailauth/src/junk.ts).
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `[main] rules` | `list` | `dmarc.disposition=quarantine,rspamd.action=add_header,rspamd.action=rewrite_subject` | `check.finding=value` rules that file the message in Junk. |
-| `[main] mailbox` | `string` | `Junk` |  |
+| `[main] mailbox` | `string` | `Junk` | The mailbox a junk copy is filed in. |
 
 ### `rspamd.ini`
 
@@ -1032,7 +1032,7 @@ Keys from [`rspamdConfigShape`](../../../plugins/rspamd/src/rspamd.ts).
 | `[main] url` | `url` | `http://127.0.0.1:11333` | The normal worker (`/checkv2`). |
 | `[main] controller_url` | `url` | `http://127.0.0.1:11334` | The controller worker (`/learnspam`, `/learnham`). |
 | `[main] password` | `secret` | unset | The controller password, sent as the `Password` header. |
-| `[main] timeout` | `duration` | `30s` |  |
+| `[main] timeout` | `duration` | `30s` | One request to Rspamd may take this long. |
 | `[main] max_size` | `bytes` | `20MB` | Messages above this are not scanned (finding `action=skipped`). |
 | `[main] headers` | `bool` | `true` | Apply the `milter.add_headers` / `remove_headers` Rspamd returns (X-Spam, X-Rspamd-*). |
 | `[main] learn` | `bool` | `true` | Train from Junk moves (the store's `message_moved` hook). |
@@ -1046,9 +1046,9 @@ Keys from [`clamavConfigShape`](../../../plugins/clamav/src/clamav.ts).
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `[main] host` | `string` | `127.0.0.1` | clamd's TCP socket (`TCPSocket` in clamd.conf), or a unix socket path in `socket`. |
-| `[main] port` | `int` | `3310` |  |
-| `[main] socket` | `path` | unset |  |
-| `[main] timeout` | `duration` | `30s` |  |
+| `[main] port` | `int` | `3310` | clamd's TCP port. |
+| `[main] socket` | `path` | unset | clamd's unix socket (`LocalSocket`); set, it is used instead of `host` and `port`. |
+| `[main] timeout` | `duration` | `30s` | One scan may take this long. |
 | `[main] max_size` | `bytes` | `25MB` | clamd's `StreamMaxLength` (25 MB by default); a larger message is not scanned (`result=skipped`). |
 
 ### `external.ini`
@@ -1059,32 +1059,32 @@ Keys from [`milterSection`](../../../plugins/external/src/config.ts), [`policySe
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `[milter.<name>] socket` | `string` | required |  |
-| `[milter.<name>] stages` | `list` | `connect,ehlo,mail,rcpt,data` |  |
-| `[milter.<name>] timeout_ms` | `int` (≥ 1) | `10000` |  |
-| `[milter.<name>] on_error` | `tempfail` \| `continue` | `tempfail` |  |
-| `[policy.<name>] socket` | `string` | required |  |
-| `[policy.<name>] stage` | `mail` \| `rcpt` \| `data` | `rcpt` |  |
-| `[policy.<name>] timeout_ms` | `int` (≥ 1) | `10000` |  |
-| `[policy.<name>] on_error` | `tempfail` \| `continue` | `tempfail` |  |
-| `[mtahooks.<label>] discovery` | `string` | unset |  |
-| `[mtahooks.<label>] registration` | `string` | unset |  |
-| `[mtahooks.<label>] socket` | `string` | unset |  |
-| `[mtahooks.<label>] command` | `string` | unset |  |
-| `[mtahooks.<label>] allow_fs_read` | `list` | empty |  |
-| `[mtahooks.<label>] allow_fs_write` | `list` | empty |  |
-| `[mtahooks.<label>] restart` | `never` \| `on-failure` \| `always` | `on-failure` |  |
-| `[mtahooks.<label>] token` | `secret` | unset |  |
-| `[mtahooks.<label>] cert` | `string` | unset |  |
-| `[mtahooks.<label>] key` | `string` | unset |  |
-| `[mtahooks.<label>] ca` | `list` | empty |  |
-| `[mtahooks.<label>] allow_origins` | `list` | empty |  |
-| `[mtahooks.<label>] stages` | `list` | `data` |  |
-| `[mtahooks.<label>] properties` | `list` | `/session,/envelope,/message,/senderAuth` |  |
-| `[mtahooks.<label>] filter` | `string` | unset |  |
-| `[mtahooks.<label>] on_failure` | `continue` \| `tempfail` | `continue` |  |
-| `[mtahooks.<label>] timeout_ms` | `int` (≥ 1) | `5000` |  |
-| `[mtahooks.<label>] name` | `string` | unset |  |
+| `[milter.<name>] socket` | `string` | required | `inet:host:port`, `inet:port@host`, `inet6:…` or `unix:/path`. |
+| `[milter.<name>] stages` | `list` | `connect,ehlo,mail,rcpt,data` | Stages sent to the milter: `connect`, `ehlo`, `mail`, `rcpt`, `data`. |
+| `[milter.<name>] timeout_ms` | `int` (≥ 1) | `10000` | Per connect, command and end of message (re-armed by progress). |
+| `[milter.<name>] on_error` | `tempfail` \| `continue` | `tempfail` | A failed milter for the rest of the session: `tempfail` (451 4.7.1, 421 at connect) or `continue` (skipped). |
+| `[policy.<name>] socket` | `string` | required | `inet:host:port`, `inet:port@host`, `inet6:…` or `unix:/path`. |
+| `[policy.<name>] stage` | `mail` \| `rcpt` \| `data` | `rcpt` | Where the policy server is asked: MAIL, RCPT or DATA. |
+| `[policy.<name>] timeout_ms` | `int` (≥ 1) | `10000` | One query may take this long. |
+| `[policy.<name>] on_error` | `tempfail` \| `continue` | `tempfail` | An unreachable policy server: `tempfail` (451 4.3.5) or `continue`. |
+| `[mtahooks.<label>] discovery` | `string` | unset | HTTPS discovery URL (`/.well-known/mta-hooks`) of the scanner. |
+| `[mtahooks.<label>] registration` | `string` | unset | HTTPS registration URL, without discovery. |
+| `[mtahooks.<label>] socket` | `string` | unset | `unix:/path` of a scanner speaking NDJSON. |
+| `[mtahooks.<label>] command` | `string` | unset | A scanner Haraka starts itself under Node `--permission`. |
+| `[mtahooks.<label>] allow_fs_read` | `list` | empty | `command`: paths the scanner may read. |
+| `[mtahooks.<label>] allow_fs_write` | `list` | empty | `command`: paths the scanner may write. |
+| `[mtahooks.<label>] restart` | `never` \| `on-failure` \| `always` | `on-failure` | `command`: when Haraka restarts the scanner. |
+| `[mtahooks.<label>] token` | `secret` | unset | Bearer token for an HTTPS scanner. |
+| `[mtahooks.<label>] cert` | `string` | unset | Client certificate (PEM) for an HTTPS scanner, with `key`. |
+| `[mtahooks.<label>] key` | `string` | unset | Client key (PEM). |
+| `[mtahooks.<label>] ca` | `list` | empty | Private CA files trusted for the scanner. |
+| `[mtahooks.<label>] allow_origins` | `list` | empty | Origins the scanner's URLs may point to besides that of `discovery` or `registration`. |
+| `[mtahooks.<label>] stages` | `list` | `data` | Stages subscribed: `connect`, `ehlo`, `mail`, `rcpt`, `data`. |
+| `[mtahooks.<label>] properties` | `list` | `/session,/envelope,/message,/senderAuth` | Property paths sent to the scanner. |
+| `[mtahooks.<label>] filter` | `string` | unset | JSON filter: only matching transactions are sent. |
+| `[mtahooks.<label>] on_failure` | `continue` \| `tempfail` | `continue` | A failed scanner: `continue`, or `tempfail` the stage. |
+| `[mtahooks.<label>] timeout_ms` | `int` (≥ 1) | `5000` | One request may take this long. |
+| `[mtahooks.<label>] name` | `string` | unset | The MTA instance name sent at registration; unset: config/me. |
 
 Also read without a schema (`@haraka/external`): `grant[]` in an `[mtahooks.<label>]` section: one property grant per line, `/path [values=a|b] [max=N] [relax]`.
 

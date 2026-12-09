@@ -6,10 +6,15 @@ import type { Infer, Shape } from '@haraka/config/schema'
  */
 export const storeConfigShape = {
   main: {
+    /** Mail store: `sqlite`, `postgres`, `memory`, or a driver a plugin registered. */
     driver: 'string=sqlite',
+    /** Message bodies: `fs`, `pack`, `s3`, `memory`, or a registered driver. */
     blob: 'string=fs',
+    /** Full-text search: `fts5`, `fts5-inline`, `postgres`, `none`, or a registered driver. */
     search: 'string=fts5',
+    /** Change notification between processes: `in-process` or `postgres`. */
     notifier: 'string=in-process',
+    /** Largest message the store accepts (IMAP APPEND, JMAP upload, delivery). */
     max_message_size: 'bytes=50MB',
     /**
      * False: the mail store syncs nothing (store-sqlite `synchronous = OFF`, blob-fs and blob-pack without fsync).
@@ -20,6 +25,7 @@ export const storeConfigShape = {
   processes: {
     /** store-sqlite only. One process measured ≥4,000 msg/s; the second spreads accounts. */
     count: 'int=2',
+    /** The store processes' unix sockets; default `sockets` beside `[sqlite] dir`. */
     socket_dir: 'path?',
   },
   limits: {

@@ -22,6 +22,7 @@ export const bulkEventsShape = {
     dir: 'path=queue/events',
     /** The log's size cap; past it new events are dropped and counted (`haraka_events_dropped_total`). */
     max_bytes: 'bytes=1GiB',
+    /** The export log is written in segment files of this size. */
     segment_bytes: 'bytes=16MiB',
     /** Off: a power loss can lose events written since the last write-back (a process crash cannot). */
     fsync: 'bool=true',
@@ -30,10 +31,15 @@ export const bulkEventsShape = {
      * `batch_wait` in the log before a sink holds it anyway.
      */
     fsync_interval: 'duration=1s',
+    /** Events per sink batch. */
     batch_max: { type: 'int', default: 500, min: 1, max: 100_000 },
+    /** Bytes per sink batch. */
     batch_bytes: 'bytes=1MiB',
+    /** A batch is sent once its first event waited this long. */
     batch_wait: 'duration=1s',
+    /** First delay before a failed batch is sent again; it doubles per failure, with jitter. */
     retry_min: 'duration=1s',
+    /** Longest delay between retries of a failed batch. */
     retry_max: 'duration=5m',
     /** npm modules exporting `createSink(ctx)`, a third-party sink each (Kafka, ClickHouse). */
     modules: 'list=',
@@ -43,6 +49,7 @@ export const bulkEventsShape = {
     url: 'url?',
     /** The key of the `X-Haraka-Signature` HMAC; unset: unsigned. */
     secret: 'secret?',
+    /** One POST may take this long. */
     timeout: 'duration=30s',
     /** CIDRs reachable although not public (a collector on the LAN); everything else must be a public address. */
     allow: 'list=',
@@ -52,12 +59,19 @@ export const bulkEventsShape = {
   s3: {
     /** Unset: no S3 sink. */
     bucket: 'string?',
+    /** S3 endpoint URL; unset: AWS. */
     endpoint: 'url?',
+    /** S3 region. */
     region: 'string=us-east-1',
+    /** S3 access key; unset: the AWS default credential chain. */
     access_key_id: 'secret?',
+    /** S3 secret key. */
     secret_access_key: 'secret?',
+    /** S3 session token of temporary credentials. */
     session_token: 'secret?',
+    /** Key prefix of the objects. */
     prefix: 'string=events/',
+    /** `<endpoint>/<bucket>/<key>` URLs, which most S3-compatible servers other than AWS need. */
     force_path_style: 'bool=false',
     /** Objects are gzipped: `.ndjson.gz`, `Content-Encoding: gzip`. */
     gzip: 'bool=true',
@@ -65,6 +79,7 @@ export const bulkEventsShape = {
   file: {
     /** An NDJSON file, relative to the install root; unset: no file sink. */
     path: 'path?',
+    /** The file is rotated at this size. */
     rotate_bytes: 'bytes=100MiB',
     /** A rotated file is compressed to `<path>.<epoch ms>.gz`. */
     gzip: 'bool=false',

@@ -6,6 +6,7 @@ export type { RuntimeConfig }
 /** `webmail.ini`. The app reads the `[main]` values at runtime from `<prefix>/config.json`. */
 export const webmailConfigShape = {
   main: {
+    /** The app title. */
     title: 'string=Haraka Webmail',
     /** The JMAP session resource (RFC 8620 §2.2). Another origin must also be listed in `[csp] connect`. */
     session_url: 'string=/.well-known/jmap',
@@ -13,6 +14,7 @@ export const webmailConfigShape = {
     auth_url: 'string=/auth',
     /** `cookie`: sign in through `auth_url`; `basic`: HTTP Basic straight to JMAP. */
     auth: 'enum:cookie|basic=cookie',
+    /** How long a sent message can still be recalled before it goes out; 0 turns undo off. */
     undo_send: { type: 'duration', default: '10s', min: 0, max: 60_000 },
     /** The admin UI, linked from the account menu for operators and tenant admins; empty = no link. */
     admin_url: 'string=/admin/',

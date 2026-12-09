@@ -3,6 +3,7 @@ import type { Infer, Shape } from '@haraka/config/schema'
 /** `managesieve.ini`. `[listener:managesieve]` (host, port, tls, proxy_trusted) is read by the server. */
 export const managesieveConfigShape = {
   main: {
+    /** The IMPLEMENTATION capability. */
     implementation: 'string=Haraka',
     /** Octets of one command line, literals not counted. */
     max_line: 'bytes=8KB',
@@ -19,8 +20,11 @@ export const managesieveConfigShape = {
   },
   /** Used only when this service creates the script store (no other service provides `sieveScriptStoreRef`). */
   scripts: {
+    /** Largest script. */
     max_size: 'bytes=256KB',
+    /** Scripts per account. */
     max_scripts: 'int=64',
+    /** Longest script name, in octets. */
     max_name: 'int=512',
   },
 } as const satisfies Shape

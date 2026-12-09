@@ -110,3 +110,14 @@ certificate. Without it iOS Mail fetches on a schedule.
 
 - Options: get a certificate and build it; leave it out.
 - Decides: Matt.
+
+### imap.ini keys the server does not read
+
+`imap.ini [limits]` `max_line`, `max_non_sync_literal`, `max_literals`, `max_nesting`, `max_sequence_ranges`,
+`max_search_keys`, `step_budget`, `stream_threshold` and `[timeouts] idle` are in the schema, but the IMAP service
+never passes them on: the parser's built-in limits (the same values) and `auth_idle` apply. The config reference marks
+them "Not read yet".
+
+- Options: wire them through, with bounds so a setting cannot lift a parser limit without one; drop them from the
+  schema.
+- Decides: Matt.

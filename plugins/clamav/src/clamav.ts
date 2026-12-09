@@ -7,8 +7,11 @@ export const clamavConfigShape = {
   main: {
     /** clamd's TCP socket (`TCPSocket` in clamd.conf), or a unix socket path in `socket`. */
     host: 'string=127.0.0.1',
+    /** clamd's TCP port. */
     port: 'int=3310',
+    /** clamd's unix socket (`LocalSocket`); set, it is used instead of `host` and `port`. */
     socket: 'path?',
+    /** One scan may take this long. */
     timeout: 'duration=30s',
     /** clamd's `StreamMaxLength` (25 MB by default); a larger message is not scanned (`result=skipped`). */
     max_size: 'bytes=25MB',

@@ -6,8 +6,11 @@ export type { RuntimeConfig }
 /** `admin.ini`. The app reads `[main]` (except `assets`) at runtime from `<prefix>/config.json`. */
 export const adminConfigShape = {
   main: {
+    /** The app title. */
     title: 'string=Haraka Admin',
+    /** Where the sign-in endpoints live. */
     auth_url: 'string=/auth',
+    /** The admin API. */
     api_url: 'string=/api/v1',
     /** The webmail, linked from the header when it answers there; empty = no link. */
     webmail_url: 'string=/webmail/',

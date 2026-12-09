@@ -11,6 +11,7 @@ export const retentionConfigShape = {
   archive: {
     /** `fs` (`dir`, under the install root) or `s3` (store.ini `[s3]` endpoint and credentials). */
     store: 'enum:fs|s3=fs',
+    /** `fs`: the archive directory, relative to the install root. */
     dir: 'string=store/archive',
     /** s3: the bucket; default store.ini `[s3] bucket`. */
     bucket: 'string?',

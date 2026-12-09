@@ -68,7 +68,9 @@ export const dkimSignConfigShape = {
   main: {
     /** `header/body` canonicalization (RFC 6376 §3.4). */
     canonicalization: 'enum:relaxed/relaxed|relaxed/simple|simple/relaxed|simple/simple=relaxed/relaxed',
+    /** Header fields signed when present. */
     headers: `list=${DEFAULT_SIGNED_HEADERS.join(',')}`,
+    /** Header fields signed once more than they occur, so none can be added after signing. */
     oversign: `list=${DEFAULT_OVERSIGNED.join(',')}`,
     /** Signature lifetime; 0 = no `x=`. */
     expire: 'duration=0',

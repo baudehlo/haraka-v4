@@ -9,11 +9,15 @@ import { hostList, type TlsHostLists } from './tls-policy.ts'
 /** `outbound.ini`. Every key has a default, so an empty file is valid. */
 export const outboundConfigShape = {
   main: {
+    /** Deliver queued remote mail; false on a reload stops new deliveries, attempts in flight finish. */
     enabled: 'bool=true',
     /** HELO name, DSN Reporting-MTA and MAILER-DAEMON domain; the host name when unset. */
     me: 'host?',
+    /** Concurrent delivery attempts of the process. */
     max_connections: 'int=100',
+    /** Concurrent attempts to one destination (domain, or MX site with shaping). */
     max_per_destination: 'int=10',
+    /** Which address family of an MX host is tried first, or only. */
     address_preference: 'enum:prefer-ipv4|prefer-ipv6|ipv4|ipv6=prefer-ipv4',
     /**
      * Deliver to MX hosts on this host (tests, a local relay). Off: an MX on a loopback, link-local or interface address
@@ -25,36 +29,49 @@ export const outboundConfigShape = {
      * the recipient domain's DNS chooses how many there are. 0: no limit.
      */
     mx_address_limit: 'int=10',
+    /** How long a delivery attempt holds a queue item before another worker may take it. */
     lease: 'duration=10m',
+    /** How often the queue is scanned for items whose retry time came. */
     poll: 'duration=5s',
   },
   /** Concurrent attempts per destination of a traffic class, below `max_per_destination`. */
   classes: {
+    /** Concurrent DSN deliveries per destination. */
     dsn: 'int=2',
+    /** Concurrent report deliveries (TLS-RPT, DMARC) per destination. */
     report: 'int=2',
   },
   pool: {
+    /** Messages sent over one pooled connection before it is closed. */
     max_messages: 'int=100',
+    /** A pooled connection idle this long is closed with QUIT. */
     idle: 'duration=30s',
   },
   /** RFC 5321 §4.5.3.2 minimums. */
   timeouts: {
+    /** TCP connect to an MX address. */
     connect: 'duration=30s',
+    /** Wait for the 220 greeting. */
     greeting: 'duration=5m',
+    /** Wait for the reply to a command. */
     command: 'duration=5m',
+    /** Wait for the reply to the end of DATA. */
     data_end: 'duration=10m',
   },
   retry: {
     /** One delay per attempt; `*n` repeats one. Past the end the message bounces. About 5 days. */
     schedule: 'list=1m,5m,10m,20m,40m,1h*2,2h*2,4h*4,8h*12',
+    /** A message still deferred this long after it was queued bounces (5.4.7). */
     max_age: 'duration=5d',
     /** A delay DSN once a message is this old; 0 = none. */
     delay_notice: 'duration=4h',
+    /** Attempts that crash on one message before it is quarantined. */
     quarantine_after_crashes: 'int=5',
   },
   dsn: {
     /** RFC 3461 RET when the sender gave none. */
     ret: 'enum:FULL|HDRS=HDRS',
+    /** A RET=FULL DSN carries the whole message up to this size, else its headers only. */
     max_full: 'bytes=10MB',
     /**
      * Automatic mail to an unverified envelope sender (received unauthenticated, no SPF pass, no aligned DKIM pass):
@@ -63,6 +80,7 @@ export const outboundConfigShape = {
     unverified: 'enum:drop|send=drop',
   },
   tls: {
+    /** `none`; `opportunistic` (STARTTLS when offered, cleartext fallback); `required` (any certificate); `verify`. */
     mode: 'enum:none|opportunistic|required|verify=opportunistic',
     /** Recipient domains whose MX hosts get `verify` (v3 tls.ini `[outbound] force_tls_hosts` when unset). */
     verify_domains: 'list?',
@@ -72,20 +90,24 @@ export const outboundConfigShape = {
     verify_hosts: 'list?',
     /** MX host names, addresses and CIDRs that get no STARTTLS (v3 `no_tls_hosts` when unset). */
     no_tls_hosts: 'list?',
+    /** Apply MTA-STS (RFC 8461) policies of recipient domains. */
     mta_sts: 'bool=true',
     /** DANE (RFC 7672): needs `dane_resolver`, a DNSSEC-validating resolver on a trusted path. */
     dane: 'bool=false',
     /** `host` or `host:port` of the validating resolver, e.g. a local Unbound. */
     dane_resolver: 'string?',
+    /** Oldest TLS version offered. */
     min_version: 'enum:TLSv1.2|TLSv1.3=TLSv1.2',
     /** Extra CA bundle (PEM) trusted next to the system roots. */
     ca: 'path?',
     /** Client certificate (PEM files in config/), sent when an MX asks for one (v3 tls.ini `[outbound] key`, `cert`). */
     key: 'string?',
+    /** Client certificate (PEM file in config/), with `key`. */
     cert: 'string?',
   },
   /** RFC 8460 reports to the domains that publish `_smtp._tls`, sent after each UTC day. */
   tls_rpt: {
+    /** Collect TLS-RPT results and send the daily reports. */
     enabled: 'bool=false',
     /** organization-name; `main.me` when unset. */
     org: 'string?',
@@ -99,6 +121,7 @@ export const outboundConfigShape = {
    * the shipped baseline. Off: concurrency per destination only, as v3.
    */
   shaping: {
+    /** Traffic shaping per MX site and egress source (config/shaping.yaml). */
     enabled: 'bool=false',
     /**
      * Where automated backoff state lives. `memory`: this host (the supervisor, or the process itself). `postgres`,
@@ -119,14 +142,20 @@ export const outboundConfigShape = {
    * `<tenant>:<weight>` (`/<campaign>` for mail without a tenant). Unlisted: 1.
    */
   fairness: {
+    /** `<tenant>/<campaign>:<weight>` or `<tenant>:<weight>`, 1 to 1000. */
     weights: 'list=',
   },
   /** Smarthost for all remote mail. */
   relay: {
+    /** Smarthost; unset: deliver by MX. */
     host: 'host?',
+    /** Smarthost port. */
     port: 'int=25',
+    /** AUTH user at the smarthost. */
     user: 'string?',
+    /** AUTH password; sent only over TLS unless `[tls] mode = none`. */
     pass: 'secret?',
+    /** Speak LMTP to the smarthost. */
     lmtp: 'bool=false',
     /** TLS from the first byte (RFC 8314 submissions port 465) instead of STARTTLS. */
     implicit_tls: 'bool=false',
@@ -140,8 +169,20 @@ export type OutboundConfig = Infer<typeof outboundConfigShape>
  * inherited from `[main]`. Each list matched the MX name, its address and the recipient domain.
  */
 export const v3TlsIniShape = {
-  main: { force_tls_hosts: 'list?' },
-  outbound: { no_tls_hosts: 'list=', force_tls_hosts: 'list?', key: 'string?', cert: 'string?' },
+  main: {
+    /** v3; outbound `verify` for these hosts and domains when `[outbound] force_tls_hosts` is unset. */
+    force_tls_hosts: 'list?',
+  },
+  outbound: {
+    /** v3; read as outbound.ini `[tls] no_tls_domains` and `no_tls_hosts` when those are unset. */
+    no_tls_hosts: 'list=',
+    /** v3; read as outbound.ini `[tls] verify_domains` and `verify_hosts` when those are unset. */
+    force_tls_hosts: 'list?',
+    /** v3; read as outbound.ini `[tls] key` when that is unset. */
+    key: 'string?',
+    /** v3; read as outbound.ini `[tls] cert` when that is unset. */
+    cert: 'string?',
+  },
 } as const
 
 export type V3TlsIni = Infer<typeof v3TlsIniShape>

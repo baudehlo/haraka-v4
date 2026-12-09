@@ -7,10 +7,15 @@ import type { PackBlobStoreOptions } from './store.ts'
  * directory the caller passes (the server's data directory).
  */
 export const packConfigShape = {
+  /** The segment files and index, relative to the install root. */
   dir: 'path=blobs-pack',
+  /** A segment file is sealed at this size. */
   segment_size: 'bytes=64MB',
+  /** A writer holds a blob this large in memory, then spools it to `<dir>/tmp`. */
   spool_size: 'bytes=1MB',
+  /** Bytes written per fsync batch (group commit). */
   batch_size: 'bytes=16MB',
+  /** A sealed segment whose live share falls below this is compacted. */
   compact_below: { type: 'number', default: 0.5, min: 0, max: 1 },
 } as const satisfies Shape
 

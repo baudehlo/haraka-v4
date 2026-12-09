@@ -7,6 +7,7 @@ export const junkConfigShape = {
   main: {
     /** `check.finding=value` rules that file the message in Junk. */
     rules: 'list=dmarc.disposition=quarantine,rspamd.action=add_header,rspamd.action=rewrite_subject',
+    /** The mailbox a junk copy is filed in. */
     mailbox: 'string=Junk',
   },
 } as const
