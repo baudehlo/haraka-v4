@@ -280,7 +280,18 @@ export const httpShape = {
     hsts: 'duration=365d',
     /** Compress text on the fly when no precompressed `.br`/`.gz` sits beside the file. */
     compress: 'bool=true',
+    /** Smaller files go out uncompressed. */
     compress_min: 'bytes=1KB',
+  },
+  /**
+   * A plain-HTTP listener on `[main] host` that answers every request with a 301 to https (`[main] port`, the site's
+   * `canonical_host` applied), except ACME HTTP-01 challenges, which it serves. Read at start.
+   */
+  redirect: {
+    /** Unset: on when `[static] root` is set and `[main] tls` is on. */
+    enabled: 'bool?',
+    /** The redirect target is `[main] port`. */
+    port: 'int=80',
   },
   admin: {
     /**

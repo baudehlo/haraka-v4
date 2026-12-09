@@ -67,6 +67,7 @@ docker compose -f packages/kernel/bundle/docker/compose.yaml exec haraka cat /da
 | 465 | submission over implicit TLS |
 | 143 / 993 | IMAP (STARTTLS) / IMAPS |
 | 4190 | ManageSieve |
+| 80 | ACME HTTP-01 challenges; every other request redirects to 443 |
 | 443 | HTTPS: webmail, JMAP, CalDAV/CardDAV, admin, autoconfig, MTA-STS policy, a static website |
 
 Listeners are `[listener:<name>]` sections in `smtp.ini`, `imap.ini`, `managesieve.ini`, `http.ini`.
@@ -237,6 +238,9 @@ canonical_host = example.com
   accepts. Without them, text over 1 KB is compressed per request.
 - The default `csp` suits a Nuxt site with no third-party origins. Add origins your pages load from.
 - Requests show in the access log (`http.ini access_log`) and in `haraka_http_requests_total` with `mount="/"`.
+- Port 80 redirects to https (301, same host and path, `canonical_host` applied) and still answers ACME HTTP-01
+  challenges. `http.ini [redirect] enabled = false` turns it off; `port` moves it. It replaces `onboard.ini [acme]
+  listen`, which is then unused.
 
 Deploy a new release by swapping a symlink with a rename, so no request sees a half-copied site and no reload is
 needed:

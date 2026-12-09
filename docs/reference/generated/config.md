@@ -205,6 +205,8 @@ Keys from [`httpShape`](../../../packages/kernel/haraka/src/config.ts).
 
 `[static]`: A static website from a directory (`static-site.ts`); every setting reloads.
 
+`[redirect]`: A plain-HTTP listener on `[main] host` that answers every request with a 301 to https (`[main] port`, the site's `canonical_host` applied), except ACME HTTP-01 challenges, which it serves. Read at start.
+
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `[main] enabled` | `bool` | unset | Unset: on, except in a v3 install (a daemon without config/services), which had no HTTP listener (`httpEnabled`). |
@@ -225,7 +227,9 @@ Keys from [`httpShape`](../../../packages/kernel/haraka/src/config.ts).
 | `[static] csp` | `string` | `default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'` | Content-Security-Policy; empty: none. Nuxt's inline payload script needs `'unsafe-inline'` (or its hash), and WebAssembly in the page (in-browser SQLite search) `'wasm-unsafe-eval'`. |
 | `[static] hsts` | `duration` | `365d` | Strict-Transport-Security max-age on TLS requests; 0: none. |
 | `[static] compress` | `bool` | `true` | Compress text on the fly when no precompressed `.br`/`.gz` sits beside the file. |
-| `[static] compress_min` | `bytes` | `1KB` |  |
+| `[static] compress_min` | `bytes` | `1KB` | Smaller files go out uncompressed. |
+| `[redirect] enabled` | `bool` | unset | Unset: on when `[static] root` is set and `[main] tls` is on. |
+| `[redirect] port` | `int` | `80` | The redirect target is `[main] port`. |
 | `[admin] token` | `secret` | unset | Bearer token for `operator` routes (/api/v1). Empty: the daemon keeps one in `<root>/admin.token` (made at first start, mode 0600), which the CLI reads. No address is trusted without it. |
 
 v3, not used by v4: `[main] listen`: `[main] host`, `port`.
@@ -975,7 +979,7 @@ Keys from [`onboardConfigShape`](../../../packages/services/onboard/src/config.t
 | `[acme] directory_url` | `string` | `https://acme-v02.api.letsencrypt.org/directory` | The ACME directory; the default is Let's Encrypt production. |
 | `[acme] email` | `string` | empty | Contact address of the ACME account; empty: none. |
 | `[acme] dir` | `string` | empty | Certificates and the account key; empty = `<config>/acme`. |
-| `[acme] listen` | `string` | empty | A standalone HTTP-01 responder (`0.0.0.0:80`) when the shared listener is not on port 80; empty = none. |
+| `[acme] listen` | `string` | empty | A standalone HTTP-01 responder (`0.0.0.0:80`) when the shared listener is not on port 80; empty = none. Unused when haraka's `http.ini [redirect]` listener is on: it serves the challenges. |
 | `[acme] renew_before_days` | `int` (≥ 1, ≤ 60) | `30` | Renew a certificate this many days before it expires. |
 
 ### `otel.ini`

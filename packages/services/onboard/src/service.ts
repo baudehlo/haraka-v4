@@ -12,7 +12,7 @@ import {
 import { loadClientSettings, mtaStsPolicy } from '@haraka/autoconfig'
 import { schema } from '@haraka/config/schema'
 import { type Cancellable, type DnsResolver, dnsServiceRef, metricsServiceRef, type PrincipalId } from '@haraka/core'
-import { adminTokenRef, configDirOf, readSmtpConfig } from 'haraka'
+import { adminTokenRef, configDirOf, plainHttpRef, readSmtpConfig } from 'haraka'
 import type { HarakaService, HttpMount, ServiceContext, ServiceFactory } from 'haraka'
 import { createAcmeManager } from './acme/index.ts'
 import type { AcmeManagerLike } from './certificates.ts'
@@ -285,7 +285,9 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
         if (cfg().monitor.enabled) monitoring = monitor.run(stopMonitor.signal)
         if (!acme) return
         await acme.start()
-        if (acmeCfg.listen) {
+        const plain = ctx.services.find(plainHttpRef)
+        if (plain) log.info(`acme: HTTP-01 challenges on the http.ini [redirect] listener (port ${plain.port})`)
+        else if (acmeCfg.listen) {
           challenges = await listenForChallenges(acmeCfg.listen, acme.responder)
           log.info(`acme: HTTP-01 responder on ${acmeCfg.listen} (port ${challenges.port})`)
         }

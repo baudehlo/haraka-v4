@@ -362,6 +362,8 @@ describe('HTTP-01 responder mount', () => {
     env.mounts.splice(0, env.mounts.length, r)
     assert.equal(r.prefix, '/.well-known/acme-challenge/')
     assert.equal(r.auth, 'none')
+    // RFC 8555 §8.3: the CA fetches over plain http, so the http.ini [redirect] listener must serve it
+    assert.equal(r.plain, true)
     r.publish('tok_en-1', 'tok_en-1.thumb')
     const url = (t: string) => `http://127.0.0.1:${env.http.port}/.well-known/acme-challenge/${t}`
     const ok = await fetch(url('tok_en-1'))

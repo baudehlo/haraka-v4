@@ -14,6 +14,7 @@ export function createHttp01Responder(): HttpMount & Http01Responder & { readonl
   return {
     prefix: CHALLENGE_PREFIX,
     auth: 'none',
+    plain: true,
     get pending() {
       return tokens.size
     },
