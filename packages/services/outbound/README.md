@@ -19,8 +19,10 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 - Scheduler: per-destination leases, `max_connections`, `max_per_destination`, per-class limits (`dsn`, `report`);
   a throttle reply halves a destination's limit; wakes on `onReady` plus a poll; crash → defer → quarantine after N.
   With traffic shaping on, also limits per (egress source, MX site) (below).
-- Retries: replies classified (greylist, throttle, dns, connection, timeout, tls, protocol, transient, permanent);
-  schedule with `*n` repeats, jitter and class minimums; past `max_age` it bounces 5.4.7 with the last error.
+- Retries: a 5xx reply bounces, a 4xx one is retried on the schedule (`*n` repeats, jitter); the reply's bounce
+  category (below) says how: `rate_limit` and `reputation` (and any 421) back off (the destination's concurrency
+  halves, at least 10 minutes), `greylist` waits at least 5 minutes. Past `max_age` it bounces 5.4.7 with the last
+  error.
 - DSNs: RFC 3464 multipart/report, RET FULL/HDRS, ENVID, ORCPT, NOTIFY; one delay DSN per recipient after
   `delay_notice`; `relayed` DSNs; null-sender mail never bounced; DSNs queued as class `dsn` (class `local` for a
   sender with a mailbox here) and DKIM-signed from the key store (`dkimKeyStoreRef`, e.g. the `@haraka/onboard/dkim`
@@ -65,11 +67,13 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
   `signMessage`, `signHeaders`, `BodyHasher`.
 - `queueDsn`, `notifies`, `dsnReporter`, `dsnReporterRef`, `DsnReporter`.
 - Building blocks: `OutboundRunner`, `SmtpTransport`, `ConnectionPool`, `StsResolver`, `httpsStsFetch`,
-  `TlsReportCollector`, `sendTlsReports`, `stubResolver`, `matchTlsa`, the MX resolver, the DSN builder, the reply
-  classifier, `outboundHookTable`, `deliveryContext`.
+  `TlsReportCollector`, `sendTlsReports`, `stubResolver`, `matchTlsa`, the MX resolver, the DSN builder,
+  `retryClass` and `planRetry`, `outboundHookTable`, `deliveryContext`.
 - Traffic shaping: `TrafficShaper`, `SiteResolver`, `compileShaping`, `validateLayer`, `mergeLayers`,
   `MemoryShapingCoordinator`, `ShapingBackend`, `ipcShapingBackend`, `shapingHub`, `overrideId`, `fireOverride`,
   `forgotten` (the coordinator's rules, for cluster backends), `TokenBucket`, `parseRate`.
+- Bounce classification: `classifyReply`, `shippedBounceRules`, `loadBounceRules`, `compileBouncePack`,
+  `validateBouncePack`, `parseReplyText` (the categories: `BounceCategory` and `BOUNCE_CATEGORIES` in `@haraka/core`).
 - `outboundConfigShape`, `toSettings`, `hostPort`.
 
 ## Configuration
@@ -137,8 +141,8 @@ extra DNS lookup. On, it adds limits per **egress path**, an (egress source, MX 
   `max_connection_rate`, `max_message_rate` (token buckets; `100/s`, `10/min`, `5000/h`, `500/day`, bursting at most one
   second's worth), `max_deliveries_per_connection` (replaces `[pool] max_messages`). Under `smtp.ini nodes = N` each
   worker keeps 1/N of every connection and rate limit.
-- **Automated backoff**: automation rules match the deferral and bounce replies of a path (`<code> <enhanced> <text>`)
-  in a sliding window; at `threshold` matches within `window` the coordinator sets an override for `duration`:
+- **Automated backoff**: automation rules match the deferral and bounce replies of a path in a sliding window, by
+  `match` (re2js regexes on `<code> <enhanced> <text>`), `category` (bounce categories, below) or both; at `threshold` matches within `window` the coordinator sets an override for `duration`:
   `throttle` (lower limits on the path), `suspend` (the path), `suspend_site` (every source to the site) or
   `suspend_source` (the source everywhere: its IP is blocklisted). A repeat while the last override is live doubles the
   duration, up to 8 times. The coordinator runs in the supervisor and reaches every worker over IPC (in the process
@@ -150,7 +154,8 @@ extra DNS lookup. On, it adds limits per **egress path**, an (egress source, MX 
   pool has no room after all is put off (`delayed`) without using an attempt.
 
 Rules are YAML or JSON with `version: 1`: the shipped baseline (`data/shaping.yaml`: Gmail, Microsoft 365, Outlook.com,
-Yahoo/AOL, iCloud, Fastmail, Proofpoint, Mimecast), then `config/shaping.json`, then `config/shaping.yaml`, each
+Yahoo/AOL, iCloud, Fastmail, Proofpoint, Mimecast; by default, 3 `reputation` replies within an hour take a source out
+of rotation for an hour), then `config/shaping.json`, then `config/shaping.yaml`, each
 merged over the one before and reloaded live (a bad reload keeps the old rules). Every regex is compiled with re2js
 (linear time). `haraka shaping import kumo <shaping.toml>` converts a KumoMTA shaping file.
 
@@ -165,6 +170,7 @@ sites:
     max_message_rate: 100/s
     automation:
       - { match: '^421 4\.7\.28 ', threshold: 3, window: 10m, action: throttle, max_connections: 2, duration: 30m }
+      - { category: reputation, threshold: 5, window: 1h, action: suspend, duration: 1h }
 domains:
   example.net: { mx_rollup: false, max_connections: 1 }   # rollup (default): applies to the domain's site
 sources:
@@ -188,6 +194,61 @@ earlier ones by name. `GET /api/v1/outbound/shaping` (operator) shows the source
 limits, and the live overrides, as one worker sees them. Metrics: `outbound_shaping_delayed_total{reason}`,
 `outbound_shaping_matches_total{action}`, `outbound_shaping_overrides{action}`, `outbound_egress_attempts_total{source}`.
 
+## Bounce classification
+
+Every failed recipient (deferred, bounced or expired) gets a **category** read from its reply by bounce rule packs:
+
+| Category | Meaning |
+| --- | --- |
+| `invalid_recipient` | the mailbox or its domain does not exist, or is disabled |
+| `mailbox_full` | the mailbox is over its quota |
+| `spam` | the message was judged spam or phishing |
+| `reputation` | the sending IP or domain is blocked for its reputation or a blocklist listing |
+| `policy` | the receiver's local policy refused the mail |
+| `rate_limit` | too much mail or too many connections, too fast |
+| `dns` | a DNS lookup failed, or a record the receiver requires (PTR, the sender domain) is missing |
+| `auth` | SPF, DKIM or DMARC failed or is missing |
+| `greylist` | the receiver asks for a retry later, as anti-spam (greylisting) |
+| `transient` | a temporary failure at the receiver or on the way to it |
+| `content` | the message itself: its size, format, headers or attachments |
+| `virus` | malware was found in the message |
+| `other` | none of the above |
+
+A pack is YAML or JSON with `version: 1`; its rules are tried in order and the first that matches decides. A rule
+names a `category` and at least one of `code` (reply codes `550` or classes `5`), `enhanced` (status codes `5.1.1`,
+`x.2.2` for either class, `5.1.*` for any detail) and `match` (re2js regexes on `<code> <enhanced> <text>`, as for
+shaping automation); a rule needs every condition it gives, and one of a list. No match: `transient` for a 4xx reply,
+`other` for the rest. Only the first 512 characters of a reply are read. An enhanced code a peer sent without
+offering ENHANCEDSTATUSCODES is read from the text.
+
+```yaml
+version: 1
+pack: mine            # rule ids are <pack>/<index>
+rules:
+  - { category: rate_limit, code: 421, match: '(?i)slow down' }
+  - { category: mailbox_full, enhanced: [x.2.2] }
+```
+
+The operator's packs come first: `config/bounce_rules.yaml`, then `config/bounce_rules.json` (reloaded live; a bad
+pack fails the boot, and a bad reload keeps the rules in use). Then the shipped packs (`data/bounce/`, MIT), written
+from the providers' public postmaster pages: Gmail, Microsoft 365 and Outlook.com, Yahoo and AOL, Apple iCloud,
+Comcast, GMX and WEB.DE, Orange, Mail.ru, Yandex, AT&T, Proofpoint, Mimecast, Zoho and Tencent QQ, then
+`general.yaml` last (RFC 3463 codes and common MTA wording). `haraka shaping classify [-c <dir>] '<reply>'` shows
+the category and rule of one reply line or DSN `Diagnostic-Code`, with the install's packs:
+
+```sh
+$ haraka shaping classify '421 4.7.28 Gmail has detected an unusual rate of email.'
+rate_limit (gmail/4): too much mail or too many connections, too fast
+```
+`test/fixtures/bounce-corpus.yaml` holds the reply lines each rule is tested against.
+
+The category goes with the recipient everywhere its outcome goes: `QueueRecipient.category` next to `lastReply` (the
+admin API's queue listing), `category` on each recipient of the `haraka:delivery:deferred`, `bounced` and `expired`
+channels and so on exported events (`@haraka/bulk-events`), `failures` by category on `haraka:delivery:end` (metric
+`haraka_delivery_failures_total{result,category,provider}`), shaping automation rules (`category:`), and
+`@haraka/suppression`, which counts a 5xx reply of `[bounce] categories` (default `invalid_recipient`) as a hard
+bounce. A recipient past `max_age` keeps the category of its last deferral.
+
 ## Standards
 
 RFC 5321, 1870, 2033, 2034, 2920, 3207, 3461 and 3464 (DSN), 3463, 3834, 4954, 6152, 6376 (DKIM), 6522, 6531, 6533,
@@ -197,7 +258,7 @@ RFC 5321, 1870, 2033, 2034, 2920, 3207, 3461 and 3464 (DSN), 3463, 3834, 4954, 6
 ## Depends on / used by
 
 - Depends on: `@haraka/core`, `@haraka/config/schema`, `@haraka/queue` (sender verdict),
-  `@haraka/smtp`, `@haraka/wire`, `@haraka/sasl`, `haraka` (service types), `re2js` and `yaml` (shaping rules).
+  `@haraka/smtp`, `@haraka/wire`, `@haraka/sasl`, `haraka` (service types), `re2js` and `yaml` (shaping rules, bounce rule packs).
 - Used by: `haraka` (built-in `outbound` service and `dkim_sign` plugin), `onboard` (DKIM keys), `plugin-bundled`.
 
 ## Tests

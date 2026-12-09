@@ -3,6 +3,7 @@ import path from 'node:path'
 import { compileShaping, mergeLayers, parseRate, parseSpan, type ShapingLayer, SHAPING_VERSION } from '@haraka/outbound'
 import { RE2JS } from 're2js'
 import type { CliIo } from './cli.ts'
+import { classifyCommand } from './shaping-classify.ts'
 
 /**
  * `haraka shaping import kumo <shaping.toml>...`: KumoMTA's traffic shaping files (its shipped one and the community
@@ -198,8 +199,9 @@ export async function importKumo(files: readonly string[], today = new Date().to
   )}${stringify(merged, { lineWidth: 0 })}`
 }
 
-/** `haraka shaping import kumo <file>...` */
+/** `haraka shaping import kumo <file>...`, `haraka shaping classify …` */
 export async function shapingCommand(args: readonly string[], io: CliIo): Promise<number> {
+  if (args[0] === 'classify') return classifyCommand(args.slice(1), io)
   const [verb, format, ...files] = args
   if (verb !== 'import' || format !== 'kumo' || files.length === 0) {
     io.err('usage: haraka shaping import kumo <shaping.toml>... > config/shaping.yaml\n')

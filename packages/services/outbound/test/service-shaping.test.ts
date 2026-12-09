@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import diagnostics_channel from 'node:diagnostics_channel'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -19,7 +20,7 @@ import type { HttpMount, ServiceContext } from 'haraka'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
 import { memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
 import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
-import { MemoryShapingCoordinator, outboundHookTable, outboundService } from '../src/index.ts'
+import { MemoryShapingCoordinator, outboundHookTable, outboundService, type RecipientsEnded } from '../src/index.ts'
 import { enqueue } from './support/harness.ts'
 
 const dirs: string[] = []
@@ -135,5 +136,41 @@ describe('outbound service with traffic shaping', () => {
     await config.reload('shaping.yaml')
     await svc.drain?.(10)
     await config.close()
+  })
+})
+
+describe('outbound service: operator bounce rule packs', () => {
+  it('classifies with config/bounce_rules.yaml before the shipped packs, reloaded live; refuses a bad pack', async () => {
+    const s = await startSink({ onRcpt: () => ({ code: 550, enhanced: '5.1.1', lines: ['no such user'] }) })
+    sinks.push(s)
+    const local = (category: string) =>
+      `version: 1\npack: local\nrules:\n  - { category: ${category}, match: 'no such' }\n`
+    const { ctx, store, config, write, lines } = setup({
+      'outbound.ini': ini(s.port, false),
+      'bounce_rules.yaml': local('policy'),
+    })
+    const seen: string[] = []
+    const onBounced = (m: unknown) => {
+      for (const r of (m as RecipientsEnded).recipients)
+        if (r.address.endsWith('@example.test')) seen.push(`${r.address} ${r.category}`)
+    }
+    diagnostics_channel.subscribe('haraka:delivery:bounced', onBounced)
+    const svc = await outboundService()(ctx)
+    await svc.start?.()
+    await enqueue(store, { to: ['a@example.test'] })
+    await waitFor(() => seen.length === 1, 'the first bounce')
+    write('bounce_rules.yaml', local('spam'))
+    await config.reload('bounce_rules.yaml')
+    assert.ok(lines.some((l) => l.includes('bounce rule packs reloaded')))
+    await enqueue(store, { to: ['b@example.test'] })
+    await waitFor(() => seen.length === 2, 'the second bounce')
+    await svc.drain?.(100)
+    await config.close()
+    diagnostics_channel.unsubscribe('haraka:delivery:bounced', onBounced)
+    assert.deepEqual(seen, ['a@example.test policy', 'b@example.test spam'])
+
+    const bad = setup({ 'outbound.ini': ini(25, false), 'bounce_rules.json': '{"version": 1, "rules": [{}]}' })
+    await assert.rejects(async () => outboundService()(bad.ctx), /rules\.0\.category: expected one of/)
+    await bad.config.close()
   })
 })

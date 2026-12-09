@@ -2,15 +2,17 @@
 # it applies only with outbound.ini [shaping] enabled = true. config/shaping.json and config/shaping.yaml are merged
 # over it: limits key by key, automation rules appended; `replace_base: true` on an entry drops this one.
 #
-# Limits are per (egress source, site); regexes are re2js syntax and match "<code> <enhanced> <text>" of a reply.
+# Limits are per (egress source, site); regexes are re2js syntax and match "<code> <enhanced> <text>" of a reply;
+# a category is the reply's bounce category (data/bounce/).
 version: 1
 
 default:
   max_connections: 10
   max_deliveries_per_connection: 100
   automation:
-    # an IP on a public blocklist is the source's problem at every site: take it out of rotation for a while
-    - match: "(?i)(listed|blocked|rejected).{0,80}(spamhaus|spamcop|barracudacentral|sorbs|abuseat)"
+    # a reputation block (a blocklist listing, a provider's own block list) is the source's problem at every site:
+    # take it out of rotation for a while
+    - category: reputation
       threshold: 3
       window: 1h
       action: suspend_source

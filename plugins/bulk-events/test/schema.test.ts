@@ -52,7 +52,7 @@ test('queued: one event per recipient, local items left out', () => {
   )
 })
 
-test('ended: reply, host, site, source, pool and the next attempt; the reply text is capped', () => {
+test('ended: reply, host, site, source, pool, the next attempt and the bounce category; the reply text is capped', () => {
   const [deferred] = endedEvents(
     'deferred',
     {
@@ -67,6 +67,7 @@ test('ended: reply, host, site, source, pool and the next attempt; the reply tex
           address: 'b@example.net',
           reply: { code: 451, enhanced: '4.7.1', lines: ['slow', 'down'] },
           host: 'mx.example.net',
+          category: 'rate_limit',
         },
       ],
       ip: '192.0.2.7',
@@ -87,6 +88,7 @@ test('ended: reply, host, site, source, pool and the next attempt; the reply tex
       deferred?.campaign,
       deferred?.pool,
       deferred?.nextAttempt,
+      deferred?.category,
     ],
     [
       '',
@@ -97,6 +99,7 @@ test('ended: reply, host, site, source, pool and the next attempt; the reply tex
       'dec',
       'warm',
       '2026-12-08T12:01:00.005Z',
+      'rate_limit',
     ],
   )
   const [bounced] = endedEvents(
@@ -119,6 +122,7 @@ test('ended: reply, host, site, source, pool and the next attempt; the reply tex
   assert.equal(bounced?.reply?.enhanced, null)
   assert.deepEqual([bounced?.destination.mx, bounced?.destination.ip], [null, null])
   assert.equal('nextAttempt' in (bounced as object), false)
+  assert.equal('category' in (bounced as object), false)
 })
 
 test('ids: the same event always has the same id; any difference gives another', () => {

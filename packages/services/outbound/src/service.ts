@@ -23,6 +23,7 @@ import { dsnReporter, dsnReporterRef, type GeneratedMessage, type PrepareGenerat
 import { httpsStsFetch, kvStsCache, memoryStsCache, type StsFetch, StsResolver } from './mta-sts.ts'
 import { ConnectionPool } from './pool.ts'
 import { OutboundRunner } from './runner.ts'
+import { type BounceRule, compileBouncePack, shippedBounceRules, validateBouncePack } from './bounce.ts'
 import { compileShaping, ShapingError, type ShapingLayer, validateLayer } from './shaping.ts'
 import { TrafficShaper } from './traffic.ts'
 import { MemoryShapingCoordinator, type ShapingBackend } from './tsa.ts'
@@ -80,6 +81,44 @@ export const shapingLayerSchema = {
       }
     },
   },
+}
+
+/** The operator's bounce rule packs, in the order they are tried; they come before the shipped packs. */
+export const BOUNCE_RULE_FILES = ['bounce_rules.yaml', 'bounce_rules.json'] as const
+
+/** One operator bounce rule pack for the config loader. */
+export const bouncePackSchema = (file: string) => ({
+  '~standard': {
+    version: 1 as const,
+    vendor: 'haraka',
+    validate(value: unknown) {
+      try {
+        return { value: validateBouncePack(value, file) }
+      } catch (err) {
+        if (!(err instanceof ShapingError)) throw err
+        return { issues: [{ message: err.message, path: err.path }] }
+      }
+    },
+  },
+})
+
+/** The operator's packs from `config`, then the shipped ones. */
+export async function loadBounceRules(
+  config: Pick<ServiceContext['config'], 'load'>,
+  onChange?: (rules: readonly BounceRule[]) => void,
+): Promise<() => readonly BounceRule[]> {
+  const files = await Promise.all(BOUNCE_RULE_FILES.map((f) => config.load(f, bouncePackSchema(f))))
+  const compile = () => [
+    ...files.flatMap((h, i) => compileBouncePack(h.current().value, BOUNCE_RULE_FILES[i] as string).rules),
+    ...shippedBounceRules(),
+  ]
+  let rules = compile()
+  for (const h of files)
+    h.subscribe(() => {
+      rules = compile()
+      onChange?.(rules)
+    })
+  return () => rules
 }
 
 /** A PEM file in config/, as v3 read tls.ini's `key` and `cert`. */
@@ -237,8 +276,10 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
         }
       })
     }
+    const bounceRules = await loadBounceRules(ctx.config, () => log.info('bounce rule packs reloaded'))
     const runner = new OutboundRunner({
       store,
+      bounceRules,
       // HarakaHooks extends OutboundHooks: the composed kernel serves every outbound hook
       kernel: ctx.kernel as unknown as HookKernel<OutboundHooks>,
       transports,

@@ -58,6 +58,7 @@ One JSON object per recipient and event; `v` changes only when a field is rename
 | `pool` | string \| null | The egress pool: the one the attempt sent from (traffic shaping), else the pool the item is bound to; null without either, and for `fbl` |
 | `reply` | object \| null | `{ code, enhanced, text }`: the reply that decided the outcome (text at most 4096 characters); null for `queued` and `dsn` |
 | `nextAttempt` | string | `deferred` only: when the next attempt is due |
+| `category` | string | `deferred`, `bounced`, `expired`: why, read from `reply` by `@haraka/outbound`'s bounce rule packs (`invalid_recipient`, `mailbox_full`, `spam`, `reputation`, `policy`, `rate_limit`, `dns`, `auth`, `greylist`, `transient`, `content`, `virus`, `other`) |
 | `dsn` | object | `dsn` only: `{ action, queueId }`, the notification's action (`failed`, `delayed`, `delivered`, `relayed`) and its own queue item |
 | `fbl` | object | `fbl` only: `{ feedbackType, userAgent, arrivalDate, reportingMta, sourceIp }` from the RFC 5965 report. `recipient` is `""` when the reporter redacted it, `sender` is the report's `Original-Mail-From` |
 

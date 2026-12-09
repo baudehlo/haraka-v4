@@ -100,6 +100,7 @@ export function endedEvents(
     pool: m.pool ?? poolOf(m.item),
     reply: replyOf(r.reply),
     ...(m.nextAttemptAt === undefined ? {} : { nextAttempt: iso(m.nextAttemptAt) }),
+    ...(r.category && { category: r.category }),
   }))
 }
 

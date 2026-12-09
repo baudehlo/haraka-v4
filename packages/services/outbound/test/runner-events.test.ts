@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import diagnostics_channel from 'node:diagnostics_channel'
 import { after, describe, it } from 'node:test'
 import { waitFor } from '@haraka/testing'
-import type { OutboundTransport } from '@haraka/queue'
-import type { DsnChannels, RecipientsEnded } from '../src/index.ts'
+import type { OutboundTransport, QueueItem } from '@haraka/queue'
+import type { DsnChannels, OutboundChannels, RecipientsEnded } from '../src/index.ts'
 import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
 import { enqueue, harness } from './support/harness.ts'
 
@@ -38,7 +38,7 @@ function listen() {
 
 const brief = (s: Seen) => [
   s.channel.slice('haraka:delivery:'.length),
-  s.msg.recipients.map((r) => `${r.address} ${r.reply.code} ${r.host}`).join(','),
+  s.msg.recipients.map((r) => `${r.address} ${r.reply.code} ${r.host}${r.category ? ` ${r.category}` : ''}`).join(','),
 ]
 
 describe('runner: recipient outcome channels', () => {
@@ -56,18 +56,35 @@ describe('runner: recipient outcome channels', () => {
     })
     sinks.push(sink)
     const l = listen()
+    const ends: OutboundChannels['haraka:delivery:end'][] = []
+    const onEnd = (m: unknown) => void ends.push(m as OutboundChannels['haraka:delivery:end'])
+    diagnostics_channel.subscribe('haraka:delivery:end', onEnd)
     const h = harness({ zone, ports: { '*': sink.port } })
     const [item] = await enqueue(h.store, { to: ['ok@example.test', 'bad@example.test', 'later@example.test'] })
     h.runner.start()
     await waitFor(() => l.seen.length >= 3 && l.dsns.length >= 1, 'outcomes and the bounce DSN')
+    const stored = await h.store.get(item?.id as QueueItem['id'])
     await h.close()
     l.stop()
+    diagnostics_channel.unsubscribe('haraka:delivery:end', onEnd)
     const first = l.seen.filter((s) => s.msg.item.id === item?.id && s.msg.attempt === 1)
     assert.deepEqual(first.map(brief).sort(), [
-      ['bounced', 'bad@example.test 550 mx.example.test'],
-      ['deferred', 'later@example.test 451 mx.example.test'],
+      ['bounced', 'bad@example.test 550 mx.example.test invalid_recipient'],
+      ['deferred', 'later@example.test 451 mx.example.test transient'],
       ['delivered', 'ok@example.test 250 mx.example.test'],
     ])
+    assert.deepEqual(
+      stored?.rcpts.map((r) => [r.address.address, r.status, r.category]),
+      [
+        ['ok@example.test', 'delivered', undefined],
+        ['bad@example.test', 'bounced', 'invalid_recipient'],
+        ['later@example.test', 'deferred', 'transient'],
+      ],
+    )
+    assert.deepEqual(ends.find((e) => e.queue === item?.id)?.failures, {
+      bounced: { invalid_recipient: 1 },
+      deferred: { transient: 1 },
+    })
     for (const s of first) {
       assert.equal(s.msg.messageId, '<m1@src.test>')
       assert.equal(s.msg.ip, '127.0.0.1')
@@ -95,7 +112,7 @@ describe('runner: recipient outcome channels', () => {
     await h.close()
     l.stop()
     const mine = l.seen.filter((s) => s.msg.item.id === item?.id)
-    assert.deepEqual(mine.map(brief), [['expired', 'slow@example.test 550 mx.example.test']])
+    assert.deepEqual(mine.map(brief), [['expired', 'slow@example.test 550 mx.example.test transient']])
     assert.equal(mine[0]?.msg.recipients[0]?.reply.enhanced, '5.4.7')
   })
 
@@ -114,7 +131,7 @@ describe('runner: recipient outcome channels', () => {
     await h.close()
     l.stop()
     const s = l.seen.find((x) => x.msg.item.id === item?.id) as Seen
-    assert.deepEqual(brief(s), ['deferred', 'x@example.test 451 null'])
+    assert.deepEqual(brief(s), ['deferred', 'x@example.test 451 null transient'])
     assert.equal(s.msg.messageId, '<m1@src.test>')
   })
 
