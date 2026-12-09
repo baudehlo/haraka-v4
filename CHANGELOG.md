@@ -4,6 +4,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(admin): shaping overrides, IP quarantine
+- feat(admin): bulk queue summary by site/campaign
+- feat(admin): bulk suspend/retry/rebind/bounce
+- feat(admin): failure categories in bulk queue
+- feat(queue): QueueStore.summary aggregates
+- feat(admin-ui): bulk queue, egress, shaping pages
 - feat(outbound): bounce classification rule packs
 - feat(outbound): bounce category on results/events
 - feat(outbound): category metric and shaping rules
