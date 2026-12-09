@@ -58,7 +58,7 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
   `assertHeaderField` (a header field stays one field: folding only); both throw `UNSAFE_VALUE`.
 - Outbound requests to URLs others chose (`@haraka/core/public-net`): `publicFetch` (http(s) to public addresses only,
   checked on the address the socket connects to, so DNS rebinding cannot pass; redirects returned, never followed),
-  `publicLookup`, `publicOnly`, `isPublicAddress` (IANA special-purpose blocks, embedded IPv4 included) and
+  `publicAgent` (keep-alive connections for repeated requests to one origin, each checked as it opens), `publicLookup`, `publicOnly`, `isPublicAddress` (IANA special-purpose blocks, embedded IPv4 included) and
   `addressList` (CIDRs an operator opens); refusals throw `NON_PUBLIC_ADDRESS`. The one CIDR list and IPv4-mapped
   helpers of v4: `addressList` → node:net `BlockList`, `inAddressList(list, ip)`, `unmapIpv4`.
 - The encrypted body spool (`@haraka/core/spool`): `Spool` (a body on an unlinked file sealed with

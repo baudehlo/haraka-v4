@@ -15,9 +15,10 @@ config/services and bulk-events.ini sets a sink; an install without it runs exac
   publishing builds nothing.
 - Appends each channel message's events to a write-ahead log in `<[main] dir>/<worker>` (one per process; the first
   process also ships the logs of worker indexes no longer running, after a change of `smtp.ini nodes`). Appending only queues the
-  lines; one write every 10 ms at most takes everything queued, so delivery never waits on the disk and an event is in
-  the file within about 10 ms (a process crash in that window loses it, not the delivery). Fsyncs are batched every
-  `fsync_interval`, so a power loss loses at most that much more. The log is cut into `segment_bytes` files; a file
+  lines; one write every 100 ms at most takes everything queued, so delivery never waits on the disk and an event is in
+  the file within about 100 ms. A process that exits (an uncaught exception) writes what is queued on the way out; a
+  SIGKILL loses it, not the delivery. Fsyncs are batched every `fsync_interval`, so a power loss loses at most that
+  much more. The log is cut into `segment_bytes` files; a file
   goes once every sink has passed it.
 - Ships each sink its events in order, one batch at a time (up to `batch_max` events or `batch_bytes`; a batch
   that is not full waits `batch_wait` for company, so a steady flow ships one batch per `batch_wait`). A batch counts as sent only when the sink acknowledges it; a failure
@@ -75,7 +76,8 @@ One JSON object per recipient and event; `v` changes only when a field is rename
   replays). With `gzip` the body goes gzipped with `Content-Encoding: gzip`; the signature still covers the NDJSON
   text. Any 2xx acknowledges. The URL must be `https`. The request goes through `@haraka/core/public-net`: it
   reaches only public addresses, checked on the address connected to (so DNS rebinding cannot pass), and a redirect
-  is a failure; `allow` opens CIDRs for a collector on the LAN.
+  is a failure; `allow` opens CIDRs for a collector on the LAN. Batches share a kept-alive connection; an answer
+  body past 64 KiB is dropped with its connection.
 - **S3** (`[s3] bucket`): one object per batch, `<prefix><yyyy>/<mm>/<dd>/<first event id>-<count>.ndjson.gz`,
   gzipped with `Content-Encoding: gzip` (`gzip = false`: `.ndjson`, plain). The key is made from the batch, so a batch
   sent again overwrites its own object.
@@ -99,7 +101,7 @@ One JSON object per recipient and event; `v` changes only when a field is rename
 
 | Section     | Keys (defaults)                                                                                                                                                                                                                                                                           |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `[main]`    | `types` (all seven), `dir` (`queue/events`, relative to the install root), `max_bytes` (`1GiB`), `segment_bytes` (`16MiB`), `fsync` (true), `fsync_interval` (`100ms`), `batch_max` (500), `batch_bytes` (`1MiB`), `batch_wait` (`1s`), `retry_min` (`1s`), `retry_max` (`5m`), `modules` |
+| `[main]`    | `types` (all seven), `dir` (`queue/events`, relative to the install root), `max_bytes` (`1GiB`), `segment_bytes` (`16MiB`), `fsync` (true), `fsync_interval` (`1s`), `batch_max` (500), `batch_bytes` (`1MiB`), `batch_wait` (`1s`), `retry_min` (`1s`), `retry_max` (`5m`), `modules` |
 | `[webhook]` | `url` (unset: no webhook), `secret`, `timeout` (`30s`), `allow` (CIDRs), `gzip` (false)                                                                                                                                                                                                   |
 | `[s3]`      | `bucket` (unset: no S3), `endpoint`, `region` (`us-east-1`), `access_key_id`, `secret_access_key`, `session_token`, `prefix` (`events/`), `force_path_style` (false), `gzip` (true)                                                                                                       |
 | `[file]`    | `path` (unset: no file), `rotate_bytes` (`100MiB`), `gzip` (false)                                                                                                                                                                                                                        |
