@@ -391,6 +391,23 @@ describe('self-service /me', () => {
     await f.dir.webauthn.add({ id: 'pk-1', principal: user, publicKey: { kty: 'OKP' }, signCount: 0, createdAt: 1 })
     assert.equal((await call('user', 'DELETE', 'me/credentials/pk-1')).status, 204)
   })
+
+  test("another account's app passwords and passkeys cannot be listed or revoked", async () => {
+    const app = await call('stranger', 'POST', 'me/app-passwords', { label: 'phone', scopes: ['imap'] })
+    const stranger = (await f.dir.lookup('stranger'))?.id as PrincipalId
+    await f.dir.webauthn.add({ id: 'pk-s', principal: stranger, publicKey: { kty: 'OKP' }, signCount: 0, createdAt: 1 })
+    const theirs = [app.json?.id, 'pk-s']
+    const mine = (await call('user', 'GET', 'me/credentials')).json?.items?.map((c) => c.id)
+    assert.deepEqual(
+      mine?.filter((id) => theirs.includes(id)),
+      [],
+    )
+    for (const id of theirs) assert.equal((await call('user', 'DELETE', `me/credentials/${id}`)).status, 404)
+    assert.deepEqual(
+      (await call('stranger', 'GET', 'me/credentials')).json?.items?.map((c) => c.id).sort(),
+      theirs.sort(),
+    )
+  })
 })
 
 describe('without a writable directory or a ban service', () => {
