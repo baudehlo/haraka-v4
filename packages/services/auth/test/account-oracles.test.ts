@@ -37,20 +37,23 @@ describe('timing', () => {
       disabled: false,
     })
     const { auth } = authenticator(dir)
-    const median = async (login: string) => {
-      const times: number[] = []
-      for (let i = 0; i < 7; i++) {
-        const start = performance.now()
-        const r = await auth.password(ctx(), 'PLAIN', login, 'wrong-password', null)
-        times.push(performance.now() - start)
-        assert.equal(r.ok, false)
-      }
-      return times.sort((a, b) => a - b)[3] as number
+    // CPU time, not wall time: a hash costs the same CPU however loaded the machine is, and the logins take turns so
+    // a burst of load cannot fall on one of them only
+    const cpuMs = async (login: string) => {
+      const start = process.cpuUsage()
+      const r = await auth.password(ctx(), 'PLAIN', login, 'wrong-password', null)
+      const used = process.cpuUsage(start)
+      assert.equal(r.ok, false)
+      return (used.user + used.system) / 1000
     }
-    await median('carol')
-    const known = await median('carol')
+    const logins = ['carol', 'nobody', 'support']
+    await cpuMs('carol')
+    const times = new Map(logins.map((l) => [l, [] as number[]]))
+    for (let i = 0; i < 7; i++) for (const login of logins) times.get(login)?.push(await cpuMs(login))
+    const median = (login: string) => (times.get(login) ?? []).sort((a, b) => a - b)[3] as number
+    const known = median('carol')
     for (const login of ['nobody', 'support']) {
-      const other = await median(login)
+      const other = median(login)
       assert.ok(other > known * 0.4, `${login}: ${other.toFixed(2)} ms vs a known login's ${known.toFixed(2)} ms`)
     }
     db.close()
