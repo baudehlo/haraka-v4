@@ -45,13 +45,14 @@ export interface RunningHttp {
 }
 
 /**
- * Longest prefix wins; a prefix matches at a path-segment boundary (`/jmap` serves `/jmap/x`, not `/jmapx`), an
- * `exact` mount only its own path.
+ * Longest prefix wins, the earlier mount of equally long ones; a prefix matches at a path-segment boundary (`/jmap`
+ * serves `/jmap/x`, not `/jmapx`), an `exact` mount only its own path, a mount with `hosts` only those hosts.
  */
-export function matchMount(mounts: readonly HttpMount[], path: string): HttpMount | undefined {
+export function matchMount(mounts: readonly HttpMount[], path: string, host?: string): HttpMount | undefined {
   let best: HttpMount | undefined
   let bestLength = -1
   for (const m of mounts) {
+    if (m.hosts && (host === undefined || !m.hosts.includes(host))) continue
     const p = m.exact ? m.prefix : m.prefix.replace(/\/+$/, '')
     const hit = path === p || (!m.exact && path.startsWith(`${p}/`))
     if (hit && p.length > bestLength) {
@@ -139,6 +140,18 @@ export function toRequest(
  */
 const BASELINE: Readonly<Record<string, string>> = { 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY' }
 
+/** A closed connection never drains. */
+const drained = (res: http.ServerResponse) =>
+  new Promise<void>((resolve) => {
+    const done = () => {
+      res.off('drain', done)
+      res.off('close', done)
+      resolve()
+    }
+    res.on('drain', done)
+    res.on('close', done)
+  })
+
 /** WHATWG Response → node:http response, streaming the body. */
 export async function sendResponse(res: http.ServerResponse, response: Response): Promise<void> {
   const headers: Record<string, string | string[]> = { ...BASELINE }
@@ -154,7 +167,9 @@ export async function sendResponse(res: http.ServerResponse, response: Response)
     return
   }
   for await (const chunk of response.body) {
-    if (!res.write(chunk)) await new Promise((resolve) => res.once('drain', resolve))
+    if (!res.write(chunk)) await drained(res)
+    // leaving the loop cancels the body, so a mount's file or stream closes when its client goes away
+    if (res.destroyed) return
   }
   res.end()
 }
@@ -238,7 +253,7 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
     const run = async () => {
       const url = parseRequestUrl(req.url, req.headers.host, client.secure)
       if (url === null) return sendResponse(res, text(400, 'bad request\n'))
-      mount = matchMount(opts.mounts(), url.pathname)
+      mount = matchMount(opts.mounts(), url.pathname, url.hostname)
       if (mount === undefined) return sendResponse(res, text(404, 'not found\n'))
       const maxBody = mount.maxBodyBytes ?? DEFAULT_MAX_BODY
       if (Number(req.headers['content-length'] ?? 0) > maxBody) {
@@ -314,7 +329,7 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
         socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n')
         return
       }
-      const mount = matchMount(opts.mounts(), url.pathname)
+      const mount = matchMount(opts.mounts(), url.pathname, url.hostname)
       if (!mount?.upgrade) {
         socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
         return

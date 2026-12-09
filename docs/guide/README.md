@@ -66,7 +66,7 @@ docker compose -f packages/kernel/bundle/docker/compose.yaml exec haraka cat /da
 | 465 | submission over implicit TLS |
 | 143 / 993 | IMAP (STARTTLS) / IMAPS |
 | 4190 | ManageSieve |
-| 443 | HTTPS: webmail, JMAP, CalDAV/CardDAV, admin, autoconfig, MTA-STS policy |
+| 443 | HTTPS: webmail, JMAP, CalDAV/CardDAV, admin, autoconfig, MTA-STS policy, a static website |
 
 Listeners are `[listener:<name>]` sections in `smtp.ini`, `imap.ini`, `managesieve.ini`, `http.ini`.
 
@@ -190,6 +190,49 @@ tests the records and the redirects.
 `https://<host>/webmail/`. Sign in with your address and password. Press `?` for the keyboard shortcuts. Search
 accepts `from:`, `to:`, `subject:`, `has:attachment`, `before:`, `after:` and more. Settings hold identities,
 signatures and the vacation reply.
+
+## Serve a website from Haraka
+
+The HTTPS listener also serves a static website: the output of `nuxt generate`, Hugo, or plain HTML. Point
+`http.ini [static] root` at the directory:
+
+```ini
+; config/http.ini
+[main]
+host = 0.0.0.0
+port = 443
+tls = true
+
+[static]
+root = /srv/site/current
+hosts = example.com, www.example.com
+canonical_host = example.com
+```
+
+- The site answers `/` and every path no other mount claims. `/webmail`, `/admin`, `/api/v1`, `/jmap`, `/dav` and
+  `/.well-known/…` keep their own paths.
+- With `hosts`, only those names get the site, and `www.example.com` redirects to `example.com`. The mail host keeps
+  its redirect from `/` to `/webmail/`. Without `hosts`, every name gets the site.
+- The names need DNS records pointing at this server, and a certificate. With `[acme]` on, order one:
+  `POST /api/v1/onboard/certificates` with `{"names": ["example.com", "www.example.com"]}`.
+- `/guides/dns` serves `guides/dns`, `guides/dns/index.html` or `guides/dns.html`. A missing page gets the site's
+  `404.html` with status 404.
+- Files under `/_nuxt/` (except `/_nuxt/builds/`) are cached for a year as immutable; set `immutable` for other
+  hashed paths. Everything else is cached for `max_age` (1 minute).
+- Build `.br` and `.gz` copies beside the files (Nuxt: `nitro.compressPublicAssets`); Haraka sends the one the browser
+  accepts. Without them, text over 1 KB is compressed per request.
+- The default `csp` suits a Nuxt site with no third-party origins. Add origins your pages load from.
+- Requests show in the access log (`http.ini access_log`) and in `haraka_http_requests_total` with `mount="/"`.
+
+Deploy a new release by swapping a symlink with a rename, so no request sees a half-copied site and no reload is
+needed:
+
+```sh
+rsync -a .output/public/ /srv/site/releases/$SHA/
+ln -s releases/$SHA /srv/site/current.new && mv -T /srv/site/current.new /srv/site/current
+```
+
+A change to `[static]` takes effect when `http.ini` is saved, or on SIGHUP.
 
 ## Filters
 

@@ -4,7 +4,7 @@ import net from 'node:net'
 import { after, describe, it } from 'node:test'
 import { createLogger, textSink } from '@haraka/core'
 import { waitFor } from '@haraka/testing'
-import { DEFAULT_MAX_BODY, type RunningHttp, startHttp } from '../src/http.ts'
+import { DEFAULT_MAX_BODY, matchMount, type RunningHttp, startHttp } from '../src/http.ts'
 import type { HttpMount } from '../src/service.ts'
 
 const lines: string[] = []
@@ -171,5 +171,67 @@ describe('HTTP request-target and Host validation', () => {
     } finally {
       await server.close()
     }
+  })
+})
+
+describe('HTTP response bodies', () => {
+  it('cancels a streamed body when the client leaves while the server waits for the socket to drain', async () => {
+    let cancelled = false
+    const server = await startHttp({
+      host: '127.0.0.1',
+      port: 0,
+      mounts: () => [
+        {
+          prefix: '/stream',
+          auth: 'none',
+          handle: async () =>
+            new Response(
+              new ReadableStream({
+                pull: (c) => c.enqueue(new Uint8Array(64 * 1024)),
+                cancel: () => {
+                  cancelled = true
+                },
+              }),
+            ),
+        },
+      ],
+      authorize: async () => null,
+      log,
+    })
+    try {
+      const s = net.connect(server.port, '127.0.0.1')
+      await new Promise((resolve) => s.once('connect', resolve))
+      s.write('GET /stream HTTP/1.1\r\nHost: x\r\n\r\n')
+      await new Promise((resolve) => s.once('data', resolve))
+      s.pause()
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      s.destroy()
+      await waitFor(() => cancelled, 'the body to be cancelled', { timeoutMs: 3000 })
+    } finally {
+      await server.close()
+    }
+  })
+})
+
+describe('HTTP routing', () => {
+  const mount = (prefix: string, extra: Partial<HttpMount> = {}): HttpMount => ({
+    prefix,
+    auth: 'none',
+    handle: async () => new Response(prefix),
+    ...extra,
+  })
+
+  it('skips a mount scoped to other hosts, and prefers the earlier of equally long prefixes', () => {
+    const site = mount('/', { hosts: ['site.test'] })
+    const siteRoot = mount('/', { exact: true, hosts: ['site.test'] })
+    const redirect = mount('/', { exact: true })
+    const webmail = mount('/webmail')
+    const mounts = [siteRoot, site, webmail, redirect]
+    assert.equal(matchMount(mounts, '/', 'site.test'), siteRoot)
+    assert.equal(matchMount(mounts, '/about', 'site.test'), site)
+    assert.equal(matchMount(mounts, '/webmail/x', 'site.test'), webmail)
+    assert.equal(matchMount(mounts, '/', 'mail.test'), redirect)
+    assert.equal(matchMount(mounts, '/about', 'mail.test'), undefined)
+    assert.equal(matchMount(mounts, '/'), redirect)
   })
 })

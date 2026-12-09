@@ -85,6 +85,8 @@ export interface HttpMount {
   readonly auth: 'none' | 'user' | 'operator'
   /** Match only the path equal to `prefix` (the webmail's `/`), never the paths below it. */
   readonly exact?: boolean
+  /** Match only requests for these Host names (lowercase, no port); unset: every host. */
+  readonly hosts?: readonly string[]
   /**
    * The largest request body this mount reads, in bytes; `DEFAULT_MAX_BODY` (1 MiB) when unset. The listener answers
    * 413 to a larger Content-Length and fails the body stream past it, so no mount buffers an unbounded body.
