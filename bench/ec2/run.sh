@@ -8,6 +8,8 @@
 #   BENCH_STEPS          "suite compare" (bench/suite.ts, then bench/ec2/compare.sh if present)
 #   BENCH_COMPARE_ENV    variables for compare.sh, e.g. "SERVERS=haraka-v4 REPS=3 HARAKA_NODES=0"; one compare.sh
 #                        run per line, all into the same samples (set LABEL per line to tell them apart)
+#   BENCH_BULK_ENV       variables for bulk.sh (step `bulk`), one bulk.sh run per line
+#   BENCH_LOADGEN_IPS    extra private addresses on the load generator (bulk: one per simulated ISP site, 3)
 #   BENCH_KEEP=1         do not terminate (debugging only; prints the cleanup command)
 set -euo pipefail
 
@@ -140,6 +142,19 @@ for h in "$server_pub" "$loadgen_pub"; do
     --exclude bench/v3/work --exclude .git --exclude dist --exclude coverage "$repo/" "ubuntu@$h:$TREE/"
   on "$h" "cd $TREE && npm ci --no-audit --no-fund >/dev/null && npm ci --prefix bench/v3 --no-audit --no-fund >/dev/null"
 done
+# The simulated ISP's sites listen on port 25 of addresses of their own, as MX hosts do.
+site_ips=""
+if ((${BENCH_LOADGEN_IPS:-0} > 0)); then
+  eni=$(ip "$loadgen_id" 'NetworkInterfaces[0].NetworkInterfaceId')
+  aws ec2 assign-private-ip-addresses --network-interface-id "$eni" \
+    --secondary-private-ip-address-count "$BENCH_LOADGEN_IPS" >/dev/null
+  site_ips=$(aws ec2 describe-network-interfaces --network-interface-ids "$eni" \
+    --query 'NetworkInterfaces[0].PrivateIpAddresses[?Primary==`false`].PrivateIpAddress' --output text)
+  for a in $site_ips; do
+    on "$loadgen_pub" "sudo ip addr add $a/32 dev \$(ip -o route get 1.1.1.1 | awk '{ print \$5 }')"
+  done
+  log "load generator site addresses: $site_ips"
+fi
 on "$server_pub" "cd $TREE && export BENCH_LISTEN_HOST=0.0.0.0 && node bench/lib/v3.ts && node bench/v4-setup.ts"
 on "$server_pub" "node -e 'require(\"os\").cpus().length' && uname -a && cat /proc/cpuinfo | grep -m1 'model name'" >&2
 
@@ -161,7 +176,14 @@ for step in $STEPS; do
         done <<<"${BENCH_COMPARE_ENV:-}"
       fi
       ;;
+    bulk)
+      while IFS= read -r env; do
+        log "bulk comparison ${env}"
+        on "$server_pub" "cd $TREE && SITE_IPS='$site_ips' ${env} bench/ec2/bulk.sh $loadgen_priv $server_priv /data/results" \
+          </dev/null | tee -a "$OUT/bulk.log" >&2
+      done <<<"${BENCH_BULK_ENV:-}"
+      ;;
   esac
-  rsync -az -e "${SSH[*]}" --exclude compare-work "ubuntu@$server_pub:/data/results/" "$OUT/"
+  rsync -az -e "${SSH[*]}" --exclude compare-work --exclude bulk-work "ubuntu@$server_pub:/data/results/" "$OUT/"
 done
 log "results in $OUT"

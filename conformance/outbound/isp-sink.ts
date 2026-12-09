@@ -6,6 +6,8 @@ import type { Zone } from './fake-dns.ts'
 export type IspBehaviour = (
   command: 'MAIL' | 'RCPT' | 'DATA-END',
   session: { readonly ehlo: string; readonly connection: number },
+  /** The command's argument (`<user@domain>` for RCPT); empty for DATA-END. */
+  arg: string,
 ) => Reply | undefined
 
 export interface IspSiteSpec {
@@ -13,6 +15,10 @@ export interface IspSiteSpec {
   /** MX host names; every domain of the site lists all of them. */
   readonly mx: readonly string[]
   readonly domains: number
+  /** The listener's address and the A record of the MX hosts; default 127.0.0.1. */
+  readonly address?: string
+  /** Default 0: the OS picks one (`ports`). */
+  readonly port?: number
 }
 
 export interface IspSite {
@@ -71,12 +77,13 @@ export async function startIspSink(specs: readonly IspSiteSpec[]): Promise<IspSi
       stats: { connections: 0, open: 0, peak: 0, accepted: new Map(), refused: new Map() },
     }
     const server = net.createServer((socket) => serve(socket, site))
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = spec.address ?? '127.0.0.1'
+    await new Promise<void>((resolve) => server.listen(spec.port ?? 0, address, resolve))
     Object.assign(site, { port: (server.address() as net.AddressInfo).port })
     servers.push(server)
     sites.set(spec.name, site)
     for (const mx of spec.mx) {
-      zone[mx] = { A: ['127.0.0.1'] }
+      zone[mx] = { A: [address] }
       ports[mx] = site.port
     }
     for (const d of site.domains) zone[d] = { MX: spec.mx.map((exchange, i) => ({ exchange, priority: 10 + i })) }
@@ -115,7 +122,7 @@ export async function startIspSink(specs: readonly IspSiteSpec[]): Promise<IspSi
       if (verb === 'MAIL' || verb === 'RCPT') {
         if (verb === 'MAIL') rcpts = -1
         else if (rcpts < 0) return send('503 5.5.1 MAIL first\r\n')
-        const r = site.behaviour(verb, session)
+        const r = site.behaviour(verb, session, line.slice(line.indexOf(':') + 1).trim())
         if (r) return refuse(r)
         rcpts++
         return send(verb === 'MAIL' ? '250 2.1.0 ok\r\n' : '250 2.1.5 ok\r\n')
@@ -133,7 +140,7 @@ export async function startIspSink(specs: readonly IspSiteSpec[]): Promise<IspSi
     }
     const dataEnd = async () => {
       if (site.holdMs) await new Promise((r) => setTimeout(r, site.holdMs))
-      const r = site.behaviour('DATA-END', session)
+      const r = site.behaviour('DATA-END', session, '')
       if (r) return refuse(r)
       site.stats.accepted.set(session.ehlo, (site.stats.accepted.get(session.ehlo) ?? 0) + 1)
       send('250 2.0.0 queued\r\n')

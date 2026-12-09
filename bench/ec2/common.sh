@@ -56,6 +56,8 @@ NODE_IMAGE=node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff627
 # run_node <workdir> <env...> -- <node args...>
 run_node() {
   local work=$1 env=() vols=(-v "$REPO:$REPO" -v "$DATA:$DATA")
+  # RESOLV_CONF: the bulk comparison's DNS server, which serves the simulated ISP's MX records
+  if [[ -n "${RESOLV_CONF:-}" ]]; then vols+=(-v "$RESOLV_CONF:/etc/resolv.conf:ro"); fi
   if [[ -n "${DIST_DIR:-}" && -d "$DIST_DIR" && "$DIST_DIR" != "$REPO"/* && "$DIST_DIR" != "$DATA"/* ]]; then
     vols+=(-v "$DIST_DIR:$DIST_DIR")
   fi
