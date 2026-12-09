@@ -1174,7 +1174,7 @@
     pack: general,
   }
 - { reply: "550 5.7.1 Message rejected because of poor sender reputation", category: reputation, pack: general }
-- { reply: "451 4.7.1 Greylisted, please try again in 300 seconds", category: transient, pack: general }
+- { reply: "451 4.7.1 Greylisted, please try again in 300 seconds", category: greylist, pack: general }
 - { reply: "554 5.7.1 Message infected with Eicar-Test-Signature", category: virus, pack: general }
 - { reply: "550 5.1.8 Bad sender's system address", category: dns, pack: general }
 - { reply: "552 5.2.3 Message length exceeds administrative limit", category: content, pack: general }

@@ -24,8 +24,10 @@ rules:
     match: '(?i)(\bdmarc\b|\bspf\b|\bdkim\b|sender policy framework|unauthenticated (mail|email|sender)|sender is unauthenticated)'
   - category: reputation
     match: '(?i)(\bip\b|client host|sending host|your (host|server|network)).{0,60}\b(blocked|banned|listed|block listed|not (allowed|accepted|permitted))\b'
+  - category: greylist
+    match: '(?i)(gr[ae]y-?list|try again in \d+ ?(s|sec|seconds|m|min|minutes)\b)'
   - category: transient
-    match: '(?i)(gr[ae]y-?list|try again in \d+ ?(s|sec|seconds|m|min|minutes)\b|(message|delivery time) expired)'
+    match: "(?i)(message|delivery time) expired"
   - category: rate_limit
     match: "(?i)(rate.?limit|too many (connections|concurrent|messages|mails|recipients|sessions)|throttl|slow down|receiving (e-?mail|mail) (too quickly|at a rate)|excessive (volume|message rate))"
   - category: mailbox_full

@@ -16,6 +16,7 @@ export const BOUNCE_CATEGORIES = {
   rate_limit: 'too much mail or too many connections, too fast',
   dns: 'a DNS lookup failed, or a record the receiver requires (PTR, the sender domain) is missing',
   auth: 'SPF, DKIM or DMARC failed or is missing',
+  greylist: 'the receiver asks for a retry later, as anti-spam (greylisting)',
   transient: 'a temporary failure at the receiver or on the way to it',
   content: 'the message itself: its size, format, headers or attachments',
   virus: 'malware was found in the message',

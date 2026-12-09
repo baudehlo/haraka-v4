@@ -30,7 +30,7 @@ import type {
 import { headerValue, readHeaderBlock, stripHeader, tlsRequiredNo } from './headers.ts'
 import { messageIdOf } from '@haraka/queue'
 import { type BounceRule, classifyReply, shippedBounceRules } from './bounce.ts'
-import { classify, type ClassRule, defaultClassRules, planRetry } from './classify.ts'
+import { planRetry, retryClass } from './classify.ts'
 import { providerOf } from './providers.ts'
 import { isLocal, localReply } from './client.ts'
 import type { DsnAction } from './dsn.ts'
@@ -86,8 +86,7 @@ export interface RunnerOptions {
   readonly log: Logger
   readonly clock?: Pick<Clock, 'now'>
   readonly random?: () => number
-  readonly classRules?: readonly ClassRule[]
-  /** The bounce rule packs that give each failed recipient its category; unset: the shipped packs. */
+  /** The bounce rule packs that give each failed recipient its category (and so its retry); unset: the shipped packs. */
   readonly bounceRules?: () => readonly BounceRule[]
   /** Readies a DSN for the queue: `pre_send_trans_email`, then DKIM for `me`. */
   readonly prepare?: PrepareGenerated
@@ -728,11 +727,11 @@ export class OutboundRunner {
     if (failed.length) this.#o.shaper?.()?.observe(item, failed)
     if (deferred.length) {
       const first = (deferred[0] as Ended).reply
-      const cls = classify(first, this.#o.classRules ?? defaultClassRules)
-      this.#adapt(item.destination, cls === 'throttle')
+      const retry = retryClass((deferred[0] as Ended).category as BounceCategory, first)
+      this.#adapt(item.destination, retry === 'backoff')
       nextAt = planRetry({
         attempt: attempt.attempt,
-        cls,
+        retry,
         scheduleMs: s.retryScheduleMs,
         queuedAt: item.queuedAt,
         maxAgeMs: s.maxAgeMs,
@@ -888,7 +887,7 @@ export class OutboundRunner {
     endedChannels[name].publish({ ...msg, recipients })
   }
 
-  /** Halves a destination's concurrency on a throttle reply; each success gives one slot back (slow start). */
+  /** Halves a destination's concurrency on a deferral that asks for a backoff; each success gives one back (slow start). */
   #adapt(d: Destination, throttled: boolean): void {
     const key = destKey(d)
     const cur = this.#limit(d)

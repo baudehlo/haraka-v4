@@ -19,8 +19,10 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 - Scheduler: per-destination leases, `max_connections`, `max_per_destination`, per-class limits (`dsn`, `report`);
   a throttle reply halves a destination's limit; wakes on `onReady` plus a poll; crash → defer → quarantine after N.
   With traffic shaping on, also limits per (egress source, MX site) (below).
-- Retries: replies classified (greylist, throttle, dns, connection, timeout, tls, protocol, transient, permanent);
-  schedule with `*n` repeats, jitter and class minimums; past `max_age` it bounces 5.4.7 with the last error.
+- Retries: a 5xx reply bounces, a 4xx one is retried on the schedule (`*n` repeats, jitter); the reply's bounce
+  category (below) says how: `rate_limit` and `reputation` (and any 421) back off (the destination's concurrency
+  halves, at least 10 minutes), `greylist` waits at least 5 minutes. Past `max_age` it bounces 5.4.7 with the last
+  error.
 - DSNs: RFC 3464 multipart/report, RET FULL/HDRS, ENVID, ORCPT, NOTIFY; one delay DSN per recipient after
   `delay_notice`; `relayed` DSNs; null-sender mail never bounced; DSNs queued as class `dsn` (class `local` for a
   sender with a mailbox here) and DKIM-signed from the key store (`dkimKeyStoreRef`, e.g. the `@haraka/onboard/dkim`
@@ -62,8 +64,8 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
   `signMessage`, `signHeaders`, `BodyHasher`.
 - `queueDsn`, `notifies`, `dsnReporter`, `dsnReporterRef`, `DsnReporter`.
 - Building blocks: `OutboundRunner`, `SmtpTransport`, `ConnectionPool`, `StsResolver`, `httpsStsFetch`,
-  `TlsReportCollector`, `sendTlsReports`, `stubResolver`, `matchTlsa`, the MX resolver, the DSN builder, the reply
-  classifier, `outboundHookTable`, `deliveryContext`.
+  `TlsReportCollector`, `sendTlsReports`, `stubResolver`, `matchTlsa`, the MX resolver, the DSN builder,
+  `retryClass` and `planRetry`, `outboundHookTable`, `deliveryContext`.
 - Traffic shaping: `TrafficShaper`, `SiteResolver`, `compileShaping`, `validateLayer`, `mergeLayers`,
   `MemoryShapingCoordinator`, `ShapingBackend`, `ipcShapingBackend`, `shapingHub`, `overrideId`, `fireOverride`,
   `forgotten` (the coordinator's rules, for cluster backends), `TokenBucket`, `parseRate`.
@@ -139,7 +141,8 @@ extra DNS lookup. On, it adds limits per **egress path**, an (egress source, MX 
   pool has no room after all is put off (`delayed`) without using an attempt.
 
 Rules are YAML or JSON with `version: 1`: the shipped baseline (`data/shaping.yaml`: Gmail, Microsoft 365, Outlook.com,
-Yahoo/AOL, iCloud, Fastmail, Proofpoint, Mimecast), then `config/shaping.json`, then `config/shaping.yaml`, each
+Yahoo/AOL, iCloud, Fastmail, Proofpoint, Mimecast; by default, 3 `reputation` replies within an hour take a source out
+of rotation for an hour), then `config/shaping.json`, then `config/shaping.yaml`, each
 merged over the one before and reloaded live (a bad reload keeps the old rules). Every regex is compiled with re2js
 (linear time). `haraka shaping import kumo <shaping.toml>` converts a KumoMTA shaping file.
 
@@ -191,6 +194,7 @@ Every failed recipient (deferred, bounced or expired) gets a **category** read f
 | `rate_limit` | too much mail or too many connections, too fast |
 | `dns` | a DNS lookup failed, or a record the receiver requires (PTR, the sender domain) is missing |
 | `auth` | SPF, DKIM or DMARC failed or is missing |
+| `greylist` | the receiver asks for a retry later, as anti-spam (greylisting) |
 | `transient` | a temporary failure at the receiver or on the way to it |
 | `content` | the message itself: its size, format, headers or attachments |
 | `virus` | malware was found in the message |

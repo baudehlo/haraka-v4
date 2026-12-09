@@ -4,15 +4,18 @@ import { describe, it } from 'node:test'
 import type { BounceCategory } from '@haraka/core'
 import { parse } from 'yaml'
 import {
+  classifyReply,
   compileShaping,
   DEFAULT_SOURCE,
   matchRule,
   mergeLayers,
   pathLimits,
   parseRate,
+  parseReplyText,
   replyText,
   SHAPING_BASELINE,
   ShapingError,
+  shippedBounceRules,
   siteAutomation,
   siteForMx,
   validateLayer,
@@ -280,7 +283,12 @@ describe('shaping baseline', () => {
   })
 
   it('reacts to documented provider replies', () => {
-    const rule = (mx: string, text: string) => matchRule(siteAutomation(s, siteForMx(s, [mx])), text)?.action
+    const rule = (mx: string, text: string) =>
+      matchRule(
+        siteAutomation(s, siteForMx(s, [mx])),
+        text,
+        classifyReply(shippedBounceRules(), parseReplyText(text)).category,
+      )?.action
     assert.equal(rule('aspmx.l.google.com', '421 4.7.28 Our system has detected an unusual rate'), 'throttle')
     assert.equal(
       rule('x.mail.protection.outlook.com', '451 4.7.650 The mail server has been temporarily rate limited'),
@@ -291,6 +299,14 @@ describe('shaping baseline', () => {
     assert.equal(rule('mx01.mail.icloud.com', '450 4.7.1 Please try again later'), 'suspend')
     assert.equal(
       rule('x.example', '554 5.7.1 Service unavailable; client host blocked using zen.spamhaus.org'),
+      'suspend_source',
+    )
+    // any reputation block, by its category: here Outlook.com's block list wording at an unknown site
+    assert.equal(
+      rule(
+        'x.example',
+        "550 5.7.1 Unfortunately, messages from [192.0.2.1] weren't sent. Please contact your Internet service provider since part of their network is on our block list (S3150).",
+      ),
       'suspend_source',
     )
     assert.equal(rule('x.example', '250 2.0.0 ok'), undefined)

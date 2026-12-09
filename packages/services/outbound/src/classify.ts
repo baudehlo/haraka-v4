@@ -1,58 +1,23 @@
-import type { EnhancedStatus, Reply } from '@haraka/core'
+import type { BounceCategory, EnhancedStatus, Reply } from '@haraka/core'
 
 /**
- * Why an attempt for a recipient did not succeed. Locally made replies carry enhanced codes that say which class
- * they are (4.4.1 connection, 4.4.3 DNS, 4.4.2 timeout, 4.7.x TLS), so the class can always be read from the reply.
+ * How a deferred recipient is retried. Only the reply code makes a failure permanent (5xx bounces, 4xx is retried,
+ * RFC 5321 §4.2.1); the bounce category says how to wait: `backoff` (fewer connections to the destination and a
+ * longer minimum delay), `greylist` (a minimum the greylist needs), or the plain `schedule`.
  */
-export type FailureClass =
-  | 'permanent'
-  | 'transient'
-  | 'throttle'
-  | 'greylist'
-  | 'connection'
-  | 'dns'
-  | 'timeout'
-  | 'tls'
-  | 'protocol'
+export type RetryClass = 'backoff' | 'greylist' | 'schedule'
 
-export interface ClassRule {
-  readonly class: FailureClass
-  readonly code?: RegExp
-  readonly enhanced?: RegExp
-  readonly text?: RegExp
+export function retryClass(category: BounceCategory, reply: Reply): RetryClass {
+  if (category === 'rate_limit' || category === 'reputation') return 'backoff'
+  if (category === 'greylist') return 'greylist'
+  // a 421 closes the connection (RFC 5321 §3.8): the server sheds load, so the destination gets fewer connections
+  return reply.code === 421 ? 'backoff' : 'schedule'
 }
 
-/** First match wins; checked only for 4xx replies (5xx is always `permanent`). Shipped as data so it can be replaced. */
-export const defaultClassRules: readonly ClassRule[] = [
-  { class: 'greylist', text: /gr[ae]y-?list|try again in \d+ ?(?:s|sec|m|min)|greylisting in action/i },
-  { class: 'throttle', code: /^421$/ },
-  { class: 'throttle', enhanced: /^4\.7\.(?:0|28)$/ },
-  { class: 'throttle', text: /rate.?limit|too many (?:connections|messages|recipients)|throttl|temporarily deferred/i },
-  { class: 'dns', enhanced: /^4\.4\.3$/ },
-  { class: 'connection', enhanced: /^4\.4\.[16]$/ },
-  { class: 'timeout', enhanced: /^4\.4\.2$/ },
-  { class: 'tls', enhanced: /^4\.7\.(?:5|10|30)$/ },
-  { class: 'protocol', enhanced: /^4\.5\.0$/ },
-]
-
-export function classify(reply: Reply, rules: readonly ClassRule[] = defaultClassRules): FailureClass {
-  if (reply.code >= 500) return 'permanent'
-  const code = String(reply.code)
-  const enhanced = reply.enhanced ?? ''
-  const text = reply.lines.join(' ')
-  for (const rule of rules) {
-    if (rule.code && !rule.code.test(code)) continue
-    if (rule.enhanced && !rule.enhanced.test(enhanced)) continue
-    if (rule.text && !rule.text.test(text)) continue
-    return rule.class
-  }
-  return 'transient'
-}
-
-/** Seconds of delay a class needs at least, whatever the schedule says (a greylist rarely passes within 5 minutes). */
-export const classMinimumMs: Readonly<Partial<Record<FailureClass, number>>> = {
+/** Delay a retry class needs at least, whatever the schedule says (a greylist rarely passes within 5 minutes). */
+export const retryMinimumMs: Readonly<Partial<Record<RetryClass, number>>> = {
   greylist: 5 * 60_000,
-  throttle: 10 * 60_000,
+  backoff: 10 * 60_000,
 }
 
 export interface RetryPlan {
@@ -61,13 +26,13 @@ export interface RetryPlan {
 }
 
 /**
- * The next attempt after attempt `attempt` (1-based) failed with `cls`. The schedule gives one delay per attempt; past
+ * The next attempt after attempt `attempt` (1-based) failed for a reason of retry class `retry`. The schedule gives one delay per attempt; past
  * its end, or past `maxAgeMs` since queueing, the message bounces (`OutboundOptions.retrySchedule`). Delays get
  * ±10% jitter so a destination's deferred items do not all retry at once.
  */
 export function planRetry(opts: {
   readonly attempt: number
-  readonly cls: FailureClass
+  readonly retry: RetryClass
   readonly scheduleMs: readonly number[]
   readonly queuedAt: number
   readonly maxAgeMs: number
@@ -77,7 +42,7 @@ export function planRetry(opts: {
   const base = opts.scheduleMs[opts.attempt - 1]
   if (base === undefined) return { nextAttemptAt: null }
   const jitter = 1 + ((opts.random ?? Math.random)() * 0.2 - 0.1)
-  const delay = Math.max(Math.round(base * jitter), classMinimumMs[opts.cls] ?? 0)
+  const delay = Math.max(Math.round(base * jitter), retryMinimumMs[opts.retry] ?? 0)
   const next = opts.now + delay
   if (next - opts.queuedAt > opts.maxAgeMs) return { nextAttemptAt: null }
   return { nextAttemptAt: next }
