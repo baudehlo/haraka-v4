@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- test(wire): drain a failed test's listeners
 - fix(shaping-cluster): keep warm-up counts past skew
 - fix(blob-s3): keep a read stream through GC
 - fix(shaping-cluster): count Postgres matches exactly
