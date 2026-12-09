@@ -66,7 +66,8 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
   classifier, `outboundHookTable`, `deliveryContext`.
 - Traffic shaping: `TrafficShaper`, `SiteResolver`, `compileShaping`, `validateLayer`, `mergeLayers`,
   `MemoryShapingCoordinator`, `ShapingBackend`, `ipcShapingBackend`, `shapingHub`, `overrideId`, `fireOverride`,
-  `forgotten` (the coordinator's rules, for cluster backends), `TokenBucket`, `parseRate`.
+  `forgotten`, `warmupGrant`, `warmupPeriods` (the coordinator's rules, for cluster backends), `TokenBucket`,
+  `parseRate`.
 - `outboundConfigShape`, `toSettings`, `hostPort`.
 
 ## Configuration
@@ -121,6 +122,10 @@ extra DNS lookup. On, it adds limits per **egress path**, an (egress source, MX 
   comes from the pool header (authenticated senders only; the header is removed before delivery), its tenant, its
   sender's domain, its recipient domain, else `default`. Without sources there is one, `default`, with the system's
   address and `main.me`.
+- **Warm-up caps** (`per_hour`, `per_day`, by UTC hour and day) hold for the host, or for the cluster with a shared
+  `[shaping] backend`: each delivering process asks the coordinator for sends in blocks of 1% of the smaller cap (1 to
+  100) and they count as sent when granted. So the caps are never exceeded; a process can strand up to one block when
+  a period ends. While a shared backend is unreachable, a warm-up source sends nothing.
 - **Limits per path**: `max_connections` (one source to the site), `max_site_connections` (all sources),
   `max_connection_rate`, `max_message_rate` (token buckets; `100/s`, `10/min`, `5000/h`, `500/day`, bursting at most one
   second's worth), `max_deliveries_per_connection` (replaces `[pool] max_messages`). Under `smtp.ini nodes = N` each
@@ -133,7 +138,7 @@ extra DNS lookup. On, it adds limits per **egress path**, an (egress source, MX 
   itself without a supervisor); `ShapingBackend` is the interface a cluster backend implements. With `[shaping] backend
   = postgres` the coordinator keeps its state in Postgres or YugabyteDB, with `redis` in Redis or Valkey
   (`@haraka/shaping-cluster`), shared by every host that names the same `url` and `schema` (or `prefix`); each host
-  reads the overrides every `poll` (1 s). Warm-up counts stay in each process.
+  reads the overrides every `poll` (1 s).
 - Leasing waits for room: the runner leases no more items of a site than its paths can take now, and an item whose
   pool has no room after all is put off (`delayed`) without using an attempt.
 

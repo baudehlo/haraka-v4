@@ -37,6 +37,7 @@ function manual(): ShapingBackend & { set(o: readonly ShapingOverride[]): void; 
     reports,
     report: (e) => reports.push(e),
     overrides: () => live,
+    warmup: async (r) => ({ granted: r.n, waitMs: 0, sent: { hour: r.n, day: r.n } }),
     subscribe(fn) {
       subs.add(fn)
       return () => subs.delete(fn)
@@ -151,8 +152,9 @@ describe('TrafficShaper', () => {
     s.close()
   })
 
-  it('skips a disabled source and one past its warm-up cap', () => {
+  it('skips a disabled source and one past its warm-up cap', async () => {
     const now = { t: Date.parse('2026-12-01T10:30:00Z') }
+    const backend = new MemoryShapingCoordinator(() => now.t)
     const s = shaper(
       {
         sources: {
@@ -160,14 +162,44 @@ describe('TrafficShaper', () => {
           b: { warmup: { start: '2026-12-01', schedule: [{ day: 1, per_hour: 1 }] } },
         },
       },
-      { now },
+      { now, backend },
     )
+    assert.deepEqual(s.reserve(site, item(), 'default'), { waitMs: 1000, reason: 'warmup' }, 'until the grant arrives')
+    await new Promise((r) => setImmediate(r))
     const r = reserved(s.reserve(site, item(), 'default'))
     assert.equal(r.source.name, 'b')
     s.release(item())
+    assert.deepEqual(s.reserve(site, item(), 'default'), { waitMs: 1000, reason: 'warmup' })
+    await new Promise((r) => setImmediate(r))
     assert.deepEqual(s.reserve(site, item(), 'default'), { waitMs: 1_800_000, reason: 'warmup' })
     assert.deepEqual(s.room(site), { n: 0, waitMs: 1_800_000 })
     s.close()
+  })
+
+  it("shares a source's warm-up caps among the host's workers", async () => {
+    const now = { t: Date.parse('2026-12-01T10:30:00Z') }
+    const coordinator = new MemoryShapingCoordinator(() => now.t)
+    const doc = { sources: { b: { warmup: { start: '2026-12-01', schedule: [{ day: 1, per_hour: 3, per_day: 4 }] } } } }
+    const workers = [1, 2].map(() => shaper(doc, { now, backend: coordinator, workers: 2 }))
+    /** Each worker tries `tries` sends, letting grants arrive in between; returns the sends it made. */
+    const send = (tries: number) =>
+      Promise.all(
+        workers.map(async (s) => {
+          let sent = 0
+          for (let i = 0; i < tries; i++) {
+            if (!('waitMs' in s.reserve(site, item(), 'default'))) sent++
+            await new Promise((r) => setImmediate(r))
+          }
+          return sent
+        }),
+      )
+    const total = async (tries: number) => (await send(tries)).reduce((a, b) => a + b, 0)
+    assert.equal(await total(5), 3, 'the hour cap, over both workers')
+    assert.deepEqual(workers[0]?.reserve(site, item(), 'default'), { waitMs: 1_800_000, reason: 'warmup' })
+    now.t += 3_600_000
+    assert.equal(await total(5), 1, 'the rest of the day cap')
+    for (const s of workers) s.close()
+    coordinator.close()
   })
 
   it('applies suspensions and throttles from the backend', () => {
@@ -342,8 +374,11 @@ describe('TrafficShaper', () => {
       { backend },
     )
     backend.set([override({ action: 'throttle', set: { maxMessageRate: { count: 1, perMs: 60_000 } } })])
+    assert.equal(s.room(site).n, 0, 'asking for warm-up sends')
+    await new Promise((r) => setImmediate(r))
     const i = item()
     reserved(s.reserve(site, i, 'default'))
+    // its one granted send is used: it waits for the next grant
     const snap = s.snapshot()
     assert.deepEqual(snap.sources, [
       {
@@ -351,7 +386,7 @@ describe('TrafficShaper', () => {
         address: '192.0.2.1',
         ehlo: null,
         enabled: true,
-        blocked: null,
+        blocked: 'warmup',
         warmup: { perHour: null, perDay: 9 },
         sent: { hour: 1, day: 1 },
       },

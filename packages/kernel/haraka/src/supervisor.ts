@@ -262,7 +262,7 @@ export function supervise(opts: SupervisorOptions): Supervisor {
         shaping.ready(child.send)
         return
       }
-      if (typeof msg !== 'object' || msg === null || shaping.message(msg)) return
+      if (typeof msg !== 'object' || msg === null || shaping.message(msg, child.send)) return
       if (isQueueHint(msg)) {
         for (const c of ready) c.send(msg)
         return

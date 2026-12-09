@@ -42,34 +42,31 @@ export function warmupCaps(
 export class SendCounter {
   #hour = -1
   #day = -1
-  hourCount = 0
-  dayCount = 0
+  #hourCount = 0
+  #dayCount = 0
 
   #roll(now: number): void {
     const hour = Math.floor(now / HOUR)
     const day = Math.floor(now / DAY)
     if (hour !== this.#hour) {
       this.#hour = hour
-      this.hourCount = 0
+      this.#hourCount = 0
     }
     if (day !== this.#day) {
       this.#day = day
-      this.dayCount = 0
+      this.#dayCount = 0
     }
   }
 
-  add(now: number): void {
+  add(now: number, n = 1): void {
     this.#roll(now)
-    this.hourCount++
-    this.dayCount++
+    this.#hourCount += n
+    this.#dayCount += n
   }
 
-  /** Ms until the caps let one more message out; 0 now. */
-  waitMs(caps: { perHour: number | null; perDay: number | null }, now: number): number {
+  counts(now: number): { hour: number; day: number } {
     this.#roll(now)
-    if (caps.perDay !== null && this.dayCount >= caps.perDay) return DAY - (now % DAY)
-    if (caps.perHour !== null && this.hourCount >= caps.perHour) return HOUR - (now % HOUR)
-    return 0
+    return { hour: this.#hourCount, day: this.#dayCount }
   }
 }
 

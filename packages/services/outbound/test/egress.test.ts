@@ -76,19 +76,16 @@ describe('warm-up', () => {
     assert.equal(warmupCaps(src({ start, steps: [] }), start), null)
   })
 
-  it('counts per UTC hour and day and says how long to wait', () => {
+  it('counts per UTC hour and day', () => {
     const c = new SendCounter()
     const t = start + 3_600_000 * 5 + 600_000
-    const caps = { perHour: 2, perDay: 3 }
-    assert.equal(c.waitMs(caps, t), 0)
+    assert.deepEqual(c.counts(t), { hour: 0, day: 0 })
     c.add(t)
-    c.add(t)
-    assert.equal(c.waitMs(caps, t), 3_000_000)
+    c.add(t, 2)
+    assert.deepEqual(c.counts(t), { hour: 3, day: 3 })
     c.add(t + 3_600_000)
-    assert.equal(c.hourCount, 1)
-    assert.equal(c.waitMs(caps, t + 3_600_000), DAY - 6 * 3_600_000 - 600_000)
-    assert.equal(c.waitMs(caps, start + DAY), 0)
-    assert.equal(c.waitMs({ perHour: null, perDay: null }, t), 0)
+    assert.deepEqual(c.counts(t + 3_600_000), { hour: 1, day: 4 })
+    assert.deepEqual(c.counts(start + DAY), { hour: 0, day: 0 })
   })
 })
 

@@ -1,3 +1,4 @@
+import { SendCounter } from './egress.ts'
 import type { AutomationAction, Limits } from './shaping.ts'
 
 /** One reply that matched an automation rule on one egress path; workers report these to the coordinator. */
@@ -42,7 +43,46 @@ export interface ShapingBackend {
   overrides(): readonly ShapingOverride[]
   /** Called with every override list published after this call. */
   subscribe(fn: (overrides: readonly ShapingOverride[]) => void): () => void
+  /** Takes up to `n` sends of a warm-up source from its caps, counted over every process sharing this backend. */
+  warmup(request: WarmupRequest): Promise<WarmupGrant>
   close(): void
+}
+
+/** A delivering process asking for sends of one source under its warm-up caps this UTC hour and day. */
+export interface WarmupRequest {
+  readonly source: string
+  readonly perHour: number | null
+  readonly perDay: number | null
+  readonly n: number
+}
+
+export interface WarmupGrant {
+  /** Sends the asker may make; counted as made at once, so the caps hold whatever the asker does with them. */
+  readonly granted: number
+  /** When none were granted: ms until it is worth asking again. */
+  readonly waitMs: number
+  /** The source's sends counted this hour and day, the grant included; absent when the count is unknown. */
+  readonly sent?: { readonly hour: number; readonly day: number }
+}
+
+const HOUR = 3_600_000
+const DAY = 86_400_000
+
+/** The UTC hour and day a warm-up count belongs to. */
+export const warmupPeriods = (now: number) => ({ hour: Math.floor(now / HOUR), day: Math.floor(now / DAY) })
+
+/** The grant for `request` when `sent` sends were counted this hour and day. */
+export function warmupGrant(request: WarmupRequest, sent: { hour: number; day: number }, now: number): WarmupGrant {
+  const left = Math.min(
+    request.n,
+    request.perHour === null ? Number.POSITIVE_INFINITY : request.perHour - sent.hour,
+    request.perDay === null ? Number.POSITIVE_INFINITY : request.perDay - sent.day,
+  )
+  const granted = Math.max(0, left)
+  const after = { hour: sent.hour + granted, day: sent.day + granted }
+  if (granted > 0) return { granted, waitMs: 0, sent: after }
+  const dayFull = request.perDay !== null && sent.day >= request.perDay
+  return { granted, waitMs: dayFull ? DAY - (now % DAY) : HOUR - (now % HOUR), sent: after }
 }
 
 export const MAX_ESCALATION = 8
@@ -89,6 +129,7 @@ export class MemoryShapingCoordinator implements ShapingBackend {
   readonly #hits = new Map<string, number[]>()
   readonly #live = new Map<string, ShapingOverride>()
   readonly #subs = new Set<(o: readonly ShapingOverride[]) => void>()
+  readonly #sent = new Map<string, SendCounter>()
   #timer: NodeJS.Timeout | null = null
 
   constructor(now: () => number = Date.now) {
@@ -120,6 +161,18 @@ export class MemoryShapingCoordinator implements ShapingBackend {
     return () => this.#subs.delete(fn)
   }
 
+  async warmup(request: WarmupRequest): Promise<WarmupGrant> {
+    const now = this.#now()
+    let counter = this.#sent.get(request.source)
+    if (!counter) {
+      counter = new SendCounter()
+      this.#sent.set(request.source, counter)
+    }
+    const grant = warmupGrant(request, counter.counts(now), now)
+    counter.add(now, grant.granted)
+    return grant
+  }
+
   /** Drops ended overrides (kept one duration longer, for escalation) and wakes at the next end. */
   #publish(): void {
     const now = this.#now()
@@ -144,6 +197,8 @@ export class MemoryShapingCoordinator implements ShapingBackend {
 
 export const SHAPING_REPORT = 'haraka:shaping:report'
 export const SHAPING_OVERRIDES = 'haraka:shaping:overrides'
+export const SHAPING_WARMUP = 'haraka:shaping:warmup'
+export const SHAPING_GRANT = 'haraka:shaping:grant'
 
 export interface ShapingChannel {
   send(msg: unknown): void
@@ -161,8 +216,15 @@ export function ipcShapingBackend(
 ): ShapingBackend {
   let live: readonly ShapingOverride[] = []
   const subs = new Set<(o: readonly ShapingOverride[]) => void>()
+  const asked = new Map<number, (grant: WarmupGrant) => void>()
+  let lastId = 0
   const onMessage = (msg: unknown) => {
-    const m = msg as { type?: unknown; overrides?: unknown }
+    const m = msg as { type?: unknown; overrides?: unknown; id?: unknown; grant?: unknown }
+    if (m?.type === SHAPING_GRANT) {
+      asked.get(m.id as number)?.(m.grant as WarmupGrant)
+      asked.delete(m.id as number)
+      return
+    }
     if (m?.type !== SHAPING_OVERRIDES || !Array.isArray(m.overrides)) return
     live = m.overrides as ShapingOverride[]
     for (const fn of subs) fn(live)
@@ -175,23 +237,37 @@ export function ipcShapingBackend(
       subs.add(fn)
       return () => subs.delete(fn)
     },
+    warmup(request) {
+      const id = ++lastId
+      return new Promise((resolve) => {
+        asked.set(id, resolve)
+        channel.send({ type: SHAPING_WARMUP, id, request })
+      })
+    },
     close() {
       channel.off('message', onMessage)
       subs.clear()
+      for (const resolve of asked.values()) resolve({ granted: 0, waitMs: 0 })
+      asked.clear()
     },
   }
 }
 
 /**
- * The supervisor's side: `message` handles a worker's report, `ready` brings a new worker up to date, and every
- * change goes to all workers through `broadcast`.
+ * The supervisor's side: `message` handles a worker's report or warm-up request (answered through `reply`), `ready`
+ * brings a new worker up to date, and every change goes to all workers through `broadcast`.
  */
 export function shapingHub(coordinator: ShapingBackend, broadcast: (msg: unknown) => void) {
   const unsubscribe = coordinator.subscribe((overrides) => broadcast({ type: SHAPING_OVERRIDES, overrides }))
   return {
-    /** True when `msg` was a shaping report. */
-    message(msg: unknown): boolean {
-      const m = msg as { type?: unknown; event?: unknown }
+    /** True when `msg` was for shaping. */
+    message(msg: unknown, reply: (msg: unknown) => void): boolean {
+      const m = msg as { type?: unknown; event?: unknown; id?: unknown; request?: unknown }
+      if (m?.type === SHAPING_WARMUP && typeof m.request === 'object' && m.request !== null) {
+        const id = m.id
+        void coordinator.warmup(m.request as WarmupRequest).then((grant) => reply({ type: SHAPING_GRANT, id, grant }))
+        return true
+      }
       if (m?.type !== SHAPING_REPORT || typeof m.event !== 'object' || m.event === null) return false
       coordinator.report(m.event as ShapingEvent)
       return true
