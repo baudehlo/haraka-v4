@@ -328,6 +328,11 @@ describe('bans', () => {
 describe('retention', () => {
   test('status, policies, holds, runs, exports and the audit trail', async () => {
     const s = await signedIn()
+    // the server's first run starts at boot, after its lease settles; it would land among this test's own entries
+    await waitFor(async () => {
+      const booted = await s.retention.status()
+      return booted?.running === false && booted.lastRun?.trigger === 'schedule'
+    }, 'the run at boot')
     const status = await s.retention.status()
     assert.equal(status?.policies, 0)
     const name = `${unique('kept')}@admin.test`

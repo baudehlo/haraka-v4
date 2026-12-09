@@ -27,6 +27,9 @@ const RUNS_KEPT = 50
  * overwrite each other's records; only the lease is shared.
  */
 export function createRetentionState(archive: ArchiveStore) {
+  // records of one millisecond list in the order this process wrote them; the random id alone would shuffle them
+  let written = 0
+  const timeKey = (at: number, id: string) => `${stamp(at)}-${String(written++).padStart(12, '0')}-${id}`
   const all = async <T>(prefix: string, signal?: Cancellable): Promise<T[]> => {
     const out: T[] = []
     for (const key of await listAll(archive, prefix, signal)) {
@@ -49,7 +52,7 @@ export function createRetentionState(archive: ArchiveStore) {
     putHold: (h: Hold, signal?: Cancellable) => writeJson(archive, `state/holds/${h.id}.json`, h, signal),
     async audit(e: Omit<AuditEvent, 'id'>, signal?: Cancellable): Promise<AuditEvent> {
       const event = { id: newId(), ...e }
-      await writeJson(archive, `state/audit/${stamp(e.at)}-${event.id}.json`, event, signal)
+      await writeJson(archive, `state/audit/${timeKey(e.at, event.id)}.json`, event, signal)
       return event
     },
     auditTrail: (limit: number, signal?: Cancellable) => latest<AuditEvent>('state/audit/', limit, signal),
@@ -59,7 +62,7 @@ export function createRetentionState(archive: ArchiveStore) {
     putExport: (e: ExportRecord, signal?: Cancellable) => writeJson(archive, `state/exports/${e.id}.json`, e, signal),
     /** Stores a report and drops all but the latest `RUNS_KEPT`. */
     async putRun(r: RunReport, signal?: Cancellable) {
-      await writeJson(archive, `state/runs/${stamp(r.startedAt)}-${r.id}.json`, r, signal)
+      await writeJson(archive, `state/runs/${timeKey(r.startedAt, r.id)}.json`, r, signal)
       const keys = await listAll(archive, 'state/runs/', signal)
       for (const key of keys.slice(0, -RUNS_KEPT)) await archive.delete(key, signal)
     },
