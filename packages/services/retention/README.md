@@ -13,7 +13,7 @@ when `retention.ini [main] enabled` is true; without that the store asks no hold
 - Archiving: a policy with `archive` writes each message as `.eml` to the archive store before deleting it, with a
   `manifest.json` per account and run (mailbox, flags, dates, size, EMAILID per file):
   `archive/<account>/<time>-<run>/<mailbox id>/<uidvalidity>-<uid>.eml`.
-- The job: a scheduled run every `interval` (counted from the last run of any node), and runs on demand, both with a
+- The job: a scheduled run every `interval` (counted from the last run of any node; a dry run does not count), and runs on demand, both with a
   dry run that reports per account and mailbox what would go. It skips held accounts, deletes the copies released
   holds kept, and trims change logs when `[tombstones] max_age` is set. A failing account is reported, the run goes on.
 - One runner: the first process of an install schedules; across a cluster a lease object in the shared archive store

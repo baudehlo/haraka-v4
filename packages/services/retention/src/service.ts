@@ -202,6 +202,7 @@ export function createRetention(o: RetentionOptions): Retention {
     startExport,
     status: async () => {
       const [last] = await state.runs(1)
+      const real = await state.lastRealRun()
       return {
         archive: o.archive.location,
         intervalMs: o.intervalMs,
@@ -209,7 +210,7 @@ export function createRetention(o: RetentionOptions): Retention {
         holdRefreshMs: o.holdRefreshMs,
         running: running !== null,
         lastRun: last ?? null,
-        nextRunAt: last ? last.startedAt + o.intervalMs : null,
+        nextRunAt: real ? real.startedAt + o.intervalMs : null,
         policies: (await state.policies()).length,
         activeHolds: (await state.holds()).filter((h) => h.releasedAt === null).length,
       }
