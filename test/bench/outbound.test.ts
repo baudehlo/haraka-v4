@@ -28,6 +28,8 @@ describe('outbound benchmark', () => {
     assert.equal(only.length, 1)
     const events = await main(['--messages', '2', '--only', 'v4', '--events'])
     assert.equal(events[0]?.messages, 2)
+    const webhook = await main(['--messages', '2', '--only', 'v4', '--events', '--event-sink', 'webhook'])
+    assert.equal(webhook[0]?.messages, 2)
   })
 
   it('reports a v3 that exits, a v3 that delivers nothing in time, and a failing v4 run', async () => {

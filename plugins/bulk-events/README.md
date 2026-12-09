@@ -15,12 +15,12 @@ config/services and bulk-events.ini sets a sink; an install without it runs exac
   publishing builds nothing.
 - Appends each channel message's events to a write-ahead log in `<[main] dir>/<worker>` (one per process; the first
   process also ships the logs of worker indexes no longer running, after a change of `smtp.ini nodes`). Appending only queues the
-  lines; one write at a time takes everything queued, so delivery never waits on the disk and an event is in the file
-  within about one event-loop turn (a process crash in that window loses it, not the delivery). Fsyncs are batched every
+  lines; one write every 10 ms at most takes everything queued, so delivery never waits on the disk and an event is in
+  the file within about 10 ms (a process crash in that window loses it, not the delivery). Fsyncs are batched every
   `fsync_interval`, so a power loss loses at most that much more. The log is cut into `segment_bytes` files; a file
   goes once every sink has passed it.
-- Ships each sink its events in order, one batch at a time (up to `batch_max` events or `batch_bytes`; the first
-  event waits up to `batch_wait` for company). A batch counts as sent only when the sink acknowledges it; a failure
+- Ships each sink its events in order, one batch at a time (up to `batch_max` events or `batch_bytes`; a batch
+  that is not full waits `batch_wait` for company, so a steady flow ships one batch per `batch_wait`). A batch counts as sent only when the sink acknowledges it; a failure
   retries the same batch with exponential backoff (`retry_min` doubling to `retry_max`, jittered). Each sink keeps its
   own position, so a slow or down sink delays only itself.
 - Never makes delivery wait: a sink that is down builds a backlog in the log; past `max_bytes` new events are dropped

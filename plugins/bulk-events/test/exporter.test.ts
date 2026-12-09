@@ -134,6 +134,25 @@ describe('event exporter', () => {
     )
   })
 
+  it('under a steady flow a batch that is not full still waits batchWait for company', async () => {
+    const sizes: number[] = []
+    const slow: EventSink = {
+      name: 'slow',
+      async send(batch) {
+        sizes.push(batch.events.length)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      },
+    }
+    const { exporter } = await start([slow], { batchWaitMs: 150 })
+    for (let n = 0; n < 100; n++) {
+      diagnostics_channel.channel('haraka:delivery:delivered').publish(delivered(n))
+      await new Promise((resolve) => setTimeout(resolve, 4))
+    }
+    await waitFor(() => sizes.reduce((a, b) => a + b, 0) === 100, 'every event shipped')
+    await exporter.close(100)
+    assert.ok(sizes.length <= 6, `${sizes.length} batches: ${sizes.join(',')}`)
+  })
+
   it('a sink that is down builds a backlog, delivery goes on, and it catches up in order once back', async () => {
     const down = new SwitchSink('down')
     const ok = new SwitchSink('ok')

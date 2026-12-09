@@ -10,15 +10,19 @@ const here = import.meta.dirname
 
 interface Sink {
   readonly port: number
+  readonly hookPort: number
   count(): Promise<{ count: number; connections: number }>
   stop(): Promise<void>
 }
 
 async function startSinkProcess(): Promise<Sink> {
   const child = fork(path.join(here, 'sink.ts'))
-  const port = await new Promise<number>((resolve) => child.once('message', (m: { port: number }) => resolve(m.port)))
+  const { port, hookPort } = await new Promise<{ port: number; hookPort: number }>((resolve) =>
+    child.once('message', resolve),
+  )
   return {
     port,
+    hookPort,
     count: () =>
       new Promise((resolve) => {
         child.once('message', (m: { count: number; connections: number }) => resolve(m))
@@ -50,11 +54,12 @@ async function runV4(
     queue: 'fs' | 'fs-nofsync' | 'memory'
     shaping: boolean
     events: boolean
+    eventSink: 'file' | 'webhook'
   },
   entry: string,
 ): Promise<Result> {
   const before = await sink.count()
-  const child: ChildProcess = fork(entry, [JSON.stringify({ port: sink.port, ...o })])
+  const child: ChildProcess = fork(entry, [JSON.stringify({ port: sink.port, hookPort: sink.hookPort, ...o })])
   const r = await new Promise<{ ms: number; cpuMs: number }>((resolve, reject) => {
     child.once('message', (m: { ms: number; cpuMs: number }) => resolve(m))
     child.once('exit', (code) => code && reject(new Error(`v4 exited ${code}`)))
@@ -115,7 +120,8 @@ async function runV3(
 }
 
 /**
- * `node bench/outbound/run.ts [--messages 2000] [--size 4096] [--concurrency 10] [--queue fs|fs-nofsync|memory] [--shaping] [--events]`: the same queued messages drained by
+ * `node bench/outbound/run.ts [--messages 2000] [--size 4096] [--concurrency 10] [--queue fs|fs-nofsync|memory] [--shaping]
+ * [--events [--event-sink file|webhook]]`: the same queued messages drained by
  * v4 outbound and by Haraka v3.4.2 to one v4-engine sink in its own process. v3's time includes its start-up and queue
  * load (it delivers its queue at boot); v4's starts with a filled FS queue.
  */
@@ -131,8 +137,10 @@ export async function main(argv: string[], v3Bin?: string, v4Entry = path.join(h
       queue: { type: 'string', default: 'fs' },
       /** v4 with traffic shaping on (the shipped rules), to compare with a run without. */
       shaping: { type: 'boolean', default: false },
-      /** v4 with delivery event export on (every type, to a file), to compare with a run without. */
+      /** v4 with delivery event export on (every type), to compare with a run without. */
       events: { type: 'boolean', default: false },
+      /** Where export sends the events: an NDJSON file, or a webhook to the sink process. */
+      'event-sink': { type: 'string', default: 'file' },
       /** Give up on v3 after this many ms. */
       'v3-limit': { type: 'string', default: '600000' },
     },
@@ -144,6 +152,7 @@ export async function main(argv: string[], v3Bin?: string, v4Entry = path.join(h
     queue: values.queue as 'fs' | 'fs-nofsync' | 'memory',
     shaping: values.shaping,
     events: values.events,
+    eventSink: values['event-sink'] as 'file' | 'webhook',
   }
   const sink = await startSinkProcess()
   try {

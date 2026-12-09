@@ -27,7 +27,7 @@ import type {
   TlsPolicy,
 } from '@haraka/queue'
 import { headerValue, readHeaderBlock, stripHeader, tlsRequiredNo } from './headers.ts'
-import { messageIdOf } from '@haraka/queue'
+import { messageIdOf, watchMessageId } from '@haraka/queue'
 import { classify, type ClassRule, defaultClassRules, planRetry } from './classify.ts'
 import { providerOf } from './providers.ts'
 import { isLocal, localReply } from './client.ts'
@@ -207,6 +207,8 @@ export class OutboundRunner {
     DeliveryAttempt,
     { results: Record<keyof AttemptResults, number>; mx: string | null }
   >()
+  /** The header block of the body each attempt sent, watched while event export listens (`#messageId`). */
+  readonly #heads = new WeakMap<DeliveryAttempt, ReturnType<typeof watchMessageId>>()
   readonly #abort = new AbortController()
   #total = 0
   #running = false
@@ -512,7 +514,12 @@ export class OutboundRunner {
       ? hosts.map((h) => (h.bindIp ? h : { ...h, bindIp: source.address as string }))
       : hosts
     const header = egress?.shaper.shaping.poolSelection.header
-    const stored = await this.#o.store.body(item.id, signal)
+    let stored = await this.#o.store.body(item.id, signal)
+    if (endedSubscribed()) {
+      const watched = watchMessageId(stored)
+      this.#heads.set(attempt, watched)
+      stored = watched.body
+    }
     const body = header ? stripHeader(stored, header) : stored
     const result = await transport.deliver(item, egressHosts, tls.policy, body, log, signal)
     const extra = result as Partial<{
@@ -762,7 +769,7 @@ export class OutboundRunner {
       )
 
     // read before `complete`, which removes the body
-    const messageId = endedSubscribed() ? await this.#messageId(item) : null
+    const messageId = endedSubscribed() ? await this.#messageId(item, this.#heads.get(attempt)) : null
     if (nextAt !== null) await this.#o.store.defer(lease, nextAt, rcpts)
     else await this.#o.store.complete(lease, rcpts)
 
@@ -797,7 +804,9 @@ export class OutboundRunner {
     }
   }
 
-  async #messageId(item: QueueItem): Promise<string | null> {
+  /** From the body the attempt sent when its header block went by; else read again (an attempt that sent no data). */
+  async #messageId(item: QueueItem, sent?: ReturnType<typeof watchMessageId>): Promise<string | null> {
+    if (sent?.seen) return sent.messageId()
     try {
       return messageIdOf(await readHeaderBlock(await this.#o.store.body(item.id)))
     } catch (err) {
