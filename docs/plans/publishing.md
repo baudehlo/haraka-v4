@@ -80,17 +80,17 @@ Open questions for npm: [OPEN-QUESTIONS.md](../OPEN-QUESTIONS.md).
 ## Before the first release
 
 - [x] Separate the suite from the `haraka` package: the store, local delivery, IMAP and DAV wiring and the suite's CLI
-  commands live in `haraka-suite` (`packages/kernel/suite`), which registers them.
+      commands live in `haraka-suite` (`packages/kernel/suite`), which registers them.
 - [x] Check v3 parity for internal servers: the native `spf` skips private client IPs, as v3 did; DMARC then judges
-  their mail on DKIM alone.
+      their mail on DKIM alone.
 - [x] Install the packed tarballs (built `dist/` and the webmail and admin UI apps in `ui-dist/`) globally and in a
-  project, run `haraka` / `haraka-suite` through quickstart, and serve both apps (`test/npm-install.test.ts`).
+      project, run `haraka` / `haraka-suite` through quickstart, and serve both apps (`test/npm-install.test.ts`).
 - [ ] Smoke-test the packed `haraka` with a v3 config dir and an npm plugin.
 - [ ] Merge the workspace support in haraka/.github (`workspaces`, `tag` and `test-command` inputs) and in
-  msimerson/.release (`start.sh`).
+      msimerson/.release (`start.sh`).
 - [ ] A `prepack` in each published package that builds `dist/`, points `exports` and `bin` at it (as
-  `tools/dist-stage.ts` does for the Docker image), and replaces each `*` workspace dependency with the release
-  version; then drop `private`.
+      `tools/dist-stage.ts` does for the Docker image), and replaces each `*` workspace dependency with the release
+      version; then drop `private`.
 - [ ] Package metadata (`files`, `repository`, `engines`, READMEs) and a release-ready CHANGELOG.
 
 Related: [bulk outbound plan](bulk-outbound.md), [routing lanes](../reference/routing-lanes.md).
