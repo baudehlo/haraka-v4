@@ -106,6 +106,16 @@ Keys from [`smtpShape`](../../../packages/kernel/haraka/src/config.ts), [`listen
 
 Also read without a schema (`haraka`): v3's `[main] listen`, `port`, `listen_host`, `smtps_port`, `inactivity_timeout` and `force_shutdown_timeout`, read for the keys above when they are unset (v3-to-v4.md, Config mapping).
 
+v3, not used by v4: `[main] user`, `[main] group`: start v4 as that user and group (systemd `User=`, `Group=`).
+
+v3, not used by v4: `[main] daemonize`, `[main] daemon_log_file`, `[main] daemon_pid_file`: v4 runs in the foreground under systemd or another supervisor, and logs to stdout.
+
+v3, not used by v4: `[main] graceful_shutdown`: SIGTERM and SIGINT always drain.
+
+v3, not used by v4: `[main] ignore_bad_plugins`: a plugin that fails to load stops the start; `config check` names it.
+
+v3, not used by v4: `[main] public_ip`: v4 does not look up or keep a public address.
+
 ### `connection.ini`
 
 Read by `haraka`, `haraka-suite`.
@@ -131,6 +141,22 @@ Keys from [`connectionShape`](../../../packages/kernel/haraka/src/config.ts).
 | `[message] close` | `string` | `closing connection. Have a jolly good day.` | The text of the 221 reply to QUIT. |
 | `[uuid] banner_chars` | `int` | `0` | Characters of the session id, in parentheses, after the first greeting line; 0 none. |
 
+v3, not used by v4: `[main] smtputf8`: SMTPUTF8 is always offered.
+
+v3, not used by v4: `[main] strict_rfc1869`: MAIL and RCPT take v3's lenient forms (spaces after the colon, a path without brackets).
+
+v3, not used by v4: `[main] postel`: addresses are parsed without postel mode.
+
+v3, not used by v4: `[main] strict_esmtp_params`: an unknown MAIL or RCPT parameter always gets 555.
+
+v3, not used by v4: `[haproxy] enabled`, `[haproxy] hosts`: smtp.ini `[listener:<name>] proxy` and `proxy_trusted`.
+
+v3, not used by v4: `[headers] max_lines`: at most 1 MiB of header block is parsed, the rest is body.
+
+v3, not used by v4: `[max] mime_parts`: v4 does not count MIME parts.
+
+v3, not used by v4: `[uuid] deny_chars`: deny replies carry no session id; `banner_chars` still sets the banner.
+
 ### `tls.ini`
 
 Read by `@haraka/onboard`, `@haraka/outbound`, `haraka`.
@@ -151,6 +177,26 @@ Keys from [`tlsShape`](../../../packages/kernel/haraka/src/config.ts), [`v3TlsIn
 
 Also read without a schema (`@haraka/onboard`): `[main] cert`, the certificate an MX host presents when ACME has none for it.
 
+Also read without a schema (`haraka`): v3's `[main] requestOCSP` and `enableOCSPStapling`, read as `ocsp_stapling` when that is unset.
+
+v3, not used by v4: `[main] minVersion`: `[main] min_version`.
+
+v3, not used by v4: `[outbound] minVersion`: outbound.ini `[tls] min_version`.
+
+v3, not used by v4: `[outbound] ca`: outbound.ini `[tls] ca`.
+
+v3, not used by v4: `[main] no_starttls_ports`: smtp.ini `[listener:<name>] tls = none`.
+
+v3, not used by v4: `[main] dhparam`, `[main] ciphers`, `[main] honorCipherOrder`, `[outbound] dhparam`, `[outbound] ciphers`, `[outbound] honorCipherOrder`: Node's ciphers and order, with ECDHE key exchange.
+
+v3, not used by v4: `[main] rejectUnauthorized`, `[main] requestCert`, `[main] requireAuthorized`, `[main] mutual_tls`, `[outbound] rejectUnauthorized`, `[outbound] requestCert`: clients are not asked for a certificate; outbound verification is outbound.ini `[tls] mode = verify`.
+
+v3, not used by v4: `[no_tls_hosts] <key>`: every client of a `starttls` listener is offered STARTTLS.
+
+v3, not used by v4: `[mutual_auth_hosts] <key>`, `[mutual_auth_hosts_exclude] <key>`: one client certificate for all hosts: outbound.ini `[tls] key`, `cert`.
+
+v3, not used by v4: `[redis] disable_for_failed_hosts`, `[redis] host`, `[redis] port`, `[redis] db`, `[redis] disable_expiry`, `[redis] disable_inbound_expiry`: v4 does not remember hosts that failed STARTTLS.
+
 ### `http.ini`
 
 Read by `haraka`.
@@ -169,6 +215,10 @@ Keys from [`httpShape`](../../../packages/kernel/haraka/src/config.ts).
 | `[main] trusted_proxies` | `list<cidr>` | empty | Reverse proxies whose `proxy_header` names the client (CIDRs). Empty: proxy headers are ignored and the socket peer is the client. |
 | `[main] proxy_header` | `x-forwarded-for` \| `forwarded` | `x-forwarded-for` | The header the trusted proxies write: X-Forwarded-For (+ X-Forwarded-Proto), or RFC 7239 Forwarded. |
 | `[admin] token` | `secret` | unset | Bearer token for `operator` routes (/api/v1). Empty: the daemon keeps one in `<root>/admin.token` (made at first start, mode 0600), which the CLI reads. No address is trusted without it. |
+
+v3, not used by v4: `[main] listen`: `[main] host`, `port`.
+
+v3, not used by v4: `[main] docroot`: v4 serves no directory; the admin UI and webmail are services.
 
 ### `queue.ini`
 
@@ -332,6 +382,14 @@ Keys from [`outboundConfigShape`](../../../packages/services/outbound/src/config
 | `[relay] pass` | `secret` | unset | AUTH password; sent only over TLS unless `[tls] mode = none`. |
 | `[relay] lmtp` | `bool` | `false` | Speak LMTP to the smarthost. |
 | `[relay] implicit_tls` | `bool` | `false` | TLS from the first byte (RFC 8314 submissions port 465) instead of STARTTLS. |
+
+Also read without a schema (`@haraka/outbound`): v3's `[main]` keys, read for the v4 keys they map to when those are unset (v3-to-v4.md, Config mapping).
+
+v3, not used by v4: `[main] received_header`: v4 outbound adds no Received field.
+
+v3, not used by v4: `[main] always_split`: v4 queues one item per destination domain.
+
+v3, not used by v4: `[main] pool_concurrency_max`: `[main] max_connections` and `max_per_destination` bound connections.
 
 ### `shaping.yaml`
 
@@ -953,6 +1011,8 @@ Keys from [`authConfigShape`](../../../plugins/mailauth/src/checks.ts), [`skipSh
 | `[skip] relaying` | `bool` | `true` | Skip the check when the session relays. |
 | `[skip] auth` | `bool` | `true` | Skip the check when the session authenticated (v3 `skip.auth`). |
 
+v3, not used by v4: `[main] lookup_timeout`, `[main] dns_timeout`, `[relay] <key>`, `[defer] <key>`, `[defer_relay] <key>`, `[deny] <key>`, `[deny_relay] <key>`: read by haraka-plugin-spf, which runs as in v3 when installed; without it, v4's native spf check runs.
+
 ### `dkim.ini`
 
 Read by `@haraka/mailauth`.
@@ -966,6 +1026,8 @@ Keys from [`authConfigShape`](../../../plugins/mailauth/src/checks.ts), [`skipSh
 | `[main] me` | `host` | unset | This host for Received-SPF and SPF macros; the OS host name when unset. |
 | `[skip] relaying` | `bool` | `true` | Skip the check when the session relays. |
 | `[skip] auth` | `bool` | `true` | Skip the check when the session authenticated (v3 `skip.auth`). |
+
+v3, not used by v4: `[main] headers_to_sign`, `[main] body_canon`, `[sign] <key>`, `[canon] <key>`, `[verify] <key>`: read by haraka-plugin-dkim, which runs as in v3 when installed; without it, v4's native dkim check verifies, and dkim_sign (dkim_sign.ini) signs.
 
 ### `dmarc.ini`
 
@@ -1038,6 +1100,10 @@ Keys from [`rspamdConfigShape`](../../../plugins/rspamd/src/rspamd.ts).
 | `[main] max_size` | `bytes` | `20MB` | Messages above this are not scanned (finding `action=skipped`). |
 | `[main] headers` | `bool` | `true` | Apply the `milter.add_headers` / `remove_headers` Rspamd returns (X-Spam, X-Rspamd-*). |
 | `[main] learn` | `bool` | `true` | Train from Junk moves (the store's `message_moved` hook). |
+
+v3, not used by v4: `[main] host`, `[main] port`, `[main] scheme`, `[main] path`, `[main] unix_socket`: read by haraka-plugin-rspamd, which runs as in v3 when installed; without it, v4's native rspamd check takes `[main] url`.
+
+v3, not used by v4: `[main] add_headers`, `[main] always_add_headers`, `[main] subject`, `[tls] <key>`, `[auth] <key>`, `[request] <key>`, `[request_headers] <key>`, `[dkim] <key>`, `[header] <key>`, `[check] <key>`, `[reject] <key>`, `[soft_reject] <key>`, `[defer] <key>`, `[rewrite_subject] <key>`, `[rmilter_headers] <key>`, `[smtp_message] <key>`, `[spambar] <key>`: read by haraka-plugin-rspamd, which runs as in v3 when installed; without it, v4's native rspamd check applies the headers and action Rspamd returns.
 
 ### `clamav.ini`
 

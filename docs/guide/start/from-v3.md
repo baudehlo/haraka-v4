@@ -9,9 +9,9 @@ haraka -c /etc/haraka
 ```
 
 `config check` finds every plugin in `config/plugins` and validates the config files of the configured services and
-plugins without starting anything. A key v4 does not define is an error, so a v3 key v4 no longer reads shows up here
-(boot only warns); a v3 plugin's own ini has no schema and is listed as not checked. Run it beside v3 before you
-move traffic.
+plugins without starting anything. A v3 setting v4 does not use is a note naming the reason or its v4 replacement;
+any other key v4 does not define is an error (boot only warns). A v3 plugin's own ini has no schema and is listed as
+not checked. Run it beside v3 before you move traffic.
 
 ## What stays the same
 

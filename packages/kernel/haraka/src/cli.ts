@@ -16,7 +16,7 @@ import {
 } from '@haraka/core'
 import { adminClient } from './admin-client.ts'
 import { readListeners, readServices, readSmtpConfig, workerCount } from './config.ts'
-import { describeUnknown, invalidValues, readFiles, unchecked, unknownKeys } from './config-check.ts'
+import { describeUnknown, invalidValues, readFiles, unchecked, unknownKeys, v3Notes } from './config-check.ts'
 import { builtinPlugins, createServer } from './create-server.ts'
 import type { HarakaExtension } from './extension.ts'
 import { SUITE_COMMANDS, SUITE_HINT, suitePluginMissing } from './suite-names.ts'
@@ -122,9 +122,10 @@ export async function checkConfig(dir: string, extensions: readonly HarakaExtens
   const read = await readFiles({ services, plugins }, root)
   // smtp.ini's values: readSmtpConfig and readListeners above, which first map v3's keys onto v4's
   problems.push(...(await invalidValues(dir, loader, new Map([...read].filter(([file]) => file !== 'smtp.ini')))))
-  problems.push(...unknownKeys(dir, read).map((u) => describeUnknown(u)))
+  const found = unknownKeys(dir, read)
+  problems.push(...found.filter((u) => u.v3 === undefined).map((u) => describeUnknown(u)))
   await loader.close()
-  return { problems, notes: unchecked(dir, read) }
+  return { problems, notes: [...v3Notes(found), ...unchecked(dir, read)] }
 }
 
 /** Asks the running server's admin API (http.ini) for one id. */

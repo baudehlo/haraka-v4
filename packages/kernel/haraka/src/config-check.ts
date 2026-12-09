@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { type ConfigError, type ConfigLoader, parseIni, schema, type Shape } from '@haraka/config/schema'
 import type { AnyPluginDefinition } from '@haraka/core'
-import { CONFIG_FILES, type KeyPattern } from './config-files.ts'
+import { CONFIG_FILES, type KeyPattern, type V3Setting } from './config-files.ts'
 import { importInstalled } from './installed.ts'
 
 type LoadSchema = Parameters<ConfigLoader['load']>[1]
@@ -10,10 +10,14 @@ type LoadSchema = Parameters<ConfigLoader['load']>[1]
 /** A file's schema, or a shape mounted under each section `at` matches. */
 type FileSchema = { readonly schema: LoadSchema } | { readonly at: string; readonly shape: Shape }
 
-/** A config file the configured services and plugins read: its schemas, and every key they define (null: unknown). */
+/**
+ * A config file the configured services and plugins read: its schemas, every key they define (null: unknown), and
+ * the v3 keys v4 does not use.
+ */
 export interface ReadFile {
   readonly keys: readonly KeyPattern[] | null
   readonly schemas: readonly FileSchema[]
+  readonly v3: readonly V3Setting[]
 }
 
 export interface Readers {
@@ -75,7 +79,7 @@ export async function readFiles(readers: Readers, root: string | null): Promise<
           : { at: ref.at, shape },
       )
     }
-    out.set(entry.file, { keys, schemas })
+    out.set(entry.file, { keys, schemas, v3: entry.v3 ?? [] })
   }
   for (const [file, fileSchema] of plugins) {
     if (out.has(file)) continue
@@ -84,18 +88,19 @@ export async function readFiles(readers: Readers, root: string | null): Promise<
       shape === undefined || !file.endsWith('.ini')
         ? null
         : [...keysOf(shape, undefined), ['policy', '<rule>'] as const]
-    out.set(file, { keys, schemas: [{ schema: fileSchema as LoadSchema }] })
+    out.set(file, { keys, schemas: [{ schema: fileSchema as LoadSchema }], v3: [] })
   }
   return out
 }
 
-/** A key (or, without `key`, a section) no schema of its file defines. */
+/** A key (or, without `key`, a section) no schema of its file defines; `v3`: a v3 key v4 does not use, and why. */
 export interface UnknownKey {
   readonly file: string
   readonly section: string
   readonly key?: string
   readonly line?: number
   readonly suggestion?: string
+  readonly v3?: string
 }
 
 /**
@@ -151,7 +156,7 @@ function nearest(word: string, names: Iterable<string>): string | undefined {
 /** The sections and keys in the ini files of `dir` that no schema of their file defines. */
 export function unknownKeys(dir: string, files: ReadonlyMap<string, ReadFile>): UnknownKey[] {
   const out: UnknownKey[] = []
-  for (const [file, { keys }] of files) {
+  for (const [file, { keys, v3 }] of files) {
     const full = path.join(dir, file)
     if (keys === null || !fs.existsSync(full)) continue
     const text = fs.readFileSync(full, 'utf8')
@@ -159,12 +164,13 @@ export function unknownKeys(dir: string, files: ReadonlyMap<string, ReadFile>): 
     // an unparsable line is the value check's to report, and it fails the file's load at start
     if (parsed.issues.length) continue
     for (const [section, values] of Object.entries(parsed.value as Record<string, Record<string, unknown>>)) {
-      // parseIni always has a `main`; an empty section sets nothing
-      if (Object.keys(values).length === 0) continue
       // a section a shape names exactly is only its keys: `[<driver>]`-style patterns cover the other sections
       const exact = keys.filter(([s]) => s === section)
       const known = exact.length ? exact : keys.filter(([s]) => matches(s, section))
-      if (!known.length) {
+      const v3Of = (key: string) => v3.find((v) => v.keys.some(([s, k]) => matches(s, section) && matches(k, key)))?.v4
+      // parseIni always has a `main`; an empty section sets nothing
+      const set = Object.keys(values)
+      if (!known.length && set.length && !set.some(v3Of)) {
         const suggestion = nearest(
           section,
           keys.map(([s]) => s),
@@ -172,13 +178,18 @@ export function unknownKeys(dir: string, files: ReadonlyMap<string, ReadFile>): 
         out.push({ file, section, line: lineOf(text, section), ...(suggestion && { suggestion }) })
         continue
       }
-      for (const key of Object.keys(values)) {
+      for (const key of set) {
         if (known.some(([, k]) => matches(k, key))) continue
-        const suggestion = nearest(
-          key,
-          known.map(([, k]) => k),
-        )
-        out.push({ file, section, key, line: lineOf(text, section, key), ...(suggestion && { suggestion }) })
+        const line = lineOf(text, section, key)
+        const why = v3Of(key)
+        const suggestion =
+          why === undefined
+            ? nearest(
+                key,
+                known.map(([, k]) => k),
+              )
+            : undefined
+        out.push({ file, section, key, line, ...(why !== undefined && { v3: why }), ...(suggestion && { suggestion }) })
       }
     }
   }
@@ -192,6 +203,32 @@ export function describeUnknown(u: UnknownKey, note = ''): string {
   const hint =
     u.suggestion === undefined ? '' : `; did you mean ${u.key === undefined ? `[${u.suggestion}]` : u.suggestion}?`
   return `${where}: ${what}${note}${hint}`
+}
+
+/** One line per file with v3 keys v4 does not use (boot). */
+export function v3Summary(found: readonly UnknownKey[]): string[] {
+  const byFile = Map.groupBy(
+    found.filter((u) => u.v3 !== undefined),
+    (u) => u.file,
+  )
+  return [...byFile].map(
+    ([file, keys]) => `${file}: ${keys.length} v3 settings v4 does not use; haraka config check lists them`,
+  )
+}
+
+/** One line per file and reason: the v3 keys, their lines, and why v4 does not use them (`config check`). */
+export function v3Notes(found: readonly UnknownKey[]): string[] {
+  const byReason = Map.groupBy(
+    found.filter((u) => u.v3 !== undefined),
+    (u) => `${u.file}: ${u.v3}`,
+  )
+  return [...byReason].map(([, keys]) => {
+    const [{ file, v3 }] = keys as [UnknownKey, ...UnknownKey[]]
+    const where = keys
+      .map((u) => `[${u.section}] ${u.key}${u.line === undefined ? '' : ` (line ${u.line})`}`)
+      .join(', ')
+    return `${file}: ${where}: v3 setting, not used by v4: ${v3}`
+  })
 }
 
 function describeIssues(err: ConfigError, file: string, text: string): string[] {

@@ -158,7 +158,8 @@ Keys loaded through a schema can be overridden by `HARAKA_<FILE>__<SECTION>__<KE
 
 `src/config-files.ts` lists every config file and the shapes that define its keys (the config reference,
 docs/reference/generated/config.md, is made from it). A section or key none of a file's shapes defines is a warning
-at start, logged once, and an error in `config check`; a `<name>` section in the reference takes any name. `config
+at start, logged once, and an error in `config check`; a `<name>` section in the reference takes any name. A v3 key
+v4 does not use (the reference lists them) is a note in `config check` and one info line per file at start. `config
 check` validates the files the services in `config/services` and the plugins in `config/plugins` read, and lists the
 files it cannot check: those without a schema (a v3 plugin's own ini), and those nothing configured reads.
 

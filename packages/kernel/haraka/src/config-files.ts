@@ -26,6 +26,13 @@ export interface OtherRead {
   readonly keys?: readonly KeyPattern[]
 }
 
+/** Keys a v3 config may set that v4 does not use: not a typo, so `config check` notes them. */
+export interface V3Setting {
+  readonly keys: readonly KeyPattern[]
+  /** Why v4 does not need them, or what replaces them. */
+  readonly v4: string
+}
+
 /**
  * `always`: read at every start. `services`: the `config/services` names that read it. A plugin reads the file of its
  * definition's `config`.
@@ -36,15 +43,27 @@ export interface ConfigFile {
   readonly services?: readonly string[]
   readonly shapes?: readonly ShapeRef[]
   readonly other?: readonly OtherRead[]
+  readonly v3?: readonly V3Setting[]
 }
 
 const HARAKA = 'packages/kernel/haraka/src/config.ts'
 const SUITE = 'packages/kernel/suite/src'
+const main = (...keys: string[]): KeyPattern[] => keys.map((key) => ['main', key])
+const anyKey = (...sections: string[]): KeyPattern[] => sections.map((section) => [section, '<key>'])
 const MAILAUTH_SHAPES: readonly ShapeRef[] = [
   { module: '@haraka/mailauth', name: 'authConfigShape' },
   { module: '@haraka/mailauth', name: 'skipShape', at: 'skip' },
 ]
-const mailauthCheck = (file: string): ConfigFile => ({ file, shapes: MAILAUTH_SHAPES })
+/** A v3 npm plugin's own keys in the file of the native check that runs when that plugin is not installed. */
+const v3Plugin = (name: string, keys: readonly KeyPattern[], instead: string): V3Setting => ({
+  keys,
+  v4: `read by haraka-plugin-${name}, which runs as in v3 when installed; without it, v4's native ${name} ${instead}`,
+})
+const mailauthCheck = (file: string, v3?: V3Setting): ConfigFile => ({
+  file,
+  shapes: MAILAUTH_SHAPES,
+  ...(v3 && { v3: [v3] }),
+})
 const bundled = (file: string, source: string): ConfigFile => ({
   file,
   other: [{ source, about: "v3's keys and defaults, through the plugin's own schema: see the package README." }],
@@ -63,13 +82,44 @@ export const CONFIG_FILES: readonly ConfigFile[] = [
         source: HARAKA,
         about:
           "v3's `[main] listen`, `port`, `listen_host`, `smtps_port`, `inactivity_timeout` and `force_shutdown_timeout`, read for the keys above when they are unset (v3-to-v4.md, Config mapping).",
-        keys: ['listen', 'port', 'listen_host', 'smtps_port', 'inactivity_timeout', 'force_shutdown_timeout'].map(
-          (key) => ['main', key] as const,
-        ),
+        keys: main('listen', 'port', 'listen_host', 'smtps_port', 'inactivity_timeout', 'force_shutdown_timeout'),
       },
     ],
+    v3: [
+      { keys: main('user', 'group'), v4: 'start v4 as that user and group (systemd `User=`, `Group=`)' },
+      {
+        keys: main('daemonize', 'daemon_log_file', 'daemon_pid_file'),
+        v4: 'v4 runs in the foreground under systemd or another supervisor, and logs to stdout',
+      },
+      { keys: main('graceful_shutdown'), v4: 'SIGTERM and SIGINT always drain' },
+      { keys: main('ignore_bad_plugins'), v4: 'a plugin that fails to load stops the start; `config check` names it' },
+      { keys: main('public_ip'), v4: 'v4 does not look up or keep a public address' },
+    ],
   },
-  { file: 'connection.ini', always: true, shapes: [{ module: 'haraka/config', name: 'connectionShape' }] },
+  {
+    file: 'connection.ini',
+    always: true,
+    shapes: [{ module: 'haraka/config', name: 'connectionShape' }],
+    v3: [
+      { keys: main('smtputf8'), v4: 'SMTPUTF8 is always offered' },
+      {
+        keys: main('strict_rfc1869'),
+        v4: "MAIL and RCPT take v3's lenient forms (spaces after the colon, a path without brackets)",
+      },
+      { keys: main('postel'), v4: 'addresses are parsed without postel mode' },
+      { keys: main('strict_esmtp_params'), v4: 'an unknown MAIL or RCPT parameter always gets 555' },
+      {
+        keys: [
+          ['haproxy', 'enabled'],
+          ['haproxy', 'hosts'],
+        ],
+        v4: 'smtp.ini `[listener:<name>] proxy` and `proxy_trusted`',
+      },
+      { keys: [['headers', 'max_lines']], v4: 'at most 1 MiB of header block is parsed, the rest is body' },
+      { keys: [['max', 'mime_parts']], v4: 'v4 does not count MIME parts' },
+      { keys: [['uuid', 'deny_chars']], v4: 'deny replies carry no session id; `banner_chars` still sets the banner' },
+    ],
+  },
   {
     file: 'tls.ini',
     always: true,
@@ -82,9 +132,53 @@ export const CONFIG_FILES: readonly ConfigFile[] = [
         source: 'packages/services/onboard/src/service.ts',
         about: '`[main] cert`, the certificate an MX host presents when ACME has none for it.',
       },
+      {
+        source: HARAKA,
+        about: "v3's `[main] requestOCSP` and `enableOCSPStapling`, read as `ocsp_stapling` when that is unset.",
+        keys: main('requestOCSP', 'enableOCSPStapling'),
+      },
+    ],
+    v3: [
+      { keys: [['main', 'minVersion']], v4: '`[main] min_version`' },
+      { keys: [['outbound', 'minVersion']], v4: 'outbound.ini `[tls] min_version`' },
+      { keys: [['outbound', 'ca']], v4: 'outbound.ini `[tls] ca`' },
+      { keys: main('no_starttls_ports'), v4: 'smtp.ini `[listener:<name>] tls = none`' },
+      {
+        keys: ['main', 'outbound'].flatMap((s) =>
+          ['dhparam', 'ciphers', 'honorCipherOrder'].map((k) => [s, k] as const),
+        ),
+        v4: "Node's ciphers and order, with ECDHE key exchange",
+      },
+      {
+        keys: [
+          ...main('rejectUnauthorized', 'requestCert', 'requireAuthorized', 'mutual_tls'),
+          ['outbound', 'rejectUnauthorized'],
+          ['outbound', 'requestCert'],
+        ],
+        v4: 'clients are not asked for a certificate; outbound verification is outbound.ini `[tls] mode = verify`',
+      },
+      { keys: anyKey('no_tls_hosts'), v4: 'every client of a `starttls` listener is offered STARTTLS' },
+      {
+        keys: anyKey('mutual_auth_hosts', 'mutual_auth_hosts_exclude'),
+        v4: 'one client certificate for all hosts: outbound.ini `[tls] key`, `cert`',
+      },
+      {
+        keys: ['disable_for_failed_hosts', 'host', 'port', 'db', 'disable_expiry', 'disable_inbound_expiry'].map(
+          (key) => ['redis', key] as const,
+        ),
+        v4: 'v4 does not remember hosts that failed STARTTLS',
+      },
     ],
   },
-  { file: 'http.ini', always: true, shapes: [{ module: 'haraka/config', name: 'httpShape' }] },
+  {
+    file: 'http.ini',
+    always: true,
+    shapes: [{ module: 'haraka/config', name: 'httpShape' }],
+    v3: [
+      { keys: main('listen'), v4: '`[main] host`, `port`' },
+      { keys: main('docroot'), v4: 'v4 serves no directory; the admin UI and webmail are services' },
+    ],
+  },
   {
     file: 'queue.ini',
     always: true,
@@ -149,6 +243,32 @@ export const CONFIG_FILES: readonly ConfigFile[] = [
     file: 'outbound.ini',
     services: ['outbound'],
     shapes: [{ module: '@haraka/outbound', name: 'outboundConfigShape', schema: 'outboundConfigSchema' }],
+    other: [
+      {
+        source: 'packages/services/outbound/src/config.ts',
+        about:
+          "v3's `[main]` keys, read for the v4 keys they map to when those are unset (v3-to-v4.md, Config mapping).",
+        keys: main(
+          'disabled',
+          'concurrency_max',
+          'inet_prefer',
+          'tls',
+          'enable_tls',
+          'connect_timeout',
+          'pool_timeout',
+          'temp_fail_intervals',
+          'maxTempFailures',
+        ),
+      },
+    ],
+    v3: [
+      { keys: main('received_header'), v4: 'v4 outbound adds no Received field' },
+      { keys: main('always_split'), v4: 'v4 queues one item per destination domain' },
+      {
+        keys: main('pool_concurrency_max'),
+        v4: '`[main] max_connections` and `max_per_destination` bound connections',
+      },
+    ],
   },
   {
     file: 'shaping.yaml',
@@ -282,8 +402,22 @@ export const CONFIG_FILES: readonly ConfigFile[] = [
     services: ['suppression'],
     shapes: [{ module: '@haraka/suppression', name: 'suppressionShape' }],
   },
-  mailauthCheck('spf.ini'),
-  mailauthCheck('dkim.ini'),
+  mailauthCheck(
+    'spf.ini',
+    v3Plugin(
+      'spf',
+      [...main('lookup_timeout', 'dns_timeout'), ...anyKey('relay', 'defer', 'defer_relay', 'deny', 'deny_relay')],
+      'check runs',
+    ),
+  ),
+  mailauthCheck(
+    'dkim.ini',
+    v3Plugin(
+      'dkim',
+      [...main('headers_to_sign', 'body_canon'), ...anyKey('sign', 'canon', 'verify')],
+      'check verifies, and dkim_sign (dkim_sign.ini) signs',
+    ),
+  ),
   mailauthCheck('dmarc.ini'),
   {
     file: 'arc.ini',
@@ -298,7 +432,36 @@ export const CONFIG_FILES: readonly ConfigFile[] = [
     ],
   },
   { file: 'junk.ini', shapes: [{ module: '@haraka/mailauth', name: 'junkConfigShape' }] },
-  { file: 'rspamd.ini', shapes: [{ module: '@haraka/rspamd', name: 'rspamdConfigShape' }] },
+  {
+    file: 'rspamd.ini',
+    shapes: [{ module: '@haraka/rspamd', name: 'rspamdConfigShape' }],
+    v3: [
+      v3Plugin('rspamd', main('host', 'port', 'scheme', 'path', 'unix_socket'), 'check takes `[main] url`'),
+      v3Plugin(
+        'rspamd',
+        [
+          ...main('add_headers', 'always_add_headers', 'subject'),
+          ...anyKey(
+            'tls',
+            'auth',
+            'request',
+            'request_headers',
+            'dkim',
+            'header',
+            'check',
+            'reject',
+            'soft_reject',
+            'defer',
+            'rewrite_subject',
+            'rmilter_headers',
+            'smtp_message',
+            'spambar',
+          ),
+        ],
+        'check applies the headers and action Rspamd returns',
+      ),
+    ],
+  },
   { file: 'clamav.ini', shapes: [{ module: '@haraka/clamav', name: 'clamavConfigShape' }] },
   {
     file: 'external.ini',

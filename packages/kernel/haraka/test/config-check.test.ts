@@ -86,6 +86,60 @@ describe('unknown config keys', () => {
   })
 })
 
+describe('a v3 config', () => {
+  it('passes config check with notes for the v3 settings v4 does not use, and boots with info lines only', async () => {
+    const root = tmpDir('config-check-v3')
+    fs.cpSync(path.join(import.meta.dirname, 'fixtures', 'v3-config'), root, { recursive: true })
+    const tls = path.join(import.meta.dirname, '..', '..', '..', '..', 'test', 'fixtures', 'tls')
+    fs.copyFileSync(path.join(tls, 'key.pem'), path.join(root, 'config', 'tls_key.pem'))
+    fs.copyFileSync(path.join(tls, 'cert.pem'), path.join(root, 'config', 'tls_cert.pem'))
+    const dir = path.join(root, 'config')
+
+    const a = io()
+    assert.equal(await main(['config', 'check', '-c', dir], a.io), 0)
+    assert.equal(a.err.join(''), '')
+    const out = a.out.join('')
+    assert.match(
+      out,
+      /^smtp\.ini: \[main\] daemonize \(line 30\), \[main\] daemon_log_file \(line 31\), \[main\] daemon_pid_file \(line 32\): v3 setting, not used by v4: v4 runs in the foreground/m,
+    )
+    assert.match(
+      out,
+      /^tls\.ini: \[main\] minVersion \(line 16\): v3 setting, not used by v4: `\[main\] min_version`$/m,
+    )
+    assert.match(
+      out,
+      /^spf\.ini: .*v3 setting, not used by v4: read by haraka-plugin-spf, which runs as in v3 when installed/m,
+    )
+
+    const log = recordSink()
+    process.env.HARAKA = root
+    try {
+      const server = await createServer({ config: { dir }, log: { sinks: [log] } })
+      await server.close()
+    } finally {
+      delete process.env.HARAKA
+    }
+    assert.deepEqual(
+      log.records.filter((r) => r.level === 'warn' && /unknown|v3 setting/.test(r.msg)),
+      [],
+    )
+    const v3 = log.records.filter((r) => /v3 settings v4 does not use/.test(r.msg))
+    assert.deepEqual(
+      v3.map((r) => [r.level, r.msg.split(':')[0]]),
+      ['smtp.ini', 'connection.ini', 'tls.ini', 'http.ini', 'outbound.ini', 'spf.ini', 'dkim.ini', 'rspamd.ini'].map(
+        (f) => ['info', f],
+      ),
+    )
+    assert.ok(v3.some((r) => r.msg === 'smtp.ini: 7 v3 settings v4 does not use; haraka config check lists them'))
+
+    // a key in a v3 section that v3 did not have either is still a typo
+    fs.appendFileSync(path.join(dir, 'connection.ini'), '\n[haproxy]\nenabeld=true\n')
+    const { problems } = await checkConfig(dir)
+    assert.deepEqual(problems, ['connection.ini line 82: [haproxy] enabeld: unknown key'])
+  })
+})
+
 describe('the schema registry behind config check', () => {
   it('reads files and checks values through mounted, pattern and plugin schemas', async () => {
     const dir = tmpDir('config-check-values')

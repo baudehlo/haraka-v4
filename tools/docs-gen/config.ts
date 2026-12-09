@@ -204,6 +204,7 @@ async function fileSection(entry: ConfigFile, reads: ReadonlyMap<string, Readonl
     parts.push(
       `${rows.length ? 'Also read without a schema' : 'Read without a schema'} (${code(packageOf(o.source))}): ${o.about}`,
     )
+  for (const v of entry.v3 ?? []) parts.push(`v3, not used by v4: ${v.keys.map(keyName).join(', ')}: ${v.v4}.`)
   return parts.join('\n\n')
 }
 

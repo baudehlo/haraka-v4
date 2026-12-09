@@ -59,7 +59,7 @@ import {
 import { createWireDriver, offersPqKeyExchange, type RunningListener, workerReusePort } from '@haraka/wire'
 import { type AdminCore, adminCoreRoutes, adminMount, PROBES } from './admin.ts'
 import { ensureAdminToken } from './admin-token.ts'
-import { describeUnknown, readFiles, unknownKeys } from './config-check.ts'
+import { describeUnknown, readFiles, unknownKeys, v3Summary } from './config-check.ts'
 import { importInstalled } from './installed.ts'
 import { layeredCertStore } from './cert-stores.ts'
 import { ocspStapler } from './ocsp.ts'
@@ -542,7 +542,9 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   // one warning per file and key: the workers of a supervisor read the same files
   if (configDir !== null && firstProcess()) {
     const read = await readFiles({ services: serviceNames, plugins: loaded.plugins.map((p) => p.definition) }, root)
-    for (const unknown of unknownKeys(configDir, read)) boot.warn(describeUnknown(unknown, ', ignored'))
+    const found = unknownKeys(configDir, read)
+    for (const unknown of found) if (unknown.v3 === undefined) boot.warn(describeUnknown(unknown, ', ignored'))
+    for (const line of v3Summary(found)) boot.info(line)
   }
 
   function smtpService(): HarakaService {
