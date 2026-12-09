@@ -118,6 +118,16 @@ hook for unlaned mail, but its `get_mx` would no longer route relayed mail from 
 - Options: keep v3's (no lane); own the lane with `check_recipient` and accept the `get_mx` change; wait for v3.
 - Decides: Matt Simerson (v3 first), then Matt.
 
+### Warm-up caps under `nodes = N`
+
+Each worker counts its own sends against a source's whole warm-up cap (`[shaping]` `warmup`), while connection and
+rate limits are shared out (1/N each). With N workers a warming source can send up to N times its daily cap, and the
+Egress IPs page shows the answering worker's count only.
+
+- Options: give each worker 1/N of the warm-up caps as of the other limits; count sends in the shaping coordinator
+  (supervisor, or the cluster backend) so the cap and the page are host- or cluster-wide.
+- Decides: Matt.
+
 ## Testing
 
 ### Multi-host cluster test
