@@ -48,10 +48,11 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
   (as / on behalf); the read/unread mode (per person or shared). Shared mailboxes have no password.
 - Queue: filters, paging, retry, detail, delete, and `explain` (decisions and changes).
 - Bulk queue (operators): queued mail grouped by MX site, domain, tenant, campaign or egress pool, with counts by
-  state, the oldest item and the next attempt, filtered by tenant, campaign, pool and domain, a page at a time. Each
-  group suspends (an hour, a day, or until resumed), resumes, retries now, moves to another pool, or bounces with a
-  reason; each says how many items it changes and asks to confirm (`/api/v1/queue/summary`, `suspend`, `resume`,
-  `retry`, `rebind`, `bounce`).
+  state, the oldest item, the next attempt and why its deferred recipients failed (the bounce categories), filtered
+  by tenant, campaign, pool and domain, a page at a time. Each group suspends (an hour, a day, or until resumed),
+  resumes, retries now, moves to another pool, or bounces with a reason; retry, move and bounce can be narrowed to one
+  failure category. Each says how many items it changes and asks to confirm (`/api/v1/queue/summary`, `suspend`,
+  `resume`, `retry`, `rebind`, `bounce`).
 - Egress IPs (operators, with `outbound.ini [shaping] enabled`): each source's address, EHLO name, state, warm-up day
   and caps, what is left of today's cap, and its quarantine with reason and end; the pools with their weights;
   busy sites. Quarantine a source (reason, 15 minutes to 30 days, asks to confirm) and restore it.

@@ -1,4 +1,4 @@
-import type { Cancellable, HarakaError, QueueId, TenantId } from '@haraka/core'
+import type { BounceCategory, Cancellable, HarakaError, QueueId, TenantId } from '@haraka/core'
 import type { Destination, EnqueueRequest, QueueItem, QueueRecipient, TrafficClass } from './item.ts'
 
 export type QueueErrorCode = 'QUEUE_FULL' | 'QUEUE_IO' | 'QUEUE_NOT_FOUND' | 'QUEUE_LEASE_LOST' | 'QUEUE_CORRUPT'
@@ -22,6 +22,8 @@ export interface QueueFilter {
   readonly campaign?: string
   /** Items bound to this egress pool (`Destination.pool`). */
   readonly pool?: string
+  /** Items with a deferred recipient whose last failure is of this category (`QueueRecipient.category`). */
+  readonly category?: BounceCategory
 }
 
 /** What `suspend` holds: a destination domain, one tenant's campaign, or the items bound to an egress pool. */
@@ -65,6 +67,8 @@ export interface QueueGroup {
   readonly oldest: number
   /** The earliest next attempt of its deferred items; null when none waits. */
   readonly nextAttempt: number | null
+  /** With `page.categories`: the deferred recipients of its waiting items by the category of their last failure. */
+  readonly categories?: Readonly<Partial<Record<BounceCategory, number>>>
 }
 
 /** A destination of a shared store: its id in that store, its key, or `'*'` for every destination. */
@@ -144,12 +148,13 @@ export interface QueueStore {
   /**
    * The queue grouped by domain, tenant, campaign or egress pool, ordered by key (null first), a page of groups at a
    * time: the admin view of a million-item queue. The SQL stores count in the database and load no item. `cursor`
-   * comes from the previous page; a malformed one is a RangeError.
+   * comes from the previous page; a malformed one is a RangeError. `categories` adds each group's failure categories,
+   * which the SQL stores read from the recipients of the page's waiting items: it costs a pass over those.
    */
   summary(
     by: QueueGroupBy,
     filter: QueueGroupFilter,
-    page: { readonly cursor?: string; readonly limit: number },
+    page: { readonly cursor?: string; readonly limit: number; readonly categories?: boolean },
     signal?: Cancellable,
   ): Promise<{ readonly groups: readonly QueueGroup[]; readonly cursor: string | null }>
   /** Wake-ups when items become ready, so schedulers do not poll. */

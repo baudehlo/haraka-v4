@@ -3,6 +3,7 @@ import { HarakaError, type QueueId } from '@haraka/core'
 import {
   bounceDestination,
   checkBounceReason,
+  deferredCategories,
   type Destination,
   groupKey,
   groupMatches,
@@ -89,6 +90,7 @@ export function memoryQueue(opts: { readonly now?: () => number } = {}): MemoryQ
     (f.olderThan === undefined || item.queuedAt < f.olderThan) &&
     (f.campaign === undefined || item.destination.campaign === f.campaign) &&
     (f.pool === undefined || item.destination.pool === f.pool) &&
+    (f.category === undefined || deferredCategories(item.rcpts).includes(f.category)) &&
     (f.state === undefined ||
       (f.state === 'quarantined'
         ? item.quarantined !== undefined
@@ -302,6 +304,7 @@ export function memoryQueue(opts: { readonly now?: () => number } = {}): MemoryQ
                 : 'ready') as QueueState,
           queuedAt: item.queuedAt,
           next: item.nextAttemptAt,
+          rcpts: item.rcpts,
         }))
       return summarize(rows, page)
     },

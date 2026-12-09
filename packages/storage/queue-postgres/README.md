@@ -149,7 +149,8 @@ the blobs.
   12 000-33 000 items/s.
 - `ready()` walks the claim and waiting indexes one destination at a time, so it costs the number of destinations; it
   counts at most 10 000 ready items per destination. `stats()` and `summary()` aggregate every matching item in the
-  database (only the page of groups comes back): admin calls, not scheduler ones.
+  database (only the page of groups comes back): admin calls, not scheduler ones. A summary's failure categories and a
+  `category` filter read the recipients of the matching waiting items.
 - Orphaned bodies (a crash between the blob commit and the row commit) are swept at open, at most every 6 hours over
   all processes and hosts, once they are an hour old. The sweep holds 8 bytes per live body.
 - `dests` keeps every destination key ever queued.

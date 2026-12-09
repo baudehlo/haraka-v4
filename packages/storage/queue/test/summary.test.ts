@@ -18,10 +18,10 @@ test('keys order null first, then by code unit', () => {
 
 test('summarize counts each state and pages after the last key', () => {
   const rows = [
-    { key: 'a', state: 'deferred' as const, queuedAt: 5, next: 50 },
-    { key: 'a', state: 'deferred' as const, queuedAt: 3, next: 40 },
-    { key: null, state: 'quarantined' as const, queuedAt: 9, next: 0 },
-    { key: 'b', state: 'leased' as const, queuedAt: 1, next: 0 },
+    { key: 'a', state: 'deferred' as const, queuedAt: 5, next: 50, rcpts: [] },
+    { key: 'a', state: 'deferred' as const, queuedAt: 3, next: 40, rcpts: [] },
+    { key: null, state: 'quarantined' as const, queuedAt: 9, next: 0, rcpts: [] },
+    { key: 'b', state: 'leased' as const, queuedAt: 1, next: 0, rcpts: [] },
   ]
   const first = summarize(rows, { limit: 2 })
   assert.deepEqual(first.groups, [

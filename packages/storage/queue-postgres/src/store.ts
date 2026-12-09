@@ -5,6 +5,7 @@ import path from 'node:path'
 import { createFsBlobStore } from '@haraka/blob-fs'
 import {
   type BlobId,
+  type BounceCategory,
   type Cancellable,
   type Clock,
   createLogger,
@@ -273,6 +274,11 @@ function filterSql(
     parts.push(states[f.state])
   }
   if (f.olderThan !== undefined) parts.push(`i.queued_at < ${p(f.olderThan)}`)
+  if (f.category !== undefined)
+    parts.push(
+      `EXISTS (SELECT 1 FROM json_array_elements(i.data::json -> 'rcpts') r
+        WHERE r ->> 'status' = 'deferred' AND r ->> 'category' = ${p(f.category)})`,
+    )
   return { where: parts.length ? parts.join(' AND ') : 'true', params }
 }
 
@@ -1433,7 +1439,7 @@ export class PostgresQueueStore implements QueueStore {
   async summary(
     by: QueueGroupBy,
     filter: QueueGroupFilter,
-    page: { readonly cursor?: string; readonly limit: number },
+    page: { readonly cursor?: string; readonly limit: number; readonly categories?: boolean },
     signal?: Cancellable,
   ): Promise<{ readonly groups: readonly QueueGroup[]; readonly cursor: string | null }> {
     // a bad cursor is the caller's error: a RangeError, not a store failure
@@ -1453,6 +1459,7 @@ export class PostgresQueueStore implements QueueStore {
       if (filter.pool !== undefined) parts.push(`d.pool = ${p(filter.pool)}`)
       if (after?.key === null) parts.push(`${GROUP_SQL[by]} IS NOT NULL`)
       else if (after) parts.push(`${key} > ${p(after.key)}`)
+      const filtered = params.length
       const { rows } = await this.#pool.query<{
         key: string | null
         ready: number
@@ -1471,7 +1478,25 @@ export class PostgresQueueStore implements QueueStore {
          GROUP BY 1 ORDER BY 1 NULLS FIRST LIMIT ${p(page.limit + 1)}`,
         params,
       )
-      const groups = rows.slice(0, page.limit).map((r) => ({
+      const shown = rows.slice(0, page.limit)
+      const categories = new Map<string | null, Partial<Record<BounceCategory, number>>>()
+      if (page.categories && shown.length) {
+        // the page's groups only: one pass over their waiting items' recipients
+        params.length = filtered
+        const named = shown.flatMap((g) => (g.key === null ? [] : [g.key]))
+        const of = [`${GROUP_SQL[by]} = ANY(${p(named)}::text[])`]
+        if (shown.some((g) => g.key === null)) of.push(`${GROUP_SQL[by]} IS NULL`)
+        const cats = await this.#pool.query<{ key: string | null; category: BounceCategory; n: number }>(
+          `SELECT ${GROUP_SQL[by]} AS key, r ->> 'category' AS category, count(*)::int8 AS n
+           FROM items i JOIN dests d ON d.id = i.dest_id, json_array_elements(i.data::json -> 'rcpts') r
+           WHERE i.state = ${WAITING} AND r ->> 'status' = 'deferred' AND r ->> 'category' IS NOT NULL
+             AND ${[...parts, `(${of.join(' OR ')})`].join(' AND ')}
+           GROUP BY 1, 2`,
+          params,
+        )
+        for (const r of cats.rows) categories.set(r.key, { ...categories.get(r.key), [r.category]: r.n })
+      }
+      const groups = shown.map((r) => ({
         key: r.key,
         ready: r.ready,
         deferred: r.deferred,
@@ -1479,6 +1504,7 @@ export class PostgresQueueStore implements QueueStore {
         quarantined: r.quarantined,
         oldest: r.oldest,
         nextAttempt: r.next_at,
+        ...(page.categories && { categories: categories.get(r.key) ?? {} }),
       }))
       return {
         groups,

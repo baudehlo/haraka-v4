@@ -68,6 +68,8 @@ export interface QueueGroup {
   readonly nextAttempt: number | null
   /** By site: how many domains. */
   readonly domains?: number
+  /** The deferred recipients by the category of their last failure (`@haraka/core` BOUNCE_CATEGORIES). */
+  readonly categories?: Readonly<Record<string, number>>
 }
 
 export interface QueueSummary {
@@ -85,6 +87,8 @@ export interface QueueTarget {
   readonly tenant?: string
   readonly campaign?: string
   readonly pool?: string
+  /** Retry, move and bounce only: items with a deferred recipient of this failure category. */
+  readonly category?: string
 }
 
 export interface Reply {
@@ -170,8 +174,11 @@ export class ServerApi {
       await this.#api.json('DELETE', `/queue/${seg(id)}`)
     })
   explain = (id: string): Promise<Explanation> => this.#call(() => this.#api.get(`/explain/${seg(id)}`))
-  summary = (by: GroupBy, target: QueueTarget = {}, cursor?: string): Promise<QueueSummary> =>
-    this.#call(() => this.#api.get(`/queue/summary${targetQuery({ by, ...target, ...(cursor && { cursor }) })}`))
+  /** With each group's failure categories; `target.category` is not a summary filter and is left out. */
+  summary = (by: GroupBy, { category: _, ...target }: QueueTarget = {}, cursor?: string): Promise<QueueSummary> =>
+    this.#call(() =>
+      this.#api.get(`/queue/summary${targetQuery({ by, ...target, categories: '1', ...(cursor && { cursor }) })}`),
+    )
   /** Each answers the number of items it matched. */
   retryTarget = async (target: QueueTarget): Promise<number> =>
     (await this.#call(() => this.#api.post<{ retried: number }>(`/queue/retry${targetQuery(target)}`))).retried
@@ -185,7 +192,9 @@ export class ServerApi {
     (await this.#call(() => this.#api.post<{ bounced: number }>('/queue/bounce', { ...target, reason }))).bounced
 }
 
-const targetQuery = (params: QueueTarget & { readonly by?: string; readonly cursor?: string }): string => {
+const targetQuery = (
+  params: QueueTarget & { readonly by?: string; readonly cursor?: string; readonly categories?: string },
+): string => {
   const p = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) if (v) p.set(k, v)
   const s = p.toString()

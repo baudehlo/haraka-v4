@@ -42,7 +42,9 @@ deliver step lease from it.
   suspension holds a bounce until it ends. The reason is one line of printable text, 1 to 512 characters.
 - `summary(by, filter, page)`: the queue grouped by `domain`, `tenant`, `campaign` or `pool` (null key first), each
   group's items by state, its oldest item and next attempt, a page of groups at a time; the admin queue view. The FS
-  store counts its in-memory index; `summarize` does it for any store that holds its items in memory.
+  store counts its in-memory index; `summarize` does it for any store that holds its items in memory. With
+  `categories`, each group also counts its deferred recipients by the category of their last failure
+  (`QueueRecipient.category`); `QueueFilter.category` selects items with a deferred recipient of one category.
 - `haraka:queue:queued` (`QueueChannels`): every store publishes the items of an `enqueue` once durable, with the
   message's `Message-ID` (`queuedEvents`, `messageIdOf`); without a subscriber the body is not watched.
 

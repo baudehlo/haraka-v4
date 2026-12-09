@@ -5,6 +5,8 @@ import {
   actionLabel,
   actionsFor,
   affected,
+  CATEGORIES,
+  categoriesText,
   confirmText,
   GROUP_LABEL,
   groupName,
@@ -49,6 +51,8 @@ export function BulkQueue(): JSX.Element {
     setFilter(targetFromForm(f))
     setCursors([])
     setPending(null)
+    // an unchanged filter changes no dependency of the load: Show still reads the queue again
+    summary.reload()
   }
   const confirm = (e: Event) => {
     const p = pending as Pending
@@ -78,8 +82,9 @@ export function BulkQueue(): JSX.Element {
       }
     >
       <p class="muted">
-        Queued mail by MX site, domain, tenant, campaign or egress pool, counted by the queue store. Act on a whole
-        group: each action says how many items it changes and asks to confirm.
+        Queued mail by MX site, domain, tenant, campaign or egress pool, counted by the queue store, with why its
+        deferred recipients failed. Act on a whole group, or only its items failing with one category: each action says
+        how many items it changes and asks to confirm.
       </p>
       <search aria-label="Bulk queue filter">
         <form class="toolbar" onSubmit={apply}>
@@ -108,6 +113,17 @@ export function BulkQueue(): JSX.Element {
           <label>
             Domain
             <input name="domain" autocomplete="off" defaultValue={filter.domain ?? ''} />
+          </label>
+          <label>
+            Failing with
+            <select name="category">
+              <option value="">Any</option>
+              {CATEGORIES.map((c) => (
+                <option key={c} value={c} selected={c === filter.category}>
+                  {c}
+                </option>
+              ))}
+            </select>
           </label>
           <button type="submit">Show</button>
         </form>
@@ -141,6 +157,7 @@ export function BulkQueue(): JSX.Element {
               </th>
               <th scope="col">Oldest</th>
               <th scope="col">Next attempt</th>
+              <th scope="col">Failing with</th>
               <th scope="col">Actions</th>
             </tr>
           </thead>
@@ -159,14 +176,17 @@ export function BulkQueue(): JSX.Element {
                   {relativeTime(g.oldest, t)}
                 </td>
                 <td class="tnum">{g.nextAttempt === null ? '—' : relativeTime(g.nextAttempt, t)}</td>
+                <td class="break">{categoriesText(g.categories)}</td>
                 <td class="actions">
-                  {actionsFor(by, g.key).map((a) => (
+                  {actionsFor(by, g.key, filter.category).map((a) => (
                     <button
                       key={a}
                       type="button"
                       class={a === 'bounce' ? 'danger small' : 'small'}
                       disabled={action.busy}
-                      onClick={() => setPending({ action: a, key: g.key as string, n: affected(a, g) })}
+                      onClick={() =>
+                        setPending({ action: a, key: g.key as string, n: affected(a, g, filter.category) })
+                      }
                     >
                       {actionLabel(a)}
                     </button>
@@ -181,7 +201,7 @@ export function BulkQueue(): JSX.Element {
               <td class="num" colSpan={4}>
                 {groups.reduce((n, g) => n + groupTotal(g), 0)} on this page
               </td>
-              <td colSpan={3} />
+              <td colSpan={4} />
             </tr>
           </tfoot>
         </Table>
@@ -189,7 +209,9 @@ export function BulkQueue(): JSX.Element {
       {pending ? (
         <Card title="Confirm">
           <form class="form" onSubmit={confirm}>
-            <p class="confirm-prompt">{confirmText(pending.action, by, pending.key, pending.n)}</p>
+            <p class="confirm-prompt">
+              {confirmText(pending.action, by, pending.key, pending.n, undefined, filter.category)}
+            </p>
             {pending.action === 'suspend' ? (
               <label>
                 For

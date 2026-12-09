@@ -1,5 +1,5 @@
-import type { TenantId } from '@haraka/core'
-import type { Destination } from './item.ts'
+import type { BounceCategory, TenantId } from '@haraka/core'
+import type { Destination, QueueRecipient } from './item.ts'
 import type { QueueGroup, QueueGroupBy, QueueGroupFilter, QueueState } from './store.ts'
 
 export const GROUP_BY: readonly QueueGroupBy[] = ['domain', 'tenant', 'campaign', 'pool']
@@ -41,15 +41,23 @@ export function groupMatches(d: Destination, tenant: TenantId | null, f: QueueGr
   )
 }
 
-/** `summary` over items in memory: each row is one item's group key, state, age and next attempt. */
+/** The categories of the deferred recipients of an item. */
+export const deferredCategories = (rcpts: readonly QueueRecipient[]): BounceCategory[] =>
+  rcpts.flatMap((r) => (r.status === 'deferred' && r.category ? [r.category] : []))
+
+/**
+ * `summary` over items in memory: each row is one item's group key, state, age, next attempt and its recipients
+ * (for `page.categories`).
+ */
 export function summarize(
   rows: Iterable<{
     readonly key: string | null
     readonly state: QueueState
     readonly queuedAt: number
     readonly next: number
+    readonly rcpts: readonly QueueRecipient[]
   }>,
-  page: { readonly cursor?: string; readonly limit: number },
+  page: { readonly cursor?: string; readonly limit: number; readonly categories?: boolean },
 ): { readonly groups: readonly QueueGroup[]; readonly cursor: string | null } {
   const after = afterGroup(page.cursor)
   const groups = new Map<string | null, { -readonly [K in keyof QueueGroup]: QueueGroup[K] }>()
@@ -63,6 +71,11 @@ export function summarize(
     g[r.state]++
     g.oldest = Math.min(g.oldest, r.queuedAt)
     if (r.state === 'deferred') g.nextAttempt = Math.min(g.nextAttempt ?? r.next, r.next)
+    if (page.categories) {
+      const c = (g.categories ?? {}) as Partial<Record<BounceCategory, number>>
+      if (r.state === 'deferred') for (const k of deferredCategories(r.rcpts)) c[k] = (c[k] ?? 0) + 1
+      g.categories = c
+    }
   }
   const sorted = [...groups.values()].sort((a, b) => compareKeys(a.key, b.key))
   const out = sorted.slice(0, page.limit)

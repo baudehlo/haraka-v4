@@ -22,7 +22,8 @@ server uses it when `queue.ini [main] store = sqlite`; the file queue stays the 
   blob store before its row commits.
 - `suspend` (a domain, a campaign or a pool), `rebind`, `bounceMatching`, `retryNow`, `list`, `get`, `remove`,
   `quarantine`, `stats` and `summary` for the admin API. `ready()`, `stats()` and `summary()` read per-destination
-  counters that triggers keep, so they cost the number of destinations, not of items.
+  counters that triggers keep, so they cost the number of destinations, not of items; a summary's failure categories
+  and a `category` filter read the recipients of the matching waiting items.
 
 ## Schema
 

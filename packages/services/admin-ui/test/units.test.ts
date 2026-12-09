@@ -5,7 +5,16 @@ import { describeError, formatTime, relativeTime } from '../src/format.ts'
 import { parsePrometheus, summarize } from '../src/metrics.ts'
 import { accessOf, allowed, canManageDomains, home, sections } from '../src/nav.ts'
 import { type DkimKey, type DnsRecord, recordLabel, sortKeys, zoneFile, zoneValue } from '../src/onboard.ts'
-import { actionsFor, affected, confirmText, groupName, rowTarget, targetFromForm } from '../src/bulk.ts'
+import {
+  actionsFor,
+  affected,
+  CATEGORIES,
+  categoriesText,
+  confirmText,
+  groupName,
+  rowTarget,
+  targetFromForm,
+} from '../src/bulk.ts'
 import { allowanceText, limitsText, overrideFromForm, overrideScope, warmupText } from '../src/outbound.ts'
 import { qrPath } from '../src/qr.ts'
 import {
@@ -704,4 +713,18 @@ test('bulk queue: names, counts, actions and confirmations', () => {
     'Move 2 items of egress pool bulk to the default pool selection?',
   )
   assert.equal(confirmText('suspend', 'site', 'google', 5), 'Suspend MX site google (5 queued)?')
+  assert.equal(confirmText('rebind', 'pool', 'bulk', 2), 'Move 2 items of egress pool bulk to another pool?')
+  assert.equal(
+    confirmText('bounce', 'campaign', 'promo', 3, undefined, 'invalid_recipient'),
+    'Bounce up to 3 items of campaign promo failing with invalid_recipient?',
+  )
+  const c = { ...g, categories: { rate_limit: 7, dns: 1 } }
+  assert.equal(affected('bounce', c, 'rate_limit'), 2, 'at most the deferred items')
+  assert.equal(affected('retry', c, 'dns'), 1)
+  assert.equal(affected('retry', g, 'dns'), 0)
+  assert.equal(affected('suspend', c, 'dns'), 10)
+  assert.deepEqual(actionsFor('campaign', 'promo', 'dns'), ['retry', 'rebind', 'bounce'])
+  assert.equal(categoriesText(c.categories), 'rate_limit 7, dns 1')
+  assert.equal(categoriesText(undefined), '—')
+  assert.ok(CATEGORIES.includes('reputation'))
 })

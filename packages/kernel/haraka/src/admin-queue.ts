@@ -1,4 +1,4 @@
-import type { TenantId } from '@haraka/core'
+import { BOUNCE_CATEGORIES, type BounceCategory, type TenantId } from '@haraka/core'
 import { type EgressAdmin, ShapingError } from '@haraka/outbound'
 import {
   checkBounceReason,
@@ -43,9 +43,11 @@ export interface QueueTarget {
   readonly campaign?: string
   readonly pool?: string
   readonly site?: string
+  /** Items with a deferred recipient whose last failure is of this category. */
+  readonly category?: BounceCategory
 }
 
-const TARGET_KEYS = ['class', 'domain', 'tenant', 'campaign', 'pool', 'site'] as const
+const TARGET_KEYS = ['class', 'domain', 'tenant', 'campaign', 'pool', 'site', 'category'] as const
 
 function field(v: unknown, name: string): string | undefined {
   if (v === undefined || v === null || v === '') return undefined
@@ -62,6 +64,8 @@ export function targetOf(source: URLSearchParams | Readonly<Record<string, unkno
     const v = field(get(k), k)
     if (v !== undefined) out[k] = k === 'domain' ? v.toLowerCase() : v
   }
+  if (out.category !== undefined && !Object.hasOwn(BOUNCE_CATEGORIES, out.category))
+    throw new BadRequest(`category: one of ${Object.keys(BOUNCE_CATEGORIES).join(', ')}`)
   return out
 }
 
@@ -71,11 +75,21 @@ const filterOf = (t: QueueTarget): QueueFilter => ({
   ...(t.tenant && { tenant: t.tenant as TenantId }),
   ...(t.campaign && { campaign: t.campaign }),
   ...(t.pool && { pool: t.pool }),
+  ...(t.category && { category: t.category }),
 })
 
 const describe = (t: QueueTarget, extra: Readonly<Record<string, unknown>> = {}) => JSON.stringify({ ...t, ...extra })
 
 const total = (g: QueueGroup) => g.ready + g.deferred + g.leased + g.quarantined
+
+function addCategories(
+  a: NonNullable<QueueGroup['categories']>,
+  b: NonNullable<QueueGroup['categories']>,
+): NonNullable<QueueGroup['categories']> {
+  const out: Partial<Record<BounceCategory, number>> = { ...a }
+  for (const [k, n] of Object.entries(b) as [BounceCategory, number][]) out[k] = (out[k] ?? 0) + n
+  return out
+}
 
 interface SiteGroup extends QueueGroup {
   readonly domains: readonly string[]
@@ -89,14 +103,16 @@ async function siteGroups(
   q: QueueStore,
   egress: EgressAdmin,
   t: QueueTarget,
+  categories = false,
 ): Promise<{ groups: SiteGroup[]; truncated: boolean }> {
-  const filter = { ...filterOf(t), class: 'remote' }
+  const { category: _, ...filter } = { ...filterOf(t), class: 'remote' }
   const sites = new Map<string | null, { -readonly [K in keyof SiteGroup]: SiteGroup[K] } & { domains: string[] }>()
   let cursor: string | undefined
   let read = 0
   for (;;) {
     const page = await q.summary('domain', filter, {
       limit: Math.min(SITE_PAGE, SITE_SCAN - read),
+      categories,
       ...(cursor && { cursor }),
     })
     for (const g of page.groups) {
@@ -110,6 +126,7 @@ async function siteGroups(
         s.quarantined += g.quarantined
         s.oldest = Math.min(s.oldest, g.oldest)
         if (g.nextAttempt !== null) s.nextAttempt = Math.min(s.nextAttempt ?? g.nextAttempt, g.nextAttempt)
+        if (g.categories) s.categories = addCategories(s.categories ?? {}, g.categories)
       }
       s.domains.push(g.key as string)
       sites.set(key, s)
@@ -166,8 +183,10 @@ export function queueBulkRoutes(core: QueueAdminCore): AdminRoute[] {
     return n
   }
   const selective = (t: QueueTarget) => {
-    if (!t.domain && !t.tenant && !t.campaign && !t.pool && !t.site)
-      throw new BadRequest('name a site, domain, tenant, campaign or pool: this action never takes the whole queue')
+    if (!t.domain && !t.tenant && !t.campaign && !t.pool && !t.site && !t.category)
+      throw new BadRequest(
+        'name a site, domain, tenant, campaign, pool or category: this action never takes the whole queue',
+      )
   }
   /** What a suspension holds (a site, or the store's targets), and how many items that is now. */
   const suspension = async (
@@ -175,7 +194,7 @@ export function queueBulkRoutes(core: QueueAdminCore): AdminRoute[] {
     t: QueueTarget,
   ): Promise<{ site: string; items: number } | { targets: SuspendTarget[]; items: number }> => {
     const kinds = [t.site, t.domain, t.campaign, t.pool].filter((v) => v !== undefined).length
-    if (kinds !== 1 || (t.tenant !== undefined && t.campaign === undefined))
+    if (kinds !== 1 || (t.tenant !== undefined && t.campaign === undefined) || t.category !== undefined)
       throw new BadRequest('suspend takes one of site, domain, campaign (and its tenant) or pool')
     if (t.site !== undefined) {
       const site = (await siteGroups(q, shaping(), t)).groups.find((g) => g.key === t.site)
@@ -209,8 +228,10 @@ export function queueBulkRoutes(core: QueueAdminCore): AdminRoute[] {
         const url = new URL(req.url)
         const by = url.searchParams.get('by') ?? 'domain'
         const t = targetOf(url.searchParams)
+        if (t.category !== undefined) throw new BadRequest('category: the summary shows categories with categories=1')
+        const categories = url.searchParams.get('categories') === '1'
         if (by === 'site') {
-          const { groups, truncated } = await siteGroups(q, shaping(), t)
+          const { groups, truncated } = await siteGroups(q, shaping(), t, categories)
           return json({
             by,
             groups: groups
@@ -223,7 +244,11 @@ export function queueBulkRoutes(core: QueueAdminCore): AdminRoute[] {
         if (!GROUP_BY.includes(by as QueueGroupBy)) throw new BadRequest(`by: one of site, ${GROUP_BY.join(', ')}`)
         const limit = Math.min(Number(url.searchParams.get('limit')) || 100, 500)
         const cursor = url.searchParams.get('cursor')
-        const page = await q.summary(by as QueueGroupBy, filterOf(t), { limit, ...(cursor !== null && { cursor }) })
+        const page = await q.summary(by as QueueGroupBy, filterOf(t), {
+          limit,
+          categories,
+          ...(cursor !== null && { cursor }),
+        })
         return json({ by, ...page })
       }),
     },

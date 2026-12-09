@@ -99,6 +99,33 @@ describe('admin API: the queue by site, domain, tenant, campaign and pool (/api/
     assert.equal((await call(`/queue/summary?campaign=${'x'.repeat(256)}`)).status, 400)
   })
 
+  it('shows failure categories per group, and retries by category', async () => {
+    const cats = (await call('/queue/summary?by=campaign&categories=1')).body.groups as {
+      key: string | null
+      categories: Record<string, number>
+    }[]
+    assert.deepEqual(
+      cats.map((g) => [g.key, g.categories]),
+      [
+        [null, { dns: 1 }],
+        ['news', { dns: 1 }],
+        ['promo', { dns: 3 }],
+      ],
+      'deferred recipients per category: the MX hosts did not resolve',
+    )
+    const sites = (await call('/queue/summary?by=site&categories=1')).body.groups as { categories: object }[]
+    assert.deepEqual(sites[0]?.categories, { dns: 4 }, 'google: g1 and g2')
+    assert.equal((await call('/queue/summary?category=dns')).status, 400)
+    assert.equal((await call('/queue/retry?category=nonsense', { method: 'POST' })).status, 400)
+    assert.deepEqual((await call('/queue/retry?category=spam', { method: 'POST' })).body, { retried: 0 })
+    assert.deepEqual((await call('/queue/retry?category=dns&tenant=t2', { method: 'POST' })).body, { retried: 1 })
+    assert.equal((await call('/queue/suspend', { json: { pool: 'bulk', category: 'dns' } })).status, 400)
+    await waitFor(
+      async () => ((await queue.list({ state: 'deferred' }, { limit: 10 })).items.length === 5 ? true : undefined),
+      'deferred again',
+    )
+  })
+
   it('summarises by MX site: domains sharing Google MX hosts are one site', async () => {
     const { body } = await call('/queue/summary?by=site')
     assert.equal(body.truncated, false)
@@ -176,6 +203,7 @@ describe('admin API: the queue by site, domain, tenant, campaign and pool (/api/
     for (const reason of ['', 'cancelled\r\nX-Injected: 1', 5, undefined])
       assert.equal((await call('/queue/bounce', { json: { campaign: 'news', reason } })).status, 400, String(reason))
     assert.equal((await call('/queue/bounce', { json: { reason: 'x' } })).status, 400)
+    assert.deepEqual((await call('/queue/bounce', { json: { category: 'spam', reason: 'x' } })).body, { bounced: 0 })
     assert.deepEqual((await call('/queue/bounce', { json: { site: 'mx:mx.o.example', reason: 'cancelled' } })).body, {
       bounced: 1,
     })

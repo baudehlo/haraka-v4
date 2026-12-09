@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import diagnostics_channel from 'node:diagnostics_channel'
 import { test } from 'node:test'
-import type { Address, Clock, QueueId, TraceId } from '@haraka/core'
+import type { Address, BounceCategory, Clock, QueueId, TraceId } from '@haraka/core'
 import {
   type AttemptEnd,
   BOUNCE_LANE,
@@ -799,6 +799,45 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     }
     assert.deepEqual(keys, [null, 't1', 't2'], 'pages after a null key and after a named one')
     await assert.rejects(store.summary('domain', {}, { limit: 1, cursor: 'garbage' }), RangeError)
+  })
+
+  t('admin: failure categories by group, and a category filter for retry and bounce', async ({ store, clock }) => {
+    const [a] = await store.enqueue(request({ rcpts: ['a@x.example', 'b@x.example'], campaign: 'promo' }))
+    const [b] = await store.enqueue(request({ rcpts: ['c@y.example'], campaign: 'promo' }))
+    const [c] = await store.enqueue(request({ rcpts: ['d@y.example'] }))
+    const fail = async (item: QueueItem, category: BounceCategory) => {
+      const [l] = await store.lease(item.destination, 1, 60_000)
+      await store.defer(
+        l as Lease,
+        clock.now() + 3_600_000,
+        item.rcpts.map((r) => ({ ...deferred(r), category })),
+      )
+    }
+    await fail(a as QueueItem, 'rate_limit')
+    await fail(b as QueueItem, 'reputation')
+    await fail(c as QueueItem, 'rate_limit')
+    const page = await store.summary('campaign', {}, { limit: 10, categories: true })
+    assert.deepEqual(
+      page.groups.map((g) => [g.key, g.categories]),
+      [
+        [null, { rate_limit: 1 }],
+        ['promo', { rate_limit: 2, reputation: 1 }],
+      ],
+      'deferred recipients per category',
+    )
+    assert.equal((await store.summary('campaign', {}, { limit: 10 })).groups[0]?.categories, undefined)
+    assert.deepEqual(
+      (await store.summary('domain', { campaign: 'promo' }, { limit: 1, categories: true })).groups.map((g) => [
+        g.key,
+        g.categories,
+      ]),
+      [['x.example', { rate_limit: 2 }]],
+    )
+    assert.equal(await store.retryNow({ category: 'reputation' }), 1)
+    assert.equal(((await store.get((b as QueueItem).id)) as QueueItem).nextAttemptAt <= clock.now(), true)
+    assert.equal(await store.bounceMatching({ category: 'rate_limit', campaign: 'promo' }, 'rate limited'), 1)
+    assert.equal(((await store.get((a as QueueItem).id)) as QueueItem).destination.lane, BOUNCE_LANE)
+    assert.equal(((await store.get((c as QueueItem).id)) as QueueItem).destination.lane, undefined)
   })
 
   t('admin: suspend a campaign or a pool, then resume it', async ({ store, clock }) => {

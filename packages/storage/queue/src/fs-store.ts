@@ -26,7 +26,7 @@ import {
   suspendKey,
   suspendKeysOf,
 } from './store.ts'
-import { groupKey, groupMatches, summarize } from './summary.ts'
+import { deferredCategories, groupKey, groupMatches, summarize } from './summary.ts'
 import type { AttemptEnd } from './outbound.ts'
 import { queuedEvents } from './events.ts'
 import {
@@ -1517,6 +1517,7 @@ export class FsQueueStore implements QueueStore {
     if (f.olderThan !== undefined && i.queuedAt >= f.olderThan) return false
     if (f.campaign !== undefined && i.destination.campaign !== f.campaign) return false
     if (f.pool !== undefined && i.destination.pool !== f.pool) return false
+    if (f.category !== undefined && !deferredCategories(i.rcpts).includes(f.category)) return false
     return true
   }
 
@@ -1693,7 +1694,7 @@ export class FsQueueStore implements QueueStore {
   async summary(
     by: QueueGroupBy,
     filter: QueueGroupFilter,
-    page: { readonly cursor?: string; readonly limit: number },
+    page: { readonly cursor?: string; readonly limit: number; readonly categories?: boolean },
     signal?: Cancellable,
   ): Promise<{ readonly groups: readonly QueueGroup[]; readonly cursor: string | null }> {
     await this.#ready(signal)
@@ -1705,7 +1706,13 @@ export class FsQueueStore implements QueueStore {
       for (const e of entries) {
         const { destination: d, tenant } = e.item
         if (groupMatches(d, tenant, filter))
-          yield { key: groupKey(d, tenant, by), state: stateOf(e), queuedAt: e.item.queuedAt, next: e.next }
+          yield {
+            key: groupKey(d, tenant, by),
+            state: stateOf(e),
+            queuedAt: e.item.queuedAt,
+            next: e.next,
+            rcpts: e.item.rcpts,
+          }
       }
     }
     return summarize(rows(), page)

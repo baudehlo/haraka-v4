@@ -5,6 +5,7 @@ import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlit
 import { createFsBlobStore } from '@haraka/blob-fs'
 import {
   type BlobId,
+  type BounceCategory,
   type Cancellable,
   type Clock,
   createLogger,
@@ -241,8 +242,15 @@ function filterSql(
     parts.push('i.queued_at < ?')
     params.push(f.olderThan)
   }
+  if (f.category !== undefined) {
+    parts.push(`EXISTS (SELECT 1 FROM json_each(i.data, '$.rcpts') r WHERE ${DEFERRED_RCPT} AND ${RCPT_CATEGORY} = ?)`)
+    params.push(f.category)
+  }
   return { where: parts.length ? parts.join(' AND ') : '1', params }
 }
+
+const DEFERRED_RCPT = "json_extract(r.value, '$.status') = 'deferred'"
+const RCPT_CATEGORY = "json_extract(r.value, '$.category')"
 
 /** A group's key over `dests d` (`d.data` is the destination's JSON, with its tenant). */
 const GROUP_SQL: Readonly<Record<QueueGroupBy, string>> = {
@@ -1205,7 +1213,7 @@ export class SqliteQueueStore implements QueueStore {
   async summary(
     by: QueueGroupBy,
     filter: QueueGroupFilter,
-    page: { readonly cursor?: string; readonly limit: number },
+    page: { readonly cursor?: string; readonly limit: number; readonly categories?: boolean },
     signal?: Cancellable,
   ): Promise<{ readonly groups: readonly QueueGroup[]; readonly cursor: string | null }> {
     // a bad cursor is the caller's error: a RangeError, not a store failure
@@ -1243,7 +1251,9 @@ export class SqliteQueueStore implements QueueStore {
         next_at: number | null
         oldest: number
       }[]
-      const groups = rows.slice(0, page.limit).map((r) => ({
+      const shown = rows.slice(0, page.limit)
+      const categories = page.categories ? this.#categories(key, parts, params.slice(0, -1), shown) : null
+      const groups = shown.map((r) => ({
         key: r.key,
         ready: r.ready,
         deferred: r.deferred,
@@ -1251,12 +1261,40 @@ export class SqliteQueueStore implements QueueStore {
         quarantined: r.quarantined,
         oldest: r.oldest,
         nextAttempt: r.next_at,
+        ...(categories && { categories: categories.get(r.key) ?? {} }),
       }))
       return {
         groups,
         cursor: rows.length > page.limit ? groupCursor((groups.at(-1) as QueueGroup).key) : null,
       }
     })
+  }
+
+  /** The deferred recipients of the groups' waiting items by category: one pass over those items' JSON. */
+  #categories(
+    key: string,
+    parts: readonly string[],
+    params: readonly SQLInputValue[],
+    groups: readonly { key: string | null }[],
+  ): Map<string | null, Partial<Record<BounceCategory, number>>> {
+    const named = groups.flatMap((g) => (g.key === null ? [] : [g.key]))
+    const keys = [
+      ...(named.length ? [`${key} IN (${named.map(() => '?').join(', ')})`] : []),
+      ...(groups.some((g) => g.key === null) ? [`${key} IS NULL`] : []),
+    ]
+    const out = new Map<string | null, Partial<Record<BounceCategory, number>>>()
+    if (keys.length === 0) return out
+    const where = [...parts, `(${keys.join(' OR ')})`].join(' AND ')
+    const rows = (this.#db as DatabaseSync)
+      .prepare(
+        `SELECT ${key} AS key, ${RCPT_CATEGORY} AS category, count(*) AS n
+         FROM dests d JOIN items i ON i.dest_id = d.id, json_each(i.data, '$.rcpts') r
+         WHERE i.state = ${WAITING} AND ${DEFERRED_RCPT} AND ${RCPT_CATEGORY} IS NOT NULL AND ${where}
+         GROUP BY 1, 2`,
+      )
+      .all(...params, ...named) as { key: string | null; category: BounceCategory; n: number }[]
+    for (const r of rows) out.set(r.key, { ...out.get(r.key), [r.category]: r.n })
+    return out
   }
 
   onReady(listener: (destination: Destination) => void): () => void {
