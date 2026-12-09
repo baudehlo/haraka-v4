@@ -71,6 +71,18 @@ interface PathState {
   granted: number
 }
 
+/** A connection lent to this process (`ConnectionLoans`): its limits are too small to give every worker a part. */
+interface Loan {
+  readonly site: string
+  held: boolean
+  /** Held LOAN_TERM_MS: it goes back once its connection is idle, and the worker asks again behind the others. */
+  expired: boolean
+  repay: (() => void) | null
+  timer: NodeJS.Timeout | null
+}
+
+const LOAN_TERM_MS = 1000
+
 /** No member of the pool has room now and none says when it will: try again after this. */
 const BUSY_RETRY_MS = 1000
 /**
@@ -152,6 +164,9 @@ export class TrafficShaper implements EgressShaping {
   /** Per site, the destinations waiting for room, in arrival order, by the runner's key. */
   readonly #waiters = new Map<string, Map<string, () => void>>()
   readonly #timers = new Map<string, { at: number; timer: NodeJS.Timeout }>()
+  /** By path. */
+  readonly #loans = new Map<string, Loan>()
+  #closed = false
   #overrides: readonly ShapingOverride[] = []
   #suspended = new Map<string, number>()
   #throttles = new Map<string, Limits>()
@@ -217,12 +232,24 @@ export class TrafficShaper implements EgressShaping {
     this.#wakeAll()
   }
 
+  /** The limits of one path for the whole host: the rules and a live throttle. */
+  #hostLimits(site: Site, source: string): Limits {
+    const l = pathLimits(this.#shaping, site.policy, source)
+    const t = this.#throttles.get(pathKey(source, site.id))
+    return t && this.#overrideLive(source, site.id, 'throttle', this.#now()) ? under(l, t) : l
+  }
+
+  /**
+   * With the file queue each worker delivers only its own items, so every worker needs a part of every limit: one too
+   * small for that is lent a connection at a time (`#borrow`).
+   */
+  #lent(n: number | undefined): boolean {
+    return n !== undefined && !this.#o.sharedQueue && n < this.#workers
+  }
+
   /** The limits of one path now: the rules, a live throttle, and this process's share. */
   limits(site: Site, source: string): Limits {
-    const now = this.#now()
-    let l = pathLimits(this.#shaping, site.policy, source)
-    const t = this.#throttles.get(pathKey(source, site.id))
-    if (t && this.#overrideLive(source, site.id, 'throttle', now)) l = under(l, t)
+    const l = this.#hostLimits(site, source)
     if (this.#workers === 1) return l
     // the first `k` workers in the site's order split every limit of the site, so their parts add up to each limit
     // and a worker's parts of a path and of the site line up
@@ -234,12 +261,19 @@ export class TrafficShaper implements EgressShaping {
     const at = (this.#worker - 1 + siteOffset(site.id)) % this.#workers
     const part = (n: number | undefined) =>
       n === undefined ? undefined : at < k ? Math.floor(n / k) + (at < n % k ? 1 : 0) : 0
+    const held = (loan: Loan | undefined) => (loan?.held ? 1 : 0)
+    const maxConnections = this.#lent(l.maxConnections)
+      ? held(this.#loans.get(pathKey(source, site.id)))
+      : part(l.maxConnections)
+    const maxSiteConnections = this.#lent(l.maxSiteConnections)
+      ? [...this.#loans.values()].filter((loan) => loan.site === site.id).reduce((n, loan) => n + held(loan), 0)
+      : part(l.maxSiteConnections)
     // a worker's part of the rates follows its part of the connections: one that may open none holds no rate either
-    const ratio = conns ? (part(conns) as number) / conns : 1 / this.#workers
+    const ratio = conns ? (lower(maxConnections, maxSiteConnections) as number) / conns : 1 / this.#workers
     const rate = (r: Rate | undefined) => r && { count: r.count * ratio, perMs: r.perMs }
     const out = {
-      maxConnections: part(l.maxConnections),
-      maxSiteConnections: part(l.maxSiteConnections),
+      maxConnections,
+      maxSiteConnections,
       maxConnectionRate: rate(l.maxConnectionRate),
       maxMessageRate: rate(l.maxMessageRate),
       maxDeliveriesPerConnection: l.maxDeliveriesPerConnection,
@@ -328,6 +362,7 @@ export class TrafficShaper implements EgressShaping {
   #free(source: EgressSource, site: Site, now: number): { n: number; ms: number; reason: string } {
     const blocked = this.#blocked(source, site.id, now)
     if (blocked) return { n: 0, ...blocked }
+    this.#borrow(site, source.name)
     const l = this.limits(site, source.name)
     const p = this.#path(source.name, site.id, l, now)
     const free = Math.min(
@@ -442,6 +477,7 @@ export class TrafficShaper implements EgressShaping {
     this.#byItem.delete(item)
     const p = this.#paths.get(pathKey(r.source.name, r.site.id))
     if (p) p.active--
+    this.#settleLoan(pathKey(r.source.name, r.site.id))
     const left = (this.#siteActive.get(r.site.id) ?? 1) - 1
     if (left > 0) this.#siteActive.set(r.site.id, left)
     else this.#siteActive.delete(r.site.id)
@@ -587,7 +623,47 @@ export class TrafficShaper implements EgressShaping {
     }
   }
 
+  /** Asks for a connection of the limits of a path too small to give this worker a part, unless it has asked. */
+  #borrow(site: Site, source: string): void {
+    const key = pathKey(source, site.id)
+    if (this.#workers === 1 || this.#loans.has(key) || !this.#o.backend.borrow) return
+    const l = this.#hostLimits(site, source)
+    const limits = [
+      ...(this.#lent(l.maxConnections) ? [{ key: `path\0${key}`, size: l.maxConnections as number }] : []),
+      ...(this.#lent(l.maxSiteConnections) ? [{ key: `site\0${site.id}`, size: l.maxSiteConnections as number }] : []),
+    ]
+    if (limits.length === 0) return
+    const loan: Loan = { site: site.id, held: false, expired: false, repay: null, timer: null }
+    this.#loans.set(key, loan)
+    void this.#o.backend.borrow(limits).then((repay) => {
+      if (this.#closed) return repay()
+      loan.held = true
+      loan.repay = repay
+      loan.timer = setTimeout(() => {
+        loan.expired = true
+        this.#settleLoan(key)
+      }, LOAN_TERM_MS)
+      loan.timer.unref()
+      this.#wake(site.id, true)
+    })
+  }
+
+  /** Repays an expired loan whose connection is idle; whoever waits for its site asks again. */
+  #settleLoan(key: string): void {
+    const loan = this.#loans.get(key)
+    if (!loan?.expired || (this.#paths.get(key)?.active ?? 0) > 0) return
+    this.#loans.delete(key)
+    loan.repay?.()
+    this.#wake(loan.site, true)
+  }
+
   close(): void {
+    this.#closed = true
+    for (const loan of this.#loans.values()) {
+      if (loan.timer) clearTimeout(loan.timer)
+      loan.repay?.()
+    }
+    this.#loans.clear()
     this.#unsubscribe()
     for (const t of this.#timers.values()) clearTimeout(t.timer)
     this.#timers.clear()

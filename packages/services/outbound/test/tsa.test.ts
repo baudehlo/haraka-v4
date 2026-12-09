@@ -2,11 +2,13 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { describe, it } from 'node:test'
 import {
+  ConnectionLoans,
   ipcShapingBackend,
   MAX_ESCALATION,
   MAX_MANUAL_MS,
   manualOverride,
   parseOverrideRequest,
+  SHAPING_BORROW,
   SHAPING_CLEAR,
   SHAPING_SET,
   ShapingError,
@@ -185,6 +187,43 @@ describe('MemoryShapingCoordinator', () => {
   })
 })
 
+describe('connection loans', () => {
+  it('lends a connection only when every limit it counts against has room, in the order asked', () => {
+    const loans = new ConnectionLoans<string>()
+    const got: string[] = []
+    const site = { key: 'site', size: 2 }
+    loans.borrow('w1', 1, [{ key: 'a', size: 1 }, site], () => got.push('w1 a'))
+    loans.borrow('w2', 1, [{ key: 'a', size: 1 }, site], () => got.push('w2 a'))
+    loans.borrow('w3', 1, [{ key: 'b', size: 1 }, site], () => got.push('w3 b'))
+    loans.borrow('w4', 1, [{ key: 'c', size: 1 }, site], () => got.push('w4 c'))
+    assert.deepEqual(got, ['w1 a', 'w3 b'], 'w2 waits for path a, w4 for the site')
+    loans.repay('w3', 1)
+    assert.deepEqual(got, ['w1 a', 'w3 b', 'w4 c'])
+    loans.repay('w3', 1)
+    loans.borrow('w5', 1, [{ key: 'a', size: 1 }], () => got.push('w5 a'))
+    loans.gone('w1')
+    assert.deepEqual(got, ['w1 a', 'w3 b', 'w4 c', 'w2 a'], 'a worker that exits gives its loans back')
+    loans.gone('w5')
+    loans.repay('w2', 1)
+    assert.deepEqual(got, ['w1 a', 'w3 b', 'w4 c', 'w2 a'], 'nor does it get one after')
+  })
+
+  it('an in-process coordinator lends to the shapers that share it', async () => {
+    const c = new MemoryShapingCoordinator()
+    const repay = await c.borrow([{ key: 'a', size: 1 }])
+    let second = false
+    const next = c.borrow([{ key: 'a', size: 1 }]).then((r) => {
+      second = true
+      return r
+    })
+    await new Promise((r) => setImmediate(r))
+    assert.equal(second, false)
+    repay()
+    ;(await next)()
+    c.close()
+  })
+})
+
 class Pipe extends EventEmitter {
   sent: unknown[] = []
   send(msg: unknown) {
@@ -250,6 +289,42 @@ describe('shaping over IPC', () => {
     hub.close()
     assert.equal(worker.listenerCount('message'), 0)
     assert.equal((await unanswered).granted, 0)
+  })
+
+  it('lends connections of a small limit through the supervisor, and takes back those of a worker that exits', async () => {
+    const workers = [new Pipe(), new Pipe()]
+    const backends = workers.map((w) => ipcShapingBackend(w))
+    const hub = shapingHub(new MemoryShapingCoordinator(() => 0), () => undefined)
+    const replies = workers.map((w) => (m: unknown) => void w.emit('message', m))
+    const pass = (i: number) => {
+      const w = workers[i] as Pipe
+      const reply = replies[i] as (m: unknown) => void
+      for (const m of w.sent.splice(0)) assert.equal(hub.message(m, reply), true)
+    }
+    const limits = [{ key: 'site\0s', size: 1 }]
+    const first = backends[0]?.borrow?.(limits) as Promise<() => void>
+    pass(0)
+    const second = backends[1]?.borrow?.(limits) as Promise<() => void>
+    pass(1)
+    let lent = false
+    void second.then(() => {
+      lent = true
+    })
+    const repay = await first
+    await new Promise((r) => setImmediate(r))
+    assert.equal(lent, false, 'one connection: the second waits')
+    repay()
+    pass(0)
+    await second
+    assert.equal(hub.message({ type: SHAPING_BORROW, id: 'x' }, noReply), false)
+    const third = backends[0]?.borrow?.(limits) as Promise<() => void>
+    pass(0)
+    hub.gone(replies[1] as (m: unknown) => void)
+    await third
+    const unanswered = backends[0]?.borrow?.(limits) as Promise<() => void>
+    for (const b of backends) b.close()
+    hub.close()
+    ;(await unanswered)()
   })
 
   it("uses the process's own channel by default", () => {

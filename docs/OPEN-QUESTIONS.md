@@ -75,18 +75,6 @@ The `deliver_encrypt` transform hook is the place it would run.
 
 ## Behaviour to confirm
 
-### Traffic shaping with the file queue and more workers than a site's connections
-
-With the file queue each worker leases only its own items (they are partitioned by id). A worker that gets no part of
-a site's connection limit (`smtp.ini nodes` above the limit, e.g. 16 workers and the baseline's 10) never delivers
-its items for that site: they wait until a config change gives it a part. The outbound README says the other workers
-deliver them, which holds only for the SQLite queue.
-
-- Options: give every worker at least one connection with the file queue (the host may open up to `nodes`
-  connections to a small site); refuse `[shaping] enabled` with the file queue when `nodes` exceeds a limit; let a
-  worker without a part hand its items over (a lease without the partition check).
-- Decides: Matt.
-
 ### Password change keeps app passwords
 
 A password change ends web sessions, OAuth grants and protocol logins, but keeps app passwords: they are listed
