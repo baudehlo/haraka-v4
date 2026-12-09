@@ -29,15 +29,6 @@ credentials the user revokes one by one, or all with "sign out everywhere".
 - Options: keep; also revoke app passwords; ask the user on the password form.
 - Decides: Matt.
 
-### `config check` covers only part of the config
-
-`haraka config check` validates smtp.ini, http.ini, the listeners, `config/services` and `config/plugins`. Every
-other file (outbound.ini, store.ini, onboard.ini, …) is first checked when its service starts, and an unknown key
-(`[retry] max_agee`) is ignored without a warning.
-
-- Options: have `config check` load each listed service's schema; warn on unknown keys at start; keep as is.
-- Decides: Matt.
-
 ### Multi-host cluster test
 
 The cluster test runs two servers in one process sharing Postgres and S3-compatible storage. No test runs several hosts

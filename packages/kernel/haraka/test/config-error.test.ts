@@ -29,6 +29,6 @@ describe('a config error', () => {
   })
 
   it('is named by config check', async () => {
-    assert.ok((await checkConfig(dir)).includes(`smtp.ini: ${PROBLEM}`))
+    assert.ok((await checkConfig(dir)).problems.includes(`smtp.ini: ${PROBLEM}`))
   })
 })

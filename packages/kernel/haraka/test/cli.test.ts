@@ -122,12 +122,12 @@ describe('the haraka CLI', () => {
     assert.equal(await main(['config', 'check', '-c', root], b.io), 1)
     assert.match(b.err.join(''), /plugins: config\/plugins line 3/)
     fs.writeFileSync(path.join(root, 'config', 'plugins'), 'present\nmissing_plugin\nmax_unrecognized_commands\n')
-    const missing = (await checkConfig(path.join(root, 'config'))).join('\n')
+    const missing = (await checkConfig(path.join(root, 'config'))).problems.join('\n')
     assert.match(missing, /plugin missing_plugin: .*not found/)
     // v3's renamed names are checked under the new name
     assert.match(missing, /plugin limit: .*not found/)
     fs.writeFileSync(path.join(root, 'config', 'smtp.ini'), '[main]\nnodes=many\n[listener:mx]\nport=x\n')
-    const problems = await checkConfig(path.join(root, 'config'))
+    const { problems } = await checkConfig(path.join(root, 'config'))
     assert.match(problems.join('\n'), /nodes must be/)
     assert.match(problems.join('\n'), /listener:mx/)
     fs.writeFileSync(path.join(root, 'config', 'smtp.ini'), '[listener:mx]\nhost=127.0.0.1\nport=0\ntls=none\n')
@@ -137,14 +137,14 @@ describe('the haraka CLI', () => {
   it('config check accepts the built-in plugins quickstart writes', async () => {
     fs.writeFileSync(path.join(root, 'config', 'plugins'), 'spf\ndkim\ndkim_sign\nimip\npresent\n')
     try {
-      assert.deepEqual(await checkConfig(path.join(root, 'config'), [suite]), [])
+      assert.deepEqual((await checkConfig(path.join(root, 'config'), [suite])).problems, [])
       // imip is the suite's: the MTA alone names what runs it, unless the install has its own
       assert.match(
-        (await checkConfig(path.join(root, 'config'))).join('\n'),
+        (await checkConfig(path.join(root, 'config'))).problems.join('\n'),
         /plugin imip: config\/plugins names imip, a haraka-suite plugin: install haraka-suite/,
       )
       fs.writeFileSync(path.join(root, 'plugins', 'imip.js'), 'exports.hook_rcpt = (next) => next()\n')
-      assert.deepEqual(await checkConfig(path.join(root, 'config')), [])
+      assert.deepEqual((await checkConfig(path.join(root, 'config'))).problems, [])
     } finally {
       fs.rmSync(path.join(root, 'plugins', 'imip.js'), { force: true })
       fs.writeFileSync(path.join(root, 'config', 'plugins'), 'present\n')

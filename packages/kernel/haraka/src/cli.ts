@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util'
 import { bundledPluginsDir, renameV3Plugins } from '@haraka/legacy'
 import { createConfigLoader, type ConfigLoader } from '@haraka/config/schema'
 import {
+  type AnyPluginDefinition,
   createLogger,
   type Logger,
   type Metrics,
@@ -14,7 +15,8 @@ import {
   textSink,
 } from '@haraka/core'
 import { adminClient } from './admin-client.ts'
-import { httpSchema, readListeners, readServices, readSmtpConfig, workerCount } from './config.ts'
+import { readListeners, readServices, readSmtpConfig, workerCount } from './config.ts'
+import { describeUnknown, invalidValues, readFiles, unchecked, unknownKeys } from './config-check.ts'
 import { builtinPlugins, createServer } from './create-server.ts'
 import type { HarakaExtension } from './extension.ts'
 import { SUITE_COMMANDS, SUITE_HINT, suitePluginMissing } from './suite-names.ts'
@@ -27,7 +29,7 @@ import * as v3 from './v3-cli.ts'
 
 const USAGE_HEAD = `usage:
   haraka -c <dir>                 run the server (config in <dir>/config)
-  haraka config check [-c <dir>]  validate the configuration
+  haraka config check [-c <dir>]  validate the config files of the configured services and plugins
   haraka explain <id> [-c <dir>]  every decision and change for a transaction or queue id
   haraka shaping import kumo <shaping.toml>...   KumoMTA shaping files as config/shaping.yaml, on stdout
   haraka shaping classify [-c <dir>] <reply>     the bounce category of a reply line or DSN diagnostic`
@@ -68,13 +70,26 @@ const quietLog = (): Logger => createLogger({ sinks: [], level: 'emerg' }, { sco
 
 const noConfig = (dir: string) => `config directory ${dir} does not exist (haraka quickstart <domain> writes one)`
 
-/** Loads everything boot validates, without listening or loading plugins' code; returns the problems found. */
-export async function checkConfig(dir: string, extensions: readonly HarakaExtension[] = []): Promise<string[]> {
-  if (!fs.existsSync(dir)) return [noConfig(dir)]
+export interface ConfigReport {
+  readonly problems: readonly string[]
+  /** What the check could not look at. */
+  readonly notes: readonly string[]
+}
+
+/**
+ * Loads everything boot validates, without listening or loading plugins' code: the core files, and the files of the
+ * configured services and plugins through their schemas, keys none of them defines included.
+ */
+export async function checkConfig(dir: string, extensions: readonly HarakaExtension[] = []): Promise<ConfigReport> {
+  if (!fs.existsSync(dir)) return { problems: [noConfig(dir)], notes: [] }
   if (!fs.readdirSync(dir, { withFileTypes: true }).some((f) => f.isFile() && !f.name.startsWith('.')))
-    return [`config directory ${dir} has no config files (haraka quickstart <domain> writes one)`]
+    return {
+      problems: [`config directory ${dir} has no config files (haraka quickstart <domain> writes one)`],
+      notes: [],
+    }
   const problems: string[] = []
   const loader: ConfigLoader = createConfigLoader({ kind: 'directory', dir, watch: false }, quietLog())
+  const root = path.basename(dir) === 'config' ? path.dirname(dir) : dir
   const step = async (what: string, fn: () => Promise<unknown>) => {
     try {
       await fn()
@@ -83,21 +98,33 @@ export async function checkConfig(dir: string, extensions: readonly HarakaExtens
     }
   }
   await step('smtp.ini', async () => workerCount((await readSmtpConfig(loader)).main.nodes))
-  await step('http.ini', () => loader.load('http.ini', httpSchema))
   await step('smtp.ini listeners', () => readListeners(loader))
-  await step('services', () => readServices(loader))
+  let services: readonly string[] = []
+  await step('services', async () => {
+    services = await readServices(loader)
+  })
+  const plugins: AnyPluginDefinition[] = []
   await step('plugins', async () => {
     const raw = (await loader.raw('plugins', 'binary')) as Buffer | null | undefined
     const file = renameV3Plugins(parsePluginsFile(raw ? raw.toString('utf8') : ''), () => undefined)
-    const root = path.basename(dir) === 'config' ? path.dirname(dir) : dir
     const builtins = await builtinPlugins(dir, new Set(file.bindings.map((b) => b.plugin)), extensions)
     for (const binding of file.bindings)
-      await step(`plugin ${binding.plugin}`, () =>
-        resolvePlugin(binding, { root, builtins, fallbackDirs: [bundledPluginsDir], notFound: suitePluginMissing }),
-      )
+      await step(`plugin ${binding.plugin}`, async () => {
+        const source = await resolvePlugin(binding, {
+          root,
+          builtins,
+          fallbackDirs: [bundledPluginsDir],
+          notFound: suitePluginMissing,
+        })
+        if (source.kind === 'native') plugins.push(source.definition)
+      })
   })
+  const read = await readFiles({ services, plugins }, root)
+  // smtp.ini's values: readSmtpConfig and readListeners above, which first map v3's keys onto v4's
+  problems.push(...(await invalidValues(dir, loader, new Map([...read].filter(([file]) => file !== 'smtp.ini')))))
+  problems.push(...unknownKeys(dir, read).map((u) => describeUnknown(u)))
   await loader.close()
-  return problems
+  return { problems, notes: unchecked(dir, read) }
 }
 
 /** Asks the running server's admin API (http.ini) for one id. */
@@ -272,9 +299,10 @@ export async function main(
   if (values.qstat) return v3.qstat(dir, io)
   if (values.qunstick) return v3.qunstick(dir, cmd, io)
   if (cmd === 'config' && sub === 'check') {
-    const problems = await checkConfig(dir, extensions)
+    const { problems, notes } = await checkConfig(dir, extensions)
     for (const p of problems) io.err(`${p}\n`)
     if (problems.length === 0) io.out(`config OK (${dir})\n`)
+    for (const n of notes) io.out(`${n}\n`)
     return problems.length ? 1 : 0
   }
   if (cmd === 'explain' && sub !== undefined) return explainId(dir, sub, io)

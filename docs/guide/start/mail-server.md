@@ -56,7 +56,8 @@ journalctl -u haraka -f
 ```
 
 `CAP_NET_BIND_SERVICE` lets the `haraka` user bind ports below 1024. The log ends with a `listening:` line naming every
-port. `haraka-suite config check -c /srv/haraka` validates the config files without starting the server.
+port. `haraka-suite config check -c /srv/haraka` validates the config files without starting the server; a value or key the
+schema does not allow is an error with its file and line.
 
 ## DNS
 

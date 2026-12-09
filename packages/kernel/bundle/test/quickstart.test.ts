@@ -8,7 +8,8 @@ import path from 'node:path'
 import tls from 'node:tls'
 import { after, before, describe, test } from 'node:test'
 import type { Server } from 'haraka'
-import { createServer } from 'haraka-suite'
+import { main } from 'haraka/extension'
+import { createServer, suite } from 'haraka-suite'
 import { dnsServiceRef } from '@haraka/core'
 import { waitFor } from '@haraka/testing'
 import { dkimVerify } from 'mailauth/lib/dkim/verify.js'
@@ -27,6 +28,7 @@ const uiDirs = {
   '@haraka/admin-ui': path.join(tmp, 'admin-ui'),
 }
 let out = ''
+const warnings: string[] = []
 let result: QuickstartResult
 let server: Server
 let ca: string
@@ -62,7 +64,7 @@ before(async () => {
   ca = fs.readFileSync(path.join(root, 'config', 'tls_cert.pem'), 'utf8')
   server = await createServer({
     config: { dir: path.join(root, 'config') },
-    log: { sinks: [{ format: 'json', write: () => {} }] },
+    log: { sinks: [{ format: 'json', write: (r) => void (r.level === 'warn' && warnings.push(r.msg)) }] },
     services: [{ ref: dnsServiceRef, impl: dns }],
   })
   await server.listen()
@@ -70,6 +72,18 @@ before(async () => {
 after(async () => {
   await server?.close()
   fs.rmSync(tmp, { recursive: true, force: true })
+})
+
+test('the quickstart config passes config check, and boots without an unknown-key warning', async () => {
+  const check = { out: [] as string[], err: [] as string[] }
+  const io = { out: (t: string) => void check.out.push(t), err: (t: string) => void check.err.push(t), fetch }
+  assert.equal(await main(['config', 'check', '-c', root], io, [suite]), 0)
+  assert.equal(check.err.join(''), '')
+  assert.equal(check.out.join(''), `config OK (${path.join(root, 'config')})\n`)
+  assert.deepEqual(
+    warnings.filter((w) => /unknown (key|section)/.test(w)),
+    [],
+  )
 })
 
 const port = (name: string) => {

@@ -115,13 +115,14 @@ host_list`; authenticated sessions relay. Without the suite, local mail goes to 
   checks without a socket (the MCP operator tools call the admin API with it).
 - Seams the suite provides: `operatorAuthRef` (a web sign-in with the `operator` role for the admin API) and
   `sendRightsRef` (send rights for the sender check).
+- `haraka/config`: the shapes and schemas of the core config files (smtp.ini, tls.ini, http.ini, …).
 - `adminRoutesExtensionPoint`, `AdminRoute`; `systemResolver`, and the types `CreateServerOptions`, `Server`,
   `HealthReport`, `Explanation`, `InjectedConnection`, `HarakaHooks`, `HarakaNeeds`.
 - CLI (`src/cli.ts`; bin `haraka` is `src/bin.ts`, which runs haraka-suite's CLI when installed):
 
 ```
 haraka -c <dir>                 run the server (config in <dir>/config, else <dir>; a missing <dir> is an error)
-haraka config check [-c <dir>]  validate the configuration (a missing directory, or one without config files, fails)
+haraka config check [-c <dir>]  validate the config files of the configured services and plugins (a missing directory, or one without config files, fails)
 haraka explain <id> [-c <dir>]  every decision and change for a transaction or queue id
 haraka -l | -o | -p <name> | -t <plugin|all> | --qlist | --qstat | --qunstick [domain]   v3 compatibility
 ```
@@ -154,6 +155,12 @@ Keys loaded through a schema can be overridden by `HARAKA_<FILE>__<SECTION>__<KE
 `env: true`). `[listener:*]` sections and `config/services`, `plugins`, `me` are read raw. Every service's
 `[listener:<name>]` (imap, pop3, managesieve, lmtp, ...) takes `host`, `port`, `tls`, `proxy_trusted`, `protocol`,
 `max_connections` (2000) and `max_connections_per_ip` (100, IPv6 by /64); over a cap the protocol's refusal is sent.
+
+`src/config-files.ts` lists every config file and the shapes that define its keys (the config reference,
+docs/reference/generated/config.md, is made from it). A section or key none of a file's shapes defines is a warning
+at start, logged once, and an error in `config check`; a `<name>` section in the reference takes any name. `config
+check` validates the files the services in `config/services` and the plugins in `config/plugins` read, and lists the
+files it cannot check: those without a schema (a v3 plugin's own ini), and those nothing configured reads.
 
 ## Standards
 
