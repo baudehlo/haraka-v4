@@ -2,7 +2,8 @@ name: release
 
 on:
   push:
-    branches: [main, v4]
+    # v4 only: the workspaces and tag inputs need haraka/.github#9, and a push here would fail at startup without it
+    branches: [v4]
     paths:
       - package.json
 
