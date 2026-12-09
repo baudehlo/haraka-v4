@@ -153,9 +153,11 @@ Also read without a schema (`@haraka/onboard`): `[main] cert`, the certificate a
 
 ### `http.ini`
 
-Read by `haraka`, `haraka-suite`.
+Read by `haraka`.
 
 Keys from [`httpShape`](../../../packages/kernel/haraka/src/config.ts).
+
+`[static]`: A static website from a directory (`static-site.ts`); every setting reloads.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -168,6 +170,16 @@ Keys from [`httpShape`](../../../packages/kernel/haraka/src/config.ts).
 | `[main] max_connections_per_ip` | `int` | `500` | Open connections from one address, IPv6 by /64; browsers open several, NAT puts many users behind one. |
 | `[main] trusted_proxies` | `list<cidr>` | empty | Reverse proxies whose `proxy_header` names the client (CIDRs). Empty: proxy headers are ignored and the socket peer is the client. |
 | `[main] proxy_header` | `x-forwarded-for` \| `forwarded` | `x-forwarded-for` | The header the trusted proxies write: X-Forwarded-For (+ X-Forwarded-Proto), or RFC 7239 Forwarded. |
+| `[static] root` | `string` | empty | The site's directory, relative to the install root (the working directory in library mode); empty: no site. A symlink is resolved per request, so replacing it (rename over it) deploys a new release atomically. |
+| `[static] prefix` | `string` | `/` | At `/` the site takes the bare address from the webmail's redirect; longer prefixes keep their mounts. |
+| `[static] hosts` | `list<host>` | empty | Host names the site answers (port ignored); empty: every host. Other hosts keep the other mounts. |
+| `[static] canonical_host` | `host` | unset | One of `hosts`: the others redirect to it (301), e.g. `www.example.com` to `example.com`. |
+| `[static] immutable` | `list` | `/_nuxt/,!/_nuxt/builds/` | URL path prefixes of content-hashed files, cached a year as immutable; `!` excludes a prefix below one (Nuxt's `/_nuxt/builds/` changes every build). |
+| `[static] max_age` | `duration` | `1m` | Cache-Control max-age of everything else. |
+| `[static] csp` | `string` | `default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'` | Content-Security-Policy; empty: none. Nuxt's inline payload script needs `'unsafe-inline'` (or its hash), and WebAssembly in the page (in-browser SQLite search) `'wasm-unsafe-eval'`. |
+| `[static] hsts` | `duration` | `365d` | Strict-Transport-Security max-age on TLS requests; 0: none. |
+| `[static] compress` | `bool` | `true` | Compress text on the fly when no precompressed `.br`/`.gz` sits beside the file. |
+| `[static] compress_min` | `bytes` | `1KB` |  |
 | `[admin] token` | `secret` | unset | Bearer token for `operator` routes (/api/v1). Empty: the daemon keeps one in `<root>/admin.token` (made at first start, mode 0600), which the CLI reads. No address is trusted without it. |
 
 ### `queue.ini`
