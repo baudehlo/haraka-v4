@@ -104,8 +104,12 @@ describe('v3 CLI flags', () => {
     fs.writeFileSync(path.join(cfg(), 'http.ini'), http.replace(/port=\d+/, `port=${closed}`))
     await assert.rejects(
       run(['--qlist', '-c', root]),
-      new RegExp(`cannot reach the admin API at http://127\\.0\\.0\\.1:${closed}/`),
+      new RegExp(
+        `cannot reach the admin API at http://127\\.0\\.0\\.1:${closed}/.*: fetch failed \\(connect ECONNREFUSED`,
+      ),
     )
+    const offline = { out: () => undefined, err: () => undefined, fetch: () => Promise.reject(new Error('offline')) }
+    await assert.rejects(main(['--qlist', '-c', root], offline), /cannot reach the admin API at \S+: offline$/)
     fs.writeFileSync(path.join(cfg(), 'http.ini'), http)
   })
 

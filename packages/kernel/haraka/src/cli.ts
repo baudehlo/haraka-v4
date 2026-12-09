@@ -13,7 +13,7 @@ import {
   resolvePlugin,
   textSink,
 } from '@haraka/core'
-import { readAdminToken } from './admin-token.ts'
+import { adminClient } from './admin-client.ts'
 import { httpSchema, readListeners, readServices, readSmtpConfig, workerCount } from './config.ts'
 import { builtinPlugins, createServer } from './create-server.ts'
 import type { HarakaExtension } from './extension.ts'
@@ -100,30 +100,25 @@ export async function checkConfig(dir: string, extensions: readonly HarakaExtens
   return problems
 }
 
-/** The operator token local tools send: http.ini `[admin] token`, else the install's `admin.token` file. */
-export function adminTokenOf(dir: string, configured: string | null | undefined): string | null {
-  return configured || readAdminToken(path.basename(dir) === 'config' ? path.dirname(dir) : dir)
-}
-
 /** Asks the running server's admin API (http.ini) for one id. */
 export async function explainId(dir: string, id: string, io: CliIo): Promise<number> {
-  const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, quietLog())
-  const http = (await loader.load('http.ini', httpSchema)).current().value
-  await loader.close()
-  const host = http.main.host === '0.0.0.0' ? '127.0.0.1' : http.main.host
-  const token = adminTokenOf(dir, http.admin.token)
-  const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {}
-  const res = await io.fetch(`http://${host}:${http.main.port}/api/v1/explain/${encodeURIComponent(id)}`, { headers })
-  if (res.status === 404) {
-    io.err(`no record of ${id}\n`)
-    return 1
+  const client = await adminClient(dir, io.fetch)
+  try {
+    const headers: Record<string, string> = client.token ? { authorization: `Bearer ${client.token}` } : {}
+    const res = await client.fetch(`${client.url}/api/v1/explain/${encodeURIComponent(id)}`, { headers })
+    if (res.status === 404) {
+      io.err(`no record of ${id}\n`)
+      return 1
+    }
+    if (!res.ok) {
+      io.err(`admin API answered ${res.status}\n`)
+      return 1
+    }
+    io.out(await res.text())
+    return 0
+  } finally {
+    await client.close()
   }
-  if (!res.ok) {
-    io.err(`admin API answered ${res.status}\n`)
-    return 1
-  }
-  io.out(await res.text())
-  return 0
 }
 
 /** The daemon: a single process (`nodes=0`), or a supervisor with N workers (00 §3.2.6). */

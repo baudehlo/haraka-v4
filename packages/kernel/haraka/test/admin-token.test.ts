@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, test } from 'node:test'
 import { ADMIN_TOKEN_FILE, ensureAdminToken, readAdminToken } from '../src/admin-token.ts'
-import { adminTokenOf } from '../src/cli.ts'
+import { adminTokenOf } from '../src/admin-client.ts'
 
 // Operator access is a token, never an address; local tools find it in the install root.
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-admin-token-'))

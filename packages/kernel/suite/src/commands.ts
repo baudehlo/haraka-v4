@@ -1,14 +1,11 @@
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { createConfigLoader } from '@haraka/config/schema'
-import { createLogger, type Logger } from '@haraka/core'
 import {
   admin,
-  adminTokenOf,
+  adminClient,
   type CliCommand,
   type CliIo,
   configDir,
-  httpSchema,
   type SuiteCommand,
   usageFor,
 } from 'haraka/extension'
@@ -21,8 +18,6 @@ export const SUITE_USAGE = `  haraka mcp [-c <dir>]           MCP operator tools
   haraka store retention [--dry-run] [-c <dir>]   run the retention policies now (retention.ini enabled)
   haraka store export <login> [-c <dir>]   export a principal's mail, calendars and contacts to the archive
   haraka quickstart <domain>      write a working suite install (haraka quickstart --help)`
-
-const quietLog = (): Logger => createLogger({ sinks: [], level: 'emerg' }, { scope: 'config' })
 
 export interface McpIo extends CliIo {
   readonly input: NodeJS.ReadableStream
@@ -37,40 +32,39 @@ export interface McpIo extends CliIo {
  */
 export async function mcpCommand(args: readonly string[], io: McpIo): Promise<number> {
   const { values } = parseArgs({ args: [...args], options: { config: { type: 'string', short: 'c', default: '.' } } })
-  const loader = createConfigLoader(
-    { kind: 'directory', dir: configDir(path.resolve(values.config)), watch: false },
-    quietLog(),
-  )
-  const http = (await loader.load('http.ini', httpSchema)).current().value
-  await loader.close()
-  const host =
-    http.main.host === '0.0.0.0' ? '127.0.0.1' : http.main.host.includes(':') ? `[${http.main.host}]` : http.main.host
-  const url = io.env.HARAKA_URL ?? `${http.main.tls ? 'https' : 'http'}://${host}:${http.main.port}`
-  let token = io.env.HARAKA_TOKEN
-  if (!token && io.env.HARAKA_USER && io.env.HARAKA_PASSWORD) {
-    const res = await io.fetch(`${url}/auth/token`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username: io.env.HARAKA_USER, password: io.env.HARAKA_PASSWORD }),
-    })
-    if (!res.ok) {
-      io.err(`[admin] sign-in as ${io.env.HARAKA_USER} failed: ${res.status}\n`)
-      return 1
+  const client = await adminClient(configDir(path.resolve(values.config)), io.fetch)
+  try {
+    // HARAKA_URL names another server: plain fetch verifies its certificate for the URL's own host
+    const url = io.env.HARAKA_URL ?? client.url
+    const fetch = io.env.HARAKA_URL ? io.fetch : client.fetch
+    let token = io.env.HARAKA_TOKEN
+    if (!token && io.env.HARAKA_USER && io.env.HARAKA_PASSWORD) {
+      const res = await fetch(`${url}/auth/token`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ username: io.env.HARAKA_USER, password: io.env.HARAKA_PASSWORD }),
+      })
+      if (!res.ok) {
+        io.err(`[admin] sign-in as ${io.env.HARAKA_USER} failed: ${res.status}\n`)
+        return 1
+      }
+      token = ((await res.json()) as { access_token: string }).access_token
     }
-    token = ((await res.json()) as { access_token: string }).access_token
+    token ||= client.token ?? undefined
+    // loaded on demand: only this command needs the MCP code
+    const { runMcpStdio } = await import('@haraka/mcp')
+    return await runMcpStdio({
+      url,
+      ...(token ? { token } : {}),
+      ...(io.env.HARAKA_USER ? { account: io.env.HARAKA_USER } : {}),
+      input: io.input,
+      output: io.output,
+      errors: { write: io.err },
+      fetch,
+    })
+  } finally {
+    await client.close()
   }
-  token ||= adminTokenOf(configDir(path.resolve(values.config)), http.admin.token) ?? undefined
-  // loaded on demand: only this command needs the MCP code
-  const { runMcpStdio } = await import('@haraka/mcp')
-  return runMcpStdio({
-    url,
-    ...(token ? { token } : {}),
-    ...(io.env.HARAKA_USER ? { account: io.env.HARAKA_USER } : {}),
-    input: io.input,
-    output: io.output,
-    errors: { write: io.err },
-    fetch: io.fetch,
-  })
 }
 
 /**
