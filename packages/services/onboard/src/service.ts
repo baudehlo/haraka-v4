@@ -21,6 +21,7 @@ import type { DkimKeyFile } from './dkim.ts'
 import { dkimKeysRef, openDkimKeys } from './dkim-service.ts'
 import { dnsAuthorityRef, findAuthority } from './authority.ts'
 import { detectDnsHost } from './dns-host.ts'
+import { hostCertificates, orderPublishedHosts, serviceHosts, uncovered } from './host-certificates.ts'
 import { type PolicyFetcher, port25Probe, type RedirectFetcher, runDoctor } from './doctor.ts'
 import { DnsMonitor } from './monitor.ts'
 import { dnsProvidersRef } from './publish/provider.ts'
@@ -90,22 +91,6 @@ const tokenOperator: VerifiedRequest = {
   via: 'bearer',
   session: null,
   token: null,
-}
-
-/** The client-facing host names of a domain (records.ts: CNAMEs to the client host); each needs the certificate. */
-export const serviceHosts = (domain: string): string[] =>
-  ['mta-sts', 'autoconfig', 'autodiscover'].map((label) => `${label}.${domain}`)
-
-/** The names with neither a stored certificate nor an order in flight. */
-export async function uncovered(acme: AcmeManagerLike, names: readonly string[]): Promise<string[]> {
-  const open = acme.orders().filter((o) => o.status === 'pending' || o.status === 'ready')
-  const out: string[] = []
-  for (const name of names) {
-    if (open.some((o) => o.names.includes(name))) continue
-    if ((await acme.certStore.lookup(name)) !== null) continue
-    out.push(name)
-  }
-  return out
 }
 
 /** DNS records, the doctor, DKIM keys and ACME behind `/api/v1/onboard`, as a service for `config/services`. */
@@ -201,7 +186,7 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
 
     const check = async (domain: string, signal: Cancellable) => {
       const c = cfg()
-      return runDoctor(
+      const report = await runDoctor(
         {
           domain,
           records: await records(domain),
@@ -213,6 +198,12 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
         doctorOptions(),
         signal,
       )
+      // the order runs on after the check: the request's signal must not end it
+      if (acme)
+        await orderPublishedHosts(acme, report, (opts.now ?? Date.now)()).catch((err: Error) =>
+          log.warn(`acme: cannot order the certificate for ${domain}'s client hosts: ${err.message}`),
+        )
+      return report
     }
     const monitor = new DnsMonitor({
       domains: () => listHosted(),
@@ -240,6 +231,10 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
         return report
       },
       latest: (domain) => monitor.latest(domain),
+      certificates: async (domain) => ({
+        acme: acme !== undefined,
+        names: acme ? await hostCertificates(acme, domain) : [],
+      }),
       reports: () => monitor.reports(),
       dnsHost: (domain, signal) => detectDnsHost(domain, dns(), signal),
       keys: (domain) => keys.list(domain),

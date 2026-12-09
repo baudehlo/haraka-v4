@@ -210,6 +210,7 @@ describe('onboard API', () => {
     assert.equal(order.body.type, 'acme-disabled')
     assert.equal((await op.post('/api/v1/onboard/certificates', { names: ['bad name'] })).status, 400)
     assert.equal((await op.get('/api/v1/onboard/certificates/orders/x')).status, 503)
+    assert.deepEqual((await op.get('/api/v1/onboard/domains/acme.test/certificates')).body, { acme: false, names: [] })
   })
 
   test('who may call: tenant admins read their own domains; users and strangers nothing', async () => {
@@ -217,6 +218,8 @@ describe('onboard API', () => {
     assert.equal((await boss.get('/api/v1/onboard/domains/acme.test/records')).status, 200)
     assert.equal((await boss.get('/api/v1/onboard/domains/acme.test/dkim')).status, 200)
     assert.equal((await boss.get('/api/v1/onboard/domains/other.test/records')).status, 404)
+    assert.equal((await boss.get('/api/v1/onboard/domains/acme.test/certificates')).status, 200)
+    assert.equal((await boss.get('/api/v1/onboard/domains/other.test/certificates')).status, 404)
     assert.equal((await boss.get('/api/v1/onboard/domains/unknown.test/records')).status, 404)
     assert.equal((await boss.post('/api/v1/onboard/domains/acme.test/dkim')).status, 403)
     assert.equal((await boss.get('/api/v1/onboard/certificates')).status, 403)

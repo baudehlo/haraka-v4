@@ -81,6 +81,7 @@ interface AcmeOrder { id: string; names: string[]; status: 'pending' | 'ready' |
 | GET | `/api/v1/onboard/domains/:domain/records` | | `{ domain, records: DnsRecord[] }` |
 | GET | `/api/v1/onboard/domains/:domain/doctor` | | `DoctorReport` (live DNS lookups; records the resolver does not show are asked again from the zone's name servers) |
 | GET | `/api/v1/onboard/domains/:domain/report` | | `{ report: DoctorReport \| null }`: the latest scheduled or manual check |
+| GET | `/api/v1/onboard/domains/:domain/certificates` | | `{ acme: boolean, names: { name, status: 'waiting' \| 'ordering' \| 'issued' \| 'failed', error? }[] }`: the `mta-sts.`, `autoconfig.` and `autodiscover.` certificates; a DNS check orders the missing ones once their records are on the zone's name servers (`[acme] enabled`) |
 | GET | `/api/v1/onboard/dns-status` | | `{ domains: (DoctorReport & { tenant })[] }`, only the checks not `ok`; tenant admins get their tenant's domains |
 | GET | `/api/v1/onboard/domains/:domain/dns-host` | | `DnsHost`; 502 `dns-lookup-failed` |
 | GET | `/api/v1/onboard/domains/:domain/publish` | | `{ host: DnsHost, credentials: summary \| null, policy: string \| null }` (Route 53 IAM policy) |

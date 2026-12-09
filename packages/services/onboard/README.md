@@ -55,14 +55,18 @@ own.
   listeners through a cert store with live swap. `selfSignedCertificate` for first starts. At start the service
   orders certificates for the server's own name and the client host names (`mta-sts.`, `autoconfig.`,
   `autodiscover.`) of every domain it hosts (the directory's local domains, else smtp.ini `host_list`), leaving out
-  the names a stored certificate or an order in flight already covers. An order holds at most 100 names (Let's
+  the names a stored certificate or an order in flight already covers. After each DNS check (scheduled, manual or
+  after a publish) it orders the client host names of the checked domain that have no certificate once their records
+  are on the zone's name servers; a name whose order failed is ordered again 15 minutes after that order at the
+  earliest (Let's Encrypt allows 5 failed validations per host name and hour). An order holds at most 100 names (Let's
   Encrypt's limit per certificate), a domain's names together; the cert store answers each name (SNI) with the
   certificate that holds it.
 - `/api/v1/onboard` behind `@haraka/auth` web sessions (CSRF, roles, tenant scoping) or the install's admin token
   (`Authorization: Bearer <http.ini [admin] token or admin.token>`, an operator, as on `/api/v1`):
   `domains/:domain/records`, `domains/:domain/doctor`, `domains/:domain/dns-host`, `domains/:domain/publish` (host,
   credentials summary, IAM policy), `publish/credentials` (PUT, DELETE), `publish/preview` and `publish` (POST
-  `{ accept: [record ids] }`; tenant admins for their own domains), `domains/:domain/report` (the latest report),
+  `{ accept: [record ids] }`; tenant admins for their own domains), `domains/:domain/report` (the latest report), `domains/:domain/certificates` (the client host names' certificates:
+  `waiting`, `ordering`, `issued`, `failed`),
   `dns-status` (the latest report of every domain with the failing and warning checks and the domain's tenant;
   tenant admins see their tenant's domains only), `domains/:domain/dkim` (list, generate, activate, delete),
   `certificates` (list, order), `certificates/orders/:id`.
@@ -81,7 +85,7 @@ own.
 - `domainRecords`, `mxHosts`, `runDoctor`, `port25Probe`, `findAuthority`, `dnsAuthorityRef` (an `AuthorityFinder`;
   default `findAuthority` over the server's DNS service), `DnsMonitor`, `detectDnsHost`, `dnsHostOf`, `planChanges`,
   `applyPlan`, `mergeSpf`, `createPublisher`, `PublishStore`, `route53Provider`, `cloudflareProvider`,
-  `route53Policy`, `parseCredentials`, `dnsProvidersRef` (a `ProviderFactory`; default `defaultProviders`, the real
+  `route53Policy`, `parseCredentials`, `orderPublishedHosts`, `hostCertificates`, `RETRY_FAILED_MS`, `dnsProvidersRef` (a `ProviderFactory`; default `defaultProviders`, the real
   APIs), `DkimKeyDirectory` (also a `DkimKeyStore` of the active keys, RSA first), `onboardMount`,
   `listenForChallenges`, `configDirOf`, `serviceHosts(domain)` (the client host names ACME orders),
   `uncovered(acme, names)`.
