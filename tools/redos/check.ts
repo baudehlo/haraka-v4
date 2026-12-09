@@ -19,9 +19,14 @@ export interface Finding {
   readonly attack: string | null
 }
 
-/** recheck (MIT): automaton analysis with fuzzing as the fallback; `g` and `y` do not change matching cost. */
+/**
+ * recheck (MIT): automaton analysis with fuzzing as the fallback; `g` and `y` do not change matching cost. Its step
+ * limits bound the work; its time limits are off, so a loaded machine cannot turn a verdict into `unknown`.
+ */
+const UNTIMED = { timeout: null, attackTimeout: null, incubationTimeout: null, seedingTimeout: null }
+
 async function recheck(source: string, flags: string): Promise<Omit<Finding, 'literal'> | null> {
-  const r = await check(source, flags.replace(/[gy]/g, ''), { timeout: 10_000 })
+  const r = await check(source, flags.replace(/[gy]/g, ''), UNTIMED)
   if (r.status === 'safe') return null
   return {
     status: r.status === 'vulnerable' ? 'vulnerable' : 'unknown',

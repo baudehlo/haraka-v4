@@ -152,6 +152,8 @@ export async function startEventExporter(o: EventExporterOptions): Promise<Event
           await pause(o.batchWaitMs)
           continue
         }
+        // close stopped the sinks during the read: a send now would start after its deadline and never be aborted
+        if (stop.signal.aborted) return
         const sending = sink.send(parse(batch.ndjson, log), stop.signal)
         inflight.add(sending)
         try {

@@ -147,7 +147,9 @@ export function createS3BlobStore(opts: S3BlobStoreOptions): S3BlobStore {
         await res.body?.cancel()
         return bytesStream(new Uint8Array(0))
       }
-      return res.body as ReadableStream<Uint8Array>
+      // fetch cancels an unread body once its Response is garbage collected, and the reader then sees an empty blob;
+      // piping locks the body, which keeps it
+      return (res.body as ReadableStream<Uint8Array>).pipeThrough(new TransformStream())
     },
     async has(id, signal) {
       return (await head(id, signal)) !== null

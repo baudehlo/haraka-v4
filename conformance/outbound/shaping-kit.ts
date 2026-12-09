@@ -116,6 +116,16 @@ export function shapingStoreConformance(name: string, target: ShapingStoreTarget
         off()
       }))
 
+    it('matches one host reports at once all count', async () =>
+      withBackends(1, async ([a]) => {
+        const b = a as ClusterShapingBackend
+        // two warm-up counts at once leave two open connections, so the reports below run side by side
+        await Promise.all(['x', 'y'].map((source) => b.warmup({ source, n: 1, perHour: null, perDay: null })))
+        const e = shapingEvent({ threshold: 4 })
+        for (let i = 0; i < 4; i++) b.report(e)
+        await waitFor(() => held(b), 'the override')
+      }))
+
     it('a burst from every host fires a rule once; replies of attempts started before it do not fire it again', async () =>
       withBackends(3, async (hosts, _cluster, clock) => {
         const e = shapingEvent({ threshold: 2, durationMs: 1000 })
@@ -131,8 +141,6 @@ export function shapingStoreConformance(name: string, target: ShapingStoreTarget
         assert.deepEqual(first.overrides(), [])
         for (const h of hosts) {
           h.report({ ...e, startedAt: clock.t })
-          // Postgres counting is approximate: a match reported at the same moment can miss the other's
-          await sleep(100)
         }
         await waitFor(() => (first.overrides()[0]?.triggers === 2 ? true : undefined), 'fired again, escalated')
       }))
@@ -155,8 +163,6 @@ export function shapingStoreConformance(name: string, target: ShapingStoreTarget
       withBackends(2, async ([a, b]) => {
         const e = shapingEvent({ action: 'suspend_source', threshold: 2, set: {} })
         a?.report(e)
-        // Postgres counting is approximate: a match reported at the same moment can miss the other's
-        await sleep(100)
         b?.report({ ...e, site: 'yahoo' })
         await waitFor(() => held(a as ClusterShapingBackend), 'the quarantine')
         assert.deepEqual(scopes(a?.overrides() ?? []), [[null, 'ip1', 1]])
@@ -225,6 +231,29 @@ export function shapingStoreConformance(name: string, target: ShapingStoreTarget
         },
         Date.parse('2026-12-01T10:30:00Z'),
       ))
+
+    it("a host whose clock runs ahead does not end another host's warm-up day early", async () => {
+      const cluster = await target.cluster()
+      const midnight = Date.parse('2026-12-02T00:00:00Z')
+      const behind = { t: midnight - 1000 }
+      const ahead = { t: midnight - 500 }
+      const hosts = [behind, ahead].map((clock) => cluster.backend({ pollMs: 30, now: () => clock.t }))
+      const [b, a] = hosts as [ClusterShapingBackend, ClusterShapingBackend]
+      try {
+        for (const h of hosts) await h.ready
+        const ask = { source: 'ip1', n: 5, perHour: null, perDay: 10 }
+        assert.equal((await b.warmup(ask)).granted, 5)
+        assert.equal((await a.warmup({ ...ask, n: 3 })).granted, 3)
+        ahead.t = midnight + 500
+        // the day ends for the host ahead: its polls and the expiry it set fall due
+        await sleep(600)
+        assert.deepEqual(await b.warmup(ask), { granted: 2, waitMs: 0, sent: { hour: 10, day: 10 } })
+      } finally {
+        for (const h of hosts) h.close()
+        await Promise.all(hosts.map((h) => h.ended))
+        await cluster.destroy()
+      }
+    })
 
     it('two processes share overrides', async () =>
       withBackends(1, async ([a], cluster) => {

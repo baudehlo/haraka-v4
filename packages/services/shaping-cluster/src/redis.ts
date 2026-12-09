@@ -11,7 +11,7 @@ import {
   warmupGrant,
   warmupPeriods,
 } from '@haraka/outbound'
-import { type ClusterShapingOptions, ClusterShapingBackend, type ShapingStore } from './backend.ts'
+import { type ClusterShapingOptions, ClusterShapingBackend, type ShapingStore, WARMUP_SKEW_MS } from './backend.ts'
 
 export interface RedisShapingOptions extends ClusterShapingOptions, RedisEndpointOptions {
   /** Prefix of its keys (default `haraka:shaping:`): clusters sharing one Redis need different prefixes. */
@@ -42,7 +42,8 @@ return 1
 
 /**
  * Adds ARGV[3] to the counters KEYS[1] (the hour's) and KEYS[2] (the day's) if they still hold ARGV[1] and ARGV[2],
- * each then expiring at the end of its period (ARGV[4], ARGV[5] ms from now); else returns what they hold.
+ * each then expiring `WARMUP_SKEW_MS` after the end of its period (ARGV[4], ARGV[5] ms from now); else returns what
+ * they hold.
  */
 const ADD = `
 local h = tonumber(redis.call('GET', KEYS[1]) or '0')
@@ -119,7 +120,7 @@ class RedisShapingStore implements ShapingStore {
   async warmup(request: WarmupRequest, now: number): Promise<{ hour: number; day: number }> {
     const { hour, day } = warmupPeriods(now)
     const keys = [`${this.#prefix}warmup:${request.source}:h${hour}`, `${this.#prefix}warmup:${request.source}:d${day}`]
-    const ttl = [(hour + 1) * HOUR - now, (day + 1) * DAY - now].map(String)
+    const ttl = [(hour + 1) * HOUR, (day + 1) * DAY].map((end) => String(end - now + WARMUP_SKEW_MS))
     let before = { hour: 0, day: 0 }
     for (let attempt = 1; ; attempt++) {
       const granted = String(warmupGrant(request, before, now).granted)

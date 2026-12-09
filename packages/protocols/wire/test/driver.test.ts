@@ -272,24 +272,29 @@ describe('wire driver: plain TCP', () => {
     })
     const { listener, port, lines } = await listen(h, opts)
     const pauses = channel<Record<string, unknown>>('haraka:connection:pause')
-    const c = await Client.connect(port)
-    await c.until('HELLO')
-    c.socket.pause()
-    c.send('BIG 4000000\r\n')
-    await waitFor(() => lines.some((l) => l.includes('write stalled')), 'the write stall')
-    // one pause per reason per connection, however many writes went over the mark
-    assert.deepEqual(
-      pauses.seen.map((p) => [p.side, p.reason]),
-      [['inbound', 'write']],
-    )
-    c.socket.destroy()
-    const c2 = await Client.connect(port)
-    c2.send('BIG 200000\r\n')
-    await c2.until((d) => d.endsWith(`${'x'.repeat(200_000)}\r\n`))
-    await waitFor(() => h.events.some((e) => 'transport' in e && e.transport === 'drained'), 'a drained event')
-    c2.socket.destroy()
-    await listener.drain(100)
-    pauses.stop()
+    try {
+      const c = await Client.connect(port)
+      await c.until('HELLO')
+      c.socket.pause()
+      // more than loopback can buffer: send and receive buffers autotune to 4 MiB each on macOS, and to 4 and 6 MiB
+      // on Linux, so a smaller reply can drain into the kernel and never stall
+      c.send('BIG 32000000\r\n')
+      await waitFor(() => lines.some((l) => l.includes('write stalled')), 'the write stall')
+      // one pause per reason per connection, however many writes went over the mark
+      assert.deepEqual(
+        pauses.seen.map((p) => [p.side, p.reason]),
+        [['inbound', 'write']],
+      )
+      c.socket.destroy()
+      const c2 = await Client.connect(port)
+      c2.send('BIG 200000\r\n')
+      await c2.until((d) => d.endsWith(`${'x'.repeat(200_000)}\r\n`))
+      await waitFor(() => h.events.some((e) => 'transport' in e && e.transport === 'drained'), 'a drained event')
+      c2.socket.destroy()
+    } finally {
+      await listener.drain(100)
+      pauses.stop()
+    }
   })
 
   it('drains: stops accepting, aborts sessions after the deadline', async () => {

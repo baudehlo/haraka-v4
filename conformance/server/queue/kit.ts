@@ -293,10 +293,12 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     assert.deepEqual(ready[0]?.destination, remote('x.example'))
     const [lease] = await store.lease(remote('x.example'), 10, 60_000)
     assert.deepEqual(await store.ready(), [])
-    await store.defer(lease as never, clock.now() + 500, (item as QueueItem).rcpts.map(deferred))
+    const until = clock.now() + 500
+    await store.defer(lease as never, until, (item as QueueItem).rcpts.map(deferred))
     const later = await store.ready()
-    assert.equal(later[0]?.count, 0)
-    assert.ok((later[0]?.nextAt as number) > clock.now())
+    assert.equal(later[0]?.nextAt, until)
+    // a loaded machine can spend the 500 ms before the read, and then the item is due
+    if (clock.now() < until) assert.equal(later[0]?.count, 0)
     await waitFor(() => woke.length > 1, 'the wake-up of the deferred item')
     assert.deepEqual(woke, ['x.example', 'x.example'])
     assert.equal((await store.ready())[0]?.count, 1)
