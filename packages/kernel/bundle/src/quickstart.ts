@@ -382,7 +382,7 @@ export async function quickstart(options: QuickstartOptions, seams: QuickstartSe
     )
   out('\n')
   out('Start it with:\n\n')
-  out(`  haraka -c ${root}\n\n`)
+  out(`  haraka-suite -c ${root}\n\n`)
   out('The certificate is self-signed: browsers and mail clients warn until you set [acme] enabled=true in\n')
   out("config/onboard.ini (Let's Encrypt, HTTP-01 on port 80) or put a real certificate in config/tls_*.pem.\n\n")
   if (ui.built.length) out(`Built ${ui.built.join(', ')} of this checkout (npm run build:ui).\n\n`)

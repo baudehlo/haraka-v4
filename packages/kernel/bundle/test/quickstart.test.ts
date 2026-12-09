@@ -225,6 +225,8 @@ describe('haraka quickstart', () => {
     assert.doesNotMatch(configText, /admin-password-1/)
     assert.equal(result.admin, 'admin@example.test')
     assert.match(out, /admin@example\.test/)
+    // a global install of haraka-suite alone has no haraka command
+    assert.ok(out.includes(`Start it with:\n\n  haraka-suite -c ${root}\n`))
     assert.match(out, /example\.test\. 3600 IN MX 10 mail\.example\.test\./)
     assert.match(out, /r20261129\._domainkey\.example\.test\. 3600 IN TXT "v=DKIM1; k=rsa; p=/)
     assert.match(out, /v=spf1 ip4:192\.0\.2\.10 -all/)
