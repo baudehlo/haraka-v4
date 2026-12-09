@@ -113,17 +113,26 @@ async function buildInto(staging: string, esbuild: typeof import('esbuild'), min
   return { script, style, bytes }
 }
 
-/** Replaces `outDir` with `staging` (`rm`, then `rename`): a concurrent build that landed in between is replaced too. */
+/**
+ * Replaces `outDir` with `staging`: the old app moves aside and is removed only after the new one is in place, so a
+ * server loading `outDir` meanwhile finds a whole app on its retry. A concurrent build that landed in between is
+ * replaced too.
+ */
 async function swapIn(staging: string, outDir: string): Promise<void> {
+  const old = `${outDir}.old-${process.pid}`
   for (let attempt = 0; ; attempt++) {
-    await rm(outDir, { recursive: true, force: true })
+    await rm(old, { recursive: true, force: true })
+    await rename(outDir, old).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== 'ENOENT') throw err
+    })
     try {
       await rename(staging, outDir)
-      return
+      break
     } catch (err) {
       if (attempt > 2 || (err as NodeJS.ErrnoException).code !== 'ENOTEMPTY') throw err
     }
   }
+  await rm(old, { recursive: true, force: true })
 }
 
 if (import.meta.main) {

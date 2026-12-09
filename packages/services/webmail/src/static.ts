@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
 
 const TYPES: Readonly<Record<string, string>> = {
@@ -47,8 +48,22 @@ export function asset(name: string, body: Uint8Array): Asset {
   }
 }
 
-/** Every file under `dir`, keyed by its `/`-separated relative path, read once at start. */
+/**
+ * Every file under `dir`, keyed by its `/`-separated relative path, read once at start. A build swapping in a new app
+ * meanwhile removes the files listed from the old one; the load then starts over on the new app.
+ */
 export async function loadAssets(dir: string): Promise<Map<string, Asset>> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await readAssets(dir)
+    } catch (err) {
+      if (attempt === 3 || (err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+      await sleep(100)
+    }
+  }
+}
+
+async function readAssets(dir: string): Promise<Map<string, Asset>> {
   const out = new Map<string, Asset>()
   for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile()) continue

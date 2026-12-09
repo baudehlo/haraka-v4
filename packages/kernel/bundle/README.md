@@ -47,7 +47,7 @@ dispatches `haraka quickstart` to it.
   `options.passwordFile` writes the password to that file instead of the output.
 - `quickstartFiles(options)`, `autoconfigSections(domain, host, ports)`, `portsOf(plan)`, `generatedPassword()`,
   `ini(sections)`, `UI_PACKAGES` (the browser apps beside this package), `buildUiPackages()` → `{ built, notices }`.
-- `runQuickstartCli(argv, io)`, `QUICKSTART_USAGE`:
+- `runQuickstartCli(argv, io)`, `QUICKSTART_USAGE`; `io.buildUi` replaces `buildUiPackages()`:
 
 ```
 haraka quickstart <domain> [--dir <path>] [--host <name>] [--admin <address>] [--password <secret>]
