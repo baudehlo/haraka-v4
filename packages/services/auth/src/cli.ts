@@ -8,6 +8,7 @@ import type { DirectoryAdmin, DirectoryBackend, PrincipalRole } from '@haraka/sa
 import { type CredentialChange, Credentials } from './credentials.ts'
 import { openDirectory, openKv } from './service.ts'
 import { SessionStore } from './web/sessions.ts'
+import { inWritableDirectory } from './directory/writable.ts'
 
 export const AUTH_USAGE = `usage: haraka auth -c <dir> <command>
   user add <login> [--email <addr>]... [--password-stdin] [--display-name <n>] [--tenant <t>] [--operator|--tenant-admin]
@@ -30,6 +31,8 @@ export interface AuthCliIo {
   readonly err: (text: string) => void
   /** The password for `--password-stdin`; default: the process's stdin. */
   readonly stdin?: () => Promise<string>
+  /** `user del` asks the running server to delete the principal's store data first (the suite's CLI). */
+  readonly deleteStoreData?: (configDir: string, principal: PrincipalId) => Promise<void>
 }
 
 const readStdin = async () => {
@@ -103,7 +106,8 @@ export async function runAuthCli(argv: readonly string[], io: AuthCliIo = defaul
           io.err('auth.ini [kv] backend = memory: a running server keeps its sessions until it restarts\n')
         await credentials.changed(principal, change, { revokeAppPasswords })
       }
-      await command(directory, positionals, values, io, changed)
+      const deleteStoreData = async (p: PrincipalId) => io.deleteStoreData?.(dir, p)
+      await command(directory, positionals, values, io, changed, deleteStoreData)
     } finally {
       await store.close()
     }
@@ -187,6 +191,7 @@ async function command(
   v: Values,
   io: AuthCliIo,
   changed: (principal: PrincipalId, change: CredentialChange, revokeAppPasswords?: boolean) => Promise<void>,
+  deleteStoreData: (principal: PrincipalId) => Promise<void>,
 ): Promise<void> {
   const admin = directory.admin
   const writable = (): DirectoryAdmin => {
@@ -255,6 +260,9 @@ async function command(
     }
     case 'user del': {
       const p = await principal(arg as string)
+      if (!(await inWritableDirectory(writable(), p))) throw new Error(`${p.name} is in a read-only directory`)
+      // a refusal (legal hold, server down) keeps the principal, so the command can be run again
+      await deleteStoreData(p.id)
       await writable().deletePrincipal(p.id)
       await changed(p.id, 'deleted')
       return io.out(`deleted ${p.name}\n`)

@@ -59,7 +59,7 @@ Scopes are protocol names: `smtp`, `imap`, `pop3`, `sieve`, `http`. Empty = all.
 | `POST /principals` | tenant | `{ name, kind?, emails?, displayName?, disabled?, quota?: { storage, messages, mailboxes }, members?, roles?, tenant?, password? }` | `201 Principal` |
 | `GET /principals/:id` | tenant | — | `Principal` |
 | `PATCH /principals/:id` | tenant | any field of the POST body except `password` | `Principal`; disabling revokes its sessions |
-| `DELETE /principals/:id` | tenant | — | `204` |
+| `DELETE /principals/:id` | tenant | — | `204`; deletes its store data and shares too; `409 conflict` under a legal hold |
 | `PUT /principals/:id/password` | tenant | `{ password }` | `204`; revokes its sessions |
 | `GET /principals/:id/credentials` | tenant | — | `{ items: StoredCredential[] }` |
 | `POST /principals/:id/app-passwords` | tenant | `{ label?, scopes? }` | `201` with `secret` |

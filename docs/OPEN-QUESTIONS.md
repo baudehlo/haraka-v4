@@ -5,6 +5,17 @@ one is settled, delete its entry and put the reason in a code comment or README 
 
 "Matt" is the v4 owner; "Matt Simerson" maintains the haraka org on GitHub and npm.
 
+## Open
+
+### Store accounts of principals deleted before 4.0
+
+Deleting a principal now deletes its store data, but accounts whose principal was deleted earlier stay in the store,
+unreachable, with their mail. `haraka store verify` does not report them.
+
+- Options: `store verify` reports accounts without an owner (deleting them stays manual: an unreachable LDAP server
+  must not look like a deleted owner); a one-off cleanup command; nothing.
+- Decides: Matt.
+
 ## Deferred
 
 Parked by Matt; not needed for 4.0.

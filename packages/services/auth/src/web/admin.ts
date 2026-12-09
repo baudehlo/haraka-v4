@@ -12,6 +12,7 @@ import type {
   StoredCredential,
 } from '@haraka/sasl'
 import { DirectoryError } from '../directory/errors.ts'
+import { inWritableDirectory } from '../directory/writable.ts'
 import type { ClientInfo } from './http.ts'
 import { booleanField, HttpError, json, noContent, problem, readBody } from './http.ts'
 import type { CredentialChange, Credentials } from '../credentials.ts'
@@ -61,7 +62,8 @@ export interface AdminApiOptions {
   readonly minPasswordLength?: number
   /** Every change made through the API is logged here (an audit trail): who, what, the result. */
   readonly log?: Logger
-  /** The store's sharing service, looked up per request: the account share routes (`sharingRoutes`). */
+  /** The store's sharing service, looked up per request: the account share routes (`sharingRoutes`), and deleting a
+   * principal deletes its store data through it. */
   readonly sharing?: () => SharingService | undefined
   /** The mail store, looked up per request: a new principal's account is created in it with the default mailboxes. */
   readonly store?: () => Pick<StoreService, 'ensureAccount'> | undefined
@@ -354,7 +356,17 @@ export class AdminApi {
       }),
       route('DELETE', 'directory/principals/:id', 'tenant', async (ctx) => {
         const p = await this.#managed(ctx.caller, ctx.params.id as string, ctx.signal)
-        await this.#admin.deletePrincipal(p.id, ctx.signal)
+        const admin = this.#admin
+        if (!(await inWritableDirectory(admin, p, ctx.signal)))
+          throw new HttpError(405, 'read-only-directory', `${p.name} is in a read-only directory`)
+        // the store goes first: a tenant-wide legal hold looks up the account's owner, and a refusal keeps both
+        await this.#sharing?.()
+          ?.deletePrincipal(p.id, p.account, ctx.signal)
+          .catch((err: unknown) => {
+            if ((err as { code?: string }).code !== 'STORE_CANNOT') throw err
+            throw new HttpError(409, 'conflict', `cannot delete ${p.name}: ${(err as Error).message}`)
+          })
+        await admin.deletePrincipal(p.id, ctx.signal)
         await this.#changed(ctx.caller, p.id, 'deleted', ctx.signal)
         return noContent()
       }),

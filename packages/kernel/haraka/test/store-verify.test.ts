@@ -70,6 +70,10 @@ describe('haraka store verify', () => {
     })
     assert.equal(res.status, 404)
     assert.deepEqual(await res.json(), { type: 'not-found', detail: 'no account ghost' })
+    await assert.rejects(
+      run(['store', 'verify', 'ghost', '-c', root]),
+      /^Error: admin API answered 404: no account ghost$/,
+    )
   })
 
   it('answers 404 and 405 off its one route', async () => {

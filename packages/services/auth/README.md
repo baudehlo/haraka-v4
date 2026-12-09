@@ -50,7 +50,10 @@ the directory interface live in `@haraka/sasl`, which this package re-exports.
   `/api/v1/bans/*` with operator, tenant and user scopes; every
   change is logged under `[admin]`. A tenant admin writes only its tenant's addresses (incl. `*@domain`), logins in
   address form and members. The directory refuses a login equal to another principal's address and the reverse.
-  `POST principals` creates the new principal's account in the store with the default mailboxes.
+  `POST principals` creates the new principal's account in the store with the default mailboxes. `DELETE
+  principals/:id` first deletes its store data (`SharingService.deletePrincipal`: mail, search index, Sieve scripts,
+  calendars, contacts, shares both ways); a legal hold answers `409 conflict` and keeps the principal, and a routed
+  LDAP principal `405 read-only-directory`.
 - OAuth 2.1 authorization server for Haraka's own resources (the MCP endpoint): RFC 8414 metadata at
   `/.well-known/oauth-authorization-server`, `/oauth/authorize` (sign-in with the web session, consent page),
   `/oauth/token` (code with PKCE S256 only, refresh tokens rotated; a replayed code or refresh token ends the grant),
@@ -61,7 +64,8 @@ the directory interface live in `@haraka/sasl`, which this package re-exports.
 - Creates the ban service (`@haraka/ban`) over the chosen KV store.
 - Bootstrap: on first start with an empty directory, creates the `[bootstrap]` operator and imports an accounts file.
   Workers (`smtp.ini nodes > 0`) and cluster nodes starting together: the first to create a principal seeds it.
-- Directory CLI.
+- Directory CLI. `user del` asks the running server to delete the principal's store data first (the suite's
+  `haraka auth`; `DELETE /api/v1/store/principals/:id/data` with the admin token) and stops on a refusal.
 - Every credential check publishes `haraka:auth` (protocol, mechanism, `ok` or the failure reason; never the user)
   for the metrics (docs/METRICS.md).
 - Impersonation (`[main] impersonation = true`, off by default; for mailbox migration with imapsync): a SASL PLAIN

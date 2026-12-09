@@ -416,5 +416,59 @@ export function sharingTests(h: SharingHarness): void {
       }
       await bob.close()
     })
+    it('13: deleting a principal removes its account and its shares both ways; a legal hold refuses', async () => {
+      let held = true
+      const d = await openWorld(
+        h,
+        {},
+        { held: async () => held, keepMessages: async () => {}, keepObjects: async () => {} },
+      )
+      const CAROL = 'carol' as AccountId
+      try {
+        const [alice, carol] = [await d.actor('alice'), await d.actor('carol')]
+        const aliceMail = await d.sharing.openMail(alice, ALICE)
+        const carolMail = await d.sharing.openMail(carol, CAROL)
+        const [aliceInbox, carolInbox] = [await boxId(aliceMail, 'INBOX'), await boxId(carolMail, 'INBOX')]
+        await seed(aliceMail, aliceInbox, 901)
+        await seed(carolMail, carolInbox, 902)
+        await aliceMail.setAcl(aliceInbox, { identifier: CAST.carol.id, rights: 'lr' })
+        await carolMail.setAcl(carolInbox, { identifier: CAST.alice.id, rights: 'lr' })
+        await (await d.sharing.openGroupware(carol, CAROL)).createCollection({ kind: 'addressbook', name: 'c' }, GW)
+        await d.sharing.setAccountShare(carol, CAROL, {
+          grantee: CAST.alice.id,
+          rights: { addressbook: 'lr' },
+          send: null,
+        })
+        await aliceMail.close()
+        await carolMail.close()
+        const accounts = async () => (await d.sharing.accounts(alice)).map((a) => a.account)
+        assert.ok((await accounts()).includes(CAROL))
+
+        await assert.rejects(d.sharing.deletePrincipal(CAST.carol.id, CAROL), code('STORE_CANNOT'))
+        assert.ok((await collect(d.parts.driver.accounts())).includes(CAROL))
+        assert.ok((await d.parts.index.find([CAST.carol.id], null)).length > 0)
+        assert.ok((await accounts()).includes(CAROL))
+
+        held = false
+        await d.sharing.deletePrincipal(CAST.carol.id, CAROL)
+        assert.ok(!(await collect(d.parts.driver.accounts())).includes(CAROL))
+        assert.ok(!(await collect(d.parts.groupware.accounts())).includes(CAROL))
+        assert.deepEqual(await d.parts.index.entriesOf(CAROL), [])
+        assert.deepEqual(await d.parts.index.find([CAST.carol.id], null), [])
+        assert.ok(!(await accounts()).includes(CAROL))
+        const mail = await d.store.open(ALICE)
+        assert.deepEqual(await mail.getAcl(aliceInbox), [])
+        await mail.close()
+        // carol's message blob is referenced by nothing now; alice's stays
+        assert.equal((await d.store.gc()).removed, 1)
+        assert.equal((await collect(d.parts.blobs.list())).length, 1)
+        // a principal without an account (a group) is only forgotten
+        await d.sharing.deletePrincipal(CAST.team.id, null)
+        // a retry after a partial failure finds the account gone and finishes
+        await d.sharing.deletePrincipal(CAST.carol.id, CAROL)
+      } finally {
+        await d.close()
+      }
+    })
   })
 }

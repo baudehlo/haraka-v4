@@ -128,6 +128,16 @@ describe('retention in the suite', () => {
       const held = fs.readdirSync(path.join(root, 'archive', 'held', 'alice'))
       assert.equal(held.filter((f) => f.endsWith('.eml')).length, 1)
       await assert.rejects(server.services.get(storeServiceRef).deleteAccount('alice' as AccountId), /legal hold/)
+      const alice = await server.services.get(directoryServiceRef).lookup('alice@example.test')
+      const del = await fetch(`http://127.0.0.1:${server.http?.port}/api/v1/directory/principals/${alice?.id}`, {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${session}` },
+      })
+      assert.deepEqual(
+        [del.status, ((await del.json()) as { detail: string }).detail],
+        [409, 'cannot delete alice@example.test: account alice is on legal hold'],
+      )
+      assert.ok(await server.services.get(directoryServiceRef).lookup('alice@example.test'))
 
       const exported = await cli(['store', 'export', 'alice@example.test', '-c', root])
       assert.match(exported.out, /^export \S+ started: .*\/archive\/exports\/\S+\/ /)
@@ -150,6 +160,37 @@ describe('retention in the suite', () => {
       code: 2,
       out: 'usage: haraka store verify [--repair] [account...] | retention [--dry-run] | export <login> [-c <dir>]\n',
     })
+  })
+})
+
+describe('haraka auth user del', () => {
+  it('deletes the store data first; a legal hold refuses and keeps the principal', async () => {
+    const directory = server.services.get(directoryServiceRef)
+    assert.deepEqual(await cli(['auth', '-c', root, 'user', 'del', 'alice@example.test']), {
+      code: 1,
+      out: 'admin API answered 409: cannot delete alice@example.test: account alice is on legal hold\n',
+    })
+    assert.ok(await directory.lookup('alice@example.test'))
+
+    const added = await cli(['auth', '-c', root, 'user', 'add', 'bob@example.test'])
+    const bob = JSON.parse(added.out) as { account: AccountId }
+    const store = server.services.get(storeServiceRef)
+    await store.ensureAccount(bob.account)
+    assert.equal((await cli(['auth', '-c', root, 'user', 'del', 'bob@example.test'])).code, 0)
+    assert.equal(await directory.lookup('bob@example.test'), null)
+    await assert.rejects(store.open(bob.account), /does not exist/)
+  })
+
+  it('its store route needs an operator, answers 404 for an unknown principal and 405 for another method', async () => {
+    const url = `http://127.0.0.1:${server.http?.port}/api/v1/store/principals/p-none/data`
+    const gone = await fetch(url, { method: 'DELETE', headers: token })
+    assert.deepEqual([gone.status, ((await gone.json()) as { detail: string }).detail], [404, 'no principal p-none'])
+    const get = await fetch(url, { headers: token })
+    assert.equal(get.status, 405)
+    await get.body?.cancel()
+    const anonymous = await fetch(url, { method: 'DELETE' })
+    assert.equal(anonymous.status, 401)
+    await anonymous.body?.cancel()
   })
 })
 

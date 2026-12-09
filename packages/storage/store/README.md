@@ -35,6 +35,8 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
 - Sharing: `createSharingService` checks every call of a `MailView`/`GroupwareView` against the owner's ACLs (the
   owner's own account too), applies account templates, writes ShareEvents and the share index, and keeps a sharee's
   \Seen, subscriptions, `/private` metadata and calendar properties its own (docs/reference/sharing.md).
+  `deletePrincipal(principal, account)` deletes a principal's account (mail, search index, Sieve scripts, groupware,
+  the shares it granted) and its entries in other accounts' ACLs; a legal hold refuses first; `gc` frees the blobs.
 - Groupware: `GroupwareEngine` and `createGroupwareService` (collections, byte-exact objects, ETags, Schedule-Tag,
   the UID rule, limits, quota, sync tokens, tombstones, index-only queries) over a `GroupwareDriver`.
 

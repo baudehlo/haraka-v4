@@ -16,6 +16,7 @@ import {
   createStoreService,
   DEFAULT_GROUPWARE_DEFAULTS,
   groupwareSharingDriver,
+  type LegalHold,
   type MailStoreDriver,
   type Notifier,
   type ShareIndexDriver,
@@ -111,13 +112,26 @@ export interface World {
 export const ACCOUNTS: readonly AccountId[] = ['alice', 'bob', 'carol', 'dave', 'erin', 'support'] as AccountId[]
 
 /** The store, groupware store and sharing service over one harness, with the cast's accounts. */
-export async function openWorld(h: SharingHarness, config: Partial<SharingConfig> = {}): Promise<World> {
+export async function openWorld(
+  h: SharingHarness,
+  config: Partial<SharingConfig> = {},
+  hold?: LegalHold,
+): Promise<World> {
   const parts = await h.open()
   const notifier = createInProcessNotifier()
-  const store = createStoreService({ driver: parts.driver, blobs: parts.blobs, notifier, indexer: fixtureIndexer() })
+  const store = createStoreService({
+    driver: parts.driver,
+    blobs: parts.blobs,
+    notifier,
+    indexer: fixtureIndexer(),
+    // a blob written this instant is old enough to sweep
+    gcGraceMs: -1,
+    ...(hold ? { hold } : {}),
+  })
   const groupware = createGroupwareService({
     driver: parts.groupware,
     notifier,
+    ...(hold ? { hold } : {}),
     // every matrix case adds a collection to one account
     limits: { maxCollections: 100_000 },
     ensureAccount: (account, signal) => store.ensureAccount(account, signal),
