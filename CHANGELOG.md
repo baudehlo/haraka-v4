@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(redis): add @haraka/redis client
+- feat(shaping): add Redis/Valkey shaping backend
+- fix(notify): refuse non-redis:// URLs
 - fix(legacy): v3 plugins always read @haraka/config
 - refactor(legacy): drop config-memo.ts
 - build(deps): @haraka/config ^2.2.0
