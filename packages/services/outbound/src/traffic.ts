@@ -1,6 +1,6 @@
 import type { BounceCategory, Cancellable, Counter, DnsResolver, Gauge, Logger, Metrics, Reply } from '@haraka/core'
 import type { QueueItem } from '@haraka/queue'
-import { choosePool, SendCounter, WeightedRotation, warmupCaps, warmupStage } from './egress.ts'
+import { choosePool, WeightedRotation, warmupCaps, warmupStage } from './egress.ts'
 import { formatRate, type Rate, slower, TokenBucket } from './rate.ts'
 import {
   type EgressSource,
@@ -14,7 +14,7 @@ import {
 } from './shaping.ts'
 import { type Site, SiteResolver } from './site.ts'
 import type { EgressShaping } from './transport.ts'
-import type { ShapingBackend, ShapingOverride } from './tsa.ts'
+import { type ShapingBackend, type ShapingOverride, warmupPeriods } from './tsa.ts'
 
 export interface TrafficShaperOptions {
   readonly dns: DnsResolver
@@ -38,6 +38,18 @@ export interface Reservation {
   readonly limits: Limits
 }
 
+/** Warm-up sends of one source this process holds, granted by the backend. */
+interface Allowance {
+  /** The hour (with an hourly cap) or day of the grant; what is left lapses with it. */
+  period: string
+  left: number
+  /** The backend granted none: not worth asking again before this. */
+  until: number
+  asking: boolean
+  /** The source's sends over every process, as of the last grant. */
+  sent: { hour: number; day: number }
+}
+
 interface PathState {
   active: number
   conn: TokenBucket | null
@@ -46,6 +58,12 @@ interface PathState {
 
 /** No member of the pool has room now and none says when it will: try again after this. */
 const BUSY_RETRY_MS = 1000
+/**
+ * Each process asks for 1/WARMUP_SHARE of a source's smallest warm-up cap at a time (at least 1, at most WARMUP_BLOCK):
+ * grants are counted when made, so the caps always hold, and a period ending strands at most that much per process.
+ */
+const WARMUP_SHARE = 100
+const WARMUP_BLOCK = 100
 const MAX_IDLE_PATHS = 10_000
 
 const pathKey = (source: string, site: string) => `${source}\0${site}`
@@ -103,7 +121,7 @@ export class TrafficShaper implements EgressShaping {
   readonly #paths = new Map<string, PathState>()
   readonly #siteActive = new Map<string, number>()
   readonly #pending = new Map<string, number>()
-  readonly #sent = new Map<string, SendCounter>()
+  readonly #allowances = new Map<string, Allowance>()
   readonly #rotations = new Map<string, WeightedRotation>()
   readonly #byItem = new WeakMap<QueueItem, Reservation>()
   /** Per site, the destinations waiting for room, in arrival order, by the runner's key. */
@@ -205,21 +223,42 @@ export class TrafficShaper implements EgressShaping {
       until = Math.max(until, this.#suspended.get(key) ?? 0)
     }
     if (until > now) return { ms: until - now, reason: 'suspended' }
-    const caps = warmupCaps(source, now)
-    if (caps) {
-      const ms = this.#counter(source.name).waitMs(caps, now)
-      if (ms > 0) return { ms, reason: 'warmup' }
-    }
+    const a = this.#allowance(source, now)
+    if (a?.left === 0) return { ms: a.until > now ? a.until - now : BUSY_RETRY_MS, reason: 'warmup' }
     return null
   }
 
-  #counter(source: string): SendCounter {
-    let c = this.#sent.get(source)
-    if (!c) {
-      c = new SendCounter()
-      this.#sent.set(source, c)
+  /** The warm-up sends this process holds for `source`, asking the backend for more when none; null: no warm-up. */
+  #allowance(source: EgressSource, now: number): Allowance | null {
+    const caps = warmupCaps(source, now)
+    if (!caps) return null
+    const { hour, day } = warmupPeriods(now)
+    const period = caps.perHour === null ? `d${day}` : `h${hour}`
+    let a = this.#allowances.get(source.name)
+    if (!a) {
+      a = { period, left: 0, until: 0, asking: false, sent: { hour: 0, day: 0 } }
+      this.#allowances.set(source.name, a)
     }
-    return c
+    if (a.period !== period) {
+      a.period = period
+      a.left = 0
+    }
+    if (a.left > 0 || a.asking || a.until > now) return a
+    a.asking = true
+    const smallest = Math.min(caps.perHour ?? Number.POSITIVE_INFINITY, caps.perDay ?? Number.POSITIVE_INFINITY)
+    const n = Math.min(WARMUP_BLOCK, Math.max(1, Math.floor(smallest / (WARMUP_SHARE * this.#workers))))
+    const held = a
+    void this.#o.backend.warmup({ source: source.name, ...caps, n }).then((grant) => {
+      held.asking = false
+      if (grant.sent) held.sent = grant.sent
+      if (grant.granted === 0) {
+        held.until = this.#now() + grant.waitMs
+        return
+      }
+      held.left += grant.granted
+      this.#wakeAll()
+    })
+    return a
   }
 
   #path(source: string, site: string, l: Limits, now: number): PathState {
@@ -252,7 +291,10 @@ export class TrafficShaper implements EgressShaping {
     if (blocked) return { n: 0, ...blocked }
     const l = this.limits(site, source.name)
     const p = this.#path(source.name, site.id, l, now)
-    const free = (l.maxConnections ?? Number.POSITIVE_INFINITY) - p.active
+    const free = Math.min(
+      (l.maxConnections ?? Number.POSITIVE_INFINITY) - p.active,
+      this.#allowance(source, now)?.left ?? Number.POSITIVE_INFINITY,
+    )
     if (free <= 0) return { n: 0, ms: Number.POSITIVE_INFINITY, reason: 'connections' }
     if (!p.msg) return { n: free, ms: 0, reason: '' }
     const ms = p.msg.waitMs(now)
@@ -316,7 +358,8 @@ export class TrafficShaper implements EgressShaping {
     p.msg?.take(now)
     p.active++
     this.#siteActive.set(site.id, (this.#siteActive.get(site.id) ?? 0) + 1)
-    if (source.warmup) this.#counter(name).add(now)
+    const warm = this.#allowance(source, now)
+    if (warm) warm.left--
     this.#bySource?.inc({ source: name })
     const r: Reservation = { source, site, pool, limits }
     this.#byItem.set(item, r)
@@ -452,7 +495,7 @@ export class TrafficShaper implements EgressShaping {
     return {
       workers: this.#workers,
       sources: [...this.#shaping.sources.values()].map((s) => {
-        const sent = { hour: this.#sent.get(s.name)?.hourCount ?? 0, day: this.#sent.get(s.name)?.dayCount ?? 0 }
+        const sent = this.#allowances.get(s.name)?.sent ?? { hour: 0, day: 0 }
         const stage = warmupStage(s, now)
         const left = (cap: number | null, n: number) => (cap === null ? null : Math.max(0, cap - n))
         const quarantine = live
@@ -468,7 +511,7 @@ export class TrafficShaper implements EgressShaping {
             ? { id: quarantine.id, rule: quarantine.rule, reason: quarantine.reason, until: quarantine.expiresAt }
             : null,
           warmup: stage,
-          // counted by this process: with several workers each sends its own share
+          // over every process sharing the coordinator, as of this process's last grant
           sent,
           allowance: stage && { hour: left(stage.perHour, sent.hour), day: left(stage.perDay, sent.day) },
         }

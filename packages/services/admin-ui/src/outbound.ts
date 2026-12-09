@@ -25,7 +25,7 @@ export interface EgressSource {
     readonly until: number
   } | null
   readonly warmup: WarmupStage | null
-  /** Counted by the worker that answered. */
+  /** Counted over every worker (and host, with a shared backend), as of the answering worker's last grant. */
   readonly sent: { readonly hour: number; readonly day: number }
   readonly allowance: { readonly hour: number | null; readonly day: number | null } | null
 }
