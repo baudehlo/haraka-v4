@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- test(shaping): start warm-up test at its fixed time
 - feat(bulk-events): gzip webhook, S3, rotated files
 - feat(deliver): export local delivery events
 - perf(bulk-events): cut export CPU per message
