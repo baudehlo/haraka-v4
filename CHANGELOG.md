@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- perf(queue-sqlite): wait for write lock off loop
+- perf(queue-sqlite): one write txn per round
 - fix(redis): bound RESP replies to 16 MiB
 - fix(redis): hold commands until AUTH and SELECT
 - feat(redis): add reconnect, quit and logging
