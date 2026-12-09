@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(outbound): lend small limits to file-queue workers
 - fix(outbound): keep the site rate while leasing
 - fix(outbound): fewer, larger worker shares (SQLite)
 - fix(queue-sqlite): wake other workers on new mail
