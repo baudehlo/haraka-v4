@@ -290,9 +290,12 @@ deferred_row() { # <server>: fill, then restart and kill -9 on the full queue; w
   steady=$(mem_stop)
   got=$(queued "$server")
   # files the running server replaces while du walks the tree make it complain; its total still counts
-  disk=$(docker run --rm -v "$WORK:/w" "$NODE_IMAGE" sh -c "du -sm /w/$server 2>/dev/null" | cut -f1)
+  disk=$(docker run --rm -v "$WORK:/w" "$NODE_IMAGE" sh -c "du -sm /w/$server 2>/dev/null; true" | cut -f1)
   # the SQLite queue's write-ahead log (0 for the other servers)
-  wal=$(($(cat "$WORK/$server/haraka/data/queue/queue.sqlite-wal" 2>/dev/null | wc -c) / 1048576))
+  wal=0
+  if [[ -f "$WORK/$server/haraka/data/queue/queue.sqlite-wal" ]]; then
+    wal=$(($(wc -c <"$WORK/$server/haraka/data/queue/queue.sqlite-wal") / 1048576))
+  fi
   sample deferred-fill 0 "$(node -e 'const [inj, n, ms, cpu, fill, steady, disk, wal, got] = process.argv.slice(1)
     const i = JSON.parse(inj)
     console.log(JSON.stringify({ injected: i.queued, inject_msgs_per_s: i.per_s, fill_s: ms / 1000,
