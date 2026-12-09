@@ -289,7 +289,8 @@ process.send(${JSON.stringify(WORKER_READY)})
     const out = path.join(work, `argv-${process.pid}.json`)
     fs.writeFileSync(
       argv,
-      "import fs from 'node:fs'\nfs.writeFileSync(process.argv[2], JSON.stringify(process.execArgv))\nprocess.on('SIGTERM', () => process.exit(0))\nsetInterval(() => {}, 1000)\n",
+      // written aside and renamed, so the test never reads a half-written file
+      "import fs from 'node:fs'\nconst out = process.argv[2]\nfs.writeFileSync(out + '.tmp', JSON.stringify(process.execArgv))\nfs.renameSync(out + '.tmp', out)\nprocess.on('SIGTERM', () => process.exit(0))\nsetInterval(() => {}, 1000)\n",
     )
     try {
       const sup = supervise({ workers: 1, exec: argv, args: [out], drainMs: 100, log, platform: 'linux' })
