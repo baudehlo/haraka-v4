@@ -127,7 +127,10 @@ describe('outbound with traffic shaping', () => {
     h.runner.start()
     await waitFor(() => h.store.size === 0, 'all delivered')
     await h.close()
-    assert.deepEqual(h.kit.lines.filter((l) => /failed/.test(l)), [])
+    assert.deepEqual(
+      h.kit.lines.filter((l) => /failed/.test(l)),
+      [],
+    )
   })
 
   it('keeps per-domain limits only when shaping is off', async () => {
@@ -311,5 +314,40 @@ describe('outbound with traffic shaping', () => {
       [['suspend_site', 'mx:mx1.shared.test,mx2.shared.test']],
     )
     assert.equal(h.runner.counts.deferred, 2, 'no attempt after the suspension')
+  })
+
+  it('a burst of matching replies from attempts in flight fires a rule once', async () => {
+    const s = await startSink({ onRcpt: () => ({ code: 421, enhanced: '4.7.28', lines: ['slow down'] }) })
+    sinks.push(s)
+    const backend = new MemoryShapingCoordinator()
+    const h = harness({
+      zone,
+      ports: { '*': s.port },
+      settings: { retryScheduleMs: [60_000] },
+      shapingBackend: backend,
+      shaping: {
+        default: {
+          max_connections: 6,
+          automation: [
+            {
+              match: '^421 4\\.7\\.28 ',
+              action: 'throttle',
+              duration: '30s',
+              threshold: 2,
+              window: '1m',
+              max_connections: 1,
+            },
+          ],
+        },
+      },
+    })
+    for (let i = 0; i < 6; i++) await enqueue(h.store, { to: [`u@d${i}.test`] })
+    h.runner.start()
+    await waitFor(() => h.runner.counts.deferred === 6, 'every attempt deferred')
+    await h.close()
+    assert.deepEqual(
+      backend.overrides().map((o) => [o.action, o.triggers, o.expiresAt - o.createdAt]),
+      [['throttle', 1, 30_000]],
+    )
   })
 })

@@ -36,6 +36,8 @@ export interface Reservation {
   readonly site: Site
   readonly pool: string
   readonly limits: Limits
+  /** When the path was taken: the attempt's start, as far as shaping knows it. */
+  readonly reservedAt: number
 }
 
 /** Warm-up sends of one source this process holds, granted by the backend. */
@@ -361,7 +363,7 @@ export class TrafficShaper implements EgressShaping {
     const warm = this.#allowance(source, now)
     if (warm) warm.left--
     this.#bySource?.inc({ source: name })
-    const r: Reservation = { source, site, pool, limits }
+    const r: Reservation = { source, site, pool, limits, reservedAt: now }
     this.#byItem.set(item, r)
     return r
   }
@@ -437,6 +439,7 @@ export class TrafficShaper implements EgressShaping {
         durationMs: rule.durationMs,
         set: rule.set,
         text: text.slice(0, 200),
+        startedAt: r.reservedAt,
       })
     }
   }

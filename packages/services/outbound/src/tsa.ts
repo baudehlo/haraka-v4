@@ -14,6 +14,8 @@ export interface ShapingEvent {
   readonly set: Limits
   /** The reply that matched, shortened. */
   readonly text: string
+  /** When the attempt that got the reply started: one started before the rule's override does not count (`alreadyFired`). */
+  readonly startedAt: number
 }
 
 /**
@@ -106,8 +108,16 @@ export function overrideId(e: ShapingEvent): string {
 }
 
 /**
- * The override a rule firing at `now` publishes. A repeat while the last override is live (or just ended) means the
- * path is still unwelcome: back off longer.
+ * True when a match must not count towards firing `prev`'s rule again: while the override is live, and for replies of
+ * attempts that started before it. A provider answers every attempt already in flight when it pushes back, so one
+ * episode brings a burst of matches; counting them would fire the rule again and again and escalate it to the cap.
+ */
+export const alreadyFired = (e: ShapingEvent, prev: ShapingOverride | undefined, now: number): boolean =>
+  prev !== undefined && (prev.expiresAt > now || e.startedAt < prev.createdAt)
+
+/**
+ * The override a rule firing at `now` publishes. A repeat soon after the last override ended (`alreadyFired` keeps
+ * repeats while it is live out) means the path is still unwelcome: back off longer.
  */
 export function fireOverride(e: ShapingEvent, prev: ShapingOverride | undefined, now: number): ShapingOverride {
   const triggers = prev && prev.expiresAt + e.durationMs > now ? prev.triggers + 1 : 1
@@ -226,6 +236,8 @@ export class MemoryShapingCoordinator implements ShapingBackend {
   report(e: ShapingEvent): void {
     const now = this.#now()
     const id = overrideId(e)
+    const prev = this.#live.get(id)
+    if (alreadyFired(e, prev, now)) return
     const hits = (this.#hits.get(id) ?? []).filter((t) => t > now - e.windowMs)
     hits.push(now)
     this.#hits.delete(id)
@@ -234,7 +246,7 @@ export class MemoryShapingCoordinator implements ShapingBackend {
       while (this.#hits.size > MAX_KEYS) this.#hits.delete(this.#hits.keys().next().value as string)
       return
     }
-    this.#live.set(id, fireOverride(e, this.#live.get(id), now))
+    this.#live.set(id, fireOverride(e, prev, now))
     this.#publish()
   }
 

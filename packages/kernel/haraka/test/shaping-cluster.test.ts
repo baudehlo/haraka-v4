@@ -59,6 +59,7 @@ describe('outbound.ini [shaping] backend = postgres', () => {
         durationMs: 600_000,
         set: {},
         text: '421 4.7.28 slow down',
+        startedAt: Date.now(),
       })
       const metrics = server.services.find(metricsServiceRef) as Registry
       await waitFor(
@@ -124,6 +125,7 @@ describe('outbound.ini [shaping] backend = postgres', () => {
         durationMs: 600_000,
         set: {},
         text: '421 4.7.0 [TSS04] try later',
+        startedAt: Date.now(),
       })
       for (const n of [1, 2]) {
         const o = await waitFor(() => read(n), `worker ${n} holds the override`)
@@ -186,6 +188,7 @@ describe('outbound.ini [shaping] backend = redis', () => {
         durationMs: 600_000,
         set: {},
         text: '421 4.7.28 slow down',
+        startedAt: Date.now(),
       })
       const metrics = server.services.find(metricsServiceRef) as Registry
       await waitFor(
