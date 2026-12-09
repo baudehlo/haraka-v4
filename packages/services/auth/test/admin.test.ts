@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { AdminApi, type BanAdmin, SessionStore, SqlKeyValueStore, WebAuth } from '@haraka/auth'
-import type { DomainName, PrincipalId, TenantId } from '@haraka/core'
+import type { AccountId, DomainName, PrincipalId, TenantId } from '@haraka/core'
+import { createInProcessNotifier, createMemoryBlobStore, createMemoryDriver, createStoreService } from '@haraka/store'
+import { fixtureIndexer } from '../../../../conformance/store/fixture-index.ts'
 import { authenticator, type Fixture, fixture, testLog, view } from './support.ts'
 
 let f: Fixture
@@ -453,5 +455,46 @@ describe('without a writable directory or a ban service', () => {
       ),
       /boom/,
     )
+  })
+})
+
+describe('with the store composed', () => {
+  test('a new principal with an account gets it in the store, with the default mailboxes', async () => {
+    const store = createStoreService({
+      driver: createMemoryDriver(),
+      blobs: createMemoryBlobStore(),
+      notifier: createInProcessNotifier(),
+      indexer: fixtureIndexer(),
+    })
+    const kv = new SqlKeyValueStore(f.db)
+    const { auth } = authenticator(f.dir, { tokens: [sessions.verifier()] })
+    const webAuth = new WebAuth({ authenticator: auth, sessions, kv, cookieMaxAgeSeconds: 3600 })
+    const withStore = new AdminApi({ directory: f.dir, webAuth, store: () => store })
+    const post = async (body: Record<string, unknown>) => {
+      const res = await withStore.handle(
+        new Request(`${ORIGIN}/api/v1/directory/principals`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${tokens.root}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+      )
+      assert.equal(res.status, 201)
+      return (await res.json()) as { account: AccountId | null }
+    }
+    const { account } = await post({ name: 'dana', emails: ['dana@acme.example'], tenant: 'acme' })
+    const mail = await store.open(account as AccountId)
+    try {
+      assert.deepEqual((await mail.mailboxes()).map((m) => m.name).sort(), [
+        'Archive',
+        'Drafts',
+        'INBOX',
+        'Junk',
+        'Sent',
+        'Trash',
+      ])
+    } finally {
+      await mail.close()
+    }
+    assert.equal((await post({ name: 'crew', kind: 'group', tenant: 'acme' })).account, null)
   })
 })

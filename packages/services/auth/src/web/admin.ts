@@ -1,5 +1,5 @@
 import type { Cancellable, DomainName, Logger, PrincipalId, TenantId } from '@haraka/core'
-import type { SharingService } from '@haraka/store'
+import type { SharingService, StoreService } from '@haraka/store'
 import type {
   AliasInfo,
   DirectoryAdmin,
@@ -63,6 +63,8 @@ export interface AdminApiOptions {
   readonly log?: Logger
   /** The store's sharing service, looked up per request: the account share routes (`sharingRoutes`). */
   readonly sharing?: () => SharingService | undefined
+  /** The mail store, looked up per request: a new principal's account is created in it with the default mailboxes. */
+  readonly store?: () => Pick<StoreService, 'ensureAccount'> | undefined
 }
 
 const DIRECTORY_STATUS: Record<string, [number, string]> = {
@@ -145,10 +147,12 @@ export class AdminApi {
   readonly #minPassword: number
   readonly #log: Logger | undefined
   readonly #sharing: (() => SharingService | undefined) | undefined
+  readonly #store: (() => Pick<StoreService, 'ensureAccount'> | undefined) | undefined
 
   constructor(options: AdminApiOptions) {
     this.#log = options.log
     this.#sharing = options.sharing
+    this.#store = options.store
     this.#dir = options.directory
     this.#web = options.webAuth
     this.#changes = options.webAuth.credentials
@@ -329,6 +333,8 @@ export class AdminApi {
         const password = b.password === undefined ? null : this.#password(b)
         const created = await this.#admin.upsertPrincipal(input, ctx.signal)
         if (password !== null) await this.#admin.setPassword(created.id, password, ctx.signal)
+        // every client then finds the default mailboxes, also one that never creates an account (a sharee)
+        if (created.account) await this.#store?.()?.ensureAccount(created.account, ctx.signal)
         return json(created, 201)
       }),
       route('GET', 'directory/principals/:id', 'tenant', async ({ caller, params, signal }) =>

@@ -216,6 +216,27 @@ describe('POP3 authentication', () => {
     })
   })
 
+  it('the first login creates a missing account with the default mailboxes', async () => {
+    await withServer({ config: PLAIN_OK }, async (s) => {
+      const c = await Pop3Client.connect(s.port)
+      assert.equal(await c.login('ghost', 'x'), '+OK Maildrop has 0 messages (0 octets)\r\n')
+      await c.command('QUIT')
+      const mail = await s.store.open('ghost-account' as AccountId)
+      try {
+        assert.deepEqual((await mail.mailboxes()).map((m) => m.name).sort(), [
+          'Archive',
+          'Drafts',
+          'INBOX',
+          'Junk',
+          'Sent',
+          'Trash',
+        ])
+      } finally {
+        await mail.close()
+      }
+    })
+  })
+
   it('AUTH PLAIN with an initial response, and after an empty continuation (RFC 5034)', async () => {
     await withServer({ config: PLAIN_OK }, async (s) => {
       await s.append('bob', MSG2)

@@ -31,7 +31,7 @@ before(async () => {
       },
       smtp: { 'listener:submission': { host: '127.0.0.1', port: 0, tls: 'none', auth: 'optional' } },
       http: { main: { enabled: false } },
-      store: { main: { driver: 'memory' } },
+      store: { main: { driver: 'memory', blob: 'memory', search: 'none' } },
       pop3: { main: { login_requires_tls: false }, listener: { pop3: '127.0.0.1:0', pop3s: '127.0.0.1:0' } },
       managesieve: { 'listener:managesieve': { host: '127.0.0.1', port: 0, tls: 'none' } },
       auth: {
