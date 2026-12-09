@@ -606,7 +606,7 @@ Keys from [`pop3ConfigShape`](../../../packages/protocols/pop3/src/config.ts).
 | `[main] greeting` | `string` | `Haraka POP3 ready` | The text of the `+OK` greeting. |
 | `[main] implementation` | `string` | `Haraka` | The `IMPLEMENTATION` CAPA line (RFC 2449 §6.9); empty hides it. |
 | `[main] hostname` | `string` | unset | The SASL host name; unset is the OS host name. |
-| `[main] login_requires_tls` | `bool` | `true` | USER/PASS and PLAIN/LOGIN only after TLS (RFC 2595 §2.2, 06 M16), as IMAP's LOGINDISABLED. |
+| `[main] login_requires_tls` | `bool` | `true` | USER/PASS and PLAIN/LOGIN only after TLS (RFC 2595 §2.2), as IMAP's LOGINDISABLED. |
 | `[main] stls` | `bool` | `true` | Offer STLS on the plaintext listener. |
 | `[main] retr_sets_seen` | `bool` | `true` | RETR marks the message `\Seen` in the store, as IMAP FETCH BODY[] does. |
 | `[main] exclusive` | `bool` | `false` | One POP3 session per account at a time; a second login gets `-ERR [IN-USE]` (RFC 2449 §8.1.1). |
@@ -730,10 +730,10 @@ Keys from [`authConfigShape`](../../../packages/services/auth/src/config.ts).
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `[main] mechanisms` | `list` | `SCRAM-SHA-256-PLUS SCRAM-SHA-256 PLAIN LOGIN OAUTHBEARER XOAUTH2` | Advertisement order. CRAM-MD5 also needs `cram_md5` (06 M16: off by default); EXTERNAL (verified TLS client certificates) is offered only on connections that have one. |
+| `[main] mechanisms` | `list` | `SCRAM-SHA-256-PLUS SCRAM-SHA-256 PLAIN LOGIN OAUTHBEARER XOAUTH2` | Advertisement order. CRAM-MD5 also needs `cram_md5` (off by default); EXTERNAL (verified TLS client certificates) is offered only on connections that have one. |
 | `[main] secret_key` | `secret` | unset | Seals TOTP secrets in the directory (AES-256-GCM, key derived from this). Keep it: sealed secrets need it. |
 | `[main] cram_md5` | `bool` | `false` | Keep CRAM-MD5 contexts (password-equivalent for CRAM-MD5) when passwords are set. |
-| `[main] plaintext_without_tls` | `bool` | `false` | 06 M16: PLAIN, LOGIN, IMAP LOGIN and POP3 PASS only after TLS. |
+| `[main] plaintext_without_tls` | `bool` | `false` | PLAIN, LOGIN, IMAP LOGIN and POP3 PASS only after TLS. |
 | `[main] totp_blocks_passwords` | `bool` | `true` | An account with TOTP enrolled uses app passwords for IMAP/SMTP/POP3. |
 | `[main] impersonation` | `bool` | `false` | A SASL PLAIN authzid may name another user on IMAP, POP3 and ManageSieve: operators any user, a tenant-admin its tenant's users (mailbox migration with imapsync). Never SMTP. |
 | `[main] server_secret` | `secret` | unset | Keys SCRAM decoy salts for unknown users; generated and kept in the KV store when unset. |

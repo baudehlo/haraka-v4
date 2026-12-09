@@ -208,4 +208,5 @@ test('markdown helpers', () => {
   assert.equal(code('a`b'), '`` a`b ``')
   assert.equal(slug('`smtp.ini`'), 'smtpini')
   assert.equal(jsdoc('*\n * One (decisions-needed #2).\n '), 'One.')
+  assert.equal(jsdoc('06 M16: A (RFC 1, 06 M16) (06 M16: b).'), 'A (RFC 1) (b).')
 })

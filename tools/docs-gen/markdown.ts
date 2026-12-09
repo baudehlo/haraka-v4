@@ -29,5 +29,7 @@ export const jsdoc = (body: string): string =>
     .join(' ')
     .replace(/^\*\s*/, '')
     .replace(/\s*\((?:\d\d §|decisions-needed #)[^)]*\)/g, '')
+    .replace(/(\(|^)\d\d M\d+: /g, '$1')
+    .replace(/, \d\d M\d+/g, '')
     .replace(/\s+/g, ' ')
     .trim()
