@@ -8,10 +8,12 @@ import { parseLcov } from './lcov.ts'
 import { runInherit, type Runner, type Writer } from '../lib/process.ts'
 
 const BLOCKING_STDIO = new URL('./blocking-stdio.ts', import.meta.url).pathname
+const TEST_SETUP = new URL('../test-setup.ts', import.meta.url).pathname
 
 export function nodeTestArgs(config: CoverageConfig, lcovFile: string, tests = config.tests): string[] {
   return [
     '--test',
+    `--test-global-setup=${TEST_SETUP}`,
     '--experimental-test-coverage',
     ...config.include.map((g) => `--test-coverage-include=${g}`),
     ...config.exclude.map((g) => `--test-coverage-exclude=${g}`),
