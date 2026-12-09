@@ -1,5 +1,5 @@
 import type { AnyPluginDefinition, DnsResolver, EsmtpParams, HookTable, TraceId } from '@haraka/core'
-import type { Destination, OutboundHooks, OutboundTransport, QueueItem } from '@haraka/queue'
+import type { Destination, OutboundHooks, OutboundTransport, QueueItem, QueueStore } from '@haraka/queue'
 import { createTestKernel } from '@haraka/testing'
 import { memoryQueue } from '../../../../../conformance/outbound/memory-queue.ts'
 import { testCerts } from '../../../../../conformance/outbound/sink.ts'
@@ -61,8 +61,8 @@ export interface HarnessOptions {
   /** Traffic shaping on, with this rules document over nothing (no baseline). */
   readonly shaping?: object
   readonly shapingBackend?: ShapingBackend
-  /** A queue other runners share (`nodes > 1`); its owner closes it. */
-  readonly store?: ReturnType<typeof memoryQueue>
+  /** A queue other runners share (`nodes > 1`), or this worker's part of one; its owner closes it. */
+  readonly store?: QueueStore
   /** This runner as worker `worker` of `of` (`smtp.ini nodes`), sharing the host's shaping limits. */
   readonly workers?: { readonly worker: number; readonly of: number }
 }
@@ -143,7 +143,8 @@ export function harness(opts: HarnessOptions) {
   })
   return {
     dns,
-    store,
+    // a test that passes its own store keeps its own handle on it
+    store: store as ReturnType<typeof memoryQueue>,
     kit,
     pool,
     runner,
@@ -182,7 +183,7 @@ export interface Mail {
 export const message = (subject = 'hello') =>
   `From: <a@src.test>\r\nTo: <b@example.test>\r\nSubject: ${subject}\r\nMessage-ID: <m1@src.test>\r\n\r\nbody line\r\n.leading dot\r\n`
 
-export async function enqueue(store: ReturnType<typeof memoryQueue>, mail: Mail) {
+export async function enqueue(store: QueueStore, mail: Mail) {
   const body = Buffer.from(mail.body ?? message())
   return store.enqueue({
     traceId: 'trace-1' as TraceId,

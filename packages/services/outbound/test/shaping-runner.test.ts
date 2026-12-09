@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { after, describe, it } from 'node:test'
-import { type Cancellable, definePluginFor, type Logger } from '@haraka/core'
-import type { MxHost, OutboundHooks, OutboundTransport, QueueItem, TlsPolicy } from '@haraka/queue'
+import { type Cancellable, createLogger, definePluginFor, type Logger } from '@haraka/core'
+import {
+  createFsQueueStore,
+  type MxHost,
+  type OutboundHooks,
+  type OutboundTransport,
+  type QueueItem,
+  type QueueStore,
+  type TlsPolicy,
+} from '@haraka/queue'
 import { waitFor } from '@haraka/testing'
 import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
 import { MemoryShapingCoordinator } from '../src/index.ts'
@@ -64,11 +75,14 @@ describe('outbound with traffic shaping', () => {
   it("keeps a site's limit over every worker of the host, whichever worker has its mail", async () => {
     const t = slow(20)
     const store = memoryQueue()
+    // the workers of a host share the supervisor's coordinator
+    const backend = new MemoryShapingCoordinator()
     const workers = [1, 2, 3].map((worker) =>
       harness({
         zone,
         store,
         transports: [t],
+        shapingBackend: backend,
         shaping: { default: { max_connections: 2 } },
         workers: { worker, of: 3 },
       }),
@@ -79,6 +93,35 @@ describe('outbound with traffic shaping', () => {
     for (const h of workers) await h.close()
     await store.close()
     assert.equal(t.peak, 2)
+  })
+
+  it('delivers every item of a file queue partitioned over more workers than a site has connections', async () => {
+    const t = slow(20)
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-outbound-loans-'))
+    const backend = new MemoryShapingCoordinator()
+    const log = createLogger({ sinks: [] }, { scope: 'boot' })
+    const stores = [0, 1, 2].map((index) => createFsQueueStore({ dir, log, partition: { index, count: 3 } }))
+    try {
+      const workers = stores.map((store, i) =>
+        harness({
+          zone,
+          store,
+          transports: [t],
+          shapingBackend: backend,
+          shaping: { default: { max_connections: 2 } },
+          workers: { worker: i + 1, of: 3 },
+        }),
+      )
+      for (let i = 0; i < 12; i++)
+        await enqueue(stores[0] as QueueStore, { to: [`u${i}@d${i % 10}.test`], destination: toSlow })
+      for (const h of workers) h.runner.start()
+      await waitFor(() => t.binds.length === 12, 'every worker delivered its items', { timeoutMs: 10_000 })
+      for (const h of workers) await h.close()
+      assert.equal(t.peak, 2)
+    } finally {
+      await Promise.all(stores.map((s) => s.close()))
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('limits connections per MX site, across every domain of the site', async () => {

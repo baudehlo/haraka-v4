@@ -280,6 +280,7 @@ export function supervise(opts: SupervisorOptions): Supervisor {
     child.onExit((code, signal) => {
       children.delete(n)
       ready.delete(child)
+      shaping.gone(child.send)
       reloadWhenReady.delete(child)
       for (const [id, s] of [...scrapes]) {
         if (s.waiting.delete(child) && s.waiting.size === 0) finishScrape(id)

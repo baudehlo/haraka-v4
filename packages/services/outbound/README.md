@@ -153,7 +153,9 @@ extra DNS lookup. On, it adds limits per **egress path**, an (egress source, MX 
   `max_connection_rate`, `max_message_rate` (token buckets; `100/s`, `10/min`, `5000/h`, `500/day`, bursting at most 50 ms
   worth, or one message per worker, so no second exceeds the rate by more than 5 %), `max_deliveries_per_connection` (replaces `[pool] max_messages`). Under `smtp.ini nodes = N` the
   workers split every connection limit so their parts add up to it, and each gets the part of a rate its connections
-  are of the site's. With the file queue every worker gets a part (with 12 workers, 20 is 8 × 2 + 4 × 1). With the
+  are of the site's. With the file queue every worker gets a part (with 12 workers, 20 is 8 × 2 + 4 × 1), as each
+  delivers only its own items; a limit smaller than the worker count is lent instead, one connection with its part of
+  the rate for a second at a time, by the supervisor to the workers that ask, in turn. With the
   SQLite queue, where every worker leases every item and hears of new ready mail, a site's limits go to as few workers
   as hold 4 connections each (with 16 workers, 20 is 5 × 4 and 10 is 2 × 5): one connection per worker would hold
   each lease behind the attempt before it. The message tokens of room the scheduler holds are taken when it starts
