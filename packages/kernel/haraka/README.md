@@ -104,7 +104,9 @@ host_list`; authenticated sessions relay. Without the suite, local mail goes to 
   `explain`, `drain`, `close`). Options: `config`, `plugins`, `external`, `services`, `env`, `log`, `queue`,
   `extensions`, `signal` (haraka-suite's `createServer` adds `store`).
 - Plugin authoring: `definePlugin`, `defineCheck`, `definePolicy` bound to `HarakaHooks`/`HarakaNeeds` (config as a
-  bare shape or any Standard Schema), `schema`, and everything from `@haraka/core` re-exported.
+  bare shape or any Standard Schema), `schema`, and everything from `@haraka/core` re-exported. A plugin file in the install's
+  `plugins/` imports them from `haraka`; without a `haraka` of its own in `node_modules` (a global install) that import
+  resolves to the running server's package.
 - Service contract (`service.ts`): `ServiceFactory`, `ServiceContext`, `HarakaService`, `TcpMount`, `ListenSpec`,
   `HttpMount`, `HttpClient`, `ServiceHealth`. The shared HTTP listener bounds every request body: `HttpMount.maxBodyBytes`
   (default 1 MiB, `DEFAULT_MAX_BODY` in `http.ts`); above it the client gets 413. The longest matching prefix wins; an
