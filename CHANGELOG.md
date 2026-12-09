@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(outbound): retry an outcome write, never resend
+- fix(queue-postgres): wait for a refused connection
+- fix(queue-postgres): resolve a committed call
 - perf(queue-sqlite): check lease expiry once a second
 - perf(bulk-inject): queue a request in one commit
 - feat(queue): add QueueStore.enqueueMany
