@@ -38,6 +38,7 @@ import {
   groupwareSharingDriver,
   type StoreEvent,
   storeConfigShape,
+  StoreError,
   storeServiceRef,
 } from '@haraka/store'
 import {
@@ -551,7 +552,15 @@ export async function storeService(
       const accounts = url.searchParams.getAll('account') as AccountId[]
       if (!accounts.length) for await (const page of driver.accounts(signal)) accounts.push(...page)
       const mail = []
-      for (const account of accounts) mail.push(...(await service.verify(account, signal)).problems)
+      for (const account of accounts) {
+        const report = await service.verify(account, signal).catch((err: unknown) => {
+          // every driver's open() answers an unknown account so
+          if (err instanceof StoreError && err.code === 'STORE_NO_MAILBOX') return null
+          throw err
+        })
+        if (!report) return Response.json({ type: 'not-found', detail: `no account ${account}` }, { status: 404 })
+        mail.push(...report.problems)
+      }
       const index = await sharing.verifyIndex(accounts, url.searchParams.get('repair') === 'true', signal)
       return Response.json({ accounts: accounts.length, mail, index })
     }
