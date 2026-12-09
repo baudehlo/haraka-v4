@@ -5,6 +5,7 @@ import { describeError, formatTime, relativeTime } from '../src/format.ts'
 import { parsePrometheus, summarize } from '../src/metrics.ts'
 import { accessOf, allowed, canManageDomains, home, sections } from '../src/nav.ts'
 import { type DkimKey, type DnsRecord, recordLabel, sortKeys, zoneFile, zoneValue } from '../src/onboard.ts'
+import { actionsFor, affected, confirmText, groupName, rowTarget, targetFromForm } from '../src/bulk.ts'
 import { allowanceText, limitsText, overrideFromForm, overrideScope, warmupText } from '../src/outbound.ts'
 import { qrPath } from '../src/qr.ts'
 import {
@@ -289,6 +290,7 @@ test('role-based navigation', () => {
       'aliases',
       'tenants',
       'queue',
+      'bulk',
       'egress',
       'shaping',
       'bans',
@@ -312,6 +314,7 @@ test('role-based navigation', () => {
   assert.equal(home(user), 'me')
   assert.equal(allowed('queue', ta), false)
   assert.equal(allowed('egress', ta), false)
+  assert.equal(allowed('bulk', ta), false)
   assert.equal(allowed('shaping', ta), false)
   assert.equal(allowed('accounts', ta), true)
   assert.equal(canManageDomains(op), true)
@@ -674,4 +677,31 @@ test('the add-override form keeps only what the action takes', () => {
     source: 'ip1',
   })
   assert.deepEqual(overrideFromForm({}), { action: 'throttle', duration: '1h' })
+})
+
+test('bulk queue: names, counts, actions and confirmations', () => {
+  const g = { key: 'promo', ready: 1, deferred: 2, leased: 3, quarantined: 4, oldest: 0, nextAttempt: null }
+  assert.deepEqual(
+    (['suspend', 'retry', 'rebind', 'bounce'] as const).map((a) => affected(a, g)),
+    [10, 2, 3, 3],
+  )
+  assert.equal(groupName('site', null), '(not looked up yet)')
+  assert.equal(groupName('pool', null), '(no egress pool)')
+  assert.equal(groupName('campaign', 'promo'), 'promo')
+  assert.deepEqual(actionsFor('campaign', null), [])
+  assert.deepEqual(actionsFor('tenant', 't1'), ['retry', 'rebind', 'bounce'])
+  assert.equal(actionsFor('site', 'google').length, 5)
+  assert.deepEqual(targetFromForm({ domain: ' X.Test ', tenant: '', campaign: 'p', by: 'site' }), {
+    domain: 'x.test',
+    campaign: 'p',
+  })
+  assert.deepEqual(rowTarget('pool', 'bulk', { campaign: 'p' }), { campaign: 'p', pool: 'bulk' })
+  assert.equal(confirmText('bounce', 'campaign', 'promo', 1234), 'Bounce 1,234 items of campaign promo?')
+  assert.equal(confirmText('retry', 'domain', 'x.test', 1), 'Retry now 1 item of domain x.test?')
+  assert.equal(confirmText('rebind', 'pool', 'bulk', 2, 'warm'), 'Move 2 items of egress pool bulk to pool warm?')
+  assert.equal(
+    confirmText('rebind', 'pool', 'bulk', 2, null),
+    'Move 2 items of egress pool bulk to the default pool selection?',
+  )
+  assert.equal(confirmText('suspend', 'site', 'google', 5), 'Suspend MX site google (5 queued)?')
 })

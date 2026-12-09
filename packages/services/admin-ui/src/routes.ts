@@ -7,6 +7,7 @@ export type View =
   | 'aliases'
   | 'tenants'
   | 'queue'
+  | 'bulk'
   | 'bans'
   | 'certificates'
   | 'retention'
@@ -33,6 +34,7 @@ const VIEWS: ReadonlySet<string> = new Set<View>([
   'aliases',
   'tenants',
   'queue',
+  'bulk',
   'bans',
   'certificates',
   'retention',

@@ -24,6 +24,9 @@ import {
   warmupText,
 } from '../src/outbound.ts'
 import { importSummary, SuppressionApi } from '../src/suppression.ts'
+import { groupTotal, rowTarget } from '../src/bulk.ts'
+import { queueStoreRef } from '@haraka/queue'
+import { request } from '../../../../conformance/server/queue/kit.ts'
 import { AdminSession } from '../src/session.ts'
 import { OnboardingWizard, reportCounts } from '../src/wizard.ts'
 import { cookieFetch } from './support/http.ts'
@@ -451,6 +454,47 @@ describe('egress and shaping', () => {
     await s.directory.createPrincipal({ name, password: 'plain-password-1' })
     const user = await signedIn(name, 'plain-password-1')
     await assert.rejects(user.outbound.restore('ip1'), (e: ApiError) => e.status === 403)
+  })
+
+  test('bulk queue: summary by campaign, pool and site; suspend, resume, retry, rebind and bounce a group', async () => {
+    const s = await signedIn()
+    const campaign = unique('promo')
+    const queue = suite.server.services.get(queueStoreRef)
+    const domain = `${unique('b')}.defer.test`
+    await queue.enqueue(request({ rcpts: [`a@${domain}`, `b@${domain}`], tenant: 'acme', campaign, pool: 'bulk' }))
+    await queue.enqueue(request({ rcpts: [`c@${domain}`], tenant: 'acme', campaign }))
+    const mine = { campaign }
+    await waitFor(async () => {
+      const g = (await s.server.summary('campaign', mine)).groups[0]
+      return g && g.deferred === 2 ? g : undefined
+    }, 'deferred')
+    assert.deepEqual(
+      (await s.server.summary('pool', mine)).groups.map((g) => [g.key, groupTotal(g)]),
+      [
+        [null, 1],
+        ['bulk', 1],
+      ],
+    )
+    const site = (await s.server.summary('site', mine)).groups
+    assert.deepEqual(
+      site.map((g) => [g.key, g.domains]),
+      [[`domain:${domain}`, 1]],
+    )
+    assert.equal(await s.server.suspend(rowTarget('campaign', campaign, {}), null), 2)
+    assert.equal(await s.server.resume({ campaign }), 2)
+    assert.equal(await s.server.retryTarget({ site: `domain:${domain}`, campaign }), 2)
+    await waitFor(
+      async () => ((await s.server.summary('campaign', mine)).groups[0]?.deferred === 2 ? true : undefined),
+      'deferred',
+    )
+    assert.equal(await s.server.rebind({ campaign, pool: 'bulk' }, 'default'), 1)
+    assert.equal(await s.server.rebind({ campaign, pool: 'default' }, null), 1)
+    await assert.rejects(s.server.bounce({ campaign }, ''), (e: ApiError) => e.status === 400)
+    assert.equal(await s.server.bounce({ campaign }, 'campaign cancelled'), 2)
+    await waitFor(
+      async () => ((await s.server.summary('campaign', mine)).groups.length === 0 ? true : undefined),
+      'bounced',
+    )
   })
 
   test('off: the view is null; a 401 is an operator-required error', async () => {

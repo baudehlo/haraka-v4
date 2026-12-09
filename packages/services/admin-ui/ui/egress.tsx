@@ -193,9 +193,9 @@ export function Egress(): JSX.Element {
           </label>
           <label>
             For
-            <select name="duration" defaultValue="1d">
+            <select name="duration">
               {DURATIONS.map(([value, label]) => (
-                <option key={value} value={value}>
+                <option key={value} value={value} selected={value === '1d'}>
                   {label}
                 </option>
               ))}
@@ -391,9 +391,9 @@ export function Shaping(): JSX.Element {
           ) : null}
           <label>
             For
-            <select name="duration" defaultValue="1h">
+            <select name="duration">
               {DURATIONS.map(([value, label]) => (
-                <option key={value} value={value}>
+                <option key={value} value={value} selected={value === '1h'}>
                   {label}
                 </option>
               ))}

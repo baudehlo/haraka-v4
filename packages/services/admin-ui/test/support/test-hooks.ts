@@ -1,13 +1,16 @@
+import { queueStoreRef } from '@haraka/queue'
 import type { HarakaService, ServiceContext } from 'haraka'
 import { clockServiceRef, dnsServiceRef } from 'haraka'
 import type { FakeZone } from '../../../../../conformance/admin/dns/route53.ts'
+import { request as queueRequest, type RequestSpec } from '../../../../../conformance/server/queue/kit.ts'
 import { TestClock } from './clock.ts'
 import { fakeRoute53Ref } from './server.ts'
 import { Zone } from './zone.ts'
 
 /**
  * Test-only controls on `/__test` (Playwright and the dev server): publish and clear records in the test zone; add a
- * hosted zone to the fake Route 53; stop and restart the server's clock.
+ * hosted zone to the fake Route 53; stop and restart the server's clock; queue mail of a tenant, campaign and pool
+ * (what bulk injection queues) without the injection plugin.
  */
 export function service(ctx: ServiceContext): HarakaService {
   const zone = ctx.services.get(dnsServiceRef)
@@ -33,6 +36,10 @@ export function service(ctx: ServiceContext): HarakaService {
       const { at } = (await request.json()) as { at: number }
       clock.freeze(at)
       return new Response(null, { status: 204 })
+    }
+    if (request.method === 'POST' && path === '/__test/enqueue') {
+      const items = await ctx.services.get(queueStoreRef).enqueue(queueRequest((await request.json()) as RequestSpec))
+      return Response.json({ queued: items.length })
     }
     if (request.method === 'DELETE' && path === '/__test/clock') {
       clock.run()

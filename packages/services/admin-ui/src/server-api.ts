@@ -54,6 +54,39 @@ export interface QueueStats {
   readonly oldest: number | null
 }
 
+export type GroupBy = 'site' | 'domain' | 'tenant' | 'campaign' | 'pool'
+
+/** One row of `GET /queue/summary`. */
+export interface QueueGroup {
+  /** The site, domain, tenant, campaign or pool; null for items with none (or a site not resolved yet). */
+  readonly key: string | null
+  readonly ready: number
+  readonly deferred: number
+  readonly leased: number
+  readonly quarantined: number
+  readonly oldest: number
+  readonly nextAttempt: number | null
+  /** By site: how many domains. */
+  readonly domains?: number
+}
+
+export interface QueueSummary {
+  readonly by: GroupBy
+  readonly groups: readonly QueueGroup[]
+  readonly cursor: string | null
+  /** By site: more domains than the server reads for one view. */
+  readonly truncated?: boolean
+}
+
+/** What a bulk action selects: an MX site, or destination fields. */
+export interface QueueTarget {
+  readonly site?: string
+  readonly domain?: string
+  readonly tenant?: string
+  readonly campaign?: string
+  readonly pool?: string
+}
+
 export interface Reply {
   readonly code: number
   readonly enhanced?: string
@@ -137,6 +170,26 @@ export class ServerApi {
       await this.#api.json('DELETE', `/queue/${seg(id)}`)
     })
   explain = (id: string): Promise<Explanation> => this.#call(() => this.#api.get(`/explain/${seg(id)}`))
+  summary = (by: GroupBy, target: QueueTarget = {}, cursor?: string): Promise<QueueSummary> =>
+    this.#call(() => this.#api.get(`/queue/summary${targetQuery({ by, ...target, ...(cursor && { cursor }) })}`))
+  /** Each answers the number of items it matched. */
+  retryTarget = async (target: QueueTarget): Promise<number> =>
+    (await this.#call(() => this.#api.post<{ retried: number }>(`/queue/retry${targetQuery(target)}`))).retried
+  suspend = async (target: QueueTarget, until: number | null): Promise<number> =>
+    (await this.#call(() => this.#api.post<{ items: number }>('/queue/suspend', { ...target, until }))).items
+  resume = async (target: QueueTarget): Promise<number> =>
+    (await this.#call(() => this.#api.post<{ items: number }>('/queue/resume', target))).items
+  rebind = async (target: QueueTarget, to: string | null): Promise<number> =>
+    (await this.#call(() => this.#api.post<{ rebound: number }>('/queue/rebind', { ...target, to }))).rebound
+  bounce = async (target: QueueTarget, reason: string): Promise<number> =>
+    (await this.#call(() => this.#api.post<{ bounced: number }>('/queue/bounce', { ...target, reason }))).bounced
+}
+
+const targetQuery = (params: QueueTarget & { readonly by?: string; readonly cursor?: string }): string => {
+  const p = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) if (v) p.set(k, v)
+  const s = p.toString()
+  return s ? `?${s}` : ''
 }
 
 /** The query string the core's `queueFilter()` reads; empty fields are left out. */
