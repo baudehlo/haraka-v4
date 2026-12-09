@@ -120,6 +120,16 @@ describe('outbound with traffic shaping', () => {
     assert.equal(sitePeak, 3)
   })
 
+  it('fails nothing when a fill wakes for a site whose ready queues emptied', async () => {
+    const t = slow(5)
+    const h = harness({ zone, transports: [t], shaping: { default: { max_connections: 1 } } })
+    for (let i = 0; i < 6; i++) await enqueue(h.store, { to: [`u${i}@d${i % 2}.test`], destination: toSlow })
+    h.runner.start()
+    await waitFor(() => h.store.size === 0, 'all delivered')
+    await h.close()
+    assert.deepEqual(h.kit.lines.filter((l) => /failed/.test(l)), [])
+  })
+
   it('keeps per-domain limits only when shaping is off', async () => {
     const t = slow(30)
     const h = harness({ zone, transports: [t], settings: { maxPerDestination: 5 } })
