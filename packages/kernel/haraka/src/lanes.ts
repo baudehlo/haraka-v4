@@ -67,9 +67,29 @@ export function assignLane(
     if (accept.key !== undefined) warn(`${acceptedBy}: ignored key for ${rcpt.format()}: name a lane, or register one`)
     return
   }
-  if (lanes.get(name) === undefined) return `lane ${name} is not available`
+  const unavailable = laneUnavailable(lanes, name)
+  if (unavailable !== undefined) return unavailable
   tagged.lane = name
   if (accept.key !== undefined) tagged.lane_key = accept.key
+}
+
+const laneUnavailable = (lanes: Lanes, name: unknown): string | undefined =>
+  typeof name === 'string' && lanes.get(name) !== undefined ? undefined : `lane ${String(name)} is not available`
+
+/** v4 keeps a key as text: an object key reaches `get_mx` as its JSON. */
+export const textKey = (key: unknown): string => (typeof key === 'string' ? key : JSON.stringify(key))
+
+/**
+ * Moves an accepted recipient to `lane` with `key` (none: no key), checked as a `rcpt` accept's lane is. Returns why it
+ * can't, and then the recipient keeps its lane and key.
+ */
+export function setLane(lanes: Lanes, rcpt: Address, lane: unknown, key: string | undefined): string | undefined {
+  const unavailable = laneUnavailable(lanes, lane)
+  if (unavailable !== undefined) return unavailable
+  const tagged = rcpt as Address & Laned
+  tagged.lane = lane as string
+  if (key === undefined) delete tagged.lane_key
+  else tagged.lane_key = key
 }
 
 const laneOf = (a: Address) => (a as Address & Laned).lane

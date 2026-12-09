@@ -43,6 +43,22 @@ exports.hook_rcpt = function (next, connection, [r]) {
   next()
 }
 `,
+  'lane_mover.js': `
+// moves recipients as globalThis.lanes.moves says: [address, lane, key]
+exports.hook_data_post = function (next, connection) {
+  const txn = connection.transaction
+  for (const [address, lane, key] of globalThis.lanes.moves) {
+    const rcpt = txn.rcpt_to.find((r) => r.address === address) ?? new txn.rcpt_to[0].constructor('<' + address + '>')
+    globalThis.lanes.refusals.push(txn.set_lane(rcpt, lane, key))
+  }
+  next()
+}
+exports.hook_queue = function (next, connection) {
+  const txn = connection.transaction
+  if (globalThis.lanes.moveInQueue) globalThis.lanes.refusals.push(txn.set_lane(txn.rcpt_to[0], 'discard'))
+  next()
+}
+`,
   'lane_spy.js': `
 exports.hook_data = function (next, connection) {
   globalThis.lanes.rcpts = connection.transaction.rcpt_to.map((r) => [r.address, r.lane, r.lane_key])
@@ -100,6 +116,9 @@ interface Lanes {
   answers: Record<string, unknown>
   rcpts: [string, string | undefined, unknown][]
   queueSaw: [string, unknown][]
+  moves: [string, unknown, unknown?][]
+  refusals: unknown[]
+  moveInQueue?: boolean
 }
 const lanes = () => (globalThis as unknown as { lanes: Lanes }).lanes
 
@@ -117,7 +136,7 @@ describe('recipient lanes from v3 plugins (haraka/Haraka#3709)', () => {
     for (const [f, text] of Object.entries(PLUGINS)) fs.writeFileSync(path.join(root, 'plugins', f), RECORD + text)
     fs.writeFileSync(
       path.join(cfg, 'plugins'),
-      'relay_ip\ntest_aliases\nlane_namer\nlane_spy\ncheck_cont\ndovecot\nfwd\nsink_queue\n',
+      'relay_ip\ntest_aliases\nlane_namer\nlane_spy\nlane_mover\ncheck_cont\ndovecot\nfwd\nsink_queue\n',
     )
     fs.writeFileSync(path.join(cfg, 'me'), 'mx.test\n')
     fs.writeFileSync(path.join(cfg, 'http.ini'), '[main]\nenabled=false\n')
@@ -137,7 +156,14 @@ describe('recipient lanes from v3 plugins (haraka/Haraka#3709)', () => {
     fs.rmSync(root, { recursive: true, force: true })
   })
   beforeEach(() => {
-    ;(globalThis as unknown as { lanes: Lanes }).lanes = { seen: [], answers: {}, rcpts: [], queueSaw: [] }
+    ;(globalThis as unknown as { lanes: Lanes }).lanes = {
+      seen: [],
+      answers: {},
+      rcpts: [],
+      queueSaw: [],
+      moves: [],
+      refusals: [],
+    }
     queue.items.clear()
   })
 
@@ -345,6 +371,55 @@ describe('recipient lanes from v3 plugins (haraka/Haraka#3709)', () => {
         lanes().seen.filter((l) => l.includes('get_mx')),
         ['dovecot:get_mx dovecot/k1 k1-a@example.com,k1-b@example.com', 'dovecot:get_mx dovecot/k2 k2@example.com'],
       )
+    })
+  })
+
+  describe('transaction.set_lane', () => {
+    it('moves a recipient to discard and another to a lane with a key, after RCPT', async () => {
+      lanes().moves = [
+        ['m1@local.test', 'discard'],
+        ['m2@local.test', 'dovecot', 'k9'],
+        ['m3@local.test', 'dovecot', { shard: 3 }],
+      ]
+      const out = await send(['m1@local.test', 'm2@local.test', 'm3@local.test'])
+      assert.deepEqual(codes(out), ['250', '250', '250', '354', '250'])
+      assert.deepEqual(lanes().refusals, [undefined, undefined, undefined])
+      assert.ok(lanes().seen.includes('dovecot:get_mx dovecot/k9 m2@local.test'))
+      assert.deepEqual(queued(), [
+        { rcpts: 'm2@local.test', lane: 'dovecot', key: 'k9' },
+        { rcpts: 'm3@local.test', lane: 'dovecot', key: '{"shard":3}' },
+      ])
+    })
+
+    it('drops the key when none is given', async () => {
+      lanes().moves = [['k7@example.com', 'outbound']]
+      assert.equal(codes(await send(['k7@example.com'])).at(-1), '250')
+      assert.deepEqual(queued(), [{ rcpts: 'k7@example.com', lane: 'outbound', key: undefined }])
+    })
+
+    it('refuses a lane nobody owns, and a non-recipient, leaving the recipient as it was', async () => {
+      lanes().moves = [
+        ['k7@example.com', 'gone', 'x'],
+        ['k7@example.com', 'bounce'],
+        ['k7@example.com', null],
+        ['nobody@example.com', 'discard'],
+      ]
+      assert.equal(codes(await send(['k7@example.com'])).at(-1), '250')
+      assert.deepEqual(lanes().refusals, [
+        'lane gone is not available',
+        'lane bounce is not available',
+        'lane null is not available',
+        '<nobody@example.com> is not a recipient of this transaction',
+      ])
+      assert.deepEqual(queued(), [{ rcpts: 'k7@example.com', lane: 'dovecot', key: 'k7' }])
+      assert.match(log.text(), /set_lane refused: lane gone is not available/)
+    })
+
+    it('refuses a move once the queue step has begun', async () => {
+      lanes().moveInQueue = true
+      assert.equal(codes(await send(['u@local.test'])).at(-1), '250')
+      assert.deepEqual(lanes().refusals, ['the queue step has begun'])
+      assert.deepEqual(queued(), [{ rcpts: 'u@local.test', lane: undefined, key: undefined }])
     })
   })
 })

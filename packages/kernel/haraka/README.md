@@ -34,7 +34,7 @@ haraka command (npx haraka), not src/cli.ts`. So do a suite plugin in `config/pl
 - Recipient lanes, as v3's haraka/Haraka#3709 ([routing lanes](../../../docs/reference/routing-lanes.md)): a plugin
   with `lane: {}` (a v3 plugin: `this.register_lane()` in `register()`) owns the lane
   named after it. A recipient its `rcpt` hook accepts is in that lane; an accept may name another (`discard`,
-  `outbound`) and a `key`.
+  `outbound`) and a `key`. `txn.envelope.setLane` (v3: `transaction.set_lane`) moves a recipient up to `data_post`.
 - Alias targets, as v3's haraka/Haraka#3710: a `rcpt` accept with `targets` (v3: `next(OK, [Address, ...])`) accepts
   the recipient as those addresses, each checked by the `rcpt` hooks; at most `connection.ini [max] rcpt_targets` (5)
   per recipient, nested aliases counted, else 451.

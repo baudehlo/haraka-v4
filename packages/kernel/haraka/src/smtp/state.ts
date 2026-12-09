@@ -31,7 +31,7 @@ import * as constants from '@haraka/constants'
 import HarakaNotes from '@haraka/notes'
 import HarakaResults from '@haraka/results'
 import { type CompatHost, compatTransaction, Connection } from '../legacy/compat.ts'
-import type { Laned } from '../lanes.ts'
+import { type Laned, type Lanes, setLane, textKey } from '../lanes.ts'
 import { type BodyBudget, MessageBody, type SpoolSettings } from './body.ts'
 import { type HeaderChange, Headers } from './headers.ts'
 
@@ -226,9 +226,9 @@ export class SmtpSession implements Session {
   }
 
   /** Starts transaction n+1 (MAIL): the transaction exists before the `mail` hook runs (01 §10 C3). */
-  begin(): SmtpTransaction {
+  begin(lanes: Lanes): SmtpTransaction {
     this.state.tranCount++
-    const txn = new SmtpTransaction(this, `${this.id}.${this.state.tranCount}` as TransactionId)
+    const txn = new SmtpTransaction(this, `${this.id}.${this.state.tranCount}` as TransactionId, lanes)
     this.transaction = txn
     this.connection.transaction = txn.legacy
     return txn
@@ -255,13 +255,17 @@ export class SmtpTransaction implements Transaction<MimeBody> {
   readonly meta = new WeakMap<object, RecipientMeta>()
   readonly #session: SmtpSession
   readonly #preData: Headers
+  readonly #lanes: Lanes
+  /** Set as the queue step begins: a lane chosen after it is not read, as discards are dropped before queue hooks run. */
+  queueing = false
   mailParams: EsmtpParams = {}
   body: MessageBody | null = null
   /** Set once the engine reported the size limit passed; the bytes after it were dropped. */
   tooLarge = false
 
-  constructor(session: SmtpSession, id: TransactionId) {
+  constructor(session: SmtpSession, id: TransactionId, lanes: Lanes) {
     this.#session = session
+    this.#lanes = lanes
     this.id = id
     this.session = session.id
     this.tenant = session.tenant
@@ -275,7 +279,25 @@ export class SmtpTransaction implements Transaction<MimeBody> {
       () => this.body,
     )
     this.legacy.results = new HarakaResults(session.connection)
+    this.legacy.set_lane = (rcpt: Address, lane: unknown, key: unknown) =>
+      this.#setLane(rcpt, lane, key === undefined ? undefined : textKey(key))
     this.notes = createNotes('transaction', this.legacy.notes)
+  }
+
+  /** v3 `transaction.set_lane` (haraka/Haraka#3709): moves a recipient after RCPT; returns why it can't. */
+  #setLane(rcpt: Address, lane: unknown, key: string | undefined): string | undefined {
+    const index = (this.legacy.rcpt_to as Address[]).indexOf(rcpt)
+    if (index === -1) return this.#laneRefused(`${String(rcpt)} is not a recipient of this transaction`)
+    if (this.queueing) return this.#laneRefused('the queue step has begun')
+    const { lane: before, lane_key: beforeKey } = rcpt as Address & Laned
+    const refused = setLane(this.#lanes, rcpt, lane, key)
+    if (refused !== undefined) return this.#laneRefused(refused)
+    this.changes.record('replace', `/envelope/to/${index}/lane`, { lane: before, key: beforeKey }, { lane, key })
+  }
+
+  #laneRefused(why: string): string {
+    this.#session.connection.logwarn(`set_lane refused: ${why}`)
+    return why
   }
 
   #headerChange(c: HeaderChange): void {
@@ -377,6 +399,11 @@ export class SmtpTransaction implements Transaction<MimeBody> {
       this.meta.set(address, { ...(m ?? ADDED), original: old })
       list[index] = address
       this.changes.record('replace', `/envelope/to/${index}`, old.address, address.address)
+    },
+    setLane: (index, lane, key) => {
+      const rcpt = (this.legacy.rcpt_to as Address[])[index]
+      if (rcpt === undefined) throw new RangeError(`no recipient ${index}`)
+      return this.#setLane(rcpt, lane, key)
     },
     removeRecipient: (index) => {
       const list = this.legacy.rcpt_to as Address[]

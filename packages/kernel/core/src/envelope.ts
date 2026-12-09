@@ -48,4 +48,10 @@ export interface EnvelopeEditor {
   addRecipient(address: Address, params?: EsmtpParams): void
   replaceRecipient(index: number, address: Address): void
   removeRecipient(index: number): void
+  /**
+   * Moves recipient `index` to `lane` (a lane owner's name, `discard` or `outbound`) with `key` (none: no key), after
+   * RCPT and before the queue step, as v3's `transaction.set_lane`. Returns why it can't, as `rcpt` checks an accept's
+   * lane; the recipient then keeps its lane and key.
+   */
+  setLane(index: number, lane: string, key?: string): string | undefined
 }

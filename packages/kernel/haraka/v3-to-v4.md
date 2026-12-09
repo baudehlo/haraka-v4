@@ -97,7 +97,8 @@ with the reason, as v3's `Reason:` line did (`<rcpt>: 550 No MX for example.com`
 **Routing lanes (haraka/Haraka#3709).** v4 has v3's recipient lanes ([routing lanes](../../../docs/reference/routing-lanes.md)):
 a v3 plugin that calls `this.register_lane()`, answers `next(OK, { lane, key })`, or reads `rcpt.lane` and
 `todo.lane_key` runs unchanged, with the same replies and routes; as in its head `79fed56`, a `queue` hook that takes the message takes
-every recipient, whatever its lane, and `register_lane({ exclusive: true })` is a plain `register_lane()`. `queue.wants`, `queue.next_hop` and
+every recipient, whatever its lane, and `register_lane({ exclusive: true })` is a plain `register_lane()`.
+`transaction.set_lane(rcpt, lane, key)` moves a recipient after RCPT (natively `txn.envelope.setLane`). `queue.wants`, `queue.next_hop` and
 `notes.discard` still cover the whole message and apply to recipients without a lane. Still different: an inbound
 recipient without a lane that no `queue` hook takes goes to v4's default queue instead of 451; a lane key is text (an
 object key reaches `get_mx` as its JSON).

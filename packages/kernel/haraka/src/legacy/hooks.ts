@@ -13,6 +13,7 @@ import {
 } from '@haraka/legacy'
 import type { MxHost } from '@haraka/queue'
 import * as constants from '@haraka/constants'
+import { textKey } from '../lanes.ts'
 
 const { cont, ok, deny, denysoft, delay, denydisconnect, denysoftdisconnect } = constants
 
@@ -82,8 +83,7 @@ function laneChoice(msg: unknown): { lane?: string; key?: string } | undefined {
   if (!('lane' in msg) && !('key' in msg)) return
   return {
     ...(typeof lane === 'string' && { lane }),
-    // v4 keeps a key as text: an object key reaches get_mx as its JSON
-    ...(key !== undefined && { key: typeof key === 'string' ? key : JSON.stringify(key) }),
+    ...(key !== undefined && { key: textKey(key) }),
   }
 }
 

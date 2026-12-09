@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { after, before, describe, it } from 'node:test'
+import { after, afterEach, before, describe, it } from 'node:test'
 import { Address } from '@haraka/email-address'
 import { createServer, definePlugin } from 'haraka'
 import { Lanes, scopeHooks } from '../src/lanes.ts'
@@ -52,16 +52,42 @@ const namer = definePlugin({
   },
 })
 
+/** Moves recipients in `data_post` by `moves` ([index, lane, key]); records each answer in `moved`. */
+const moves: [number, string, string?][] = []
+const moved: unknown[] = []
+let moveInQueue = false
+const mover = definePlugin({
+  name: 'mover',
+  hooks: {
+    data_post(ctx) {
+      for (const [i, lane, key] of moves) {
+        try {
+          moved.push(ctx.txn.envelope.setLane(i, lane, key))
+        } catch (err) {
+          moved.push(err)
+        }
+      }
+    },
+    queue(ctx) {
+      if (moveInQueue) moved.push(ctx.txn.envelope.setLane(0, 'discard'))
+    },
+  },
+})
+
 describe('recipient lanes (native plugins)', () => {
   let s: Started
   const queue = memoryQueue()
   before(async () => {
-    s = await start({ plugins: ['namer', 'vault', 'relayer'] }, { plugins: [namer, vault, relayer], queue })
+    s = await start(
+      { plugins: ['namer', 'mover', 'vault', 'relayer'] },
+      { plugins: [namer, mover, vault, relayer], queue },
+    )
   })
   after(() => s.stop())
 
   async function send(rcpts: readonly string[]): Promise<string[]> {
     handed.length = 0
+    moved.length = 0
     queue.items.clear()
     const c = s.server.inject('mx', { ip: '192.0.2.9', port: 1 })
     const out: string[] = [(await c.read()).toString()]
@@ -134,6 +160,40 @@ describe('recipient lanes (native plugins)', () => {
       ],
     )
     assert.deepEqual(queued(), [])
+  })
+
+  describe('txn.envelope.setLane', () => {
+    afterEach(() => {
+      moves.length = 0
+      moveInQueue = false
+    })
+
+    it('moves a recipient to discard and another to a lane with a key, after RCPT', async () => {
+      moves.push([0, 'discard'], [1, 'vault', 'shard-9'])
+      const out = await send(['me@example.com', 'you@example.com'])
+      assert.match(out.at(-1) as string, /^250 /)
+      assert.deepEqual(moved, [undefined, undefined])
+      assert.deepEqual(queued(), [{ rcpts: ['you@example.com'], class: 'remote', lane: 'vault', laneKey: 'shard-9' }])
+    })
+
+    it('refuses a lane nobody owns and leaves the recipient as it was; a bad index throws', async () => {
+      moves.push([0, 'nobody', 'k'], [5, 'discard'])
+      const out = await send(['u@vault.test'])
+      assert.match(out.at(-1) as string, /^250 /)
+      assert.equal(moved[0], 'lane nobody is not available')
+      assert.ok(moved[1] instanceof RangeError)
+      assert.deepEqual(queued(), [{ rcpts: ['u@vault.test'], class: 'remote', lane: 'vault', laneKey: 'shard-1' }])
+    })
+
+    it('refuses a move once the queue step has begun', async () => {
+      moveInQueue = true
+      await send(['me@example.com'])
+      assert.deepEqual(moved, ['the queue step has begun'])
+      assert.deepEqual(
+        queued().map((q) => q.rcpts),
+        [['me@example.com']],
+      )
+    })
   })
 })
 

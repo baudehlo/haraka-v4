@@ -527,7 +527,7 @@ export class SessionDriver implements CompatHost {
     }
     const refused = await this.#checkSender((sub, signal) => checkMailFrom(sub, raw, signal))
     if (refused !== null) return this.#submit(refused)
-    const txn = s.begin()
+    const txn = s.begin(this.#rt.rules.lanes)
     this.#rt.sessionOf.set(txn, s)
     txn.mailFrom = from
     txn.mailParams = params
@@ -915,6 +915,7 @@ export class SessionDriver implements CompatHost {
   /** The queue step (docs/reference/routing-lanes.md): a queue hook that takes the message takes every recipient. */
   async #queue(txn: SmtpTransaction): Promise<void> {
     const { kernel } = this.#rt
+    txn.queueing = true
     const discarded = dropDiscarded(txn.legacy)
     if (discarded.length > 0) {
       this.#log.info(`discarded ${discarded.map((a) => a.address).join(', ')}: lane discard`)

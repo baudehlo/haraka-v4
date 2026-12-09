@@ -63,6 +63,27 @@ client tries that recipient again later. The reply names no lane.
 As in any `rcpt` hook, answer `OK` only for a recipient you know. For a lane owner, `OK` promises a route: its `get_mx`
 is the only one asked where to deliver that recipient.
 
+## Moving a recipient after RCPT
+
+A plugin that decides later, such as a content check in `data_post`, moves an accepted recipient to another lane:
+
+```js
+// v3 plugin
+const why = transaction.set_lane(rcpt, 'discard') // or set_lane(rcpt, 'dovecot', key)
+```
+
+```ts
+// native plugin
+const why = ctx.txn.envelope.setLane(index, 'discard') // or setLane(index, 'dovecot', key)
+```
+
+The lane is checked as a `rcpt` accept's is: it must be `discard`, `outbound` or a registered lane. Without a key, the
+recipient has none. The call works from the end of RCPT through `data_post`; from the queue step on it is refused,
+since discards are dropped before the `queue` hooks run. A refused move returns the reason (`lane x is not available`,
+`<a@b> is not a recipient of this transaction`, `the queue step has begun`), logs it, and leaves the recipient's lane
+and key as they were; it doesn't throw. `rcpt` is the `Address` in `transaction.rcpt_to`; natively `index` is its
+place in `txn.rcpts`, and an index with no recipient throws a `RangeError`, as the other envelope edits do.
+
 ## Delivery lanes
 
 Unless a `queue` hook takes the message, recipients in a delivery lane go to outbound. Outbound queues one item per lane, key and domain, and stores the lane and
