@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- test(wire): close a failed test's handles
+- test: build the browser apps once before a run
 - fix(queue-postgres): a refused pool halves its size
 - fix(retention): a dry run does not delay the next run
 - feat(auth): password change can revoke app pwds
