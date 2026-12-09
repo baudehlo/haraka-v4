@@ -291,3 +291,40 @@ test('fbl: one event per complaining recipient, traced to the transaction that s
     [['', '', '', '', '', null]],
   )
 })
+
+test('an exported line keeps its bytes: field order and id', () => {
+  const it = item({
+    destination: { class: 'remote', domain: 'example.net', transport: 'smtp', relay: null, campaign: 'dec' },
+  })
+  const [queued] = queuedEvents({ items: [it], messageId: '<m@x>' }, NOW)
+  const [deferred] = endedEvents(
+    'deferred',
+    {
+      item: it,
+      attempt: 1,
+      messageId: '<m@x>',
+      ip: '192.0.2.1',
+      site: 'mx:example.net',
+      source: null,
+      pool: null,
+      nextAttemptAt: NOW + 60_000,
+      recipients: [
+        {
+          address: 'b@example.net',
+          reply: { code: 451, enhanced: '4.7.1', lines: ['later'] },
+          host: 'mx',
+          category: 'greylist',
+        },
+      ],
+    },
+    NOW,
+  )
+  assert.equal(
+    JSON.stringify(queued),
+    '{"v":1,"time":"2026-12-08T12:00:00.005Z","queueId":"Q1","messageId":"<m@x>","traceId":"t1","tenant":null,"sender":"a@example.org","lane":null,"campaign":"dec","pool":null,"id":"a94906d04e9b43788e354934343b8953","type":"queued","recipient":"b@example.net","attempt":0,"destination":{"domain":"example.net","class":"remote","mx":null,"ip":null,"site":null},"source":null,"reply":null}',
+  )
+  assert.equal(
+    JSON.stringify(deferred),
+    '{"v":1,"time":"2026-12-08T12:00:00.005Z","queueId":"Q1","messageId":"<m@x>","traceId":"t1","tenant":null,"sender":"a@example.org","lane":null,"campaign":"dec","pool":null,"id":"4ae7f1d43fd1e8d5477e77bc2ee12d21","type":"deferred","recipient":"b@example.net","attempt":1,"destination":{"domain":"example.net","class":"remote","mx":"mx","ip":"192.0.2.1","site":"mx:example.net"},"source":null,"reply":{"code":451,"enhanced":"4.7.1","text":"later"},"nextAttempt":"2026-12-08T12:01:00.005Z","category":"greylist"}',
+  )
+})

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { hash } from 'node:crypto'
 import type { DeliveryEvent, DeliveryEventType, Reply } from '@haraka/core'
 import type { DsnChannels, OutboundChannels, RecipientsEnded } from '@haraka/outbound'
 import { campaignOf, type LocalRecipientsEnded, poolOf, type QueueChannels, type QueueItem } from '@haraka/queue'
@@ -16,10 +16,7 @@ export function eventId(
   recipient: string,
   extra = '',
 ): string {
-  return createHash('sha256')
-    .update(`${type}\n${queueId}\n${attempt}\n${recipient}\n${extra}`)
-    .digest('hex')
-    .slice(0, 32)
+  return hash('sha256', `${type}\n${queueId}\n${attempt}\n${recipient}\n${extra}`, 'hex').slice(0, 32)
 }
 
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -33,6 +30,10 @@ const replyOf = (r: Reply): DeliveryEvent['reply'] => ({
   text: r.lines.join(' ').slice(0, REPLY_TEXT_MAX),
 })
 
+/**
+ * The fields every event starts with, in this order. `queuedEvents` and `endedEvents` (an event per recipient of every
+ * message) write them into one literal instead: a spread copy per event costs measurably at bulk rates.
+ */
 function base(item: QueueItem, messageId: string | null, now: number) {
   return {
     v: 1 as const,
@@ -58,12 +59,24 @@ const destination = (item: QueueItem, mx: string | null, ip: string | null, site
 
 /** `haraka:queue:queued` as events, one per recipient. */
 export function queuedEvents(m: QueueChannels['haraka:queue:queued'], now: number): DeliveryEvent[] {
+  const time = iso(now)
   const out: DeliveryEvent[] = []
   for (const item of m.items) {
+    const campaign = campaignOf(item)
+    const pool = poolOf(item)
     for (const r of item.rcpts) {
       const recipient = r.address.address
       out.push({
-        ...base(item, m.messageId, now),
+        v: 1,
+        time,
+        queueId: item.id,
+        messageId: m.messageId,
+        traceId: item.traceId,
+        tenant: item.tenant,
+        sender: item.mailFrom.address,
+        lane: item.destination.lane ?? null,
+        campaign,
+        pool,
         id: eventId('queued', item.id, 0, recipient),
         type: 'queued',
         recipient,
@@ -85,17 +98,30 @@ export function endedEvents(
   m: RecipientsEnded & Partial<Pick<OutboundChannels['haraka:delivery:deferred'], 'nextAttemptAt'>>,
   now: number,
 ): DeliveryEvent[] {
+  const item = m.item
+  const time = iso(now)
+  const campaign = campaignOf(item)
+  const pool = m.pool ?? poolOf(item)
+  const nextAttempt = m.nextAttemptAt === undefined ? {} : { nextAttempt: iso(m.nextAttemptAt) }
   return m.recipients.map((r) => ({
-    ...base(m.item, m.messageId, now),
-    id: eventId(type, m.item.id, m.attempt, r.address),
+    v: 1,
+    time,
+    queueId: item.id,
+    messageId: m.messageId,
+    traceId: item.traceId,
+    tenant: item.tenant,
+    sender: item.mailFrom.address,
+    lane: item.destination.lane ?? null,
+    campaign,
+    pool,
+    id: eventId(type, item.id, m.attempt, r.address),
     type,
     recipient: r.address,
     attempt: m.attempt,
-    destination: destination(m.item, r.host, r.host === null ? null : m.ip, m.site),
+    destination: destination(item, r.host, r.host === null ? null : m.ip, m.site),
     source: m.source,
-    pool: m.pool ?? poolOf(m.item),
     reply: replyOf(r.reply),
-    ...(m.nextAttemptAt === undefined ? {} : { nextAttempt: iso(m.nextAttemptAt) }),
+    ...nextAttempt,
     ...(r.category && { category: r.category }),
   }))
 }
