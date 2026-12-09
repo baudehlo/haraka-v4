@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(http): cancel the body when the client leaves
+- feat(http): serve a static site from [static]
+- feat(http): scope an HttpMount to Host names
 - fix(cli): use https for the admin API with tls=true
 - fix(mcp): verify the local cert for config/me
 - fix(imap): imap.ini limits and IDLE timeout apply
