@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(config): config check covers all config files
+- feat(config): warn on unknown config keys at start
+- feat(config): note v3 settings v4 does not use
 - fix(cli): keep library console output off stdout
 - fix(queue-postgres): give a released client to a refused call
 - fix(retention): list same-millisecond records in order
