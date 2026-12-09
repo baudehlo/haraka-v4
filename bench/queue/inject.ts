@@ -15,8 +15,9 @@ import { request } from './million.ts'
 
 export interface ChildResult {
   readonly messages: number
-  /** Enqueues that failed (`database is locked` after the busy timeout). */
+  /** Enqueues that failed, and their distinct errors. */
   readonly failed: number
+  readonly errors: readonly string[]
   readonly start: number
   readonly end: number
   /** User and system CPU of the process while it enqueued, in ms. */
@@ -29,6 +30,7 @@ export interface InjectReport {
   readonly concurrency: number
   readonly fsync: boolean
   readonly failed: number
+  readonly errors: readonly string[]
   readonly perSec: number
   readonly cpuMsPerMessage: number
 }
@@ -42,14 +44,26 @@ export async function child(dir: string, first: number, messages: number, concur
   let next = first
   const end = first + messages
   let failed = 0
+  const errors = new Set<string>()
   const worker = async () => {
-    while (next < end) await store.enqueue(request(next++, 1, 1000)).catch(() => failed++)
+    while (next < end)
+      await store.enqueue(request(next++, 1, 1000)).catch((err: Error) => {
+        failed++
+        errors.add(err.message)
+      })
   }
   await Promise.all(Array.from({ length: concurrency }, worker))
   const stop = Date.now()
   const used = process.cpuUsage(cpu)
   await store.close()
-  return { messages, failed, start, end: stop, cpuMs: (used.user + used.system) / 1000 } satisfies ChildResult
+  return {
+    messages,
+    failed,
+    errors: [...errors],
+    start,
+    end: stop,
+    cpuMs: (used.user + used.system) / 1000,
+  } satisfies ChildResult
 }
 
 export async function run(o: {
@@ -84,6 +98,7 @@ export async function run(o: {
       concurrency: o.concurrency,
       fsync: o.fsync,
       failed: results.reduce((a, r) => a + r.failed, 0),
+      errors: [...new Set(results.flatMap((r) => r.errors))],
       perSec: Math.round(o.messages / (ms / 1000)),
       cpuMsPerMessage: Number((cpu / o.messages).toFixed(3)),
     }

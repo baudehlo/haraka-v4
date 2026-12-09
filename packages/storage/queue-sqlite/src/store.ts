@@ -79,6 +79,11 @@ const MAX_TIMER_MS = 2 ** 31 - 1
 const SAFE_ID = /^[A-Za-z0-9.-]+$/
 const SQLITE_BUSY = 5
 const BUSY_TIMEOUT_MS = 5000
+/**
+ * How long a write waits for the file's write lock before it fails. Waiting blocks nothing, and while other processes
+ * fsync the WAL (macOS: F_FULLFSYNC) a commit can hold the lock for 100-300 ms, so a process can lose it for seconds.
+ */
+const WRITE_LOCK_WAIT_MS = 30_000
 
 const queueError = (code: QueueErrorCode, message: string, cause?: unknown, temporary = false) =>
   new HarakaError<QueueErrorCode>(code, message, { cause, temporary })
@@ -494,14 +499,14 @@ export class SqliteQueueStore implements QueueStore {
    */
   async #begin(): Promise<void> {
     const db = this.#db as DatabaseSync
-    const end = Date.now() + BUSY_TIMEOUT_MS
+    const end = this.#clock.now() + WRITE_LOCK_WAIT_MS
     for (let wait = 1; ; wait = Math.min(wait * 2, 16)) {
       db.exec('PRAGMA busy_timeout = 0')
       try {
         db.exec('BEGIN IMMEDIATE')
         return
       } catch (err) {
-        if ((err as { errcode?: number }).errcode !== SQLITE_BUSY || Date.now() > end) throw err
+        if ((err as { errcode?: number }).errcode !== SQLITE_BUSY || this.#clock.now() > end) throw err
       } finally {
         db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
       }

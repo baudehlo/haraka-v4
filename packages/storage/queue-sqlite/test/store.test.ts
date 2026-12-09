@@ -550,15 +550,16 @@ test('a write rolled back whole takes the writes of its round with it; a failed 
     }
   }))
 
-test('a write gives up on a write lock held past the busy timeout', async () =>
+test('a write gives up on a write lock held for 30 s', async () =>
   withDir(async (dir) => {
-    const store = await open({ dir })
+    const clock = testClock()
+    const store = await open({ dir, clock })
     const release = holdWriteLock(dir)
     try {
-      await assert.rejects(store.enqueue(request({ rcpts: ['a@x.example'] })), {
-        code: 'QUEUE_IO',
-        message: /database is locked/,
-      })
+      const write = store.enqueue(request({ rcpts: ['a@x.example'] }))
+      await new Promise((r) => setTimeout(r, 50))
+      clock.advance(30_001)
+      await assert.rejects(write, { code: 'QUEUE_IO', message: /database is locked/ })
     } finally {
       release()
       await store.close()

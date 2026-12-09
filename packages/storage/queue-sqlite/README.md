@@ -11,7 +11,7 @@ server uses it when `queue.ini [main] store = sqlite`; the file queue stays the 
 - Every process of the server (`smtp.ini nodes > 0`) opens the same file. A lease is one `UPDATE … RETURNING` in a
   write transaction, which SQLite serialises across processes: every worker leases from every destination, with no
   partitioning and no file watch.
-- A process waits for the file's write lock on a timer (1 to 16 ms, up to 5 s), never in SQLite's busy handler,
+- A process waits for the file's write lock on a timer (1 to 16 ms, up to 30 s), never in SQLite's busy handler,
   which blocks the event loop (on macOS a second per try). The writes the process queues meanwhile (enqueues, leases,
   outcomes) run as one transaction once it has the lock, each in a savepoint, so one that fails undoes only itself.
 - Leases carry a token, an expiry and their holder (`pid@process start`). An expired lease ends as one `deferred` for
