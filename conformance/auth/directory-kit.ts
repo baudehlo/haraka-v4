@@ -169,6 +169,11 @@ export function directoryKit(name: string, target: KitTarget): void {
       const group = await admin().upsertPrincipal({ ...base, name: 'nogroup', kind: 'group' })
       assert.equal(group.account, null)
       assert.deepEqual(group.members, [])
+      // a list's account holds its archive (@haraka/lists)
+      const list = await admin().upsertPrincipal({ ...base, name: 'somelist', kind: 'list' })
+      assert.ok(list.account)
+      assert.equal((await admin().upsertPrincipal({ ...list, displayName: 'Some list' })).account, list.account)
+      await admin().deletePrincipal(list.id)
     })
 
     test('address resolution: exact, case, subaddress, alias, domain alias, catch-all, lists', async () => {

@@ -142,13 +142,19 @@ describe('web archive pages', () => {
 })
 
 describe('web archive access', () => {
-  it('is off unless the list has an archive mailbox and turned the web archive on', async () => {
-    // archiveAccess undefined: the default, so an existing list with an archive mailbox stays off the web
-    for (const s of [{ archiveAccess: undefined }, { archiveAccess: 'off' }, { archive: null }]) {
+  it('is off unless the list keeps an archive and turned the web archive on', async () => {
+    // archiveAccess undefined: the default, so a list keeping an archive stays off the web until asked
+    for (const s of [{ archiveAccess: undefined }, { archiveAccess: 'off' }, { archive: false }]) {
       const a = await setup(s)
       assert.equal((await a.get('/lists/team@example.com/archive/')).res.status, 404)
     }
+    const accountless = await archiveFixture({}, LIST)
+    closers.push(accountless.close)
+    assert.equal((await accountless.get('/lists/team@example.com/archive/')).res.status, 404)
     const a = await setup()
+    const empty = await a.get('/lists/team@example.com/archive/')
+    assert.equal(empty.res.status, 200)
+    assert.match(empty.text, /No posts yet/)
     assert.equal((await a.get('/lists/nobody@example.com/archive/')).res.status, 404)
     assert.equal((await a.get('/lists/%E0%A4%A/archive/')).res.status, 404)
     assert.equal(a.viewers.length, 0)

@@ -52,7 +52,7 @@ export interface SqlDirectoryOptions {
 
 const KINDS: readonly PrincipalKind[] = ['individual', 'group', 'list', 'shared', 'resource', 'domain', 'tenant']
 const ROLES: readonly PrincipalRole[] = ['operator', 'tenant-admin']
-const WITH_ACCOUNT: readonly PrincipalKind[] = ['individual', 'shared', 'resource']
+const WITH_ACCOUNT: readonly PrincipalKind[] = ['individual', 'shared', 'resource', 'list']
 const WITH_MEMBERS: readonly PrincipalKind[] = ['group', 'list']
 const DOMAIN_KINDS: readonly DomainInfo['kind'][] = ['local', 'relay', 'alias']
 /** A `last_used_at` write at most this often per credential, so a client polling every minute is not a write each. */

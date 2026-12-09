@@ -13,8 +13,9 @@ export interface MailingListSettings {
   readonly owners: readonly string[]
   readonly moderators: readonly string[]
   readonly subscription: 'open' | 'closed'
-  readonly archive: string | null
-  /** The web archive at `/lists/<address>/archive/`. */
+  /** Keep each post in the list's own mailbox. */
+  readonly archive: boolean
+  /** The web archive at `/lists/<address>/archive/`; unless off, members also read it in their mail clients. */
   readonly archiveAccess: 'public' | 'members' | 'off'
   readonly description: string
 }
@@ -60,7 +61,7 @@ export function settingsFromForm(f: Readonly<Record<string, string>>): Partial<M
     maxSize: Math.round(Number(f.maxSizeMb ?? '10') * 1024 * 1024),
     owners: addresses(f.owners),
     moderators: addresses(f.moderators),
-    archive: (f.archive ?? '').trim() || null,
+    archive: f.archive === 'on',
     archiveAccess: f.archiveAccess as MailingListSettings['archiveAccess'],
   }
 }

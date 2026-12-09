@@ -16,6 +16,7 @@ import {
   createListEngine,
   createRequestLimiter,
   ListStore,
+  listArchive,
   listsArchiveHandler,
   listsAdminHandler,
   listsPublicHandler,
@@ -24,7 +25,7 @@ import {
 import { dmarcPolicy } from '@haraka/mailauth'
 import { signMessage } from '@haraka/outbound'
 import { type Destination, type QueueItem, queueStoreRef } from '@haraka/queue'
-import { storeServiceRef } from '@haraka/store'
+import { sharingServiceRef, storeServiceRef } from '@haraka/store'
 import type { HarakaService, ServiceContext } from 'haraka'
 import { arcForwardSeal, dkimKeys } from './signing.ts'
 
@@ -113,6 +114,9 @@ export async function listsService(ctx: ServiceContext): Promise<HarakaService> 
       : { class: 'remote', domain: host, transport: 'smtp', relay: null }
   }
   const url = cfg.main.url ?? `https://${ctx.me}`
+  const mail = ctx.services.find(storeServiceRef)
+  const sharing = ctx.services.find(sharingServiceRef)
+  const archives = mail && sharing && listArchive({ mail, sharing, directory, ...(now && { now }) })
   const engine = createListEngine({
     store,
     directory,
@@ -151,6 +155,7 @@ export async function listsService(ctx: ServiceContext): Promise<HarakaService> 
         .join('')
     },
     ...(seal && { seal: (input) => seal.changed(input) }),
+    ...(archives && { archive: archives }),
     log,
     limiter,
     bounceLimit: cfg.main.bounce_limit,
@@ -158,7 +163,6 @@ export async function listsService(ctx: ServiceContext): Promise<HarakaService> 
     maxHeld: cfg.main.max_held,
     ...(now && { now }),
   })
-  const mail = ctx.services.find(storeServiceRef)
   const archive =
     mail &&
     listsArchiveHandler({
@@ -171,7 +175,15 @@ export async function listsService(ctx: ServiceContext): Promise<HarakaService> 
         return verified?.ok ? verified.principal.emails : null
       },
     })
-  const http = { engine, store, directory, limiter, url, ...(archive && { archive }) }
+  const http = {
+    engine,
+    store,
+    directory,
+    limiter,
+    url,
+    ...(archive && { archive }),
+    ...(archives && { listArchive: archives }),
+  }
   return {
     name: 'lists',
     http: [
