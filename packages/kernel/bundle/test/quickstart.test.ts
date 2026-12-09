@@ -35,6 +35,18 @@ let ca: string
 // the internet's DNS as the server sees it: empty, so mail to any remote domain bounces (NXDOMAIN, 5.1.2)
 const dns = zoneResolver({})
 
+async function boot() {
+  server = await createServer({
+    config: { dir: path.join(root, 'config') },
+    log: { sinks: [{ format: 'json', write: (r) => void (r.level === 'warn' && warnings.push(r.msg)) }] },
+    services: [
+      { ref: dnsServiceRef, impl: dns },
+      { ref: dnsAuthorityRef, impl: async () => ({ zone: 'example.test', negativeTtl: 900, dns }) },
+    ],
+  })
+  await server.listen()
+}
+
 before(async () => {
   result = await quickstart(
     { domain: 'Example.Test', dir: root, ports: 'ephemeral', ipv4: ['192.0.2.10'], password: 'admin-password-1' },
@@ -64,15 +76,7 @@ before(async () => {
     fs.writeFileSync(path.join(root, 'config', file), `[main]\nassets=${dir}\n`)
   }
   ca = fs.readFileSync(path.join(root, 'config', 'tls_cert.pem'), 'utf8')
-  server = await createServer({
-    config: { dir: path.join(root, 'config') },
-    log: { sinks: [{ format: 'json', write: (r) => void (r.level === 'warn' && warnings.push(r.msg)) }] },
-    services: [
-      { ref: dnsServiceRef, impl: dns },
-      { ref: dnsAuthorityRef, impl: async () => ({ zone: 'example.test', negativeTtl: 900, dns }) },
-    ],
-  })
-  await server.listen()
+  await boot()
 })
 after(async () => {
   await server?.close()
@@ -218,6 +222,86 @@ async function dkimResults(message: string, records: readonly DnsRecord[]): Prom
   const { results } = await dkimVerify(Buffer.from(message), { resolver })
   return results.map((x) => `${x.signingDomain} ${x.selector} ${x.status.result}`)
 }
+
+describe('a user the operator adds for a new domain', () => {
+  const ROLES = ['archive', 'drafts', 'inbox', 'junk', 'sent', 'trash']
+  const json = { authorization: adminBasic, 'content-type': 'application/json' }
+
+  /** The operator adds `login` (a new domain's address) over the directory API; the principal's account id. */
+  async function addUser(login: string): Promise<string> {
+    const domain = login.slice(login.indexOf('@') + 1)
+    assert.equal((await httpsGet(`/api/v1/directory/domains/${domain}`, json, '{}', 'PUT')).status, 200)
+    const created = await httpsGet(
+      '/api/v1/directory/principals',
+      json,
+      JSON.stringify({ name: login, emails: [login], password: 'first-login-password-1' }),
+    )
+    assert.equal(created.status, 201, created.body)
+    return JSON.parse(created.body).account
+  }
+
+  /** Webmail's sign-in: the session cookie and its CSRF token. */
+  async function webmailSignIn(login: string) {
+    const r = await httpsGet(
+      '/auth/login',
+      { 'content-type': 'application/json', origin: 'https://mail.example.test' },
+      JSON.stringify({ username: login, password: 'first-login-password-1' }),
+    )
+    assert.equal(r.status, 200, r.body)
+    const cookie = String((r.headers['set-cookie'] as string[])[0]).split(';')[0] as string
+    return { cookie, 'x-csrf-token': JSON.parse(r.body).csrfToken as string }
+  }
+
+  /** Webmail's first JMAP calls: the session, then Mailbox/get; the roles it lists. */
+  async function webmailRoles(headers: Record<string, string>): Promise<string[]> {
+    const session = await httpsGet('/.well-known/jmap', { cookie: headers.cookie as string })
+    assert.equal(session.status, 200, session.body)
+    const accountId = JSON.parse(session.body).primaryAccounts['urn:ietf:params:jmap:mail']
+    const r = await httpsGet(
+      '/jmap/api',
+      { ...headers, 'content-type': 'application/json' },
+      JSON.stringify({
+        using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'],
+        methodCalls: [['Mailbox/get', { accountId }, 'm']],
+      }),
+    )
+    assert.equal(r.status, 200, r.body)
+    const [[, got]] = JSON.parse(r.body).methodResponses
+    return got.list.map((m: { role: string }) => m.role).sort()
+  }
+
+  test('the account exists with the default mailboxes before anyone signs in', async () => {
+    const account = await addUser('new@harakamail.test')
+    const r = await httpsGet(`/api/v1/store/verify?account=${account}`, { authorization: adminBasic }, '')
+    assert.equal(r.status, 200, r.body)
+    assert.deepEqual(JSON.parse(r.body).mail, [])
+  })
+
+  test('webmail first: Mailbox/get lists every default mailbox, also after a restart', async () => {
+    await addUser('web@harakamail.test')
+    const headers = await webmailSignIn('web@harakamail.test')
+    assert.deepEqual(await webmailRoles(headers), ROLES)
+    await server.close()
+    await boot()
+    assert.deepEqual(await webmailRoles(headers), ROLES)
+  })
+
+  test('IMAP first: LIST shows every default mailbox', async () => {
+    await addUser('imap@harakamail.test')
+    const imap = await tlsClient(port('imaps'))
+    try {
+      await imap.until(/^\* OK.*\r\n/m)
+      imap.send('a LOGIN imap@harakamail.test first-login-password-1')
+      assert.match(await imap.until(/^a (OK|NO|BAD).*\r\n/m), /^a OK/m)
+      imap.send('l LIST "" "*" RETURN (SPECIAL-USE)')
+      const list = await imap.until(/^l (OK|NO|BAD).*\r\n/m)
+      for (const use of ['Archive', 'Drafts', 'Junk', 'Sent', 'Trash']) assert.match(list, new RegExp(`\\\\${use}\\)`))
+      assert.match(list, /^\* LIST \([^)]*\) "\/" INBOX\r$/m)
+    } finally {
+      imap.close()
+    }
+  })
+})
 
 describe('haraka quickstart', () => {
   test('writes the install, prints the records and the doctor', () => {

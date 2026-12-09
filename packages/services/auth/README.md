@@ -50,6 +50,7 @@ the directory interface live in `@haraka/sasl`, which this package re-exports.
   `/api/v1/bans/*` with operator, tenant and user scopes; every
   change is logged under `[admin]`. A tenant admin writes only its tenant's addresses (incl. `*@domain`), logins in
   address form and members. The directory refuses a login equal to another principal's address and the reverse.
+  `POST principals` creates the new principal's account in the store with the default mailboxes.
 - OAuth 2.1 authorization server for Haraka's own resources (the MCP endpoint): RFC 8414 metadata at
   `/.well-known/oauth-authorization-server`, `/oauth/authorize` (sign-in with the web session, consent page),
   `/oauth/token` (code with PKCE S256 only, refresh tokens rotated; a replayed code or refresh token ends the grant),

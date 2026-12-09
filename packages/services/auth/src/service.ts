@@ -51,7 +51,7 @@ import { createSaslService, type SaslServiceImpl } from '@haraka/sasl'
 import type { SaslMechanism } from '@haraka/sasl'
 import { authFailureSinkRef, directoryServiceRef, saslServiceRef } from '@haraka/sasl'
 import { AdminApi } from './web/admin.ts'
-import { sharingServiceRef } from '@haraka/store'
+import { sharingServiceRef, storeServiceRef } from '@haraka/store'
 import { operatorAuthRef } from 'haraka'
 import { type ClientInfo, MAX_BODY } from './web/http.ts'
 import { SessionStore } from './web/sessions.ts'
@@ -442,6 +442,7 @@ export async function createAuthService(ctx: AuthServiceContext, given: AuthServ
     log: ctx.log.child({ scope: 'admin', origin: 'auth' }),
     ...(ban ? { bans: ban } : {}),
     sharing: () => ctx.services.find(sharingServiceRef),
+    store: () => ctx.services.find(storeServiceRef),
   })
 
   const oauth = cfg.oauth.enabled
