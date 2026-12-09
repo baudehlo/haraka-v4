@@ -77,6 +77,8 @@ const SWEEP_GRACE_MS = 3_600_000
 const SWEEP_EVERY_MS = 6 * 3_600_000
 const MAX_TIMER_MS = 2 ** 31 - 1
 const SAFE_ID = /^[A-Za-z0-9.-]+$/
+const SQLITE_BUSY = 5
+const BUSY_TIMEOUT_MS = 5000
 
 const queueError = (code: QueueErrorCode, message: string, cause?: unknown, temporary = false) =>
   new HarakaError<QueueErrorCode>(code, message, { cause, temporary })
@@ -275,7 +277,7 @@ function latestUntil(rows: readonly ({ until: number | null } | undefined)[], no
 export function openQueueDb(file: string, fsync: boolean): DatabaseSync {
   const db = new DatabaseSync(file)
   // busy_timeout first: the workers of `nodes > 0` open the file together and race for the WAL switch
-  db.exec('PRAGMA busy_timeout = 5000')
+  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
   // NORMAL: a COMMIT only writes the WAL; the store fsyncs the WAL off the event loop before a call resolves
   retryBusy(() =>
     db.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = ${fsync ? 'NORMAL' : 'OFF'}; PRAGMA foreign_keys = ON`),
@@ -312,6 +314,13 @@ interface After {
 
 const after = (): After => ({ events: [], blobs: [], announce: new Set() })
 
+/** A write transaction's body, waiting for the next write round (`SqliteQueueStore.#tx`). */
+interface Write {
+  readonly fn: () => unknown
+  readonly resolve: (out: unknown) => void
+  readonly reject: (err: unknown) => void
+}
+
 /**
  * The SQLite queue store: the queue entries in one WAL file that every process of the server opens, the bodies in a
  * blob store. Nothing per item is held in memory, so a million deferred items cost disk, not worker RAM. A claim is
@@ -339,6 +348,8 @@ export class SqliteQueueStore implements QueueStore {
   #timerAt = Number.POSITIVE_INFINITY
   #sweep: Promise<void> | undefined
   #commits = 0
+  readonly #writes: Write[] = []
+  #writing: Promise<void> | undefined
   #closed = false
 
   constructor(options: SqliteQueueStoreOptions) {
@@ -363,7 +374,7 @@ export class SqliteQueueStore implements QueueStore {
       throw io(err)
     }
     if (this.#closed) return
-    const reclaimed = this.#reclaim()
+    const reclaimed = await this.#reclaim()
     const s = this.#s
     const counts = s.counts.get() as Record<string, number | null>
     this.#log.info(`opened ${this.#file}`, {
@@ -378,11 +389,11 @@ export class SqliteQueueStore implements QueueStore {
   }
 
   /** Leases of processes that are gone expire now: their attempts ended without them. */
-  #reclaim(): number {
+  async #reclaim(): Promise<number> {
     let n = 0
     const s = this.#stmts
     for (const { lease_holder } of s.holders.all() as { lease_holder: string }[]) {
-      if (holderGone(lease_holder)) n += Number(this.#tx(() => s.reclaim.run(lease_holder)).changes)
+      if (holderGone(lease_holder)) n += Number((await this.#tx(() => s.reclaim.run(lease_holder))).changes)
     }
     return n
   }
@@ -394,7 +405,7 @@ export class SqliteQueueStore implements QueueStore {
   async #maybeSweep(): Promise<void> {
     const now = this.#clock.now()
     const s = this.#stmts
-    const claimed = this.#tx(() => s.claimSweep.run(now, now - SWEEP_EVERY_MS).changes) > 0
+    const claimed = (await this.#tx(() => s.claimSweep.run(now, now - SWEEP_EVERY_MS).changes)) > 0
     if (!claimed) return
     try {
       const { removed, bytes } = await (this.#blobs as BlobStore).sweep(
@@ -412,18 +423,89 @@ export class SqliteQueueStore implements QueueStore {
     return this.#s as ReturnType<typeof prepare>
   }
 
-  /** A write transaction. `fn` runs synchronously, so no other call of this process interleaves. */
-  #tx<T>(fn: () => T): T {
+  /**
+   * A write transaction. `fn` runs synchronously, so no other call of this process interleaves; it joins this
+   * process's next write round, where every write waiting for the file's write lock runs in one transaction, each in
+   * its own savepoint (a write that throws undoes only itself).
+   */
+  #tx<T>(fn: () => T): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      this.#writes.push({ fn, resolve: resolve as (out: unknown) => void, reject })
+      this.#writing ??= new Promise<void>((r) => setImmediate(r)).then(() => this.#writeRounds())
+    })
+  }
+
+  async #writeRounds(): Promise<void> {
+    while (this.#writes.length) {
+      try {
+        await this.#begin()
+      } catch (err) {
+        for (const w of this.#writes.splice(0)) w.reject(err)
+        break
+      }
+      this.#round(this.#writes.splice(0))
+    }
+    this.#writing = undefined
+  }
+
+  /** Runs `round` in the open transaction and commits it. */
+  #round(round: readonly Write[]): void {
     const db = this.#db as DatabaseSync
-    try {
-      db.exec('BEGIN IMMEDIATE')
-      const out = fn()
-      db.exec('COMMIT')
-      this.#commits++
-      return out
-    } catch (err) {
-      if (db.isTransaction) db.exec('ROLLBACK')
-      throw err
+    const results: { ok: boolean; value: unknown }[] = []
+    let failed: { err: unknown } | null = null
+    for (const w of round) {
+      db.exec('SAVEPOINT w')
+      try {
+        results.push({ ok: true, value: w.fn() })
+        db.exec('RELEASE w')
+      } catch (err) {
+        results.push({ ok: false, value: err })
+        // SQLite rolled the whole transaction back (an I/O error, a full disk): the writes before this are gone too
+        if (!db.isTransaction) {
+          failed = { err }
+          break
+        }
+        db.exec('ROLLBACK TO w')
+        db.exec('RELEASE w')
+      }
+    }
+    if (!failed) {
+      try {
+        db.exec('COMMIT')
+        this.#commits++
+      } catch (err) {
+        if (db.isTransaction) db.exec('ROLLBACK')
+        failed = { err }
+      }
+    }
+    for (const [i, w] of round.entries()) {
+      const r = results[i]
+      if (r && !r.ok) w.reject(r.value)
+      else if (failed) w.reject(failed.err)
+      else w.resolve(r?.value)
+    }
+  }
+
+  /**
+   * Takes the file's write lock. SQLite's busy handler would wait for it with the event loop blocked (Node's SQLite on
+   * macOS sleeps a whole second per try), and while other processes keep the lock busy it can lose for seconds; here a
+   * busy lock is tried again after a short timer, so the process serves everything else meanwhile, and the writes
+   * queued in the wait share the transaction.
+   */
+  async #begin(): Promise<void> {
+    const db = this.#db as DatabaseSync
+    const end = Date.now() + BUSY_TIMEOUT_MS
+    for (let wait = 1; ; wait = Math.min(wait * 2, 16)) {
+      db.exec('PRAGMA busy_timeout = 0')
+      try {
+        db.exec('BEGIN IMMEDIATE')
+        return
+      } catch (err) {
+        if ((err as { errcode?: number }).errcode !== SQLITE_BUSY || Date.now() > end) throw err
+      } finally {
+        db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
+      }
+      await new Promise((r) => setTimeout(r, wait * (0.5 + Math.random())))
     }
   }
 
@@ -547,11 +629,11 @@ export class SqliteQueueStore implements QueueStore {
   }
 
   /** Expired leases become ready, each with one `deferred` for the lost attempt. True when more are left. */
-  #expire(now: number, a: After): boolean {
+  async #expire(now: number, a: After): Promise<boolean> {
     const s = this.#stmts
     const rows = s.expired.all(now, BATCH) as unknown as ItemRow[]
     if (rows.length === 0) return false
-    this.#tx(() => {
+    await this.#tx(() => {
       for (const row of rows) {
         const attempt = row.attempts + 1
         if (s.expire.run(now, attempt, row.seq, row.lease_token).changes === 0) continue
@@ -564,11 +646,11 @@ export class SqliteQueueStore implements QueueStore {
   }
 
   /** Waiting items now due become ready. True when more are left. */
-  #promote(now: number, a: After, destId?: number): boolean {
+  async #promote(now: number, a: After, destId?: number): Promise<boolean> {
     const s = this.#stmts
     let budget = BATCH
     const dests = destId === undefined ? (s.dueDests.all(now, BATCH) as { id: number }[]).map((r) => r.id) : [destId]
-    this.#tx(() => {
+    await this.#tx(() => {
       for (const id of dests) {
         if (budget <= 0) break
         const n = Number(s.promote.run(id, now, budget).changes)
@@ -580,17 +662,18 @@ export class SqliteQueueStore implements QueueStore {
   }
 
   /** Expiry, promotion and ended suspensions due now; true when a batch limit left work for the next tick. */
-  #due(now: number, a: After): boolean {
-    const more = this.#expire(now, a)
+  async #due(now: number, a: After): Promise<boolean> {
     const s = this.#stmts
-    const resumed = this.#tx(() => s.endSuspensions.all(now) as { class: string; domain: string }[])
+    const [expiring, resumed, groups, promoting] = await Promise.all([
+      this.#expire(now, a),
+      this.#tx(() => s.endSuspensions.all(now) as { class: string; domain: string }[]),
+      this.#tx(() => s.endGroupSuspensions.all(now) as { key: string; campaign: string | null; pool: string | null }[]),
+      this.#promote(now, a),
+    ])
     for (const r of resumed)
       for (const { id } of s.destsOf.all(r.class, r.domain) as { id: number }[]) a.announce.add(id)
-    const groups = this.#tx(
-      () => s.endGroupSuspensions.all(now) as { key: string; campaign: string | null; pool: string | null }[],
-    )
     for (const g of groups) for (const id of this.#groupDests(g)) a.announce.add(id)
-    return this.#promote(now, a) || more
+    return expiring || promoting
   }
 
   #armAt(at: number): void {
@@ -619,15 +702,16 @@ export class SqliteQueueStore implements QueueStore {
     this.#timerAt = Number.POSITIVE_INFINITY
     if (this.#closed) return Promise.resolve()
     const a = after()
-    let more = false
-    try {
-      more = this.#due(this.#clock.now(), a)
-      this.#armAt(more ? this.#clock.now() : this.#nextDue())
-    } catch (err) {
-      this.#log.error('queue wake failed', err as Error)
-      this.#armAt(this.#clock.now() + 1000)
-    }
-    const p = this.#settle(a).catch((err: unknown) => this.#log.error('queue wake failed', err as Error))
+    const p = (async () => {
+      try {
+        const more = await this.#due(this.#clock.now(), a)
+        this.#armAt(more ? this.#clock.now() : this.#nextDue())
+      } catch (err) {
+        this.#log.error('queue wake failed', err as Error)
+        this.#armAt(this.#clock.now() + 1000)
+      }
+      await this.#settle(a)
+    })().catch((err: unknown) => this.#log.error('queue wake failed', err as Error))
     this.#inflight.add(p)
     void p.finally(() => this.#inflight.delete(p))
     return p
@@ -693,7 +777,7 @@ export class SqliteQueueStore implements QueueStore {
       const destIds: number[] = []
       try {
         signal?.throwIfAborted()
-        this.#tx(() => {
+        await this.#tx(() => {
           s.insertBody.run(body.id, groups.size)
           let k = 0
           for (const g of groups.values()) {
@@ -760,14 +844,16 @@ export class SqliteQueueStore implements QueueStore {
       const now = this.#clock.now()
       const a = after()
       const s = this.#stmts
-      this.#expire(now, a)
+      await this.#expire(now, a)
       const dest = s.destByKey.get(destKey(destination)) as { id: number; wait_next: number | null } | undefined
       const leases: Lease[] = []
       if (dest && limit > 0 && this.#suspendedUntil(destination, now) === undefined) {
-        if (dest.wait_next !== null && dest.wait_next <= now) this.#promote(now, a, dest.id)
+        if (dest.wait_next !== null && dest.wait_next <= now) await this.#promote(now, a, dest.id)
         const expiresAt = now + leaseMs
         const token = randomBytes(9).toString('base64url')
-        const rows = this.#tx(() => s.lease.all(token, expiresAt, HOLDER, dest.id, limit)) as unknown as ItemRow[]
+        const rows = (await this.#tx(() =>
+          s.lease.all(token, expiresAt, HOLDER, dest.id, limit),
+        )) as unknown as ItemRow[]
         for (const row of rows) {
           const item = decodeItem(row)
           leases.push({ item, token: row.lease_token as string, expiresAt })
@@ -788,7 +874,7 @@ export class SqliteQueueStore implements QueueStore {
     return this.#call(signal, async () => {
       const now = this.#clock.now()
       const a = after()
-      if (this.#due(now, a)) this.#armAt(now)
+      if (await this.#due(now, a)) this.#armAt(now)
       await this.#settle(a)
       const out: { destination: Destination; count: number; nextAt: number }[] = []
       const rows = this.#stmts.readyDests.all(now) as {
@@ -870,7 +956,7 @@ export class SqliteQueueStore implements QueueStore {
       const at = nextAttemptAt ?? now
       let remaining = false
       let final: QueueItem | undefined
-      this.#tx(() => {
+      await this.#tx(() => {
         const row = s.held.get(lease.item.id, lease.token) as ItemRow | undefined
         if (!row) throw this.#lost(lease)
         const held = decodeItem(row)
@@ -967,7 +1053,7 @@ export class SqliteQueueStore implements QueueStore {
   release(lease: Lease): Promise<void> {
     return this.#call(undefined, async () => {
       const s = this.#stmts
-      const destId = this.#tx(() => {
+      const destId = await this.#tx(() => {
         const row = s.held.get(lease.item.id, lease.token) as ItemRow | undefined
         if (!row) throw this.#lost(lease)
         s.release.run(row.seq)
@@ -982,7 +1068,7 @@ export class SqliteQueueStore implements QueueStore {
     return this.#call(signal, async () => {
       const s = this.#stmts
       const a = after()
-      this.#tx(() => {
+      await this.#tx(() => {
         const row = s.itemById.get(id) as ItemRow | undefined
         if (!row) throw queueError('QUEUE_NOT_FOUND', `queue item ${id} not found`)
         if (row.state === QUARANTINED) return
@@ -1038,7 +1124,7 @@ export class SqliteQueueStore implements QueueStore {
       const now = this.#clock.now()
       const { where, params } = filterSql(filter, now, this.#destIdsOf(filter))
       const quarantined = filter.state === 'quarantined' ? `OR i.state = ${QUARANTINED}` : ''
-      const rows = this.#tx(() =>
+      const rows = (await this.#tx(() =>
         (this.#db as DatabaseSync)
           .prepare(
             `UPDATE items SET state = ${READY}, next_at = ?, data = json_remove(data, '$.quarantined')
@@ -1047,7 +1133,7 @@ export class SqliteQueueStore implements QueueStore {
              RETURNING id, dest_id`,
           )
           .all(now, ...params, now),
-      ) as { id: string; dest_id: number }[]
+      )) as { id: string; dest_id: number }[]
       for (const r of rows) this.#log.child({ queue_id: r.id as QueueId }).info('retry now')
       this.#announce(new Set(rows.map((r) => r.dest_id)))
       return rows.length
@@ -1058,7 +1144,7 @@ export class SqliteQueueStore implements QueueStore {
     return this.#call(signal, async () => {
       const s = this.#stmts
       const a = after()
-      const removed = this.#tx(() => {
+      const removed = await this.#tx(() => {
         const row = s.itemById.get(id) as ItemRow | undefined
         if (!row) return false
         const item = decodeItem(row)
@@ -1083,7 +1169,9 @@ export class SqliteQueueStore implements QueueStore {
       let dests: () => number[]
       if ('class' in target) {
         const domain = target.domain.toLowerCase()
-        this.#tx(() => (resume ? s.unsuspend.run(target.class, domain) : s.suspend.run(target.class, domain, until)))
+        await this.#tx(() =>
+          resume ? s.unsuspend.run(target.class, domain) : s.suspend.run(target.class, domain, until),
+        )
         dests = () => (s.destsOf.all(target.class, domain) as { id: number }[]).map((r) => r.id)
       } else {
         const group = {
@@ -1091,7 +1179,9 @@ export class SqliteQueueStore implements QueueStore {
           campaign: 'campaign' in target ? target.campaign : null,
           pool: 'pool' in target ? target.pool : null,
         }
-        this.#tx(() => (resume ? s.unsuspendGroup.run(k) : s.suspendGroup.run(k, group.campaign, group.pool, until)))
+        await this.#tx(() =>
+          resume ? s.unsuspendGroup.run(k) : s.suspendGroup.run(k, group.campaign, group.pool, until),
+        )
         dests = () => this.#groupDests(group)
       }
       this.#log.info(resume ? `resumed ${k}` : `suspended ${k} until ${until ?? 'resumed'}`)
@@ -1162,7 +1252,7 @@ export class SqliteQueueStore implements QueueStore {
       const moved: { id: string; dest: number }[] = []
       // a batch per transaction, so a large move does not hold the write lock for long
       for (let k = 0; k < seqs.length; k += BATCH) {
-        this.#tx(() => {
+        await this.#tx(() => {
           const ids = new Map<number, number | null>()
           for (const { seq } of seqs.slice(k, k + BATCH)) {
             // re-read in the transaction: another process may have leased or moved it since the select
@@ -1194,7 +1284,7 @@ export class SqliteQueueStore implements QueueStore {
     return this.#call(signal, async () => {
       const now = this.#clock.now()
       const a = after()
-      if (this.#due(now, a)) this.#armAt(now)
+      if (await this.#due(now, a)) this.#armAt(now)
       await this.#settle(a)
       const rows = this.#stmts.statsByClass.all() as {
         class: TrafficClass

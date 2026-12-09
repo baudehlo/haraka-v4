@@ -34,7 +34,7 @@ const address = (a: string): Address => {
 const destination = (domain: string): Destination => ({ class: 'remote', domain, transport: 'smtp', relay: null })
 export const domainOf = (i: number) => `d${i}.bench.test`
 
-function request(n: number, rcpts: number, domains: number, holdUntil?: number): EnqueueRequest {
+export function request(n: number, rcpts: number, domains: number, holdUntil?: number): EnqueueRequest {
   return {
     traceId: '0af7651916cd43dd8448eb211c80319c' as TraceId,
     tenant: null,

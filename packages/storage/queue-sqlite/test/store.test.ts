@@ -479,3 +479,88 @@ test('after one lease expires, the timer is armed for the next one even with not
       await store.close()
     }
   }))
+
+/** Holds the file's write lock from another connection until the returned function is called. */
+function holdWriteLock(dir: string): () => void {
+  const db = new DatabaseSync(path.join(dir, 'queue.sqlite'))
+  db.exec('BEGIN IMMEDIATE')
+  return () => {
+    db.exec('COMMIT')
+    db.close()
+  }
+}
+
+test("a write waits for another process's write lock with the event loop running; a write that fails undoes only itself", async () =>
+  withDir(async (dir) => {
+    const store = await open({ dir })
+    try {
+      const release = holdWriteLock(dir)
+      let ticks = 0
+      const timer = setInterval(() => ticks++, 5)
+      const writes = Promise.allSettled([
+        store.enqueue(request({ rcpts: ['a@x.example'] })),
+        store.quarantine('nope' as QueueId, 'test'),
+        store.enqueue(request({ rcpts: ['b@x.example'] })),
+      ])
+      await new Promise((r) => setTimeout(r, 200))
+      clearInterval(timer)
+      release()
+      assert.ok(ticks >= 10, `the event loop ran ${ticks} ticks in 200 ms`)
+      const [a, missing, b] = await writes
+      assert.equal(a.status, 'fulfilled')
+      assert.equal(b.status, 'fulfilled')
+      assert.equal((missing as PromiseRejectedResult).reason.code, 'QUEUE_NOT_FOUND')
+      assert.equal((await store.stats()).items, 2)
+    } finally {
+      await store.close()
+    }
+  }))
+
+test('a write rolled back whole takes the writes of its round with it; a failed commit fails its round', async () =>
+  withDir(async (dir) => {
+    const store = await open({ dir })
+    try {
+      sql(
+        dir,
+        `CREATE TRIGGER doomed BEFORE INSERT ON items WHEN NEW.tenant = 'doomed' BEGIN SELECT RAISE(ROLLBACK, 'disk full'); END`,
+      )
+      let release = holdWriteLock(dir)
+      const round = Promise.allSettled([
+        store.enqueue(request({ rcpts: ['a@x.example'] })),
+        store.enqueue(request({ rcpts: ['b@x.example'], tenant: 'doomed' })),
+      ])
+      await new Promise((r) => setTimeout(r, 50))
+      release()
+      for (const r of await round) assert.match((r as PromiseRejectedResult).reason.message, /disk full/)
+      sql(dir, 'DROP TRIGGER doomed')
+      // a deferred foreign key is checked at COMMIT
+      sql(dir, 'CREATE TABLE parent (id INTEGER PRIMARY KEY)')
+      sql(dir, 'CREATE TABLE child (pid INTEGER REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED)')
+      sql(dir, 'CREATE TRIGGER orphan AFTER INSERT ON items BEGIN INSERT INTO child VALUES (1); END')
+      release = holdWriteLock(dir)
+      const refused = Promise.allSettled([store.enqueue(request({ rcpts: ['c@x.example'] }))])
+      await new Promise((r) => setTimeout(r, 50))
+      release()
+      assert.match(((await refused)[0] as PromiseRejectedResult).reason.message, /FOREIGN KEY/)
+      sql(dir, 'DROP TRIGGER orphan')
+      await store.enqueue(request({ rcpts: ['d@x.example'] }))
+      assert.equal((await store.stats()).items, 1)
+    } finally {
+      await store.close()
+    }
+  }))
+
+test('a write gives up on a write lock held past the busy timeout', async () =>
+  withDir(async (dir) => {
+    const store = await open({ dir })
+    const release = holdWriteLock(dir)
+    try {
+      await assert.rejects(store.enqueue(request({ rcpts: ['a@x.example'] })), {
+        code: 'QUEUE_IO',
+        message: /database is locked/,
+      })
+    } finally {
+      release()
+      await store.close()
+    }
+  }))
