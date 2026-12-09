@@ -119,6 +119,7 @@ describe('shaping rules: layers', () => {
     assert.deepEqual(m.sources, { a: { ehlo: 'a.test' } })
     assert.deepEqual(m.pool_selection, {
       header: 'X-Pool',
+      campaigns: {},
       tenants: { t: 'p', u: 'p' },
       sender_domains: {},
       domains: {},
@@ -165,7 +166,7 @@ describe('shaping rules: layers', () => {
       () => compileShaping([v({ pool_selection: { default: 'x' } })]),
       /pool_selection.default: no pool 'x'/,
     )
-    for (const k of ['tenants', 'sender_domains', 'domains'])
+    for (const k of ['campaigns', 'tenants', 'sender_domains', 'domains'])
       assert.throws(() => compileShaping([v({ pool_selection: { [k]: { t: 'x' } } })]), new RegExp(`${k}.t: no pool`))
   })
 

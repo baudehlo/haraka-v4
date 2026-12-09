@@ -154,6 +154,12 @@ export interface OutboundHooks {
   /** NEW: computes the per-message TLS policy for this attempt. */
   tls_policy: TransformSpec<DeliveryContext, TlsPolicy>
   /**
+   * NEW: names the egress pool of this attempt (traffic shaping on). The value passed in is the default choice: the
+   * item's bound pool, else outbound's `pool_selection` by tenant, campaign, sender and recipient domain. A pool the
+   * shaping rules do not define keeps the default.
+   */
+  select_egress: TransformSpec<DeliveryContext, string>
+  /**
    * v3 deleted the mail on anything but CONT/DENYSOFT (01 §10 C2). Native: `discard` must be explicit; `tempfail` with
    * `retryAfter` replaces the retry delay (v3 DENYSOFT <seconds>); any other return keeps the deferral.
    */

@@ -20,7 +20,8 @@ keeps moving. The server uses it when `queue.ini [main] store = postgres`; the f
   commits. `fsync = false` sets `synchronous_commit = off` and skips body fsyncs.
 - Batching: promotion of due items and expiry of leases change at most 5000 rows per transaction; an enqueue writes all
   its items and its body row in one transaction.
-- `suspend`, `retryNow`, `list`, `get`, `remove`, `quarantine` and `stats` for the admin API.
+- `suspend` (a domain, a campaign or a pool), `rebind`, `bounceMatching`, `retryNow`, `list`, `get`, `remove`,
+  `quarantine` and `stats` for the admin API.
 
 ## Hints
 
@@ -61,7 +62,10 @@ All tables live in one schema (`haraka_queue` by default), created and migrated 
 - `dests`: one row per destination key (the whole `Destination` as JSON); never pruned, so every process caches ids.
 - `bodies`: how many items share a body blob (the items one enqueue splits per destination). The blob is deleted after
   the last of them is gone. Each blob starts with 16 random bytes, so no two enqueues share one; `body()` skips them.
-- `suspended`, `meta` (the body sweep's claim), `schema_version`.
+- `dests.campaign` and `dests.pool` (schema 2): the campaign and pool filters match `dests` rows, as the domain
+  filter does. `rebind` and `bounceMatching` move items to another `dests` row.
+- `suspended` (per class and domain), `suspended_groups` (per campaign or pool, `suspendKey`), `meta` (the body
+  sweep's claim), `schema_version`.
 
 ## YugabyteDB
 

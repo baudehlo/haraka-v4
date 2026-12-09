@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
-import type { Cancellable, Logger } from '@haraka/core'
-import type { MxHost, OutboundTransport, QueueItem, TlsPolicy } from '@haraka/queue'
+import { type Cancellable, definePluginFor, type Logger } from '@haraka/core'
+import type { MxHost, OutboundHooks, OutboundTransport, QueueItem, TlsPolicy } from '@haraka/queue'
 import { waitFor } from '@haraka/testing'
 import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
 import { MemoryShapingCoordinator } from '../src/index.ts'
@@ -114,6 +114,39 @@ describe('outbound with traffic shaping', () => {
     await h.close()
     const ehlo = s.commands.filter((c) => / EHLO /.test(c)).map((c) => c.split(' ')[2])
     assert.deepEqual(ehlo.toSorted(), ['a.out.test', 'out.test'])
+  })
+
+  it('select_egress picks the pool; a bound pool is the default it sees, and an undefined name keeps the default', async () => {
+    const t = slow(0)
+    const seen: string[] = []
+    const picker = definePluginFor<OutboundHooks>()({
+      name: 'picker',
+      hooks: {
+        select_egress: (ctx, pool) => {
+          seen.push(pool)
+          const campaign = ctx.delivery.item.destination.campaign
+          return campaign === 'vip-me' ? 'vip' : campaign === 'typo' ? 'nosuch' : pool
+        },
+      },
+    })
+    const h = harness({
+      zone,
+      transports: [t],
+      plugins: [picker],
+      shaping: {
+        sources: { a: { address: '192.0.2.1' }, vip: { address: '192.0.2.9' } },
+        pools: { default: ['a'], vip: ['vip'] },
+      },
+    })
+    await enqueue(h.store, { to: ['u@d1.test'], campaign: 'vip-me', destination: toSlow })
+    await enqueue(h.store, { to: ['u@d2.test'], campaign: 'typo', destination: toSlow })
+    await enqueue(h.store, { to: ['u@d3.test'], pool: 'vip', destination: toSlow })
+    h.runner.start()
+    await waitFor(() => h.store.size === 0, 'all delivered')
+    await h.close()
+    assert.deepEqual(t.binds.toSorted(), ['192.0.2.1', '192.0.2.9', '192.0.2.9'])
+    assert.deepEqual(seen.toSorted(), ['default', 'default', 'vip'])
+    assert.ok(h.kit.lines.some((l) => /select_egress named pool 'nosuch'/.test(l)))
   })
 
   it("routes an authenticated sender's pool header and removes the header", async () => {

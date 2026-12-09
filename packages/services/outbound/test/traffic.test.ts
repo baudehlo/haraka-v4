@@ -23,6 +23,7 @@ const item = (o: { tenant?: string } = {}) =>
     tenant: o.tenant ?? null,
     mailFrom: envelopeAddress('a@src.test'),
     destination: { class: 'remote', domain: 'x.test', transport: 'smtp', relay: null },
+    notes: {},
     origin: { session: null, txn: null, remoteIp: null, auth: null },
   }) as unknown as QueueItem
 

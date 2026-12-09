@@ -25,6 +25,8 @@ const event = (n: number): DeliveryEvent => ({
   destination: { domain: 'example.net', class: 'remote', mx: 'mx', ip: null, site: null },
   source: null,
   lane: null,
+  campaign: null,
+  pool: null,
   reply: { code: 250, enhanced: '2.0.0', text: 'ok' },
 })
 const batch = (...ns: number[]): EventBatch => {

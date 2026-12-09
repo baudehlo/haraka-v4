@@ -6,8 +6,18 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { type Cancellable, type Clock, createLogger, HarakaError, type Logger, type QueueId } from '@haraka/core'
-import type { Destination, EnqueueRequest, QueueItem, QueueRecipient, TrafficClass } from './item.ts'
-import type { QueueState } from './store.ts'
+import {
+  bounceDestination,
+  checkBounceReason,
+  type Destination,
+  type EnqueueRequest,
+  type QueueItem,
+  type QueueRecipient,
+  queuedDestination,
+  type TrafficClass,
+  withPool,
+} from './item.ts'
+import { type QueueState, type SuspendTarget, suspendKey, suspendKeysOf } from './store.ts'
 import type { AttemptEnd } from './outbound.ts'
 import { queuedEvents } from './events.ts'
 import {
@@ -99,8 +109,7 @@ const codeOf = (err: unknown) => (err as NodeJS.ErrnoException).code
 const ignore = () => {}
 const systemClock: Clock = { now: () => Date.now(), monotonic: () => performance.now() }
 const destKey = (d: Destination) =>
-  `${d.class}|${d.domain.toLowerCase()}|${d.transport}|${d.relay ? `${d.relay.host}:${d.relay.port}` : ''}|${d.lane ?? ''}|${d.laneKey ?? ''}`
-const suspendKey = (d: Pick<Destination, 'class' | 'domain'>) => `${d.class}|${d.domain.toLowerCase()}`
+  `${d.class}|${d.domain.toLowerCase()}|${d.transport}|${d.relay ? `${d.relay.host}:${d.relay.port}` : ''}|${d.lane ?? ''}|${d.laneKey ?? ''}|${d.tenant ?? ''}|${d.campaign ?? ''}|${d.pool ?? ''}`
 const pendingRcpt = (r: QueueRecipient) => r.status === 'pending' || r.status === 'deferred'
 const token = () => randomBytes(9).toString('base64url').replace(/[_-]/g, 'x')
 const escapeHost = (host: string) => host.replace(/\\/g, '\\057').replace(/:/g, '\\072').replace(/_/g, '\\137')
@@ -655,9 +664,14 @@ export class FsQueueStore implements QueueStore {
   #suspendedUntil(d: Destination, now: number): number | null | undefined {
     // called per queued item by #wake: skip building the key when nothing is suspended (the usual case)
     if (this.#suspended.size === 0) return undefined
-    const until = this.#suspended.get(suspendKey(d))
-    if (until === undefined || (until !== null && until <= now)) return undefined
-    return until
+    let latest: number | null | undefined
+    for (const key of suspendKeysOf(d)) {
+      const until = this.#suspended.get(key)
+      if (until === undefined || (until !== null && until <= now)) continue
+      if (until === null) return null
+      latest = Math.max(latest ?? until, until)
+    }
+    return latest
   }
 
   #nameOf(e: Entry, patch: Patch): string {
@@ -726,6 +740,23 @@ export class FsQueueStore implements QueueStore {
 
   #live(s: Slot): boolean {
     return s.seq === s.e.seq && s.e.state === 'R' && this.#entries.get(s.e.item.id) === s.e
+  }
+
+  /** Moves `e` from the destination set of key `before` to that of its item's destination now. */
+  #rekey(e: Entry, before: string): void {
+    const old = this.#byDest.get(before)
+    old?.delete(e)
+    if (old?.size === 0) {
+      this.#byDest.delete(before)
+      this.#leaseIndex.delete(before)
+    }
+    const k = destKey(e.item.destination)
+    let set = this.#byDest.get(k)
+    if (set === undefined) {
+      set = new Set()
+      this.#byDest.set(k, set)
+    }
+    set.add(e)
   }
 
   #remove(id: QueueId): void {
@@ -860,8 +891,11 @@ export class FsQueueStore implements QueueStore {
       if (this.#watching) this.#mine.add(final)
       await fsp.rename(path.join(this.#dir, tmp), path.join(this.#dir, final))
       const claim = e.file
-      this.#apply(e, final, { fmt: 4, rev: e.rev + 1, expires: 0, token: '-', ...patch })
+      // the destination is the lease index key: a new one (rebind, bounce) moves the entry before it is indexed again
+      const before = destKey(e.item.destination)
       e.item = item
+      if (destKey(item.destination) !== before) this.#rekey(e, before)
+      this.#apply(e, final, { fmt: 4, rev: e.rev + 1, expires: 0, token: '-', ...patch })
       e.bodyOffset = header.length
       await this.#unlinkQuiet(claim)
       await this.#syncDir()
@@ -1017,7 +1051,7 @@ export class FsQueueStore implements QueueStore {
     await this.#ready(signal)
     const groups = new Map<string, { destination: Destination; rcpts: QueueRecipient[] }>()
     for (const r of req.rcpts) {
-      const destination = { ...r.destination, domain: r.destination.domain.toLowerCase() }
+      const destination = queuedDestination({ ...r.destination, domain: r.destination.domain.toLowerCase() }, req)
       const k = destKey(destination)
       const g = groups.get(k) ?? { destination, rcpts: [] }
       groups.set(k, g)
@@ -1471,6 +1505,8 @@ export class FsQueueStore implements QueueStore {
     }
     if (f.state !== undefined && this.#stateOf(e, now) !== f.state) return false
     if (f.olderThan !== undefined && i.queuedAt >= f.olderThan) return false
+    if (f.campaign !== undefined && i.destination.campaign !== f.campaign) return false
+    if (f.pool !== undefined && i.destination.pool !== f.pool) return false
     return true
   }
 
@@ -1527,6 +1563,56 @@ export class FsQueueStore implements QueueStore {
     return count
   }
 
+  rebind(filter: QueueFilter, pool: string | null, signal?: Cancellable): Promise<number> {
+    return this.#move(filter, (d) => withPool(d, pool), false, 'rebound', signal)
+  }
+
+  async bounceMatching(filter: QueueFilter, reason: string, signal?: Cancellable): Promise<number> {
+    checkBounceReason(reason)
+    return this.#move(filter, (d) => bounceDestination(d, reason), true, 'bounced by an operator', signal)
+  }
+
+  /** Rewrites the matching queued items, neither leased nor quarantined, with destination `to(old)`; `due`: ready now. */
+  async #move(
+    filter: QueueFilter,
+    to: (d: Destination) => Destination,
+    due: boolean,
+    what: string,
+    signal?: Cancellable,
+  ): Promise<number> {
+    await this.#ready(signal)
+    await this.#scan(true)
+    const now = this.#clock.now()
+    const targets = [...this.#entries.values()].filter((e) => e.state === 'R' && this.#matches(e, filter, now))
+    let count = 0
+    for (const t of targets) {
+      signal?.throwIfAborted()
+      await this.#withId(t.item.id, async () => {
+        const e = this.#entries.get(t.item.id)
+        if (e !== t || e.state !== 'R') return
+        const destination = to(e.item.destination)
+        if (!due && destKey(destination) === destKey(e.item.destination)) return
+        const patch: Patch = due ? { state: 'R', nextAttempt: Math.min(e.next, now) } : { state: 'R' }
+        try {
+          await this.#claimed(
+            e,
+            () => queueError('QUEUE_NOT_FOUND', 'claimed elsewhere'),
+            () => this.#rewrite(e, { ...e.item, destination }, patch),
+          )
+        } catch (err) {
+          // another process leased the item between the scan and the claim: it is no longer a queued match
+          /* node:coverage ignore next 2 */
+          if ((err as HarakaError).code === 'QUEUE_NOT_FOUND') return
+          throw err
+        }
+        count++
+        this.#itemLog(e).info(what, { pool: destination.pool ?? null })
+      })
+    }
+    this.#announce(targets)
+    return count
+  }
+
   async remove(id: QueueId, signal?: Cancellable): Promise<boolean> {
     await this.#ready(signal)
     if (!this.#entries.has(id) || !this.#owns(id)) await this.#scan(true)
@@ -1545,10 +1631,10 @@ export class FsQueueStore implements QueueStore {
   }
 
   /** `until` null suspends until resumed; a time not in the future resumes. Shared with other processes by a file. */
-  async suspend(destination: Pick<Destination, 'class' | 'domain'>, until: number | null): Promise<void> {
+  async suspend(target: SuspendTarget, until: number | null): Promise<void> {
     await this.#ready(undefined)
     await this.#loadSuspended()
-    const k = suspendKey(destination)
+    const k = suspendKey(target)
     const resume = until !== null && until <= this.#clock.now()
     const written = new Map(this.#suspended)
     if (resume) written.delete(k)

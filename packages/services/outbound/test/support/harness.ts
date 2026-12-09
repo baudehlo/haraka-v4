@@ -160,6 +160,8 @@ export interface Mail {
   readonly destination?: Partial<Destination>
   readonly txn?: string
   readonly tenant?: string
+  readonly campaign?: string
+  readonly pool?: string
   readonly notes?: QueueItem['notes']
   /** Set for mail received over SMTP; null (the default) for mail made here. */
   readonly remoteIp?: string
@@ -175,6 +177,8 @@ export async function enqueue(store: ReturnType<typeof memoryQueue>, mail: Mail)
   return store.enqueue({
     traceId: 'trace-1' as TraceId,
     tenant: (mail.tenant ?? null) as QueueItem['tenant'],
+    ...(mail.campaign && { campaign: mail.campaign }),
+    ...(mail.pool && { pool: mail.pool }),
     mailFrom: envelopeAddress(mail.from ?? 'a@src.test'),
     mailParams: mail.mailParams ?? {},
     rcpts: mail.to.map((to) => {

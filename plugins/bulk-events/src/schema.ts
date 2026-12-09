@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { DeliveryEvent, DeliveryEventType, Reply } from '@haraka/core'
 import type { DsnChannels, OutboundChannels, RecipientsEnded } from '@haraka/outbound'
-import type { QueueChannels, QueueItem } from '@haraka/queue'
+import { campaignOf, poolOf, type QueueChannels, type QueueItem } from '@haraka/queue'
 import type { FblChannels } from '@haraka/suppression'
 
 /**
@@ -43,6 +43,8 @@ function base(item: QueueItem, messageId: string | null, now: number) {
     tenant: item.tenant,
     sender: item.mailFrom.address,
     lane: item.destination.lane ?? null,
+    campaign: campaignOf(item),
+    pool: poolOf(item),
   }
 }
 
@@ -95,6 +97,7 @@ export function endedEvents(
     attempt: m.attempt,
     destination: destination(m.item, r.host, r.host === null ? null : m.ip, m.site),
     source: m.source,
+    pool: m.pool ?? poolOf(m.item),
     reply: replyOf(r.reply),
     ...(m.nextAttemptAt === undefined ? {} : { nextAttempt: iso(m.nextAttemptAt) }),
   }))
@@ -148,6 +151,8 @@ export function fblEvents(m: FblChannels['haraka:fbl:report'], now: number): Del
     },
     source: null,
     lane: null,
+    campaign: null,
+    pool: null,
     reply: null,
     fbl: {
       feedbackType: r.feedbackType,

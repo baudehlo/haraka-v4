@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import { HarakaError, type QueueId } from '@haraka/core'
-import type {
-  Destination,
-  Lease,
-  QueueFilter,
-  QueueItem,
-  QueueRecipient,
-  QueueState,
-  QueueStats,
-  QueueStore,
-  TrafficClass,
+import {
+  type Destination,
+  type Lease,
+  type QueueFilter,
+  type QueueItem,
+  type QueueRecipient,
+  type QueueState,
+  type QueueStats,
+  type QueueStore,
+  suspendKey,
+  suspendKeysOf,
+  type TrafficClass,
 } from '@haraka/queue'
 
 const destKey = (d: Pick<Destination, 'class' | 'domain'>) => `${d.class}|${d.domain}`
@@ -53,10 +55,11 @@ export function memoryQueue(opts: { now?: () => number } = {}): MemoryQueue {
   const held = (e: Entry, lease: Lease) => {
     if (e.lease?.token !== lease.token) throw new HarakaError('QUEUE_LEASE_LOST', `lease on ${e.item.id} lost`)
   }
-  const isSuspended = (d: Destination) => {
-    const until = suspended.get(destKey(d))
-    return until !== undefined && (until === null || until > now())
-  }
+  const isSuspended = (d: Destination) =>
+    suspendKeysOf(d).some((k) => {
+      const until = suspended.get(k)
+      return until !== undefined && (until === null || until > now())
+    })
   /** Contract 3: a lease past its expiry ends that attempt as deferred, once. */
   const expire = (e: Entry) => {
     if (!e.lease || e.lease.expiresAt > now()) return
@@ -210,8 +213,14 @@ export function memoryQueue(opts: { now?: () => number } = {}): MemoryQueue {
     async remove(id) {
       return entries.delete(id)
     },
-    async suspend(destination, until) {
-      suspended.set(destKey(destination), until)
+    async suspend(target, until) {
+      suspended.set(suspendKey(target), until)
+    },
+    async rebind() {
+      throw new Error('rebind: not used by the delivery step')
+    },
+    async bounceMatching() {
+      throw new Error('bounceMatching: not used by the delivery step')
     },
     async stats(): Promise<QueueStats> {
       const byClass = new Map<TrafficClass, number>()
