@@ -1,23 +1,26 @@
 # Upgrading Haraka v4
 
-Move an install to a newer v4 release: back up, install, check the config, restart. Schema changes apply themselves at
-start; going back needs the backup.
+Move an install to a newer v4 release: back up, check the config with the new release, install, restart. Schema
+changes apply themselves at start; going back needs the backup.
 
 ## One server
 
 ```sh
 haraka-suite --version
+sudo -u haraka npx --yes haraka-suite@<version> config check -c /srv/haraka
 sudo npm i -g haraka-suite@<version>
-sudo -u haraka haraka-suite config check -c /srv/haraka
 sudo systemctl restart haraka
 ```
 
 1. Read the release's [CHANGELOG](../../CHANGELOG.md) for changed settings and behaviour.
 2. Back up first: [Backups](README.md#backups). It is the only way back after a schema change (below).
-3. Install the new version, then restart soon: the running server still has the old code loaded.
-4. `config check` validates `smtp.ini`, `http.ini`, the listeners, `config/services` and `config/plugins` against the
-   new version. Each other file is checked as its service starts: an invalid value stops the start and names the file
-   (`outbound.ini: expected a duration such as 30s, 5m or 250ms`).
+3. Run the new release's `config check` before you install it. It validates every file the services in
+   `config/services` and the plugins in `config/plugins` read, against the new release's schemas. An invalid value
+   or a key the release does not define is an error naming the file, line, section and key
+   (`outbound.ini line 4: [retry] max_agee: unknown key; did you mean max_age?`); fix each one, then run it again. At
+   start the same unknown key is only a warning in the log, and an invalid value stops the service that reads it.
+   Files without a schema (a v3 plugin's own ini) are listed as not checked.
+4. Install the new version, then restart soon: the running server still has the old code loaded.
 5. A restart drains first: open sessions finish or get `421`, for up to `smtp.ini [main] drain_timeout` (quickstart
    sets 10 s). Senders retry; the queue stays on disk.
 

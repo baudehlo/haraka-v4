@@ -406,7 +406,8 @@ The full upgrade guide is [packages/kernel/haraka/v3-to-v4.md](../../packages/ke
 - Stricter SMTP: commands sent before the end-of-DATA reply get `503`; a bare LF line ending gets
   `500`; a second `MAIL` in a transaction gets `503`; unknown MAIL/RCPT parameters get `555`.
 - Config: one `.ini` per service (`smtp.ini`, `imap.ini`, `jmap.ini`, `auth.ini`, `store.ini`, `outbound.ini`, …),
-  checked against a schema at start. `haraka config check -c <dir>` reports errors. Any key can be overridden with
+  checked against a schema at start; a key no schema defines is a warning at start. `haraka config check -c <dir>`
+  reports both as errors. Any key can be overridden with
   `HARAKA_<FILE>__<SECTION>__<KEY>`. Services start in the order of `config/services`.
 - The v3 queue directory is read and delivered in place.
 

@@ -11,6 +11,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./cli-console": "./src/cli-console.ts",
+    "./config": "./src/config.ts",
     "./extension": "./src/extension.ts"
   },
   "dependencies": {

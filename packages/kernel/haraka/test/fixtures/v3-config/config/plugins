@@ -1,0 +1,7 @@
+# Haraka v3.4.2's plugin list, with spf, dkim and rspamd enabled; its mail_from.is_resolvable is an npm package this
+# fixture does not install
+rcpt_to.in_host_list
+queue/smtp_forward
+spf
+dkim
+rspamd

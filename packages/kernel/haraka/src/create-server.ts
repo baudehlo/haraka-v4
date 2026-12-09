@@ -1,10 +1,8 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: v3 server/plugin objects are untyped
 import { createHash, randomBytes, timingSafeEqual, X509Certificate } from 'node:crypto'
 import fs from 'node:fs'
-import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { directoryServiceRef, saslServiceRef } from '@haraka/sasl'
 import { type ConfigLoader, createConfigLoader } from '@haraka/config/schema'
 import type { BlobStore } from '@haraka/core/blob'
@@ -61,6 +59,8 @@ import {
 import { createWireDriver, offersPqKeyExchange, type RunningListener, workerReusePort } from '@haraka/wire'
 import { type AdminCore, adminCoreRoutes, adminMount, PROBES } from './admin.ts'
 import { ensureAdminToken } from './admin-token.ts'
+import { describeUnknown, readFiles, unknownKeys, v3Summary } from './config-check.ts'
+import { importInstalled } from './installed.ts'
 import { layeredCertStore } from './cert-stores.ts'
 import { ocspStapler } from './ocsp.ts'
 import { resolveHarakaImports } from './plugin-imports.ts'
@@ -541,6 +541,13 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     for (const service of services.toReversed()) await service.drain?.(0)
     throw err
   }
+  // one warning per file and key: the workers of a supervisor read the same files
+  if (configDir !== null && firstProcess()) {
+    const read = await readFiles({ services: serviceNames, plugins: loaded.plugins.map((p) => p.definition) }, root)
+    const found = unknownKeys(configDir, read)
+    for (const unknown of found) if (unknown.v3 === undefined) boot.warn(describeUnknown(unknown, ', ignored'))
+    for (const line of v3Summary(found)) boot.info(line)
+  }
 
   function smtpService(): HarakaService {
     const bodies = new BodyBudget(smtpCfg.main.max_message_memory)
@@ -971,15 +978,9 @@ export const builtinPlugins = async (
 async function resolveFactory(name: string, root: string | null): Promise<ServiceFactory> {
   if (SUITE_SERVICES.has(name))
     throw new HarakaError('CONFIG_INVALID', `config/services names ${name}, a haraka-suite service: ${SUITE_HINT}`)
-  let url: string
-  try {
-    url = pathToFileURL(createRequire(path.join(root ?? process.cwd(), 'package.json')).resolve(name)).href
-  } catch {
-    url = name
-  }
   let mod: { service?: unknown; default?: unknown }
   try {
-    mod = await import(url)
+    mod = (await importInstalled(name, root)) as typeof mod
   } catch (err) {
     if ((err as { code?: string }).code !== 'ERR_MODULE_NOT_FOUND') throw err
     throw new HarakaError(

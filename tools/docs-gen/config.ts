@@ -1,7 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { envName, type FieldDef, type Shape } from '@haraka/config/schema'
-import { CONFIG_FILES, type ConfigFile, type ShapeRef } from './config-files.ts'
+import { CONFIG_FILES, type ConfigFile, type ShapeRef } from '../../packages/kernel/haraka/src/config-files.ts'
 import { code, GENERATED, slug, table } from './markdown.ts'
 import { literalComments } from './shape-source.ts'
 
@@ -12,10 +13,14 @@ const OUT = path.join(ROOT, 'docs/reference/generated')
 const READ =
   /(?:\b(?:config|loader)\.(?:load|raw)|\bconfig)\(\s*(['"])([^'"]+)\1|(?<![\w'"])file:\s*(['"])([^'"]+)\3|_INI\s*=\s*(['"])([^'"]+)\5/g
 
+/** CONFIG_FILES names every file without reading any. */
+const REGISTRY = 'packages/kernel/haraka/src/config-files.ts'
+
 export const sourceFiles = (dir = ROOT): string[] =>
   ['packages', 'plugins'].flatMap((top) =>
     fs
       .globSync(top === 'packages' ? 'packages/*/*/src/**/*.ts' : 'plugins/*/src/**/*.ts', { cwd: dir })
+      .filter((f) => f !== REGISTRY)
       .map((f) => path.join(dir, f)),
   )
 
@@ -71,9 +76,22 @@ export function fieldsOf(shape: Shape, prefix: readonly string[] = []): { path: 
 }
 
 async function shapeOf(ref: ShapeRef): Promise<Shape> {
-  const value = (await import(path.join(ROOT, ref.source)))[ref.name] as (Shape & { shape?: Shape }) | undefined
-  if (value === undefined) throw new Error(`${ref.source} exports no ${ref.name}`)
+  const value = (await import(ref.module))[ref.name] as (Shape & { shape?: Shape }) | undefined
+  if (value === undefined) throw new Error(`${ref.module} exports no ${ref.name}`)
   return value.shape ?? value
+}
+
+/** The source file of the package `ref.module` that assigns the literal of `ref.name`. */
+export function sourceOf(ref: ShapeRef): string {
+  let dir = path.dirname(fileURLToPath(import.meta.resolve(ref.module)))
+  while (!fs.existsSync(path.join(dir, 'package.json'))) dir = path.dirname(dir)
+  const assigns = new RegExp(`\\bconst ${ref.name}\\b`)
+  const file = fs
+    .globSync('src/**/*.ts', { cwd: dir })
+    .map((f) => path.join(dir, f))
+    .find((f) => assigns.test(fs.readFileSync(f, 'utf8')))
+  if (file === undefined) throw new Error(`${ref.module} assigns no ${ref.name}`)
+  return path.relative(ROOT, file)
 }
 
 export interface Row {
@@ -91,8 +109,9 @@ export async function rowsOf(entry: ConfigFile): Promise<{ rows: Row[]; sections
   for (const ref of entry.shapes ?? []) {
     const at = ref.at === undefined ? [] : [ref.at]
     const shape = await shapeOf(ref)
-    const comments = literalComments(fs.readFileSync(path.join(ROOT, ref.source), 'utf8'), ref.name)
-    const pkg = packageOf(ref.source)
+    const source = sourceOf(ref)
+    const comments = literalComments(fs.readFileSync(path.join(ROOT, source), 'utf8'), ref.name)
+    const pkg = packageOf(source)
     for (const { path: p, field } of fieldsOf(shape)) {
       const key = [...at, ...p].join('.')
       const comment = comments.get(p.join('.'))
@@ -160,13 +179,14 @@ function describe(row: Row): string {
 /** The packages whose source reads `file`. */
 function readersOf(file: string, reads: ReadonlyMap<string, ReadonlySet<string>>, entry: ConfigFile): string[] {
   const sources = [...reads].filter(([, names]) => names.has(file)).map(([source]) => source)
-  for (const s of [...(entry.shapes ?? []), ...(entry.other ?? [])]) sources.push(s.source)
+  for (const s of entry.shapes ?? []) sources.push(sourceOf(s))
+  for (const s of entry.other ?? []) sources.push(s.source)
   return [...new Set(sources.map(packageOf))].sort()
 }
 
 async function fileSection(entry: ConfigFile, reads: ReadonlyMap<string, ReadonlySet<string>>): Promise<string> {
   const { rows, sections } = await rowsOf(entry)
-  const link = (ref: ShapeRef) => `[${code(ref.name)}](${path.relative(OUT, path.join(ROOT, ref.source))})`
+  const link = (ref: ShapeRef) => `[${code(ref.name)}](${path.relative(OUT, path.join(ROOT, sourceOf(ref)))})`
   const parts = [`### ${code(entry.file)}`, `Read by ${readersOf(entry.file, reads, entry).map(code).join(', ')}.`]
   if (entry.shapes?.length) parts.push(`Keys from ${entry.shapes.map(link).join(', ')}.`)
   for (const [section, about] of sections) parts.push(`${code(`[${section}]`)}: ${about}`)
@@ -184,6 +204,7 @@ async function fileSection(entry: ConfigFile, reads: ReadonlyMap<string, Readonl
     parts.push(
       `${rows.length ? 'Also read without a schema' : 'Read without a schema'} (${code(packageOf(o.source))}): ${o.about}`,
     )
+  for (const v of entry.v3 ?? []) parts.push(`v3, not used by v4: ${v.keys.map(keyName).join(', ')}: ${v.v4}.`)
   return parts.join('\n\n')
 }
 
@@ -192,7 +213,7 @@ export async function configPage(): Promise<string> {
   const example = envName('smtp.ini', ['main', 'nodes'])
   const parts = [
     '# Config reference',
-    GENERATED('the config shapes, their comments and tools/docs-gen/config-files.ts'),
+    GENERATED('the config shapes, their comments and packages/kernel/haraka/src/config-files.ts'),
     [
       'Every file v4 reads from the config directory (`<dir>/config` of `haraka -c <dir>`, else `<dir>`). A key with',
       `a schema can be set from the environment: smtp.ini \`[main] nodes\` is \`${example}\`. A value may be`,

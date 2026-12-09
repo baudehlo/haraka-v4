@@ -7,8 +7,8 @@ import { builtinPlugins } from '../packages/kernel/haraka/src/create-server.ts'
 import { createHookTable } from '../packages/kernel/haraka/src/hook-table.ts'
 import { v3FirstArg, v3Hooks } from '../packages/kernel/haraka/src/legacy/hooks.ts'
 import { COMMANDS, helpText } from '../tools/docs-gen/cli.ts'
-import { bound, configReads, fieldInfo, packageOf, rowsOf, sourceFiles } from '../tools/docs-gen/config.ts'
-import { CONFIG_FILES } from '../tools/docs-gen/config-files.ts'
+import { CONFIG_FILES } from '../packages/kernel/haraka/src/config-files.ts'
+import { bound, configReads, fieldInfo, packageOf, rowsOf, sourceFiles, sourceOf } from '../tools/docs-gen/config.ts'
 import { hookDoc, hookMaps, interfaceOf, typeArgs, v3Codes } from '../tools/docs-gen/hooks.ts'
 import { main, OUT, PAGES } from '../tools/docs-gen/index.ts'
 import { cell, code, jsdoc, slug } from '../tools/docs-gen/markdown.ts'
@@ -38,7 +38,7 @@ test('the config reference lists every config file the source reads, and only th
     [],
   )
   for (const entry of CONFIG_FILES.filter((e) => !e.file.startsWith('<') && !read.has(e.file))) {
-    const sources = [...(entry.shapes ?? []), ...(entry.other ?? [])].map((s) => s.source)
+    const sources = [...(entry.shapes ?? []).map(sourceOf), ...(entry.other ?? []).map((s) => s.source)]
     assert.ok(
       sources.some((s) => fs.readFileSync(path.join(root, s), 'utf8').includes(`'${entry.file}'`)),
       `${entry.file} is not read, nor named in ${sources.join(', ')}`,
@@ -56,9 +56,10 @@ test("every built-in plugin's config file is in the config reference", async () 
 })
 
 test('a key no listed shape literal defines, or a shape the source does not export, is an error', async () => {
-  const store = 'packages/kernel/suite/src/store-service.ts'
-  await assert.rejects(rowsOf({ file: 'store.ini', shapes: [{ source: store, name: 'storeShape' }] }), /\[?sharing/)
-  await assert.rejects(rowsOf({ file: 'x.ini', shapes: [{ source: store, name: 'nope' }] }), /exports no nope/)
+  const store = 'haraka-suite/config'
+  await assert.rejects(rowsOf({ file: 'store.ini', shapes: [{ module: store, name: 'storeShape' }] }), /\[?sharing/)
+  await assert.rejects(rowsOf({ file: 'x.ini', shapes: [{ module: store, name: 'nope' }] }), /exports no nope/)
+  assert.throws(() => sourceOf({ module: store, name: 'nope' }), /assigns no nope/)
 })
 
 test('reads the comments of a shape literal by key path', () => {

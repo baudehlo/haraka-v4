@@ -10,7 +10,8 @@
   },
   "exports": {
     ".": "./src/index.ts",
-    "./cli": "./src/cli.ts"
+    "./cli": "./src/cli.ts",
+    "./config": "./src/config.ts"
   },
   "bin": {
     "haraka-suite": "./src/cli.ts"
