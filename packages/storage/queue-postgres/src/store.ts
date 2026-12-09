@@ -98,6 +98,55 @@ const RETRY = new Set(['40001', '40P01'])
 const RETRIES = 5
 const INT8 = 20
 
+/** A server refusing a new connection for now: every slot taken (53300), or starting up or shutting down (57P03). */
+const REFUSED = new Set(['53300', '57P03'])
+/** How long a refused connection is asked for again before the call fails. */
+const REFUSED_WAIT_MS = 30_000
+const REFUSED_LOG_EVERY_MS = 60_000
+
+/**
+ * A pool that waits while the server refuses connections. The pools of every process of every host add up, and above
+ * `max_connections` the server refuses new ones while the others are busy; one frees within milliseconds. `query()`
+ * connects through `connect()`, so every statement of the store waits here.
+ */
+class PatientPool extends pg.Pool {
+  readonly #refused: (err: Error) => void
+
+  constructor(config: pg.PoolConfig, refused: (err: Error) => void) {
+    super(config)
+    this.#refused = refused
+  }
+
+  override connect(): Promise<pg.PoolClient>
+  override connect(
+    callback: (err: Error | undefined, client: pg.PoolClient | undefined, done: (release?: unknown) => void) => void,
+  ): void
+  override connect(
+    callback?: (err: Error | undefined, client: pg.PoolClient | undefined, done: (release?: unknown) => void) => void,
+  ): Promise<pg.PoolClient> | undefined {
+    const connected = this.#patiently()
+    if (!callback) return connected
+    connected.then(
+      (client) => callback(undefined, client, (release) => client.release(release as Error | undefined)),
+      (err: Error) => callback(err, undefined, ignore),
+    )
+    return undefined
+  }
+
+  async #patiently(): Promise<pg.PoolClient> {
+    const deadline = performance.now() + REFUSED_WAIT_MS
+    for (let wait = 10; ; wait = Math.min(wait * 2, 1000)) {
+      try {
+        return await super.connect()
+      } catch (err) {
+        if (!REFUSED.has(String((err as { code?: unknown }).code)) || performance.now() + wait > deadline) throw err
+        this.#refused(err as Error)
+        await new Promise((r) => setTimeout(r, wait * (0.5 + Math.random())))
+      }
+    }
+  }
+}
+
 const queueError = (code: QueueErrorCode, message: string, cause?: unknown, temporary = false) =>
   new HarakaError<QueueErrorCode>(code, message, { cause, temporary })
 const io = (err: unknown) =>
@@ -368,13 +417,24 @@ export class PostgresQueueStore implements QueueStore {
     this.#fsync = options.fsync ?? true
     this.#onAttemptEnd = options.onAttemptEnd
     const settings = this.#fsync ? '' : ' -c synchronous_commit=off'
-    this.#pool = new pg.Pool({
-      max: 10,
-      ...options.pool,
-      connectionString: options.url ?? options.pool?.connectionString,
-      types,
-      options: `-c search_path=${this.schema}${settings}`,
-    })
+    let warned = Number.NEGATIVE_INFINITY
+    this.#pool = new PatientPool(
+      {
+        max: 10,
+        ...options.pool,
+        connectionString: options.url ?? options.pool?.connectionString,
+        types,
+        options: `-c search_path=${this.schema}${settings}`,
+      },
+      (err) => {
+        if (performance.now() - warned < REFUSED_LOG_EVERY_MS) return
+        warned = performance.now()
+        this.#log.warn(
+          `postgres refused a connection, waiting for one: ${err.message}. The [postgres] pool of every process ` +
+            'of every host must add up to less than max_connections',
+        )
+      },
+    )
     // an idle client whose server went away emits 'error'; the next checkout reconnects and the caller sees its error
     this.#pool.on('error', ignore)
     this.opened = this.#open(options.dir, options.blobs)
@@ -543,20 +603,28 @@ export class PostgresQueueStore implements QueueStore {
     await this.#announce(a.announce)
   }
 
-  /** onReady for each destination with unleased ready items that is not suspended. */
+  /**
+   * onReady for each destination with unleased ready items that is not suspended. It runs after a commit, so it never
+   * throws: a caller told that its committed call failed would do it again (an enqueue twice), and a lost wake-up
+   * costs only latency until the timer or the scheduler's poll.
+   */
   async #announce(destIds: Iterable<number>): Promise<void> {
     const ids = [...destIds]
     if (this.#closed || this.#listeners.size === 0 || ids.length === 0) return
-    const { rows } = await this.#pool.query<{ data: string }>(
-      `SELECT d.data FROM dests d WHERE d.id = ANY($1::bigint[])
-         AND NOT EXISTS (SELECT 1 FROM suspended s WHERE s.class = d.class AND s.domain = d.domain
-           AND (s.until IS NULL OR s.until > $2))
-         AND EXISTS (SELECT 1 FROM items i WHERE i.dest_id = d.id AND i.state = ${READY} AND NOT ${LEASED})`,
-      [ids, this.#clock.now()],
-    )
-    const dests = rows.map((r) => JSON.parse(r.data) as Destination)
-    const holds = await this.#groupHolds(dests, this.#clock.now())
-    for (const d of dests) if (!suspendKeysOf(d).some((k) => holds.has(k))) this.#fire(d)
+    try {
+      const { rows } = await this.#pool.query<{ data: string }>(
+        `SELECT d.data FROM dests d WHERE d.id = ANY($1::bigint[])
+           AND NOT EXISTS (SELECT 1 FROM suspended s WHERE s.class = d.class AND s.domain = d.domain
+             AND (s.until IS NULL OR s.until > $2))
+           AND EXISTS (SELECT 1 FROM items i WHERE i.dest_id = d.id AND i.state = ${READY} AND NOT ${LEASED})`,
+        [ids, this.#clock.now()],
+      )
+      const dests = rows.map((r) => JSON.parse(r.data) as Destination)
+      const holds = await this.#groupHolds(dests, this.#clock.now())
+      for (const d of dests) if (!suspendKeysOf(d).some((k) => holds.has(k))) this.#fire(d)
+    } catch (err) {
+      this.#log.error('wake-up failed', err as Error)
+    }
   }
 
   #fire(d: Destination): void {

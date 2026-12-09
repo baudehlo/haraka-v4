@@ -4,8 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, test } from 'node:test'
 import { createLogger, type QueueId } from '@haraka/core'
-import type { Destination, QueueItem } from '@haraka/queue'
+import type { Destination, Lease, QueueItem } from '@haraka/queue'
 import { waitFor } from '@haraka/testing'
+import pg from 'pg'
 import {
   delivered,
   EventLog,
@@ -63,6 +64,62 @@ const logTo = (lines: string[]) =>
     { sinks: [{ format: 'json', write: (r) => void lines.push(`${r.level} ${r.msg}`) }], level: 'debug' },
     { scope: 'boot' },
   )
+
+test('a server out of connection slots makes the store wait for one, not fail', async () =>
+  withQueue(async (ref) => {
+    // a role allowed two connections: the third a pool of eight opens is refused with 53300, as a server past
+    // max_connections refuses every process of an install whose pools add up to more
+    const role = ref.schema.replace(/^/, 'r_')
+    await sql(ref, `CREATE ROLE ${role} LOGIN PASSWORD 'pw' CONNECTION LIMIT 2`)
+    await sql(ref, `GRANT CREATE ON DATABASE ${new URL(ref.url).pathname.slice(1) || 'postgres'} TO ${role}`)
+    const url = new URL(ref.url)
+    url.username = role
+    url.password = 'pw'
+    const lines: string[] = []
+    const store = await open({ ...ref, url: url.href }, { pool: { max: 8 }, log: logTo(lines) })
+    try {
+      const items = await Promise.all(
+        Array.from({ length: 24 }, (_, i) => store.enqueue(request({ rcpts: [`u${i}@x.example`] }))),
+      )
+      assert.equal(items.flat().length, 24)
+      assert.equal((await store.stats()).items, 24)
+      assert.equal(lines.filter((l) => /refused a connection/.test(l)).length, 1)
+    } finally {
+      await store.close()
+      await sql(ref, `DROP SCHEMA ${ref.schema} CASCADE`)
+      await sql(ref, `DROP OWNED BY ${role}`)
+      await sql(ref, `DROP ROLE ${role}`)
+    }
+  }))
+
+test('a call whose transaction committed resolves even when its wake-up after the commit fails', async () =>
+  withQueue(async (ref) => {
+    const lines: string[] = []
+    // the wake-up reads `suspended`, which the writes do not touch: locked, it times out after the commit
+    const store = await open(ref, { pool: { statement_timeout: 300 }, log: logTo(lines) })
+    const woke: string[] = []
+    store.onReady((d) => woke.push(d.domain))
+    const locker = new pg.Client({ connectionString: ref.url, options: `-c search_path=${ref.schema}` })
+    await locker.connect()
+    try {
+      await locker.query('BEGIN')
+      await locker.query('LOCK TABLE suspended IN ACCESS EXCLUSIVE MODE')
+      const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+      assert.ok(await store.get(item?.id as QueueId))
+      await locker.query('COMMIT')
+      const [lease] = await store.lease(remote('x.example'), 1, 60_000)
+      await locker.query('BEGIN')
+      await locker.query('LOCK TABLE suspended IN ACCESS EXCLUSIVE MODE')
+      await store.release(lease as Lease)
+      await locker.query('COMMIT')
+      assert.deepEqual(woke, [])
+      assert.equal(lines.filter((l) => /^error wake-up failed/.test(l)).length, 2)
+      assert.equal((await store.lease(remote('x.example'), 1, 60_000)).length, 1)
+    } finally {
+      await locker.end()
+      await store.close()
+    }
+  }))
 
 test('destKey: a field beyond the four of today is part of the identity', () => {
   const base = remote('x.example')

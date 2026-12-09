@@ -5,6 +5,7 @@ import type {
   Counter,
   DnsResolver,
   EnhancedStatus,
+  HarakaError,
   HookKernel,
   Logger,
   Metrics,
@@ -20,6 +21,7 @@ import type {
   MxHost,
   OutboundHooks,
   OutboundTransport,
+  QueueErrorCode,
   QueueItem,
   QueueRecipient,
   QueueStore,
@@ -217,6 +219,15 @@ const endedSubscribed = () =>
 const POOL_RECHECK_MS = 60_000
 /** A pool suspension takes effect within this, with one store read per pool per period. */
 const POOL_SUSPENSION_TTL_MS = 1000
+/** The first and the longest wait before an outcome the store failed to take is written again. */
+const RECORD_RETRY_MS = 50
+const RECORD_RETRY_MAX_MS = 2000
+
+class UnrecordedOutcome extends Error {
+  constructor(cause: Error) {
+    super(`outcome not recorded: ${cause.message}`, { cause })
+  }
+}
 
 const ok = (r: Reply) => r.code >= 200 && r.code < 300
 const destKey = (d: Destination) =>
@@ -539,7 +550,12 @@ export class OutboundRunner {
       await this.#run(lease, attempt, log, signal, egress)
       this.#crashes.delete(item.id)
     } catch (err) {
-      await this.#crashed(lease, attempt, log, err)
+      if (err instanceof UnrecordedOutcome)
+        log.error(
+          `outcome of attempt ${attempt.attempt} not recorded; the lease expires into a deferral`,
+          err.cause as Error,
+        )
+      else await this.#crashed(lease, attempt, log, err)
     } finally {
       clearTimeout(timer)
     }
@@ -1001,8 +1017,7 @@ export class OutboundRunner {
 
     // read before `complete`, which removes the body
     const messageId = endedSubscribed() ? await this.#messageId(item, this.#heads.get(attempt)) : null
-    if (nextAt !== null) await this.#o.store.defer(lease, nextAt, rcpts)
-    else await this.#o.store.complete(lease, rcpts)
+    await this.#record(lease, nextAt, rcpts, log)
 
     const k = this.#o.kernel
     const mx = report?.host ?? null
@@ -1034,6 +1049,27 @@ export class OutboundRunner {
       log.info(
         `deferred ${deferred.length} recipient(s) for ${Math.round(deferInfo.delayMs / 1000)}s: ${deferInfo.error}`,
       )
+    }
+  }
+
+  /**
+   * Stores the outcome of an attempt that ran. A temporary store failure is tried again while the lease lasts and
+   * never goes to the crash path, whose deferral would send again what the peer already took. An outcome left
+   * unrecorded keeps its lease, which expires into a deferral as after a crash.
+   */
+  async #record(lease: Lease, nextAt: number | null, rcpts: QueueRecipient[], log: Logger): Promise<void> {
+    for (let wait = RECORD_RETRY_MS; ; wait = Math.min(wait * 2, RECORD_RETRY_MAX_MS)) {
+      try {
+        if (nextAt !== null) await this.#o.store.defer(lease, nextAt, rcpts)
+        else await this.#o.store.complete(lease, rcpts)
+        return
+      } catch (err) {
+        const e = err as HarakaError<QueueErrorCode>
+        const again = e.temporary === true && e.code !== 'QUEUE_LEASE_LOST' && !this.#abort.signal.aborted
+        if (!again || this.#now + wait >= lease.expiresAt) throw new UnrecordedOutcome(e)
+        log.warn(`recording the outcome failed, trying again in ${wait} ms: ${e.message}`)
+        await new Promise((resolve) => setTimeout(resolve, wait))
+      }
     }
   }
 
