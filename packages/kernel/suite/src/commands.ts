@@ -1,4 +1,5 @@
 import path from 'node:path'
+import readline from 'node:readline'
 import { parseArgs } from 'node:util'
 import {
   admin,
@@ -16,6 +17,7 @@ export const SUITE_USAGE = `  haraka mcp [-c <dir>]           MCP operator tools
   haraka auth -c <dir> <command>  users, domains, aliases, passwords (haraka auth help)
   haraka blob verify|repair|rebuild <dir>   the blob pack store
   haraka store verify [--repair] [account...] [-c <dir>]   accounts and the share index of the running server
+  haraka store orphans [--delete [--yes]] [-c <dir>]   store accounts without a principal; --delete removes them
   haraka store retention [--dry-run] [-c <dir>]   run the retention policies now (retention.ini enabled)
   haraka store export <login> [-c <dir>]   export a principal's mail, calendars and contacts to the archive
   haraka quickstart <domain>      write a working suite install (haraka quickstart --help)`
@@ -95,13 +97,59 @@ export async function storeVerify(
     accounts: number
     mail: { code: string; detail: string }[]
     index: { problems: { account: string; kind: string; object: string; detail: string }[]; repaired: boolean }
+    orphans: string[]
   }
   for (const p of r.mail) io.out(`mail ${p.code}: ${p.detail}\n`)
   for (const p of r.index.problems)
     io.out(`index ${p.account} ${p.kind} ${p.object || '-'}: ${p.detail}${r.index.repaired ? ' (repaired)' : ''}\n`)
-  const left = r.mail.length + (r.index.repaired ? 0 : r.index.problems.length)
+  for (const account of r.orphans) io.out(`orphan ${account}: no principal owns it (haraka store orphans)\n`)
+  const left = r.mail.length + (r.index.repaired ? 0 : r.index.problems.length) + r.orphans.length
   io.out(`${r.accounts} accounts: ${left ? `${left} problems` : 'OK'}\n`)
   return left ? 1 : 0
+}
+
+/** The first line the operator types. */
+// tests answer through io.stdin; only an operator at a terminal reaches this
+/* node:coverage ignore next 9 */
+async function firstLine(): Promise<string> {
+  const lines = readline.createInterface({ input: process.stdin })
+  try {
+    for await (const line of lines) return line
+    return ''
+  } finally {
+    lines.close()
+  }
+}
+
+/**
+ * `haraka store orphans [--delete [--yes]]`: the store accounts no principal owns (their principal was deleted from the
+ * directory alone). `--delete` asks once, then deletes each the way deleting a principal does; a legal hold keeps one.
+ */
+export async function storeOrphans(dir: string, del: boolean, yes: boolean, io: CliIo): Promise<number> {
+  const { items } = (await admin(dir, io, '/store/orphans')) as { items: string[] }
+  for (const account of items) io.out(`${account}\n`)
+  if (!del || !items.length) return 0
+  if (!yes) {
+    io.err(`Delete these ${items.length} accounts with all their mail, calendars and contacts? [y/N] `)
+    // tests answer through io.stdin; only an operator at a terminal reaches firstLine
+    /* node:coverage ignore next */
+    const reply = io.stdin ? (await io.stdin()).toString() : await firstLine()
+    if (!['y', 'yes'].includes(reply.trim().toLowerCase())) {
+      io.out('nothing deleted\n')
+      return 1
+    }
+  }
+  let failed = 0
+  for (const account of items) {
+    try {
+      await admin(dir, io, `/store/orphans/${encodeURIComponent(account)}`, 'DELETE')
+      io.out(`deleted ${account}\n`)
+    } catch (err) {
+      failed++
+      io.err(`${(err as Error).message}\n`)
+    }
+  }
+  return failed ? 1 : 0
 }
 
 /** `haraka store retention [--dry-run]`: one run now, reported per account and mailbox. Exit 1 on errors. */
@@ -133,9 +181,10 @@ export async function storeExport(dir: string, principal: string, io: CliIo): Pr
 }
 
 const STORE_USAGE =
-  'usage: haraka store verify [--repair] [account...] | retention [--dry-run] | export <login> [-c <dir>]\n'
+  'usage: haraka store verify [--repair] [account...] | orphans [--delete [--yes]] | retention [--dry-run] | ' +
+  'export <login> [-c <dir>]\n'
 
-/** `haraka store verify|retention|export`. */
+/** `haraka store verify|orphans|retention|export`. */
 const storeCommand: CliCommand = async (args, io) => {
   if (wantsHelp(args)) {
     io.out(usageFor(io, STORE_USAGE))
@@ -148,11 +197,14 @@ const storeCommand: CliCommand = async (args, io) => {
       config: { type: 'string', short: 'c' },
       repair: { type: 'boolean' },
       'dry-run': { type: 'boolean' },
+      delete: { type: 'boolean' },
+      yes: { type: 'boolean' },
     },
   })
   const [sub, ...rest] = positionals
   const dir = configDir(path.resolve(values.config ?? '.'))
   if (sub === 'verify') return storeVerify(dir, rest, values.repair === true, io)
+  if (sub === 'orphans' && rest.length === 0) return storeOrphans(dir, values.delete === true, values.yes === true, io)
   if (sub === 'retention' && rest.length === 0) return storeRetention(dir, values['dry-run'] === true, io)
   if (sub === 'export' && rest.length === 1) return storeExport(dir, rest[0] as string, io)
   io.err(usageFor(io, STORE_USAGE))

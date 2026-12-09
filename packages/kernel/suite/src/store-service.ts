@@ -2,15 +2,7 @@ import path from 'node:path'
 import { createFsBlobStore } from '@haraka/blob-fs'
 import { createPackBlobStore, packConfigShape, packOptions } from '@haraka/blob-pack'
 import { type ConfigLoader, type Infer, schema } from '@haraka/config/schema'
-import {
-  type AccountId,
-  type Cancellable,
-  clockServiceRef,
-  HarakaError,
-  type HookKernel,
-  type Logger,
-  type PrincipalId,
-} from '@haraka/core'
+import { clockServiceRef, HarakaError, type HookKernel, type Logger } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import { directoryPrincipals, directoryServiceRef } from '@haraka/auth'
 import { davConfigShape } from '@haraka/dav/config'
@@ -39,7 +31,6 @@ import {
   groupwareSharingDriver,
   type StoreEvent,
   storeConfigShape,
-  StoreError,
   storeServiceRef,
 } from '@haraka/store'
 import {
@@ -58,6 +49,7 @@ import { type HarakaService, type ServiceContext, sendRightsRef } from 'haraka'
 import { firstProcess, supervisedWorker } from 'haraka/extension'
 import type { SuiteHooks } from './hooks.ts'
 import { openRetention } from './retention-service.ts'
+import { storeAdminRoutes } from './store-admin.ts'
 import { type Factory, type StoreDriverRegistry, storeDriverRegistry } from './store-drivers.ts'
 
 // blob-s3, store-postgres and search-postgres are imported only when store.ini selects them: a worker without them
@@ -545,50 +537,21 @@ export async function storeService(
         freebusy: cfg.sharing.freebusy,
       },
     })
-    /**
-     * `haraka auth user del` (DELETE /api/v1/store/principals/:id/data): the principal's store data, before the CLI
-     * deletes it from the directory (`SharingService.deletePrincipal`).
-     */
-    const deleteData = async (id: string, request: Request, signal: Cancellable): Promise<Response> => {
-      if (request.method !== 'DELETE') return Response.json({ type: 'method-not-allowed' }, { status: 405 })
-      const principal = await ctx.services.find(directoryServiceRef)?.principal(id as PrincipalId, signal)
-      if (!principal) return Response.json({ type: 'not-found', detail: `no principal ${id}` }, { status: 404 })
-      try {
-        await sharing.deletePrincipal(principal.id, principal.account, signal)
-      } catch (err) {
-        if (!(err instanceof StoreError && err.code === 'STORE_CANNOT')) throw err
-        return Response.json(
-          { type: 'conflict', detail: `cannot delete ${principal.name}: ${err.message}` },
-          { status: 409 },
-        )
-      }
-      return new Response(null, { status: 204 })
-    }
-    /** `deleteData`, and `haraka store verify` (POST /api/v1/store/verify?account=…&repair=true): mail, then the index. */
-    const route = async (request: Request, signal: Cancellable): Promise<Response> => {
-      const url = new URL(request.url)
-      const data = /^\/api\/v1\/store\/principals\/([^/]+)\/data$/.exec(url.pathname)
-      if (data) return deleteData(decodeURIComponent(data[1] as string), request, signal)
-      if (url.pathname !== '/api/v1/store/verify') return Response.json({ type: 'not-found' }, { status: 404 })
-      if (request.method !== 'POST') return Response.json({ type: 'method-not-allowed' }, { status: 405 })
-      const accounts = url.searchParams.getAll('account') as AccountId[]
-      if (!accounts.length) for await (const page of driver.accounts(signal)) accounts.push(...page)
-      const mail = []
-      for (const account of accounts) {
-        const report = await service.verify(account, signal).catch((err: unknown) => {
-          // every driver's open() answers an unknown account so
-          if (err instanceof StoreError && err.code === 'STORE_NO_MAILBOX') return null
-          throw err
-        })
-        if (!report) return Response.json({ type: 'not-found', detail: `no account ${account}` }, { status: 404 })
-        mail.push(...report.problems)
-      }
-      const index = await sharing.verifyIndex(accounts, url.searchParams.get('repair') === 'true', signal)
-      return Response.json({ accounts: accounts.length, mail, index })
-    }
     return {
       name: 'store',
-      http: [{ prefix: '/api/v1/store', auth: 'operator', handle: route }, ...(retention ? [retention.mount] : [])],
+      http: [
+        {
+          prefix: '/api/v1/store',
+          auth: 'operator',
+          handle: storeAdminRoutes({
+            driver,
+            service,
+            sharing,
+            directory: () => ctx.services.find(directoryServiceRef),
+          }),
+        },
+        ...(retention ? [retention.mount] : []),
+      ],
       provides: [
         { ref: storeServiceRef, impl: service },
         { ref: groupwareServiceRef, impl: groupware },

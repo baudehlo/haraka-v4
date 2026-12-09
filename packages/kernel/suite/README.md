@@ -41,7 +41,8 @@ It extends `haraka` through its extension seam; `haraka` imports nothing from he
 haraka mcp [-c <dir>]           MCP operator tools over stdio (HARAKA_TOKEN, or HARAKA_USER/HARAKA_PASSWORD)
 haraka auth -c <dir> <command>  users, domains, aliases, passwords (a bad command opens nothing)
 haraka blob verify|repair|rebuild <dir>
-haraka store verify [--repair] [account...] [-c <dir>]
+haraka store verify [--repair] [account...] [-c <dir>]   also reports accounts without a principal
+haraka store orphans [--delete [--yes]] [-c <dir>]   those accounts; --delete asks, then deletes (holds kept)
 haraka store retention [--dry-run] [-c <dir>]   run the retention policies now
 haraka store export <login> [-c <dir>]          export a principal's mailbox to the archive store
 haraka quickstart <domain>      write a working suite install (@haraka/bundle)

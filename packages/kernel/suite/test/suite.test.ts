@@ -93,6 +93,7 @@ describe("the suite's commands", () => {
       accounts: 2,
       mail: [{ code: 'UID', detail: 'gap' }],
       index: { problems: [{ account: 'a', kind: 'share', object: '', detail: 'stale' }], repaired: true },
+      orphans: [],
     }
     const b = { ...io(), out: [] as string[] }
     const code = await suiteCommands.store?.(['verify', '--repair', 'a', '-c', dir], {

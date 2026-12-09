@@ -489,7 +489,7 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
         await groupware.deleteAccount(account, signal)
         await core.index.removeAccount(account, signal)
       }
-      await service.forgetPrincipal(principal, signal)
+      if (principal) await service.forgetPrincipal(principal, signal)
     },
   }
   return service

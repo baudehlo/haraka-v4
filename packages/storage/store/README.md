@@ -37,6 +37,7 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
   \Seen, subscriptions, `/private` metadata and calendar properties its own (docs/reference/sharing.md).
   `deletePrincipal(principal, account)` deletes a principal's account (mail, search index, Sieve scripts, groupware,
   the shares it granted) and its entries in other accounts' ACLs; a legal hold refuses first; `gc` frees the blobs.
+  A null principal deletes an orphan, an account whose principal the directory no longer has.
 - Groupware: `GroupwareEngine` and `createGroupwareService` (collections, byte-exact objects, ETags, Schedule-Tag,
   the UID rule, limits, quota, sync tokens, tombstones, index-only queries) over a `GroupwareDriver`.
 

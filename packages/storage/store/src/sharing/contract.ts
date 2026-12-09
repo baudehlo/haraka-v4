@@ -315,8 +315,9 @@ export interface SharingService {
    * Before the directory deletes a principal: deletes its account (mail with its search index and Sieve scripts,
    * groupware, the shares it granted, their index rows and subscriptions; `StoreService.gc` frees the blobs), then
    * `forgetPrincipal`. A legal hold on the account refuses with `STORE_CANNOT` before anything is removed. Repeatable.
+   * `principal` null: an orphan, an account whose principal the directory no longer has.
    */
-  deletePrincipal(principal: PrincipalId, account: AccountId | null, signal?: Cancellable): Promise<void>
+  deletePrincipal(principal: PrincipalId | null, account: AccountId | null, signal?: Cancellable): Promise<void>
   /**
    * `haraka store verify`: the share index of these accounts against their ACLs and templates, which are the
    * truth. A crash between an ACL commit and its index write leaves a difference; `repair` rewrites those rows.
