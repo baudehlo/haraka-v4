@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- docs: bulk benchmark final run, 2-16 workers
 - perf(bulk-events): reuse webhook connections
 - perf(bulk-events): fsync event log every 1s
 - perf(bulk-events): write event log every 100ms
