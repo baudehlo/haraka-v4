@@ -115,9 +115,33 @@ export async function rowsOf(entry: ConfigFile): Promise<{ rows: Row[]; sections
 const keyName = (p: readonly string[]) =>
   code(p.length === 1 ? (p[0] as string) : `[${p.slice(0, -1).join('.')}] ${p.at(-1)}`)
 
+const UNITS: Readonly<Record<string, readonly (readonly [number, string])[]>> = {
+  duration: [
+    [86_400_000, 'd'],
+    [3_600_000, 'h'],
+    [60_000, 'm'],
+    [1000, 's'],
+    [1, 'ms'],
+  ],
+  bytes: [
+    [1024 * 1024 * 1024, 'GB'],
+    [1024 * 1024, 'MB'],
+    [1024, 'KB'],
+  ],
+}
+
+/** A bound in the unit the config file uses: `1800000` of a duration is `30m`, `8192` bytes are `8KB`. */
+export function bound(type: string, n: number): string {
+  const unit = UNITS[type]?.find(([size]) => n >= size && n % size === 0)
+  return unit ? `${n / unit[0]}${unit[1]}` : String(n)
+}
+
 function typeOf(f: FieldInfo): string {
   const type = f.type.startsWith('enum:') ? f.type.slice(5).split('|').map(code).join(' | ') : code(f.type)
-  const bounds = [f.min === undefined ? '' : `≥ ${f.min}`, f.max === undefined ? '' : `≤ ${f.max}`].filter(Boolean)
+  const bounds = [
+    f.min === undefined ? '' : `≥ ${bound(f.type, f.min)}`,
+    f.max === undefined ? '' : `≤ ${bound(f.type, f.max)}`,
+  ].filter(Boolean)
   return bounds.length ? `${type} (${bounds.join(', ')})` : type
 }
 

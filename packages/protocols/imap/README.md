@@ -73,9 +73,9 @@ STARTTLS) and `imaps` (993, implicit TLS); sockets come from `@haraka/wire`.
 | `[main]` | `rev2` (true), `login_requires_tls` (true), `greeting` (`Haraka IMAP ready`), `jmap_url` (unset hides JMAPACCESS), `sieve_url` (unset defaults to `sieve://<hostname>` when `imapsieve` is active) |
 | `[listener]` | `imap` (`[::]:143`), `imaps` (`[::]:993`); `[100.64.0.1,fd7a::1]:993` binds each address |
 | `[namespace]` | `other` (`Other Users`), `shared` (`Shared Folders`): RFC 2342 prefixes of other users' and shared accounts |
-| `[limits]` | `max_line` (64KB), `max_non_sync_literal` (4096), `append_limit` (50MB), `max_literals` (64), `max_nesting` (32), `max_sequence_ranges` (10000), `max_search_keys` (1000), `sessions_per_account` (50), `sessions_per_ip` (20), `step_budget` (5ms), `stream_threshold` (256KB) |
-| `[timeouts]` | `pre_auth` (60s), `auth_idle` (30m, never below 30 minutes), `idle` (30m) |
-| `[extensions]` | `compress`, `condstore`, `qresync`, `sort`, `thread`, `acl`, `metadata`, `notify`, `catenate`, `multisearch`, `uidbatches` (all true); `urlauth` (false), `uidonly` (false); `disabled` (list of capabilities to hide) |
+| `[limits]` | `max_line` (64KB; 8KB–1MB), `max_non_sync_literal` (4096, at most 4096; applies with `LITERAL+` disabled), `append_limit` (50MB), `max_literals` (64; 1–1000), `max_nesting` (32; 1–256), `max_sequence_ranges` (10000; 1–100000), `max_search_keys` (1000; 1–10000), `sessions_per_account` (50), `sessions_per_ip` (20), `step_budget` (5ms; 1ms–1s: a FETCH yields after this or a page), `stream_threshold` (256KB; 4KB–16MB) |
+| `[timeouts]` | `pre_auth` (60s), `auth_idle` (30m, never below 30 minutes), `idle` (30m, 30m–24h: an IDLE command running this long ends with BYE) |
+| `[extensions]` | `compress`, `condstore`, `qresync`, `sort`, `thread`, `acl`, `metadata`, `notify`, `catenate`, `multisearch`, `uidbatches` (all true); `urlauth` (false), `uidonly` (false); `disabled` (list of capabilities to hide; `LITERAL+` offers LITERAL- instead) |
 
 ## Standards
 

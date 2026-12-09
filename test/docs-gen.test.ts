@@ -7,7 +7,7 @@ import { builtinPlugins } from '../packages/kernel/haraka/src/create-server.ts'
 import { createHookTable } from '../packages/kernel/haraka/src/hook-table.ts'
 import { v3FirstArg, v3Hooks } from '../packages/kernel/haraka/src/legacy/hooks.ts'
 import { COMMANDS, helpText } from '../tools/docs-gen/cli.ts'
-import { configReads, fieldInfo, packageOf, rowsOf, sourceFiles } from '../tools/docs-gen/config.ts'
+import { bound, configReads, fieldInfo, packageOf, rowsOf, sourceFiles } from '../tools/docs-gen/config.ts'
 import { CONFIG_FILES } from '../tools/docs-gen/config-files.ts'
 import { hookDoc, hookMaps, interfaceOf, typeArgs, v3Codes } from '../tools/docs-gen/hooks.ts'
 import { main, OUT, PAGES } from '../tools/docs-gen/index.ts'
@@ -104,6 +104,20 @@ test('parses the field forms of the config DSL', () => {
     restart: true,
   })
   assert.deepEqual(fieldInfo({ type: 'bool', optional: true }), { type: 'bool', optional: true })
+})
+
+test('writes bounds in the unit of the config file', () => {
+  assert.deepEqual(
+    [
+      bound('duration', 1_800_000),
+      bound('duration', 1500),
+      bound('duration', 0),
+      bound('bytes', 8192),
+      bound('bytes', 4096 + 1),
+    ],
+    ['30m', '1500ms', '0', '8KB', '4097'],
+  )
+  assert.equal(bound('int', 100), '100')
 })
 
 test('names the package of a source file', () => {

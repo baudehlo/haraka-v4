@@ -49,7 +49,9 @@ import type {
   SequenceSet,
   StatusItem,
 } from '../ast.ts'
+import { defaultFramerLimits, type FramerLimits } from '../framer.ts'
 import { REV2_BASE } from '../parser/index.ts'
+import { defaultParserLimits, type ParserLimits } from '../parser/reader.ts'
 import type { EsearchData, FetchResponseItem, ListResponseData, Response, ResponseCode } from '../responses.ts'
 import type {
   ImapCapability,
@@ -111,6 +113,13 @@ export interface ImapSettings {
   readonly sieveUrl: string | null
   /** Pages of messages a FETCH or SEARCH result is sent in (08 §7 "one page" per turn). */
   readonly pageSize: number
+  /** A FETCH yields to other sessions after this many ms of work, or after a page. */
+  readonly stepBudgetMs: number
+  /** The framer limits from `imap.ini [limits]`; `maxLiteral` is `appendLimit`. */
+  readonly framer: Omit<FramerLimits, 'maxLiteral' | 'maxCommandBytes'>
+  readonly parser: ParserLimits
+  /** An IDLE command running this long ends with BYE. */
+  readonly idleMs: number
   /** RFC 2342 prefixes of other users' and shared accounts (`imap.ini [namespace]`). */
   readonly namespaces: SharedNamespaces
 }
@@ -140,7 +149,25 @@ export const defaultSettings: ImapSettings = {
   jmapUrl: null,
   sieveUrl: null,
   pageSize: 500,
+  stepBudgetMs: 5,
+  framer: defaultFramerLimits,
+  parser: defaultParserLimits,
+  idleMs: 30 * 60_000,
   namespaces: DEFAULT_NAMESPACES,
+}
+
+/**
+ * When a long command yields to other sessions: after `page` responses or `budgetMs` of work, whichever comes first,
+ * so no session holds the event loop.
+ */
+export function turnBudget(page: number, budgetMs: number, now: () => number = () => performance.now()) {
+  let started = now()
+  return {
+    due: (pending: number): boolean => pending >= page || now() - started >= budgetMs,
+    reset(): void {
+      started = now()
+    },
+  }
 }
 
 /** Process-wide state shared by the sessions of one listener set. */
@@ -2209,7 +2236,7 @@ export class ImapSession {
       this.#contextDirty = true
     }
     let found = 0
-    const page = this.#s.pageSize
+    const turn = turnBudget(this.#s.pageSize, this.#s.stepBudgetMs)
     const pending: Response[] = out
     const metas = this.#vs.fetchMeta(
       mailbox,
@@ -2236,10 +2263,11 @@ export class ImapSession {
         if (m.modseq !== undefined && (isMarked || view.changed.has(m.uid))) view.reported.set(m.uid, m.modseq)
         pending.push({ type: 'FETCH', seq, items: data })
       }
-      if (pending.length >= page) {
+      if (pending.length && turn.due(pending.length)) {
         this.#send(pending.splice(0))
-        // 08 §7: one page per turn, so other sessions run between pages (a synchronous store resolves at once)
+        // one page or one step budget per turn, so other sessions run between them (a synchronous store resolves at once)
         await new Promise((resolve) => setImmediate(resolve))
+        turn.reset()
       }
     }
     // RFC 2180 §4.1.3, RFC 9051 §7.1: messages another session expunged are skipped; the FETCH still succeeds
