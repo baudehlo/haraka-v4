@@ -24,7 +24,8 @@ the server process and, when configured, an LMTP listener for an external MTA.
 - Classify: the `deliver_classify` hook decides (Inbox, Junk or another mailbox, reject, tempfail, discard); without a
   decision a spam verdict in the notes (`spam`, SpamAssassin, Rspamd) files the copy in Junk (`\Junk`, else `Junk`,
   created if missing).
-- Store: creates the account on first delivery, checks the principal's quota (552 5.2.2), runs `deliver_encrypt`,
+- Store: creates the account on first delivery, checks the principal's quota (552 5.2.2), runs `deliver_encrypt` (the
+  place for encryption at rest per user, e.g. a PGP or S/MIME plugin; none is built in),
   and uses `AccountStore.appendRaw` (one binary RPC) for a message held in memory, falling back to `blobWriter` +
   `append`. Caches open account handles and mailbox lists per worker (invalidated immediately on mailbox
   `ChangeBeacon`s; released by `close()`). Store errors map to 552 5.2.2, 552 5.3.4 or 550 5.7.1; anything else
@@ -66,7 +67,7 @@ the server process and, when configured, an LMTP listener for an external MTA.
 ## Public API
 
 - `createDeliverService(options)` → `DeliverService` (`deliver(item, body, signal)`, `refusal({ rcpt, message, log,
-  signal })`); options include `directory`, `store`, `log`, `kernel`, `sieve`, `forward`, `lists`, `junk`, `shared`,
+signal })`); options include `directory`, `store`, `log`, `kernel`, `sieve`, `forward`, `lists`, `junk`, `shared`,
   `unverified` (`() => 'drop' | 'send'`, default `drop`), `maxInMemory` (bytes, default 1 MiB) and `spoolDir`.
 - It provides `@haraka/queue`'s `recipientCheckRef` and `directDeliverRef` and reads a message from its
   `MessageSource` and `PendingMessage`: the SMTP session's side of local delivery lives in the MTA.
@@ -88,15 +89,15 @@ the server process and, when configured, an LMTP listener for an external MTA.
 
 `deliver.ini`, read by the server's `deliver` service:
 
-| Key | Default | Meaning |
-| --- | --- | --- |
-| `[main] concurrency` | `32` | local deliveries in flight per process; each holds up to `max_in_memory` bytes of its message |
-| `[main] direct_local` | `false` | deliver local-only non-relaying SMTP mail straight to the store at end of DATA instead of writing a queue file first; falls back to the queue on deferral or transient errors |
-| `[main] max_in_memory` | `1MB` | messages up to this size are held in memory and stored through `appendRaw`; larger ones are re-read for each pass and streamed to the store (`blobWriter`), so memory stays bounded. LMTP-in keeps the same amount in memory and spools the rest (connection.ini `spool_dir`) |
-| `[main] max_expansion` | `10000` | addresses and principals one recipient may expand to through aliases, lists and groups; more refuses it with 550 5.4.6. Each address counts once |
-| `[srs] secret` | unset | SRS for Sieve redirects and forwards; unset keeps the original sender |
-| `[vacation] unverified` | `inherit` | vacation replies to unverified senders: `inherit` (follows `outbound.ini [dsn] unverified`, default `drop`), `drop`, or `send` |
-| `[listener:lmtp]` | absent | when present, LMTP-in listens there |
+| Key                     | Default   | Meaning                                                                                                                                                                                                                                                                       |
+| ----------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[main] concurrency`    | `32`      | local deliveries in flight per process; each holds up to `max_in_memory` bytes of its message                                                                                                                                                                                 |
+| `[main] direct_local`   | `false`   | deliver local-only non-relaying SMTP mail straight to the store at end of DATA instead of writing a queue file first; falls back to the queue on deferral or transient errors                                                                                                 |
+| `[main] max_in_memory`  | `1MB`     | messages up to this size are held in memory and stored through `appendRaw`; larger ones are re-read for each pass and streamed to the store (`blobWriter`), so memory stays bounded. LMTP-in keeps the same amount in memory and spools the rest (connection.ini `spool_dir`) |
+| `[main] max_expansion`  | `10000`   | addresses and principals one recipient may expand to through aliases, lists and groups; more refuses it with 550 5.4.6. Each address counts once                                                                                                                              |
+| `[srs] secret`          | unset     | SRS for Sieve redirects and forwards; unset keeps the original sender                                                                                                                                                                                                         |
+| `[vacation] unverified` | `inherit` | vacation replies to unverified senders: `inherit` (follows `outbound.ini [dsn] unverified`, default `drop`), `drop`, or `send`                                                                                                                                                |
+| `[listener:lmtp]`       | absent    | when present, LMTP-in listens there                                                                                                                                                                                                                                           |
 
 ## Standards
 

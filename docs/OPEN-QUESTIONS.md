@@ -19,16 +19,6 @@ The plan: prereleases go to the `next` dist-tag, and `latest` moves to v4 at 4.0
 
 - Decides: Matt Simerson, with Matt.
 
-## Features
-
-### Per-user PGP encryption
-
-Storage encryption covers mail at rest. Does v4 also need per-user PGP encryption of stored mail (WildDuck-style)?
-The `deliver_encrypt` transform hook is the place it would run.
-
-- Options: no; a plugin on `deliver_encrypt`; built in with key management in the webmail.
-- Decides: Matt.
-
 ## Behaviour to confirm
 
 ### Password change keeps app passwords
