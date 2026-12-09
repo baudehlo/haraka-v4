@@ -6,12 +6,14 @@ import assert from 'node:assert/strict'
 
 // AGENTS.md is the Haraka family's shared file; its docs/ paths name files in other repos.
 const SHARED = new Set(['AGENTS.md'])
+// verbatim copies of other projects' files (a v3 config/), whose docs/ paths are theirs
+const COPIED = /(^|\/)test\/fixtures\//
 const TEXT = /\.(md|ts|tsx|js|cjs|mjs|json|jsonc|ya?ml|sh|ini|lua)$|(^|\/)(services|Dockerfile)$/
 
 const root = path.resolve(import.meta.dirname, '..')
 const files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' })
   .split('\n')
-  .filter((f) => TEXT.test(f) && !SHARED.has(f) && fs.existsSync(path.join(root, f)))
+  .filter((f) => TEXT.test(f) && !SHARED.has(f) && !COPIED.test(f) && fs.existsSync(path.join(root, f)))
 
 /** Paths a file points at: `docs/...` from the repo root anywhere, relative Markdown links in `.md` files. */
 function targets(file: string, text: string): string[] {
