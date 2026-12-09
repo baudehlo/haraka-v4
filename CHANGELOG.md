@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- perf(bulk-events): reuse webhook connections
+- perf(bulk-events): fsync event log every 1s
+- perf(bulk-events): write event log every 100ms
+- perf(bulk-events): build events as one object
 - feat(bench): bulk outbound vs KumoMTA on EC2
 - feat(bench): simulated ISP with MX, DNS, limits
 - docs: BENCHMARKS-BULK.md, baseline and re-run
