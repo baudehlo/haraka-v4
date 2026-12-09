@@ -55,6 +55,36 @@ describe('list posts', () => {
     assert.doesNotMatch(s.text(s.sent[2] as never), /List-Unsubscribe/)
   })
 
+  it('links a web archive with List-Archive and the post with Archived-At (RFC 5064)', async () => {
+    for (const archiveAccess of ['public', 'members'] as const) {
+      const s = await open({ archive: 'archive@example.com', archiveAccess })
+      await s.deliver(mail({ From: 'alice@example.com', Subject: 'x', 'Message-ID': '<a/1+b@example.com>' }))
+      for (const m of s.sent) {
+        const t = s.text(m)
+        assert.match(t, /\r\nList-Archive: <https:\/\/mail\.example\.com\/lists\/team@example\.com\/archive\/>\r\n/)
+        assert.match(
+          t,
+          /\r\nArchived-At: <https:\/\/mail\.example\.com\/lists\/team@example\.com\/archive\/msg\/a%2F1%2Bb@example\.com>\r\n/,
+        )
+      }
+    }
+  })
+
+  it('keeps an X-No-Archive post out of the archive, and gives a post without Message-ID one', async () => {
+    const s = await open({ archive: 'archive@example.com', archiveAccess: 'public' })
+    await s.deliver(mail({ From: 'alice@example.com', Subject: 'x', 'X-No-Archive': 'Yes' }))
+    assert.deepEqual(
+      s.sent.map((m) => m.to),
+      ['alice@example.com', 'bob@remote.test'],
+    )
+    assert.doesNotMatch(s.text(s.sent[0] as never), /Archived-At/)
+    assert.match(s.text(s.sent[0] as never), /\r\nList-Archive: /)
+    s.sent.length = 0
+    await s.deliver(mail({ From: 'alice@example.com', Subject: 'x' }))
+    const id = /\r\nMessage-ID: <([0-9a-f]{24}@example\.com)>\r\n/.exec(s.text(s.sent[0] as never))?.[1]
+    for (const m of s.sent) assert.match(s.text(m), new RegExp(`\r\nArchived-At: <[^>]+/msg/${id}>\r\n`))
+  })
+
   it('keeps one Subject prefix on replies and leaves Reply-To to the author when asked', async () => {
     const s = await open({ subjectPrefix: '[team]', replyTo: 'sender' })
     await s.deliver(mail({ From: 'alice@example.com', Subject: 'Re: [team] Plans', 'Reply-To': 'a2@example.com' }))
