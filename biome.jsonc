@@ -11,6 +11,8 @@
       "!**/dist",
       "!coverage",
       "!.work",
+      // the msimerson/.release submodule
+      "!.release",
       "!bench/v3",
       "!bench/results",
       "!conformance/work",
