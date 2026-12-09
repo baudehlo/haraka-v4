@@ -12,9 +12,12 @@ export type ClusterShaping = ShapingBackend & { readonly ended: Promise<void> }
 export async function clusterShaping(loader: ConfigLoader, log: Logger): Promise<ClusterShaping | null> {
   const cfg = (await loader.load('outbound.ini', outboundConfigSchema)).current().value.shaping
   if (cfg.backend === 'memory') return null
-  if (!cfg.url) throw new HarakaError('CONFIG_INVALID', 'outbound.ini [shaping] backend = postgres needs url')
-  const { createPostgresShapingBackend } = await import('@haraka/shaping-cluster')
-  const backend = createPostgresShapingBackend({ url: cfg.url, schema: cfg.schema, pollMs: cfg.poll, log })
+  if (!cfg.url) throw new HarakaError('CONFIG_INVALID', `outbound.ini [shaping] backend = ${cfg.backend} needs url`)
+  const { createPostgresShapingBackend, createRedisShapingBackend } = await import('@haraka/shaping-cluster')
+  const backend =
+    cfg.backend === 'redis'
+      ? createRedisShapingBackend({ url: cfg.url, prefix: cfg.prefix, pollMs: cfg.poll, log })
+      : createPostgresShapingBackend({ url: cfg.url, schema: cfg.schema, pollMs: cfg.poll, log })
   // an unreachable database at start is logged; the backend keeps polling and applies overrides once it answers
   backend.ready.catch((err: Error) => log.warn(`shaping database: ${err.message}`))
   return backend

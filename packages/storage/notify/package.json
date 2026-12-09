@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@haraka/core": "*",
+    "@haraka/redis": "*",
     "@haraka/store": "*"
   },
   "devDependencies": {

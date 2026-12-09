@@ -101,13 +101,16 @@ export const outboundConfigShape = {
   shaping: {
     enabled: 'bool=false',
     /**
-     * Where automated backoff state lives. `memory`: this host (the supervisor, or the process itself). `postgres`:
-     * shared by every host that names the same database (`@haraka/shaping-cluster`).
+     * Where automated backoff state lives. `memory`: this host (the supervisor, or the process itself). `postgres`,
+     * `redis`: shared by every host that names the same database (`@haraka/shaping-cluster`).
      */
-    backend: 'enum:memory|postgres=memory',
-    /** `postgres://user:pass@host:port/db`; required with `backend = postgres`. */
+    backend: 'enum:memory|postgres|redis=memory',
+    /** `postgres://user:pass@host:port/db` or `redis://user:pass@host:port`; required with a shared backend. */
     url: 'secret?',
+    /** Postgres: the schema of its tables. */
     schema: 'string=haraka_shaping',
+    /** Redis: the prefix of its keys. */
+    prefix: 'string=haraka:shaping:',
     /** How often a host reads the shared overrides: the delay before another host's backoff applies here. */
     poll: 'duration=1s',
   },

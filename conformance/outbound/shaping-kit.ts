@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { createLogger } from '@haraka/core'
+import type { ShapingEvent, ShapingOverride } from '@haraka/outbound'
+import type { ClusterShapingBackend, ClusterShapingOptions } from '@haraka/shaping-cluster'
+import { waitFor } from '@haraka/testing'
+
+/** One cluster's shared state (a schema, a key prefix), fresh for each test. */
+export interface ShapingCluster {
+  /** Another host's backend on this state. */
+  backend(options: ClusterShapingOptions): ClusterShapingBackend
+  /** Overrides held in the store, ended ones included. */
+  stored(): Promise<number>
+  /** Reports `event` `threshold` times from another OS process. */
+  fromAnotherProcess(event: ShapingEvent): Promise<void>
+  /** Has the server close every client connection. */
+  dropConnections(): Promise<void>
+  destroy(): Promise<void>
+}
+
+export interface ShapingStoreTarget {
+  cluster(): Promise<ShapingCluster>
+  /** A backend whose server does not answer. */
+  unreachable(options: ClusterShapingOptions): ClusterShapingBackend
+}
+
+export const shapingEvent = (o: Partial<ShapingEvent> = {}): ShapingEvent => ({
+  rule: 'site:google/0',
+  action: 'throttle',
+  source: 'ip1',
+  site: 'google',
+  threshold: 3,
+  windowMs: 60_000,
+  durationMs: 600_000,
+  set: { maxConnections: 1 },
+  text: '421 4.7.28 slow down',
+  ...o,
+})
+
+const scopes = (o: readonly ShapingOverride[]) => o.map((x) => [x.site, x.source, x.triggers])
+const held = (b: ClusterShapingBackend) => (b.overrides().length ? true : undefined)
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+function recorder() {
+  const lines: string[] = []
+  const log = createLogger(
+    { sinks: [{ format: 'json', write: (r) => void lines.push(`${r.level} ${r.msg}`) }], level: 'debug' },
+    { scope: 'boot' },
+  )
+  return { lines, log }
+}
+
+/** The behaviour every `ShapingStore` behind `ClusterShapingBackend` must show unchanged. */
+export function shapingStoreConformance(name: string, target: ShapingStoreTarget): void {
+  async function withBackends(
+    n: number,
+    fn: (b: ClusterShapingBackend[], c: ShapingCluster, clock: { t: number }) => Promise<void>,
+  ): Promise<void> {
+    const cluster = await target.cluster()
+    const clock = { t: Date.now() }
+    const backends = Array.from({ length: n }, () => cluster.backend({ pollMs: 30, now: () => clock.t }))
+    try {
+      for (const b of backends) await b.ready
+      await fn(backends, cluster, clock)
+    } finally {
+      for (const b of backends) b.close()
+      await Promise.all(backends.map((b) => b.ended))
+      await cluster.destroy()
+    }
+  }
+
+  describe(`shaping store conformance: ${name}`, () => {
+    it('matches from two hosts count together; every host gets the override', async () =>
+      withBackends(2, async ([a, b]) => {
+        const seen: (readonly ShapingOverride[])[] = []
+        b?.subscribe((o) => seen.push(o))
+        a?.report(shapingEvent())
+        a?.report(shapingEvent())
+        await sleep(100)
+        assert.deepEqual(b?.overrides(), [])
+        b?.report(shapingEvent())
+        await waitFor(() => held(a as ClusterShapingBackend), 'host a holds the override')
+        await waitFor(() => (seen.length ? true : undefined), 'host b is told')
+        assert.deepEqual(scopes(a?.overrides() ?? []), [['google', 'ip1', 1]])
+        assert.deepEqual(scopes(seen.at(-1) ?? []), [['google', 'ip1', 1]])
+      }))
+
+    it('a repeat escalates; an ended override is dropped, and forgotten after one more duration', async () =>
+      withBackends(1, async ([a], cluster, clock) => {
+        const b = a as ClusterShapingBackend
+        const lists: (readonly ShapingOverride[])[] = []
+        const off = b.subscribe((o) => lists.push(o))
+        const once = shapingEvent({ threshold: 1, durationMs: 1000, action: 'suspend_site' })
+        b.report(once)
+        await waitFor(() => held(b), 'the first override')
+        assert.deepEqual(scopes(b.overrides()), [['google', null, 1]])
+        b.report(once)
+        await waitFor(() => (b.overrides()[0]?.triggers === 2 ? true : undefined), 'the escalated override')
+        const o = b.overrides()[0] as ShapingOverride
+        assert.equal(o.expiresAt - o.createdAt, 2000)
+        clock.t += 2001
+        assert.deepEqual(b.overrides(), [])
+        await waitFor(() => (lists.at(-1)?.length === 0 ? true : undefined), 'subscribers see it end')
+        assert.equal(await cluster.stored(), 1)
+        clock.t += 2000
+        await waitFor(
+          async () => ((await cluster.stored()) === 0 ? true : undefined),
+          'the forgotten override is deleted',
+        )
+        off()
+      }))
+
+    it('hosts firing a live rule at once each count as a firing', async () =>
+      withBackends(3, async (hosts) => {
+        const e = shapingEvent({ threshold: 1 })
+        const first = hosts[0] as ClusterShapingBackend
+        first.report(e)
+        await waitFor(() => held(first), 'the first override')
+        for (const h of hosts) h.report(e)
+        await waitFor(() => (first.overrides()[0]?.triggers === 4 ? true : undefined), 'four firings')
+      }))
+
+    it('matches outside the window do not count', async () =>
+      withBackends(1, async ([a], _cluster, clock) => {
+        const b = a as ClusterShapingBackend
+        const e = shapingEvent({ threshold: 2, windowMs: 1000 })
+        b.report(e)
+        await sleep(50)
+        clock.t += 1001
+        b.report(e)
+        await sleep(100)
+        assert.deepEqual(b.overrides(), [])
+        b.report(e)
+        await waitFor(() => held(b), 'the override')
+      }))
+
+    it("quarantine: a source's matches at every site count together and suspend it everywhere", async () =>
+      withBackends(2, async ([a, b]) => {
+        const e = shapingEvent({ action: 'suspend_source', threshold: 2, set: {} })
+        a?.report(e)
+        // Postgres counting is approximate: a match reported at the same moment can miss the other's
+        await sleep(100)
+        b?.report({ ...e, site: 'yahoo' })
+        await waitFor(() => held(a as ClusterShapingBackend), 'the quarantine')
+        assert.deepEqual(scopes(a?.overrides() ?? []), [[null, 'ip1', 1]])
+        assert.equal(a?.overrides()[0]?.action, 'suspend_source')
+      }))
+
+    it('the override list is ordered by id', async () =>
+      withBackends(1, async ([a]) => {
+        a?.report(shapingEvent({ rule: 'site:google/1', threshold: 1 }))
+        a?.report(shapingEvent({ rule: 'site:google/0', threshold: 1 }))
+        await waitFor(() => (a?.overrides().length === 2 ? true : undefined), 'both overrides')
+        assert.deepEqual(
+          a?.overrides().map((o) => o.rule),
+          ['site:google/0', 'site:google/1'],
+        )
+      }))
+
+    it('two processes share overrides', async () =>
+      withBackends(1, async ([a], cluster) => {
+        await cluster.fromAnotherProcess(shapingEvent({ threshold: 2 }))
+        await waitFor(() => held(a as ClusterShapingBackend), 'the other process fired the rule')
+        assert.deepEqual(scopes(a?.overrides() ?? []), [['google', 'ip1', 1]])
+      }))
+
+    it('clusters on separate state do not share overrides', async () =>
+      withBackends(1, async ([a]) =>
+        withBackends(1, async ([b]) => {
+          a?.report(shapingEvent({ threshold: 1 }))
+          await waitFor(() => held(a as ClusterShapingBackend), 'the override')
+          await sleep(100)
+          assert.deepEqual(b?.overrides(), [])
+        }),
+      ))
+
+    it('connections the server drops are replaced', async () =>
+      withBackends(1, async ([a], cluster) => {
+        await cluster.dropConnections()
+        // a report sent before this host saw its connection close fails with it, and is logged and dropped
+        await sleep(100)
+        a?.report(shapingEvent({ threshold: 1 }))
+        await waitFor(() => held(a as ClusterShapingBackend), 'the override after reconnecting')
+      }))
+
+    it('an unreachable server: ready rejects, reports are logged and dropped, nothing throws', async () => {
+      const { lines, log } = recorder()
+      const b = target.unreachable({ log })
+      await assert.rejects(b.ready)
+      b.report(shapingEvent())
+      await waitFor(() => (lines.some((l) => l.startsWith('warn shaping database')) ? true : undefined), 'the warning')
+      assert.deepEqual(b.overrides(), [])
+      b.close()
+      b.close()
+      b.report(shapingEvent())
+      await b.ended
+    })
+  })
+}

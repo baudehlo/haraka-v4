@@ -146,7 +146,7 @@ HTTP listener.
 - Depends on: `@haraka/core`, `@haraka/config`, `wire`, `smtp`, `queue`, `message-index` (the MIME parser), `sasl`,
   `outbound`, `ban`, `legacy`, `mailauth`, `rspamd`, `clamav`, `external`, `plugin-bundled`, `queue-sqlite` and
   `queue-postgres` with `blob-s3` (loaded only for `queue.ini store = sqlite` or `postgres`), `shaping-cluster` (loaded only for
-  `outbound.ini [shaping] backend = postgres`); the 2.x line of v3's libraries: `@haraka/constants`, `@haraka/net-utils`,
+  `outbound.ini [shaping] backend = postgres` or `redis`); the 2.x line of v3's libraries: `@haraka/constants`, `@haraka/net-utils`,
   `@haraka/notes`, `@haraka/results`, `@haraka/utils`. No package of the suite (`test/package-split.test.ts`).
 - Used by: haraka-suite; every service package imports its service types (`imap`, `pop3`, `managesieve`, `jmap`,
   `dav`, `webmail`, `outbound`, `autoconfig`, `onboard`, `admin-ui`, `bundle`).
