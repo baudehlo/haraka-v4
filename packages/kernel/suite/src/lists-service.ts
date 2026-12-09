@@ -112,11 +112,12 @@ export async function listsService(ctx: ServiceContext): Promise<HarakaService> 
       ? { class: 'local', domain: host, transport: 'store', relay: null }
       : { class: 'remote', domain: host, transport: 'smtp', relay: null }
   }
+  const url = cfg.main.url ?? `https://${ctx.me}`
   const engine = createListEngine({
     store,
     directory,
     secret: await store.secret(),
-    url: cfg.main.url ?? `https://${ctx.me}`,
+    url,
     async send(m, signal) {
       const queue = ctx.services.find(queueStoreRef)
       if (!queue) throw new Error('the queue is not running')
@@ -170,7 +171,7 @@ export async function listsService(ctx: ServiceContext): Promise<HarakaService> 
         return verified?.ok ? verified.principal.emails : null
       },
     })
-  const http = { engine, store, directory, limiter, ...(archive && { archive }) }
+  const http = { engine, store, directory, limiter, url, ...(archive && { archive }) }
   return {
     name: 'lists',
     http: [

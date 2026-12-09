@@ -49,7 +49,7 @@ export function MailingList({ id }: { id: string }): JSX.Element | null {
         </button>
       </Card>
     )
-  const { settings, members, subscribers, held } = loaded.data
+  const { settings, members, subscribers, held, homepage } = loaded.data
   const save = (e: Event) => void run('Saved', () => session.lists.put(id, settingsFromForm(formValues(e))))
   const add = (e: Event) => {
     const form = e.currentTarget as HTMLFormElement
@@ -168,6 +168,14 @@ export function MailingList({ id }: { id: string }): JSX.Element | null {
         </form>
       </Card>
       <Card title="Mailing list settings">
+        {homepage === null ? null : (
+          <p>
+            Public homepage:{' '}
+            <a href={homepage} target="_blank" rel="noopener noreferrer">
+              {homepage}
+            </a>
+          </p>
+        )}
         <SettingsForm settings={settings} onSubmit={save} busy={action.busy} />
       </Card>
       <Card title="Stop being a mailing list">
@@ -243,7 +251,7 @@ function SettingsForm({
         <select name="archiveAccess" value={s.archiveAccess}>
           <option value="off">Off</option>
           <option value="members">Members only (signed in)</option>
-          <option value="public">Public</option>
+          <option value="public">Public, with a homepage</option>
         </select>
       </label>
       <button class="primary" type="submit" disabled={busy}>

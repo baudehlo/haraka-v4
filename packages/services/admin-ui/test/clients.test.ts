@@ -892,6 +892,9 @@ describe('mailing lists', () => {
       [saved.post, saved.maxSize, saved.owners, saved.archive, saved.archiveAccess],
       ['moderated', 2 * 1024 * 1024, ['owner@admin.test', 'mod@admin.test'], 'shared@admin.test', 'members'],
     )
+    assert.equal((await s.lists.list(p.id)).homepage, null)
+    await s.lists.put(p.id, { archiveAccess: 'public' })
+    assert.equal((await s.lists.list(p.id)).homepage, `https://${ME}/lists/${name}/`)
     await assert.rejects(s.lists.put(p.id, { subjectPrefix: 'a\r\nBcc: x@y.test' }), (e: ApiError) => e.status === 400)
     await s.lists.setSubscriber(p.id, 'far@remote.test', 'active')
     assert.deepEqual(

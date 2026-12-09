@@ -66,7 +66,13 @@ export async function archiveFixture(settings: Partial<Record<keyof ListSettings
       return viewer
     },
   })
-  const handler = listsPublicHandler({ engine: {} as never, store, directory, archive })
+  const handler = listsPublicHandler({
+    engine: {} as never,
+    store,
+    directory,
+    url: 'https://mail.example.com',
+    archive,
+  })
   const get = async (path: string, headers: Record<string, string> = {}, method = 'GET') => {
     const res = await handler(
       new Request(`https://mail.example.com${path}`, { headers, method }),

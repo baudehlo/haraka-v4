@@ -112,10 +112,15 @@ const nav = (f: Frame) =>
   `<input type="search" name="q" value="${html(f.query ?? '')}" aria-label="Search the archive" maxlength="200">` +
   '<button type="submit">Search</button></form>'
 
-export function page(f: Frame, heading: string, body: string): string {
+export function page(
+  f: Frame,
+  heading: string,
+  body: string,
+  title = heading === f.title ? `${f.title} archive` : `${heading} · ${f.title}`,
+): string {
   return (
     '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">' +
-    `<meta name="color-scheme" content="light dark"><title>${html(heading === f.title ? `${f.title} archive` : `${heading} · ${f.title}`)}</title>` +
+    `<meta name="color-scheme" content="light dark"><title>${html(title)}</title>` +
     `<style>${CSS}</style>${f.script ? `<script src="${html(f.base)}archive.js" defer></script>` : ''}</head><body><header>${f.base ? nav(f) : ''}</header>` +
     `<main><h1>${html(heading)}</h1>${body}</main>` +
     '<footer>Addresses are shortened to keep them from address harvesters.</footer></body></html>'

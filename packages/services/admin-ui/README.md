@@ -46,7 +46,7 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
   (operators may grant `operator`; tenant admins are offered `tenant-admin` only) and on the account page;
   enable/disable, password reset (optionally revoking every app password), app passwords, sign out everywhere; groups and lists (LDAP groups read-only); aliases; tenants.
 - Mailing lists (operators, with the `lists` service): on a list's page, make it a mailing list; its settings (who
-  may post, Reply-To, Subject prefix, size limit, owners, moderators, open or closed subscription, archive mailbox, web archive off, members only or public),
+  may post, Reply-To, Subject prefix, size limit, owners, moderators, open or closed subscription, archive mailbox, web archive off, members only or public; a public list's page links its homepage),
   subscribers with their status and bounce count, and held posts to approve or reject (`/api/v1/lists`). Without the
   service (no `lists` check in `/api/v1/readyz`), the page says it is missing.
 - Sharing: on an account's page, who may use it (a shared mailbox's team, a person's delegates):

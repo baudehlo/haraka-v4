@@ -36,6 +36,8 @@ export interface HeldPost {
 
 export interface MailingList {
   readonly settings: MailingListSettings
+  /** `/lists/<address>/`, while the archive is public; else null. */
+  readonly homepage: string | null
   /** The directory members' addresses. */
   readonly members: readonly string[]
   readonly subscribers: readonly ListSubscriber[]

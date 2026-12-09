@@ -44,8 +44,12 @@ before.
   mailbox's MODSEQ. Posts stored with `X-No-Archive: yes` are not shown.
   With the web archive on, `List-Archive` points to it and each post gets an RFC 5064 `Archived-At` permalink (a post
   without a Message-ID gets one); with it off, `List-Archive` points to the webmail.
+- Homepage: a list whose `archiveAccess` is `public` has one at `/lists/<list address>/`, in the archive's look: its
+  name, description, posting address (shortened), the archive link when an archive is set, and a subscribe form for
+  `/lists/subscribe` (open lists only). Any other address, a list or not, is 404. The operator API's
+  `GET /api/v1/lists/<id>` gives its URL as `homepage`.
 - HTTP: `/lists/unsubscribe` (one-click `POST`), `/lists/confirm`, `/lists/subscribe` (public; a `GET` never changes
-  anything), `/lists/<list address>/archive/` (`GET` only), and the operator API `/api/v1/lists` (settings, subscribers, held posts) for the admin UI. The pages set
+  anything), `/lists/<list address>/` and `/lists/<list address>/archive/` (`GET` only), and the operator API `/api/v1/lists` (settings, subscribers, held posts) for the admin UI. The pages set
   no cookie, so they carry no CSRF token; a `POST` to `/lists/confirm` or `/lists/subscribe` with another site's
   `Origin` or `Sec-Fetch-Site` gets 403, as the sign-in form does. One-click unsubscribe takes any origin (RFC 8058).
 
@@ -68,7 +72,7 @@ before.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `[main] url` | `https://<me>` | HTTPS origin of the unsubscribe, confirmation and archive pages |
+| `[main] url` | `https://<me>` | HTTPS origin of the unsubscribe, confirmation, homepage and archive pages |
 | `[main] bounce_limit` | `3` | Hard bounces that disable a member |
 | `[main] bounce_window` | `30d` | The count starts over after this long without a bounce |
 | `[main] max_held` | `1000` | Held posts per list |
