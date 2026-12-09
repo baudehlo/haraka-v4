@@ -21,7 +21,9 @@ server uses it when `queue.ini [main] store = sqlite`; the file queue stays the 
   second for it (the timers and `ready()` take it back when due).
 - `onReady` fires for enqueues, releases, retries, resumes, and items that become due. No polling: each process arms
   one timer on the next due time in the file (next attempt, lease expiry, suspension end). Changes another process
-  makes are seen at its next wake or at the next `ready()`, which the schedulers call on their poll.
+  makes are seen at its next wake or at the next `ready()`, which the schedulers call on their poll. A destination
+  that gets ready items after none (new mail, a retry come due) is also passed to `notify`, which the server sends to
+  every worker (`hintQueue`); `hint(destId)` fires `onReady` for it.
 - Durability: `synchronous = NORMAL`, and the WAL is fsynced off the event loop before `enqueue`, `complete`, `defer`
   and the other outcome calls resolve; concurrent callers share one fsync (group commit). A body is durable in the
   blob store before its row commits.
@@ -58,7 +60,8 @@ server uses it when `queue.ini [main] store = sqlite`; the file queue stays the 
 ## Public API
 
 - `createSqliteQueueStore(options)` → `SqliteQueueStore` (a `QueueStore`, with `opened`); options `dir`, `blobs`,
-  `clock`, `log`, `fsync` (default true), `onAttemptEnd`.
+  `clock`, `log`, `fsync` (default true), `onAttemptEnd`, `notify`. `hint(destId)` wakes this process's scheduler
+  for a destination another process's `notify` named.
 - `destKey(destination)`, `openQueueDb(file, fsync)`, `MIGRATIONS`, `SCHEMA_VERSION`.
 
 ## Configuration

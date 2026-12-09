@@ -28,6 +28,12 @@ export interface TrafficShaperOptions {
   readonly workers?: number
   /** This process's number among `workers`, from 1 (`HARAKA_WORKER`). */
   readonly worker?: number
+  /**
+   * Every worker may lease every item and hears when one is ready (the SQLite queue): a site's limits go to as few
+   * workers as hold MIN_WORKER_CONNECTIONS each. Unset: every worker gets a part (the file queue's workers each deliver
+   * only their own items).
+   */
+  readonly sharedQueue?: boolean
   readonly metrics?: Metrics
   readonly log: Logger
 }
@@ -58,6 +64,11 @@ interface PathState {
   active: number
   conn: TokenBucket | null
   msg: TokenBucket | null
+  /**
+   * Message tokens taken for attempts the runner holds room for (`hold`) and has not reserved yet. A bucket of a
+   * small share bursts one token: left full while the store leases the items, it would lose the time of every lease.
+   */
+  granted: number
 }
 
 /** No member of the pool has room now and none says when it will: try again after this. */
@@ -73,14 +84,16 @@ const MAX_IDLE_PATHS = 10_000
 const pathKey = (source: string, site: string) => `${source}\0${site}`
 
 /**
- * Worker `worker` (from 1) of `workers`' part of a connection limit at a site: the parts add up to `n`. The workers
- * take a site's extra connections in one order for all its limits, so a worker's parts of a path and of the site line
- * up; the order turns with the site, spreading the extras of many sites over the workers.
+ * Fewest connections of a worker that delivers to a site, with a shared queue. With one, each lease waits for the
+ * attempt before it, and a rate share whose burst is one token loses every delay of the worker's loop.
  */
-function share(n: number, workers: number, worker: number, site: string): number {
+const MIN_WORKER_CONNECTIONS = 4
+
+/** A site's place in the order of the workers, so that the sites a host serves start at different workers. */
+function siteOffset(site: string): number {
   let h = 0
   for (let i = 0; i < site.length; i++) h = (h * 31 + site.charCodeAt(i)) >>> 0
-  return Math.floor(n / workers) + ((worker - 1 + h) % workers < n % workers ? 1 : 0)
+  return h
 }
 const lower = (a: number | undefined, b: number | undefined) =>
   a === undefined ? b : b === undefined ? a : Math.min(a, b)
@@ -211,10 +224,17 @@ export class TrafficShaper implements EgressShaping {
     const t = this.#throttles.get(pathKey(source, site.id))
     if (t && this.#overrideLive(source, site.id, 'throttle', now)) l = under(l, t)
     if (this.#workers === 1) return l
-    const part = (n: number | undefined) =>
-      n === undefined ? undefined : share(n, this.#workers, this.#worker, site.id)
-    // a worker's part of the rates follows its part of the connections: one that may open none holds no rate either
+    // the first `k` workers in the site's order split every limit of the site, so their parts add up to each limit
+    // and a worker's parts of a path and of the site line up
     const conns = lower(l.maxConnections, l.maxSiteConnections)
+    const k =
+      conns === undefined || !this.#o.sharedQueue
+        ? this.#workers
+        : Math.min(this.#workers, Math.max(1, Math.floor(conns / MIN_WORKER_CONNECTIONS)))
+    const at = (this.#worker - 1 + siteOffset(site.id)) % this.#workers
+    const part = (n: number | undefined) =>
+      n === undefined ? undefined : at < k ? Math.floor(n / k) + (at < n % k ? 1 : 0) : 0
+    // a worker's part of the rates follows its part of the connections: one that may open none holds no rate either
     const ratio = conns ? (part(conns) as number) / conns : 1 / this.#workers
     const rate = (r: Rate | undefined) => r && { count: r.count * ratio, perMs: r.perMs }
     const out = {
@@ -284,7 +304,7 @@ export class TrafficShaper implements EgressShaping {
     let p = this.#paths.get(key)
     if (!p) {
       if (this.#paths.size >= MAX_IDLE_PATHS) this.#sweep(now)
-      p = { active: 0, conn: null, msg: null }
+      p = { active: 0, conn: null, msg: null, granted: 0 }
       this.#paths.set(key, p)
     }
     p.conn = bucket(p.conn, l.maxConnectionRate, now)
@@ -295,7 +315,8 @@ export class TrafficShaper implements EgressShaping {
   /** Forgets paths with nothing in flight and full buckets: they hold no state worth keeping. */
   #sweep(now: number): void {
     for (const [key, p] of this.#paths) {
-      if (p.active === 0 && (p.conn?.full(now) ?? true) && (p.msg?.full(now) ?? true)) this.#paths.delete(key)
+      if (p.active === 0 && p.granted === 0 && (p.conn?.full(now) ?? true) && (p.msg?.full(now) ?? true))
+        this.#paths.delete(key)
     }
   }
 
@@ -315,8 +336,10 @@ export class TrafficShaper implements EgressShaping {
     )
     if (free <= 0) return { n: 0, ms: Number.POSITIVE_INFINITY, reason: 'connections' }
     if (!p.msg) return { n: free, ms: 0, reason: '' }
-    const ms = p.msg.waitMs(now)
-    return ms > 0 ? { n: 0, ms, reason: 'rate' } : { n: Math.min(free, p.msg.available(now)), ms: 0, reason: '' }
+    const tokens = p.msg.available(now) + p.granted
+    return tokens > 0
+      ? { n: Math.min(free, tokens), ms: 0, reason: '' }
+      : { n: 0, ms: p.msg.waitMs(now), reason: 'rate' }
   }
 
   /**
@@ -336,11 +359,25 @@ export class TrafficShaper implements EgressShaping {
     return n > 0 ? { n, waitMs: 0 } : { n: 0, waitMs }
   }
 
-  /** Counts attempts leased for `site` and not yet reserved (negative `n` takes them back). */
+  /**
+   * Counts attempts leased for `site` and not yet reserved (negative `n` takes them back). Room held takes its message
+   * tokens now, so the buckets refill while the store leases; tokens of room no longer held go back.
+   */
   hold(site: Site, n: number): void {
-    const left = (this.#pending.get(site.id) ?? 0) + n
+    const left = Math.max(0, (this.#pending.get(site.id) ?? 0) + n)
     if (left > 0) this.#pending.set(site.id, left)
     else this.#pending.delete(site.id)
+    const now = this.#now()
+    const paths = [...this.#shaping.sources.values()].flatMap((source) => {
+      const p = this.#paths.get(pathKey(source.name, site.id))
+      return p?.msg ? [{ source, p, msg: p.msg }] : []
+    })
+    let granted = paths.reduce((sum, { p }) => sum + p.granted, 0)
+    for (const { source, p, msg } of paths) {
+      for (; granted > left && p.granted > 0; granted--, p.granted--) msg.refund()
+      const k = Math.min(left - granted, this.#free(source, site, now).n - p.granted)
+      for (let i = 0; i < k; i++, granted++, p.granted++) msg.take(now)
+    }
   }
 
   /** Picks the item's pool by the rules; `header` is the pool header's value when the rules name one. */
@@ -373,7 +410,8 @@ export class TrafficShaper implements EgressShaping {
     const source = this.#shaping.sources.get(name) as EgressSource
     const limits = this.limits(site, name)
     const p = this.#path(name, site.id, limits, now)
-    p.msg?.take(now)
+    if (p.granted > 0) p.granted--
+    else p.msg?.take(now)
     p.active++
     this.#siteActive.set(site.id, (this.#siteActive.get(site.id) ?? 0) + 1)
     const warm = this.#allowance(source, now)

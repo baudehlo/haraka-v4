@@ -45,7 +45,7 @@ import {
   registry as legacyRegistry,
   renameV3Plugins,
 } from '@haraka/legacy'
-import { createFsQueueStore, queueStoreRef } from '@haraka/queue'
+import { createFsQueueStore, hintQueue, type QueueStore, queueStoreRef } from '@haraka/queue'
 import {
   auth as authExtension,
   chunking,
@@ -259,6 +259,9 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   if (!injected.has(dnsServiceRef.id)) registry.provide(dnsServiceRef, systemResolver())
   if (!injected.has(clockServiceRef.id))
     registry.provide(clockServiceRef, { now: Date.now, monotonic: () => performance.now() })
+  // every worker may lease every item of the SQLite queue and is told of new ready mail: a site's limits can go to a
+  // few workers (the file queue gives each worker its own items, and the Postgres queue tells no other worker)
+  let sharedQueue = false
   if (!injected.has(queueStoreRef.id)) {
     const queueCfg = (await loader.load('queue.ini', queueSchema)).current().value
     const main = queueCfg.main
@@ -277,7 +280,19 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
       await warnLeftInFileQueue(main.store, path.resolve(base, dir), boot)
     if (queue === undefined && main.store === 'sqlite') {
       const { createSqliteQueueStore } = await import('@haraka/queue-sqlite')
-      queue = createSqliteQueueStore({ dir: path.resolve(base, queueCfg.sqlite.dir), log, fsync: main.fsync })
+      const store: QueueStore = createSqliteQueueStore({
+        dir: path.resolve(base, queueCfg.sqlite.dir),
+        log,
+        fsync: main.fsync,
+        // each worker learns of new mail and retries in its own process only, and its scheduler stops looking at a
+        // destination it found empty: the others are told through the supervisor
+        ...(supervisedWorker() && {
+          notify: (id: number) =>
+            void hintQueue(store, id).catch((err: Error) => boot.warn(`queue hint failed: ${err.message}`)),
+        }),
+      })
+      queue = store
+      sharedQueue = true
     } else if (queue === undefined && main.store === 'postgres') {
       const pgCfg = queueCfg.postgres
       if (!pgCfg.url) throw new HarakaError('CONFIG_INVALID', 'queue.ini store = postgres needs [postgres] url')
@@ -501,6 +516,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
             backend: ipcShapingBackend(),
             workers: Number(process.env.HARAKA_WORKERS) || 1,
             worker: Number(process.env.HARAKA_WORKER) || 1,
+            sharedQueue,
           },
         }),
         ...(cluster && { shaping: { backend: cluster, workers: 1 } }),

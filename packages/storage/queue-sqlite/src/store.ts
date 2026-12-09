@@ -63,6 +63,11 @@ export interface SqliteQueueStoreOptions {
   readonly fsync?: boolean
   /** The terminal events of each attempt, after their outcome is durable. */
   readonly onAttemptEnd?: (item: QueueItem, end: AttemptEnd) => void
+  /**
+   * A destination has ready items again after none, by new mail or a retry come due: tell the other processes that
+   * share the file (`hintQueue`), whose schedulers stopped looking at it once they found it empty.
+   */
+  readonly notify?: (destId: number) => void
 }
 
 /** Rows one promotion or expiry pass changes in one transaction; a larger backlog continues on the next tick. */
@@ -320,9 +325,11 @@ interface After {
   readonly events: { item: QueueItem; end: AttemptEnd }[]
   readonly blobs: string[]
   readonly announce: Set<number>
+  /** Destinations that had no ready items before: the other processes are told (`notify`). */
+  readonly woke: Set<number>
 }
 
-const after = (): After => ({ events: [], blobs: [], announce: new Set() })
+const after = (): After => ({ events: [], blobs: [], announce: new Set(), woke: new Set() })
 
 /** A write transaction's body, waiting for the next write round (`SqliteQueueStore.#tx`). */
 interface Write {
@@ -346,6 +353,7 @@ export class SqliteQueueStore implements QueueStore {
   readonly #log: Logger
   readonly #fsync: boolean
   readonly #onAttemptEnd: ((item: QueueItem, end: AttemptEnd) => void) | undefined
+  readonly #notify: ((destId: number) => void) | undefined
   readonly #listeners = new Set<(destination: Destination) => void>()
   readonly #inflight = new Set<Promise<unknown>>()
   readonly #sweepAbort = new AbortController()
@@ -371,6 +379,7 @@ export class SqliteQueueStore implements QueueStore {
     this.#log = (options.log ?? createLogger({ sinks: [] }, { scope: 'boot' })).child({ origin: 'queue' })
     this.#fsync = options.fsync ?? true
     this.#onAttemptEnd = options.onAttemptEnd
+    this.#notify = options.notify
     this.opened = this.#open(dir, options.blobs)
     // Callers see an open failure on their first call; this keeps it from also being an unhandled rejection.
     this.opened.catch(ignore)
@@ -622,6 +631,17 @@ export class SqliteQueueStore implements QueueStore {
     }
     for (const { item, end } of a.events) this.#emit(item, end)
     this.#announce(a.announce)
+    this.#notifyWoken(a.woke)
+  }
+
+  #notifyWoken(destIds: Iterable<number>): void {
+    if (this.#closed || !this.#notify) return
+    for (const id of destIds) this.#notify(id)
+  }
+
+  /** True when the destination has no ready items: a write that makes some wakes the other processes. */
+  #idle(destId: number): boolean {
+    return (this.#stmts.destById.get(destId) as { n_ready: number } | undefined)?.n_ready === 0
   }
 
   /** `until` when the destination is suspended now (null: until resumed), undefined when it is not. */
@@ -684,7 +704,9 @@ export class SqliteQueueStore implements QueueStore {
     await this.#tx(() => {
       for (const id of dests) {
         if (budget <= 0) break
+        const idle = this.#idle(id)
         const n = Number(s.promote.run(id, now, budget).changes)
+        if (n && idle) a.woke.add(id)
         budget -= n
         if (n) a.announce.add(id)
       }
@@ -786,6 +808,8 @@ export class SqliteQueueStore implements QueueStore {
       const s = this.#stmts
       const out: QueueItem[][] = reqs.map(() => [])
       const ready: number[] = []
+      const checked = new Set<number>()
+      const woke = new Set<number>()
       const waiting: number[] = []
       try {
         signal?.throwIfAborted()
@@ -824,6 +848,10 @@ export class SqliteQueueStore implements QueueStore {
                 priority: req.priority ?? 0,
                 ...(req.holdUntil === undefined ? {} : { holdUntil: req.holdUntil }),
               }
+              if (state === READY && !checked.has(destId)) {
+                checked.add(destId)
+                if (this.#idle(destId)) woke.add(destId)
+              }
               s.insertItem.run(
                 item.id,
                 destId,
@@ -858,6 +886,7 @@ export class SqliteQueueStore implements QueueStore {
         })
       }
       this.#announce(ready)
+      this.#notifyWoken(woke)
       if (waiting.length) this.#armAt(Math.min(...waiting))
       for (const [r, x] of todo.entries()) queued[r]?.publish(out[x.n] as QueueItem[])
       return out
@@ -1429,6 +1458,11 @@ export class SqliteQueueStore implements QueueStore {
   onReady(listener: (destination: Destination) => void): () => void {
     this.#listeners.add(listener)
     return () => this.#listeners.delete(listener)
+  }
+
+  /** Another process's `notify`: onReady for destination `target` (its id) when it has ready items. */
+  hint(target: number | string): Promise<void> {
+    return this.#call(undefined, async () => this.#announce([Number(target)]))
   }
 
   async close(): Promise<void> {
