@@ -47,22 +47,22 @@ async function head(body: MessageBody): Promise<string> {
 }
 
 /**
- * Feedback-loop reports (RFC 5965 ARF) to suppression.ini `[fbl] addresses`: the plugin's exclusive lane takes the
- * message in the session, adds a `complaint` entry for each complaining recipient (feedback types in `[fbl] types`),
+ * Feedback-loop reports (RFC 5965 ARF) to suppression.ini `[fbl] addresses`: the plugin's `queue` hook takes a message
+ * with such a recipient in the session, with every other recipient, as any queue hook takes a message. It adds a `complaint` entry for each complaining recipient (feedback types in `[fbl] types`),
  * and publishes `haraka:fbl:report`. The report is accepted whatever it holds: a refusal would only make the reporter
  * retry or stop sending reports.
  */
+const isFblAddress = (config: SuppressionConfig, address: string) =>
+  config.fbl.addresses.some((a) => a.toLowerCase() === address.toLowerCase())
+
 export const fblPlugin = definePluginFor<SmtpHooks<MessageBody>>()<SuppressionConfig>({
   name: 'fbl',
-  lane: { exclusive: true },
   config: { file: 'suppression.ini', schema: suppressionSchema },
   hooks: {
-    rcpt(ctx, rcpt) {
-      const address = rcpt.address.address.toLowerCase()
-      return ctx.config.fbl.addresses.some((a) => a.toLowerCase() === address) ? { action: 'accept' } : undefined
-    },
+    rcpt: (ctx, rcpt) => (isFblAddress(ctx.config, rcpt.address.address) ? { action: 'accept' } : undefined),
     async queue(ctx) {
       const txn = ctx.txn
+      if (!txn.rcpts.some((r) => isFblAddress(ctx.config, r.address.address))) return
       const counted = ctx.services
         .get(metricsServiceRef)
         .counter('fbl_reports_total', 'Feedback-loop reports received', ['type'])

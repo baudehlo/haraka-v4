@@ -312,7 +312,7 @@ describe('routing', () => {
     )
   })
 
-  it("a share the session couldn't hand on bounces with its reason; the outbound lane goes by the smarthost", async () => {
+  it('an item in the bounce lane bounces with its reason; the outbound lane goes by the smarthost', async () => {
     const s = await sink()
     const rec = recorder()
     await run(

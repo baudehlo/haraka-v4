@@ -654,7 +654,7 @@ export class OutboundRunner {
     const pending = item.rcpts.filter(isPending)
     const all = (outcome: Outcome, reply: Reply): Ended[] => pending.map((rcpt) => ({ rcpt, outcome, reply }))
 
-    // an operator's bounce or a share the session declined: it fails before any plugin could still deliver it
+    // an operator's bounce: it fails before any plugin could still deliver it
     if (item.destination.lane === BOUNCE_LANE) {
       const reply = localReply(550, '5.3.0', item.destination.laneKey ?? 'Queuing declined')
       return this.#finish(lease, attempt, all('bounced', reply), null, log)
