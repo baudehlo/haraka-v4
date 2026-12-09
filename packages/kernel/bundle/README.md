@@ -21,7 +21,9 @@ dispatches `haraka quickstart` to it.
   - The first operator (`admin@<domain>` by default, password generated and printed once; `--password-file <path>`
     writes it to a file with mode 0600 instead, for unattended installs whose output ends up in logs) and a
     postmaster alias in a new SQLite directory.
-  - A DKIM key, a self-signed certificate for the host, the DNS records as a zone file, and a DNS doctor run.
+  - A DKIM key, a self-signed certificate for the host, the DNS records as a zone file, and a DNS check run
+    on the zone's name servers only (no PTR or MTA-STS fetch), so the server's resolver caches no "no record" answer
+    before the records are published; skipped when no name server of the zone answers.
   - The webmail and admin UI apps of the checkout it runs from (`npm run build:ui` in `@haraka/webmail` and
     `@haraka/admin-ui`): a server started later from a tree it cannot write to (a service user, a read-only tree)
     finds them built. An installed package ships them built, so there is nothing to run; a directory the user cannot
@@ -43,7 +45,7 @@ dispatches `haraka quickstart` to it.
 
 ## Public API
 
-- `quickstart(options, seams)` → `QuickstartResult` (`dir`, `admin`, `password`, `records`, `doctor`).
+- `quickstart(options, seams)` (`seams.authority`: an `AuthorityFinder`, default `findAuthority(seams.dns)`) → `QuickstartResult` (`dir`, `admin`, `password`, `records`, `doctor`).
   `options.passwordFile` writes the password to that file instead of the output.
 - `quickstartFiles(options)`, `autoconfigSections(domain, host, ports)`, `portsOf(plan)`, `generatedPassword()`,
   `ini(sections)`, `UI_PACKAGES` (the browser apps beside this package), `buildUiPackages()` → `{ built, notices }`.

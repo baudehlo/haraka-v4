@@ -24,7 +24,8 @@ Quickstart writes the install into `/srv/haraka` and prints:
 - the first operator, `admin@example.com`, and its password, shown once (`--password-file <path>` writes it to a
   file instead);
 - the URLs of the admin UI, the webmail, CalDAV/CardDAV and the Apple profile;
-- the DNS records to publish, and a check of each one. Everything fails until you publish them.
+- the DNS records to publish, and a check of each one on the zone's own name servers. Everything is missing until you
+  publish it; asking the name servers directly leaves no "no record" answer in the server's DNS cache.
 
 Pass `--ip` once per public address, IPv6 included: they go into the A/AAAA and SPF records. `--host` changes the host
 name (default `mail.<domain>`). `haraka-suite quickstart --help` lists the rest.

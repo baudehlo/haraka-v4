@@ -19,7 +19,7 @@ import type { AcmeManagerLike } from './certificates.ts'
 import { type OnboardConfig, onboardConfigShape } from './config.ts'
 import type { DkimKeyFile } from './dkim.ts'
 import { dkimKeysRef, openDkimKeys } from './dkim-service.ts'
-import { dnsAuthorityRef, findAuthority } from './authority.ts'
+import { authoritativeOnly, dnsAuthorityRef, findAuthority } from './authority.ts'
 import { detectDnsHost } from './dns-host.ts'
 import { hostCertificates, orderPublishedHosts, serviceHosts, uncovered } from './host-certificates.ts'
 import { type PolicyFetcher, port25Probe, type RedirectFetcher, runDoctor } from './doctor.ts'
@@ -27,7 +27,7 @@ import { DnsMonitor } from './monitor.ts'
 import { dnsProvidersRef } from './publish/provider.ts'
 import { createPublisher, defaultProviders } from './publish/publisher.ts'
 import { PublishStore } from './publish/store.ts'
-import { domainRecords, mxHosts } from './records.ts'
+import { type DnsRecord, domainRecords, mxHosts } from './records.ts'
 import { listenForChallenges, type ResponderListener } from './responder-listener.ts'
 import { type Onboarding, onboardMount } from './routes.ts'
 
@@ -160,9 +160,10 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
       return probed.open
     }
 
+    const authorityOf = () => ctx.services.find(dnsAuthorityRef) ?? findAuthority(dns())
     const doctorOptions = () => ({
       dns: dns(),
-      authority: ctx.services.find(dnsAuthorityRef) ?? findAuthority(dns()),
+      authority: authorityOf(),
       timeoutMs: cfg().doctor.timeout,
       ...(opts.fetchPolicy ? { fetchPolicy: opts.fetchPolicy } : {}),
       ...(opts.fetchRedirect ? { fetchRedirect: opts.fetchRedirect } : {}),
@@ -246,9 +247,12 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
         const record = (await records(domain, [{ ...key, state: 'active' }])).find(
           (r) => r.id === `dkim:${key.selector}`,
         )
+        // before the key is published: asked of the zone's name servers only, so no resolver caches its absence
+        const authority = await authorityOf()(domain, signal)
+        if (!authority) return false
         const report = await runDoctor(
-          { domain, records: record ? [record] : [], mxHosts: [], addresses: [], mtaStsPolicy: null },
-          doctorOptions(),
+          { domain, records: [record as DnsRecord], mxHosts: [], addresses: [], mtaStsPolicy: null },
+          { dns: authoritativeOnly(authority), timeoutMs: cfg().doctor.timeout },
           signal,
         )
         return report.checks[0]?.status === 'ok'

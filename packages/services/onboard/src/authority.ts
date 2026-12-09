@@ -1,5 +1,5 @@
 import type net from 'node:net'
-import { type Cancellable, createServiceRef, type DnsRecordType, type DnsResolver } from '@haraka/core'
+import { type Cancellable, createServiceRef, type DnsRecordType, type DnsResolver, HarakaError } from '@haraka/core'
 import { isPublicAddress } from '@haraka/core/public-net'
 import { stubResolver } from '@haraka/outbound'
 import { detectDnsHost } from './dns-host.ts'
@@ -71,5 +71,30 @@ export function findAuthority(dns: DnsResolver, o: AuthorityOptions = {}): Autho
     const record = soa?.records[0]
     if (!record) return null
     return { zone: host.zone, negativeTtl: Math.min((soa as { ttl: number }).ttl, record.minttl), dns: servers }
+  }
+}
+
+/**
+ * Names inside the zone, answered by its name servers; any other name is refused. A check before the records are
+ * published goes through this: asked through the server's resolver, it would leave "no record" answers in that cache,
+ * hiding the records for up to the zone's negative TTL once they are published.
+ */
+export function authoritativeOnly(authority: Authority): DnsResolver {
+  const inZone = (name: string) => {
+    const n = name.toLowerCase().replace(/\.$/, '')
+    return n === authority.zone || n.endsWith(`.${authority.zone}`)
+  }
+  return {
+    async resolve<K extends DnsRecordType>(name: string, type: K, signal?: Cancellable) {
+      if (!inZone(name))
+        throw new HarakaError(
+          'DNS_REFUSED',
+          `${name} is outside the ${authority.zone} zone: not checked before publishing`,
+          {
+            temporary: false,
+          },
+        )
+      return authority.dns.resolve(name, type, signal)
+    },
   }
 }
