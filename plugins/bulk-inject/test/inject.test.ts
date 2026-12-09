@@ -494,7 +494,7 @@ describe('inject: bounds', () => {
 })
 
 describe('inject: batches', () => {
-  it('queues a large request in batches of at most 8 MiB of messages', async () => {
+  it('queues a large request in batches of about 1 MiB of messages', async () => {
     let h: Harness | null = null
     const batches: number[] = []
     h = await harness({
@@ -509,18 +509,14 @@ describe('inject: batches', () => {
           },
         }),
     })
-    h.settings = { ...SETTINGS, maxRecipients: 300, rate: 300 }
+    h.settings = { ...SETTINGS, maxRecipients: 30, rate: 30 }
     try {
-      const recipients = Array.from({ length: 300 }, (_, i) => `r${i}@dest.example`)
+      const recipients = Array.from({ length: 30 }, (_, i) => `r${i}@dest.example`)
       const res = await h.post(
         structured({ recipients, content: { ...structured().content, text: 'x'.repeat(40_000) } }),
       )
-      assert.equal(res.body.queued, 300)
-      assert.equal(batches.length, 2)
-      assert.equal(
-        batches.reduce((a, b) => a + b, 0),
-        300,
-      )
+      assert.equal(res.body.queued, 30)
+      assert.deepEqual(batches, [25, 5])
     } finally {
       await h.close()
     }
