@@ -162,12 +162,13 @@ mem_stop() {
 
 # --- servers ---
 
+# Every server's data goes before the next start: a full disk makes KumoMTA refuse mail (min_free_space).
 wipe() {
   mkdir -p "$WORK"
-  docker run --rm -v "$WORK:/w" "$NODE_IMAGE" rm -rf "/w/$1" >/dev/null
+  docker run --rm -v "$WORK:/w" "$NODE_IMAGE" sh -c 'rm -rf /w/*/' >/dev/null
 }
 server_start() { # <server> <scenario>
-  wipe "$1"
+  wipe
   MODE=bulk SCENARIO=$2 "$EC2_DIR/$1/run.sh" start "$WORK/$1" >"$RUN_DIR/start.json"
   cg_bind "$1"
 }
