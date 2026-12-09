@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(cli): keep library console output off stdout
 - fix(queue-postgres): give a released client to a refused call
 - fix(retention): list same-millisecond records in order
 - test(notify): peers exit with the test process
