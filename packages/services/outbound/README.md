@@ -42,7 +42,7 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
   `delayed`, with one terminal event per recipient per attempt. `deferred` may `discard`, or `tempfail` with
   `retryAfter` to set the next attempt; `bounce` runs before the DSN is queued and `discard` sends none. An MX with
   `lmtp` is delivered by the `lmtp` transport.
-- An item in the bounce lane (an operator's `bounceMatching`, or a share the session declined) bounces every pending
+- An item in the bounce lane (an operator's `bounceMatching`) bounces every pending
   recipient with `550 5.3.0 <reason>` before `send_email` or shaping: the `bounce` hook and DSNs run as for any
   permanent failure.
 - DKIM signing: the native `dkim_sign` plugin on `queue_outbound` signs for the From domain (else the envelope

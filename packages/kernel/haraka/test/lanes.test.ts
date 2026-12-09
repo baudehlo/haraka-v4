@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import { Address } from '@haraka/email-address'
 import { createServer, definePlugin } from 'haraka'
-import { Lanes, scopeHooks, withExclusiveShare } from '../src/lanes.ts'
+import { Lanes, scopeHooks } from '../src/lanes.ts'
 import { memoryQueue, recordSink, type Started, start } from './support.ts'
 
 const addr = (a: string) => new Address(`<${a}>`) as never
@@ -25,15 +25,15 @@ const vault = definePlugin({
   },
 })
 
-/** An exclusive lane, like an in-session forward. */
+/** Owns no lane; its queue hook takes a message with a recipient at fwd.test, like an in-session forward. */
 const relayer = definePlugin({
   name: 'relayer',
-  lane: { exclusive: true },
   hooks: {
     rcpt: (_ctx, rcpt) => (domainOf(rcpt.address.address) === 'fwd.test' ? { action: 'accept' } : undefined),
     queue(ctx) {
-      handed.push({ plugin: 'relayer', rcpts: ctx.txn.rcpts.map((r) => r.address.address) })
-      return { id: 'fwd-1', text: 'forwarded' }
+      const rcpts = ctx.txn.rcpts.map((r) => r.address.address)
+      handed.push({ plugin: 'relayer', rcpts })
+      return rcpts.some((a) => domainOf(a) === 'fwd.test') ? { id: 'fwd-1', text: 'forwarded' } : undefined
     },
   },
 })
@@ -85,14 +85,18 @@ describe('recipient lanes (native plugins)', () => {
       laneKey: item.destination.laneKey,
     }))
 
-  it("queues a delivery lane with its lane and key, never a hop; its owner's queue hook doesn't run", async () => {
+  it('queues a delivery lane with its lane and key, never a hop; every queue hook sees the whole message', async () => {
     const out = await send(['u@vault.test', 'v@vault.test', 'me@example.com'])
     assert.match(out.at(-1) as string, /^250 2\.0\.0 Message Queued/)
     assert.deepEqual(queued(), [
       { rcpts: ['u@vault.test', 'v@vault.test'], class: 'remote', lane: 'vault', laneKey: 'shard-1' },
       { rcpts: ['me@example.com'], class: 'local', lane: undefined, laneKey: undefined },
     ])
-    assert.deepEqual(handed, [])
+    const all = ['u@vault.test', 'v@vault.test', 'me@example.com']
+    assert.deepEqual(handed, [
+      { plugin: 'vault', rcpts: all },
+      { plugin: 'relayer', rcpts: all },
+    ])
   })
 
   it('drops a recipient accepted into the discard lane; the others are delivered', async () => {
@@ -119,24 +123,24 @@ describe('recipient lanes (native plugins)', () => {
     ])
   })
 
-  it('an exclusive lane takes the whole message in the session', async () => {
-    const out = await send(['y@fwd.test', 'me@example.com'])
+  it('a queue hook that takes the message takes every recipient, whatever its lane, but the discarded', async () => {
+    const out = await send(['y@fwd.test', 'u@vault.test', 'drop@example.com'])
     assert.match(out.at(-1) as string, /^250 2\.0\.0 forwarded/)
-    assert.deepEqual(handed, [{ plugin: 'relayer', rcpts: ['y@fwd.test', 'me@example.com'] }])
+    assert.deepEqual(
+      handed.map((h) => h.rcpts),
+      [
+        ['y@fwd.test', 'u@vault.test'],
+        ['y@fwd.test', 'u@vault.test'],
+      ],
+    )
     assert.deepEqual(queued(), [])
   })
 })
 
 describe('Lanes', () => {
   it("names a lane after its owner; core owns discard and outbound; a plugin can't take core's", () => {
-    const lanes = new Lanes([
-      { name: 'a', lane: {} },
-      { name: 'a', lane: {} },
-      { name: 'b', lane: { exclusive: true } },
-      { name: 'c' },
-    ])
+    const lanes = new Lanes([{ name: 'a', lane: {} }, { name: 'a', lane: {} }, { name: 'c' }])
     assert.deepEqual(lanes.get('a'), { name: 'a', kind: 'delivery', owner: 'a' })
-    assert.deepEqual(lanes.get('b'), { name: 'b', kind: 'exclusive', owner: 'b' })
     assert.equal(lanes.owns('c'), false)
     assert.deepEqual(lanes.get('outbound'), { name: 'outbound', kind: 'outbound', owner: null })
     assert.equal(lanes.get('discard')?.kind, 'discard')
@@ -189,11 +193,7 @@ describe('scopeHooks', () => {
     assert.equal(scoped[0]?.config, (plugins[0] as unknown as { config: unknown }).config)
   })
 
-  it("runs a lane owner's queue hook only for its own exclusive share", async () => {
-    const txn = {}
-    assert.equal(hooks(0).queue?.({ txn }), undefined)
-    assert.deepEqual(hooks(1).queue?.({ txn }), { id: 'other' })
-    assert.deepEqual(await withExclusiveShare(txn, 'owner', async () => hooks(0).queue?.({ txn })), { id: 'owner' })
-    assert.equal(hooks(0).queue?.({ txn }), undefined)
+  it("runs a lane owner's queue hook for every message", () => {
+    assert.deepEqual(hooks(0).queue?.({ txn: {} }), { id: 'owner' })
   })
 })

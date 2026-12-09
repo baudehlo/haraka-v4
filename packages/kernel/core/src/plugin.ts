@@ -34,12 +34,10 @@ export interface SetupEnv<C> {
 
 /**
  * Makes the plugin the owner of the lane named after it, v3's `this.register_lane()`: a recipient its `rcpt` hook
- * accepts is in that lane, queued for outbound and routed only by its `get_mx`, on every attempt. An exclusive lane's
- * owner delivers the message in the session, from its `queue` hook, when it is the message's only lane.
+ * accepts is in that lane and, unless a `queue` hook takes the message, queued for outbound and routed only by its
+ * `get_mx`, on every attempt.
  */
-export interface LaneSpec {
-  readonly exclusive?: boolean
-}
+export type LaneSpec = Readonly<Record<string, never>>
 
 interface PluginCommon<C> {
   readonly name: string

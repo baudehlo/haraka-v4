@@ -1,11 +1,8 @@
 import { type Address, type AnyPluginDefinition, HarakaError, type KernelPlugin } from '@haraka/core'
 import { type DeliveryAttempt, routedByDns } from '@haraka/queue'
 
-/**
- * `delivery`: queued for outbound, routed by its owner's `get_mx`. `exclusive`: its owner delivers the message in the
- * session. `discard` and `outbound` are core's.
- */
-export type LaneKind = 'delivery' | 'exclusive' | 'discard' | 'outbound'
+/** `delivery`: queued for outbound, routed by its owner's `get_mx`. `discard` and `outbound` are core's. */
+export type LaneKind = 'delivery' | 'discard' | 'outbound'
 
 export interface Lane {
   /** The owning plugin's name. */
@@ -30,11 +27,7 @@ export class Lanes {
       const taken = this.#byName.get(def.name)
       if (taken?.owner === def.name) continue
       if (taken !== undefined) throw new HarakaError('CONFIG_INVALID', `plugin ${def.name} names a lane of core`)
-      this.#byName.set(def.name, {
-        name: def.name,
-        kind: def.lane.exclusive ? 'exclusive' : 'delivery',
-        owner: def.name,
-      })
+      this.#byName.set(def.name, { name: def.name, kind: 'delivery', owner: def.name })
     }
   }
 
@@ -81,30 +74,11 @@ export function assignLane(
 
 const laneOf = (a: Address) => (a as Address & Laned).lane
 
-/** One share of a message at the queue step: the recipients handed on together. */
-export type Share =
-  | { readonly kind: 'discard' | 'outbound' | 'inbound' | 'relay'; readonly rcpts: readonly Address[] }
-  | { readonly kind: 'exclusive'; readonly lane: string; readonly rcpts: readonly Address[] }
-
-/**
- * Splits a message's recipients into shares, in the order they are handled; undefined when no recipient has a lane,
- * so the message is queued as before lanes. SMTP gives a message one final reply, so an exclusive lane delivers in
- * the session only as the message's only lane; sharing one, it is queued like a delivery lane. Outbound goes first:
- * if its queue write fails, nothing is taken yet and the client can retry.
- */
-export function laneShares(rcptTo: readonly Address[], lanes: Lanes, relaying: boolean): Share[] | undefined {
-  if (!rcptTo.some(laneOf)) return
-  const kept = rcptTo.filter((a) => laneOf(a) !== 'discard')
-  const shares: Share[] = [{ kind: 'discard', rcpts: rcptTo.filter((a) => laneOf(a) === 'discard') }]
-  const named = new Set(kept.map(laneOf).filter((l) => l !== undefined))
-  const [only] = named
-  if (named.size === 1 && only !== undefined && lanes.get(only)?.kind === 'exclusive') {
-    shares.push({ kind: 'exclusive', lane: only, rcpts: kept })
-    return shares
-  }
-  shares.push({ kind: 'outbound', rcpts: kept.filter(laneOf) })
-  shares.push({ kind: relaying ? 'relay' : 'inbound', rcpts: kept.filter((a) => !laneOf(a)) })
-  return shares
+/** Takes the recipients in `discard` out of the message; returns them. */
+export function dropDiscarded(txn: { rcpt_to: Address[] }): Address[] {
+  const discarded = txn.rcpt_to.filter((a) => laneOf(a) === 'discard')
+  if (discarded.length > 0) txn.rcpt_to = txn.rcpt_to.filter((a) => laneOf(a) !== 'discard')
+  return discarded
 }
 
 /** Outbound groups recipients by lane, key and domain, so a queue item holds one lane. */
@@ -116,14 +90,6 @@ export const deliveryGroups = (rcpts: readonly Address[]): Address[][] => {
     groups.set(key, [...(groups.get(key) ?? []), a])
   }
   return [...groups.values()]
-}
-
-/** What the queue step is handing on, per transaction: owners' queue hooks run only for their own exclusive share. */
-const exclusiveShare = new WeakMap<object, string>()
-
-export function withExclusiveShare<T>(txn: object, lane: string, fn: () => Promise<T>): Promise<T> {
-  exclusiveShare.set(txn, lane)
-  return fn().finally(() => exclusiveShare.delete(txn))
 }
 
 /** The plugins that expanded an alias target to itself: they don't check it again (haraka/Haraka#3710). */
@@ -140,8 +106,7 @@ type Hook = (ctx: { readonly delivery?: DeliveryAttempt; readonly txn?: object |
 /**
  * Selects the plugins a hook runs, as v3 core's `run_hooks` select does. `get_mx` for a laned queue item runs only its
  * owner's hook: any other plugin's answer would send the mail where the owner never chose. A recipient without a lane
- * or in the `outbound` lane is routed by plugins that own no lane. A lane owner's `queue` and `queue_outbound` run
- * only for its own exclusive share, and `rcpt` skips the plugins `withSkipped` names. The binding stays the loader's
+ * or in the `outbound` lane is routed by plugins that own no lane, and `rcpt` skips the plugins `withSkipped` names. The binding stays the loader's
  * object (its prototype), which swaps in each reloaded config.
  */
 export function scopeHooks(plugins: readonly KernelPlugin[], lanes: Lanes): KernelPlugin[] {
@@ -156,10 +121,6 @@ export function scopeHooks(plugins: readonly KernelPlugin[], lanes: Lanes): Kern
         return routedByDns(lane) ? !owner : lane === def.name
       },
       rcpt: (ctx) => !(ctx.txn && skippedRcpt.get(ctx.txn)?.has(def.name)),
-      ...(owner && {
-        queue: (ctx) => !!ctx.txn && exclusiveShare.get(ctx.txn) === def.name,
-        queue_outbound: (ctx) => !!ctx.txn && exclusiveShare.get(ctx.txn) === def.name,
-      }),
     }
     if (!Object.keys(runs).some((hook) => hooks[hook] !== undefined)) return plugin
     const scoped: Record<string, Hook | undefined> = { ...hooks }

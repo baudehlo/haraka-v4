@@ -164,6 +164,7 @@ describe('suppression service', () => {
       assert.equal(seen.at(-1)?.report.messageId, 'offer-42@sender.example')
       // another address is not the plugin's
       assert.match((await deliver(b, own, 'someone@remote.example'))[3] as string, /^550 /)
+      assert.match((await deliver(b, own, 'someone@sender.example'))[5] as string, /^451 /)
       // with the defaults one hard bounce suppresses, for good
       bounce(null, 'gone@x.example', 550, '5.1.1', 'invalid_recipient')
       const [gone] = await waitFor(async () => {

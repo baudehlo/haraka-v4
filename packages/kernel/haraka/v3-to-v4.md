@@ -96,10 +96,11 @@ with the reason, as v3's `Reason:` line did (`<rcpt>: 550 No MX for example.com`
 
 **Routing lanes (haraka/Haraka#3709).** v4 has v3's recipient lanes ([routing lanes](../../../docs/reference/routing-lanes.md)):
 a v3 plugin that calls `this.register_lane()`, answers `next(OK, { lane, key })`, or reads `rcpt.lane` and
-`todo.lane_key` runs unchanged, with the same replies, shares and routes. `queue.wants`, `queue.next_hop` and
+`todo.lane_key` runs unchanged, with the same replies and routes; as in its head `79fed56`, a `queue` hook that takes the message takes
+every recipient, whatever its lane, and `register_lane({ exclusive: true })` is a plain `register_lane()`. `queue.wants`, `queue.next_hop` and
 `notes.discard` still cover the whole message and apply to recipients without a lane. Still different: an inbound
 recipient without a lane that no `queue` hook takes goes to v4's default queue instead of 451; a lane key is text (an
-object key reaches `get_mx` as its JSON); a share bounced after another share took the message gets an RFC 3464 report.
+object key reaches `get_mx` as its JSON).
 Mail queue/lmtp queued reads lmtp.ini again on each attempt. As in v3.5.3 (haraka/Haraka#3710), a `rcpt` hook that
 answers `next(OK, [Address, ...])` accepts the recipient as those targets, each checked by the `rcpt` hooks and put in
 the lane of the plugin that accepts it, and a recipient the message already has is not added twice.
