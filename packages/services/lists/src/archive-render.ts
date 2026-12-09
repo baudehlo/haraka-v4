@@ -81,7 +81,7 @@ h1{font-size:1.5rem;line-height:1.25;margin:1.25rem 0 .5rem;overflow-wrap:anywhe
 .meta{font-size:.9rem}
 table{border-collapse:collapse;width:100%}
 td,th{text-align:left;padding:.45rem .5rem;border-bottom:1px solid var(--line)}
-td.n{text-align:right;font-variant-numeric:tabular-nums}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 ul.threads,ul.threads ul{list-style:none;margin:0;padding:0}
 ul.threads ul{margin-left:1.1rem;padding-left:.7rem;border-left:2px solid var(--line)}
 ul.threads li{margin:.35rem 0}
@@ -113,7 +113,7 @@ const nav = (f: Frame) =>
 export function page(f: Frame, heading: string, body: string): string {
   return (
     '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">' +
-    `<meta name="color-scheme" content="light dark"><title>${html(heading)} · ${html(f.title)}</title>` +
+    `<meta name="color-scheme" content="light dark"><title>${html(heading === f.title ? `${f.title} archive` : `${heading} · ${f.title}`)}</title>` +
     `<style>${CSS}</style></head><body><header>${f.base ? nav(f) : ''}</header>` +
     `<main><h1>${html(heading)}</h1>${body}</main>` +
     '<footer>Addresses are shortened to keep them from address harvesters.</footer></body></html>'

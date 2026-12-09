@@ -220,7 +220,8 @@ describe('web archive pages', () => {
 
 describe('web archive access', () => {
   it('is off unless the list has an archive mailbox and turned the web archive on', async () => {
-    for (const s of [{ archiveAccess: 'off' }, { archive: null }]) {
+    // archiveAccess undefined: the default, so an existing list with an archive mailbox stays off the web
+    for (const s of [{ archiveAccess: undefined }, { archiveAccess: 'off' }, { archive: null }]) {
       const a = await setup(s)
       assert.equal((await a.get('/lists/team@example.com/archive/')).res.status, 404)
     }

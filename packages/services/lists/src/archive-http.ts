@@ -134,7 +134,7 @@ export function listsArchiveHandler(o: ListsArchiveOptions) {
         const months = await box.months(signal)
         const description = settings.description ? `<p>${html(settings.description)}</p>` : ''
         return ok(
-          `${title} archive`,
+          title,
           `${description}${
             months.length === 0
               ? '<p class="muted">No posts yet.</p>'
