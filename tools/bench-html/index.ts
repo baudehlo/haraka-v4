@@ -94,7 +94,7 @@ table{border-collapse:collapse;margin:10px 0;font-size:13px;width:100%}
 th,td{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}
 th{font-weight:600}td.n{text-align:right;font-variant-numeric:tabular-nums}.mm{color:var(--mut);font-size:12px;white-space:nowrap}td.w{white-space:nowrap}
 pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;font-size:12.5px}
-figure{margin:12px 0}figure img{max-width:100%;height:auto;background:#fff;border-radius:6px}
+
 figcaption{color:var(--mut);font-size:13px}
 ul{padding-left:20px}li{margin:6px 0}
 @media (max-width:640px){main{padding:20px 14px 48px}.scen{padding:14px 12px}}
@@ -241,14 +241,9 @@ class Renderer {
       case 'code':
         out.push(`<pre><code>${escapeHtml(b.text)}</code></pre>`)
         return
-      case 'image': {
-        const data = fs.readFileSync(path.join(this.docs, b.src)).toString('base64')
-        const alt = escapeHtml(b.alt)
-        out.push(
-          `<figure><img src="data:image/png;base64,${data}" alt="${alt}"><figcaption>${alt}</figcaption></figure>`,
-        )
+      // the markdown's PNG charts are redrawn as SVG from the tables
+      case 'image':
         return
-      }
       case 'table': {
         const charted = CHARTS.some((s) => s.cols.every((c) => b.head.includes(c)))
         if (charted && this.legendAt < 0) this.legendAt = this.inCard ? this.cardStart : out.length

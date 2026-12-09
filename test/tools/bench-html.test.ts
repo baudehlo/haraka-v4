@@ -79,7 +79,7 @@ test('main writes every page; ids stay unique and a table outside a section gets
   assert.match(html, /<h2 id="results">Results<\/h2>\n<div class="legend">[^\n]*Stalwart[^\n]*Striped bars/)
   assert.match(html, /<h2 id="results-2">/)
   assert.match(html, /<h4 id="deep">Deep<\/h4>/)
-  assert.match(html, /<img src="data:image\/png;base64,cG5n" alt="chart">/)
+  assert.doesNotMatch(html, /<img /)
   assert.match(html, /<a href="BENCHMARKS-BULK.html">bulk<\/a>/)
   assert.doesNotMatch(fs.readFileSync(path.join(dir, 'BENCHMARKS-BULK.html'), 'utf8'), /class="legend"/)
 })
