@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(cli): every subcommand answers --help
+- docs: generated config, CLI, hooks reference
+- docs: generated plugin directory, plugins.json
+- docs: describe every config key in its schema
 - ci: release workflow for lockstep workspaces
 - chore: add the .release submodule
 - test: every workspace has the root version
