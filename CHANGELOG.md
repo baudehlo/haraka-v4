@@ -4,6 +4,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(outbound): bounce classification rule packs
+- feat(outbound): bounce category on results/events
+- feat(outbound): category metric and shaping rules
+- feat(suppression): hard bounces by category
+- feat(haraka): haraka shaping classify command
+- refactor(outbound): retry backoff by bounce category
+- feat(outbound): greylist bounce category
+- feat(shaping): suspend source on reputation blocks
 - feat(queue): add campaign and pool to items
 - feat(queue): suspend by campaign or pool
 - feat(queue): add rebind and bounceMatching
