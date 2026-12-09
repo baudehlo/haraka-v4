@@ -108,6 +108,18 @@ hook for unlaned mail, but its `get_mx` would no longer route relayed mail from 
 - Options: keep v3's (no lane); own the lane with `check_recipient` and accept the `get_mx` change; wait for v3.
 - Decides: Matt Simerson (v3 first), then Matt.
 
+### Event export: how much may a crash or power loss lose?
+
+Every worker keeps its own event log, so each write and fsync of it is paid once per worker: their cadence is most of
+the export's CPU cost per message at `smtp.ini nodes = 16`. The log now writes queued events every 100 ms (and on a
+process exit, an uncaught exception included) and fsyncs every second (`fsync_interval`, was 100 ms). A SIGKILL or
+OOM kill loses up to 100 ms of events (was 10 ms), a power loss up to about 1.1 s (was about 110 ms); the deliveries
+themselves are unaffected, and an event that reached the log still ships at least once.
+
+- Options: keep these; go back to 10 ms and 100 ms and accept the cost; fsync off by default (a power loss then
+  loses what the kernel had not written back, up to about 30 s).
+- Decides: Matt.
+
 ## Testing
 
 ### Multi-host cluster test
