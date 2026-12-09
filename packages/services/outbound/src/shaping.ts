@@ -1,5 +1,8 @@
-import { RE2JS } from 're2js'
+import type { RE2JS } from 're2js'
 import { parseRate, parseSpan, type Rate } from './rate.ts'
+import { compileRegex, int, known, list, type Obj, obj, ShapingError, str, wrap } from './rules-doc.ts'
+
+export { compileRegex, ShapingError } from './rules-doc.ts'
 
 /**
  * Traffic shaping rules: per-site limits, egress sources and pools, and automation rules that turn live replies into
@@ -99,57 +102,6 @@ export interface Shaping {
 
 /** The name of the implicit source and pool when the rules define none. */
 export const DEFAULT_SOURCE = 'default'
-
-export class ShapingError extends Error {
-  readonly path: readonly string[]
-  constructor(path: readonly string[], message: string) {
-    super(`${path.length ? `${path.join('.')}: ` : ''}${message}`)
-    this.path = path
-  }
-}
-
-type Obj = Readonly<Record<string, unknown>>
-const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
-
-function obj(v: unknown, path: readonly string[]): Obj {
-  if (v === undefined || v === null) return {}
-  if (!isObj(v)) throw new ShapingError(path, 'expected a mapping')
-  return v
-}
-
-function known(o: Obj, keys: readonly string[], path: readonly string[]): void {
-  for (const k of Object.keys(o)) if (!keys.includes(k)) throw new ShapingError([...path, k], 'unknown key')
-}
-
-function int(v: unknown, path: readonly string[], min = 0): number {
-  const n = typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : v
-  if (typeof n !== 'number' || !Number.isInteger(n) || n < min)
-    throw new ShapingError(path, `expected an integer >= ${min}`)
-  return n
-}
-
-function str(v: unknown, path: readonly string[]): string {
-  if (typeof v !== 'string' || v === '') throw new ShapingError(path, 'expected a string')
-  return v
-}
-
-function list(v: unknown): readonly unknown[] {
-  if (v === undefined || v === null) return []
-  return Array.isArray(v) ? v : [v]
-}
-
-function wrap<T>(path: readonly string[], fn: () => T): T {
-  try {
-    return fn()
-  } catch (err) {
-    if (err instanceof ShapingError) throw err
-    throw new ShapingError(path, (err as Error).message)
-  }
-}
-
-export function compileRegex(source: string, path: readonly string[]): RE2JS {
-  return wrap(path, () => RE2JS.compile(source))
-}
 
 const LIMIT_KEYS = [
   'max_connections',

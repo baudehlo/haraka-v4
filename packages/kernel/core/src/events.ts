@@ -6,6 +6,21 @@ import type { EnhancedStatus } from './decision.ts'
  */
 export type DeliveryEventType = 'queued' | 'delivered' | 'deferred' | 'bounced' | 'expired' | 'dsn' | 'fbl'
 
+/** Why a recipient was not delivered, read from the reply by the bounce rule packs (`@haraka/outbound` README). */
+export type BounceCategory =
+  | 'invalid_recipient'
+  | 'mailbox_full'
+  | 'spam'
+  | 'reputation'
+  | 'policy'
+  | 'rate_limit'
+  | 'dns'
+  | 'auth'
+  | 'transient'
+  | 'content'
+  | 'virus'
+  | 'other'
+
 /**
  * One delivery event as exported (version 1; `@haraka/bulk-events` README documents each field). Fields are only ever
  * added within a version; a renamed or removed field bumps `v`.

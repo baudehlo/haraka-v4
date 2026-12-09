@@ -67,6 +67,8 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 - Traffic shaping: `TrafficShaper`, `SiteResolver`, `compileShaping`, `validateLayer`, `mergeLayers`,
   `MemoryShapingCoordinator`, `ShapingBackend`, `ipcShapingBackend`, `shapingHub`, `overrideId`, `fireOverride`,
   `forgotten` (the coordinator's rules, for cluster backends), `TokenBucket`, `parseRate`.
+- Bounce classification: `classifyReply`, `shippedBounceRules`, `compileBouncePack`, `validateBouncePack`,
+  `parseReplyText`, `BOUNCE_CATEGORIES`.
 - `outboundConfigShape`, `toSettings`, `hostPort`.
 
 ## Configuration
@@ -174,6 +176,45 @@ earlier ones by name. `GET /api/v1/outbound/shaping` (operator) shows the source
 limits, and the live overrides, as one worker sees them. Metrics: `outbound_shaping_delayed_total{reason}`,
 `outbound_shaping_matches_total{action}`, `outbound_shaping_overrides{action}`, `outbound_egress_attempts_total{source}`.
 
+## Bounce classification
+
+Every failed recipient (deferred, bounced or expired) gets a **category** read from its reply by bounce rule packs:
+
+| Category | Meaning |
+| --- | --- |
+| `invalid_recipient` | the mailbox or its domain does not exist, or is disabled |
+| `mailbox_full` | the mailbox is over its quota |
+| `spam` | the message was judged spam or phishing |
+| `reputation` | the sending IP or domain is blocked for its reputation or a blocklist listing |
+| `policy` | the receiver's local policy refused the mail |
+| `rate_limit` | too much mail or too many connections, too fast |
+| `dns` | a DNS lookup failed, or a record the receiver requires (PTR, the sender domain) is missing |
+| `auth` | SPF, DKIM or DMARC failed or is missing |
+| `transient` | a temporary failure at the receiver or on the way to it |
+| `content` | the message itself: its size, format, headers or attachments |
+| `virus` | malware was found in the message |
+| `other` | none of the above |
+
+A pack is YAML or JSON with `version: 1`; its rules are tried in order and the first that matches decides. A rule
+names a `category` and at least one of `code` (reply codes `550` or classes `5`), `enhanced` (status codes `5.1.1`,
+`x.2.2` for either class, `5.1.*` for any detail) and `match` (re2js regexes on `<code> <enhanced> <text>`, as for
+shaping automation); a rule needs every condition it gives, and one of a list. No match: `transient` for a 4xx reply,
+`other` for the rest. Only the first 512 characters of a reply are read. An enhanced code a peer sent without
+offering ENHANCEDSTATUSCODES is read from the text.
+
+```yaml
+version: 1
+pack: mine            # rule ids are <pack>/<index>
+rules:
+  - { category: rate_limit, code: 421, match: '(?i)slow down' }
+  - { category: mailbox_full, enhanced: [x.2.2] }
+```
+
+The shipped packs (`data/bounce/`, MIT) are written from the providers' public postmaster pages: Gmail, Microsoft
+365 and Outlook.com, Yahoo and AOL, Apple iCloud, Comcast, GMX and WEB.DE, Orange, Mail.ru, Yandex, AT&T,
+Proofpoint, Mimecast, Zoho and Tencent QQ, then `general.yaml` last (RFC 3463 codes and common MTA wording).
+`test/fixtures/bounce-corpus.yaml` holds the reply lines each rule is tested against.
+
 ## Standards
 
 RFC 5321, 1870, 2033, 2034, 2920, 3207, 3461 and 3464 (DSN), 3463, 3834, 4954, 6152, 6376 (DKIM), 6522, 6531, 6533,
@@ -183,7 +224,7 @@ RFC 5321, 1870, 2033, 2034, 2920, 3207, 3461 and 3464 (DSN), 3463, 3834, 4954, 6
 ## Depends on / used by
 
 - Depends on: `@haraka/core`, `@haraka/config/schema`, `@haraka/queue` (sender verdict),
-  `@haraka/smtp`, `@haraka/wire`, `@haraka/sasl`, `haraka` (service types), `re2js` and `yaml` (shaping rules).
+  `@haraka/smtp`, `@haraka/wire`, `@haraka/sasl`, `haraka` (service types), `re2js` and `yaml` (shaping rules, bounce rule packs).
 - Used by: `haraka` (built-in `outbound` service and `dkim_sign` plugin), `onboard` (DKIM keys), `plugin-bundled`.
 
 ## Tests
