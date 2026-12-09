@@ -100,6 +100,9 @@ Open questions for npm: [OPEN-QUESTIONS.md](../OPEN-QUESTIONS.md).
       their mail on DKIM alone.
 - [x] Install the packed tarballs (built `dist/` and the webmail and admin UI apps in `ui-dist/`) globally and in a
       project, run `haraka` / `haraka-suite` through quickstart, and serve both apps (`test/npm-install.test.ts`).
+- [ ] First publish of each new name (`haraka-suite` and the `@haraka/*` packages) by a maintainer, then set
+      haraka/Haraka's release workflow as its npm trusted publisher, as for the existing haraka packages. The names stand as
+      they are. Prereleases go to `next`; `latest` moves to v4 at 4.0.0.
 - [ ] Rolling upgrades from 4.0.0: shared-store schema migrations are additive for one release (drop a column or
       table one release later), and CI runs the previous release's node against the new schema.
 - [ ] Smoke-test the packed `haraka` with a v3 config dir and an npm plugin.

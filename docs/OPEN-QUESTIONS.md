@@ -5,20 +5,6 @@ one is settled, delete its entry and put the reason in a code comment or README 
 
 "Matt" is the v4 owner; "Matt Simerson" maintains the haraka org on GitHub and npm.
 
-## Release and repository
-
-### npm: trusted publishing and names
-
-- Trusted publishing: `haraka`, `Haraka`, `haraka-suite` and each new `@haraka/*` name need haraka/Haraka's release
-  workflow as their npm trusted publisher, set up like the existing haraka packages. npm sets this per package, so the
-  new names also need a way to their first publish.
-- Names: agree the new `@haraka/*` names (`@haraka/sasl` is new with the split).
-
-The plan: prereleases go to the `next` dist-tag, and `latest` moves to v4 at 4.0.0.
-[plans/publishing.md](plans/publishing.md) has the release flow.
-
-- Decides: Matt Simerson, with Matt.
-
 ## Behaviour to confirm
 
 ### Password change keeps app passwords
