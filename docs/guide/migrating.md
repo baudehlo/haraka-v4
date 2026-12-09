@@ -22,6 +22,8 @@ Haraka stores scrypt hashes only. It cannot import password hashes from another 
 new password. Create the accounts without one, migrate, and set or hand out passwords at cutover. Users whose
 passwords live in LDAP keep them with `auth.ini [directory] backend = ldap`.
 
+With a global `npm i -g haraka-suite`, run `haraka-suite auth` instead of `npx haraka auth`.
+
 ```sh
 npx haraka auth -c /srv/haraka domain add example.com      # once per domain
 while read -r login; do

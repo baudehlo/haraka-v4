@@ -24,8 +24,8 @@ haraka command (npx haraka), not src/cli.ts`. So do a suite plugin in `config/pl
 - Extensions (`HarakaExtension`, `haraka/extension`): a package passes itself to `createServer({ extensions })` and the
   CLI's `main(argv, io, extensions)` to add service factories by `config/services` name, hook-table entries, built-in
   plugins (imported only when `config/plugins` names them), CLI subcommands and a step the supervisor runs before its
-  workers. haraka imports no extension; its `haraka` bin (`src/bin.ts`) hands over to haraka-suite's CLI when that is
-  installed.
+  workers. haraka imports no extension; its `haraka` bin (`src/bin.ts`) hands over to haraka-suite's CLI when Node
+  resolves `haraka-suite` from it: in a project that has it, and globally when haraka-suite is installed beside it.
 - SMTP session over `@haraka/smtp`, `@haraka/wire` and the kernel: connect_init → lookup_rdns → connect → banner,
   HELO/EHLO and `capabilities`, MAIL, RCPT, rcpt_ok, DATA/BDAT, data_post, `queue`/`queue_outbound` (default: enqueue
   local recipients as class `local`, others as `remote`), queue_ok, RSET, NOOP, VRFY, QUIT, `unrecognized_command`,

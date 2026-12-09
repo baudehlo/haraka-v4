@@ -35,7 +35,7 @@ It extends `haraka` through its extension seam; `haraka` imports nothing from he
 
 - `createServer`, `SuiteServerOptions`, `suite`, `SuiteHooks`, `suiteHookTable`, `rspamdLearn`.
 - `haraka-suite/cli`: `run()`, the CLI with the suite.
-- Bin `haraka-suite`, this CLI (and `haraka`'s `haraka` bin runs it when haraka-suite is installed):
+- Bin `haraka-suite`, this CLI: `haraka`'s CLI with the suite (and `haraka`'s `haraka` bin runs it when haraka-suite is installed):
 
 ```
 haraka mcp [-c <dir>]           MCP operator tools over stdio (HARAKA_TOKEN, or HARAKA_USER/HARAKA_PASSWORD)
@@ -47,11 +47,13 @@ haraka store export <login> [-c <dir>]          export a principal's mailbox to 
 haraka quickstart <domain>      write a working suite install (@haraka/bundle)
 ```
 
-and every command of `haraka`. `npx haraka` runs this CLI in a haraka-suite install (npm links the `haraka` bin of the
-installed `haraka`, which hands over to this one); `npx haraka-suite quickstart <domain>` works without an install. A
-global `npm i -g haraka-suite` gives the `haraka-suite` command; `npm i -g haraka haraka-suite` also gives `haraka`.
-Only `haraka` declares the `haraka` bin: a second package declaring it fails a global install next to an installed
-`haraka` (npm EEXIST).
+and every command of `haraka`, with the same `-c`, `HARAKA` and exit codes. `npm i -g haraka-suite` installs the full
+server as the `haraka-suite` command; `haraka` is its dependency, pinned at the same version, and npm links no bin of a
+dependency in a global install. Installed globally next to it, `haraka` runs this CLI too: its bin finds a
+haraka-suite in the same `node_modules`. In a project, `npx haraka` and `npx haraka-suite` both run it;
+`npx haraka-suite quickstart <domain>` works without an install. haraka-suite declares no `haraka` bin: npm refuses to
+link a bin that another global package owns (EEXIST), so `npm i -g haraka-suite` would fail next to an installed
+`haraka`. `test/npm-install.test.ts` installs the packed tarballs in each of these ways.
 
 ## Configuration
 
