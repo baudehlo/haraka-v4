@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(lists): web archive pages for list posts
+- feat(lists): add Archived-At, honour X-No-Archive
+- feat(admin-ui): set a list's web archive access
 - feat(webmail): centre the shell above 1680px
 - feat(store): report and delete orphaned accounts
 - fix(store): verify answers 404 for unknown account
