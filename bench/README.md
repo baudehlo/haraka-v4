@@ -73,6 +73,13 @@ error or Ctrl-C); the instances also terminate themselves after `BENCH_MAX_MINUT
 `compare` runs one part. No credentials or account ids live in the repo: the profile and region come from the
 environment.
 
+`BENCH_STEPS=bulk BENCH_LOADGEN_IPS=3 BENCH_BULK_ENV='…'` runs `bench/ec2/bulk.sh` instead: Haraka v4 against KumoMTA
+for bulk sending (HTTP injection, per-site shaping, a provider's 421 throttling, a million deferred messages). The
+load generator gets three extra addresses for the simulated ISP's sites (`bench/bulk/isp.ts`: MX hosts on port 25 and
+a DNS server); `bench/bulk/profile.ts` writes both servers' limits. Method and results:
+[docs/BENCHMARKS-BULK.md](../docs/BENCHMARKS-BULK.md). `bench/ec2/bulk.sh local 127.0.0.1 <out>` runs it on one
+machine with Docker (`PORT_BASE`, `RECIPIENTS` for small dry runs).
+
 ## Ports
 
 v3 instances listen on 24525–24528, v4 instances on 24500–24503, the mailbox bench on 24700, the IMAP perf server on

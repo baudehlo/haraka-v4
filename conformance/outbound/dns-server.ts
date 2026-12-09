@@ -38,9 +38,12 @@ export async function startDnsServer(
     readonly wrongId?: boolean
     /** Default 0: the OS picks one; read it back from `port`. */
     readonly port?: number
+    /** Default 127.0.0.1. */
+    readonly host?: string
   } = {},
 ): Promise<DnsServer> {
   const queries: string[] = []
+  const host = opts.host ?? '127.0.0.1'
   const answer = (query: Buffer, overUdp: boolean): Buffer => {
     const q = decodeMessage(query)
     const qname = q.question?.name ?? ''
@@ -96,14 +99,14 @@ export async function startDnsServer(
   // the same number for UDP: a client falls back from UDP to TCP on one server address
   const open = async (want: number) => {
     const tcp = net.createServer(onTcp)
-    await bound(tcp, (ready) => tcp.listen(want, '127.0.0.1', ready))
+    await bound(tcp, (ready) => tcp.listen(want, host, ready))
     const port = (tcp.address() as net.AddressInfo).port
     const udp = dgram.createSocket('udp4')
     udp.on('message', (msg, rinfo) => {
       if (!opts.silent) udp.send(answer(msg, true), rinfo.port, rinfo.address)
     })
     try {
-      await bound(udp, (ready) => udp.bind(port, '127.0.0.1', ready))
+      await bound(udp, (ready) => udp.bind(port, host, ready))
     } catch (err) {
       udp.close()
       await new Promise((resolve) => tcp.close(resolve))

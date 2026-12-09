@@ -134,13 +134,13 @@ certificate. Without it iOS Mail fetches on a schedule.
 - Options: get a certificate and build it; leave it out.
 - Decides: Matt.
 
-### Bulk benchmark: v4 from source, and `nodes`
+### Bulk sending: worker count on the SQLite queue
 
-`bench/ec2/bulk.sh` runs v4 from its TypeScript source (`USE_DIST=0`). Type stripping costs each process about 27 MB
-of anonymous memory that an npm install (compiled `.js`) does not have: 8 idle workers hold 762 MB from source, 521 MB
-from `dist`. On the local BO4 harness (8 CPUs, `campaign-shaped`, 30 000 recipients) CPU per message and memory grow
-with `nodes` (1: 1.24 ms and 324 MB at the peak, 2: 1.6 ms and 433 MB, 8: 2.2–2.6 ms and 877 MB), and the delivered
-rate does not: the processes share one SQLite write lock and the site limits cap it.
+The EC2 bulk runs (docs/BENCHMARKS-BULK.md) ran v4 from `dist` (`USE_DIST=1`) at `nodes` 16 and 4. With
+`queue.ini store = sqlite`, 4 workers beat 16 on every metric: 1,155 vs 838 msg/s unshaped, 0.99× vs 0.88× of a
+site's rate limit, 1.19 vs 2.09 ms CPU per message, 761 vs 1,475 MB. Every worker writes the one queue file, and each
+holds 1/N of every site limit. Should bulk installs run fewer delivering workers, should site limits be shared instead
+of split, or is a note in the guide enough?
 
-- Options: `USE_DIST=1` for the v4 rows of `bulk.sh`; `HARAKA_NODES=2` for them; keep both as they are.
+- Options: document a small `nodes` for bulk on SQLite; share site limits through the supervisor; leave it.
 - Decides: Matt.
