@@ -1,5 +1,7 @@
 import { createHmac } from 'node:crypto'
 import type net from 'node:net'
+import { promisify } from 'node:util'
+import zlib from 'node:zlib'
 import { type EventBatch, type EventSink, HarakaError } from '@haraka/core'
 import { publicFetch } from '@haraka/core/public-net'
 
@@ -11,10 +13,14 @@ export interface WebhookSinkOptions {
   readonly timeoutMs: number
   /** Addresses reachable although not public (a collector on the LAN). */
   readonly allow?: net.BlockList
+  /** The body goes gzipped, with `Content-Encoding: gzip`. */
+  readonly gzip?: boolean
   /** Seam for tests; the default is `publicFetch`, the SSRF guard. */
   readonly fetch?: typeof publicFetch
   readonly now?: () => number
 }
+
+const gzip = promisify(zlib.gzip)
 
 /** `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`; the time in the signed text lets a receiver refuse replays. */
 export function webhookSignature(secret: string, unixSeconds: number, body: string): string {
@@ -23,7 +29,8 @@ export function webhookSignature(secret: string, unixSeconds: number, body: stri
 }
 
 /**
- * POSTs each batch as NDJSON; any 2xx acknowledges it. The request goes through `publicFetch`, so the URL reaches only
+ * POSTs each batch as NDJSON; any 2xx acknowledges it. The signature covers the NDJSON, also when it goes gzipped, as
+ * most receiving frameworks inflate the body before the handler sees it. The request goes through `publicFetch`, so the URL reaches only
  * public addresses (or `allow`), checked on the address connected to, and a redirect is a failure.
  */
 export function webhookSink(o: WebhookSinkOptions): EventSink {
@@ -37,12 +44,13 @@ export function webhookSink(o: WebhookSinkOptions): EventSink {
         'x-haraka-event-count': String(batch.events.length),
       }
       if (o.secret) headers['x-haraka-signature'] = webhookSignature(o.secret, Math.floor(now() / 1000), batch.ndjson)
+      if (o.gzip) headers['content-encoding'] = 'gzip'
       const res = await fetchImpl(
         o.url,
         {
           method: 'POST',
           headers,
-          body: batch.ndjson,
+          body: o.gzip ? await gzip(batch.ndjson) : batch.ndjson,
           signal: AbortSignal.any([signal, AbortSignal.timeout(o.timeoutMs)]),
         },
         o.allow ? { allow: o.allow } : {},

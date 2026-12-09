@@ -16,7 +16,8 @@ import {
   TlsReportCollector,
   TrafficShaper,
 } from '@haraka/outbound'
-import { bulkEventsSchema, exporterSettings, fileSink, startEventExporter } from '@haraka/bulk-events'
+import { bulkEventsSchema, exporterSettings, fileSink, startEventExporter, webhookSink } from '@haraka/bulk-events'
+import { addressList } from '@haraka/core/public-net'
 import { createConfigLoader } from '@haraka/config/schema'
 import { parse } from 'yaml'
 import { zoneResolver } from '../../conformance/outbound/fake-dns.ts'
@@ -34,8 +35,11 @@ export interface V4Run {
   readonly concurrency: number
   /** Traffic shaping on, with the shipped rules and no limit below `concurrency`: its cost on the same drain. */
   readonly shaping?: boolean
-  /** Delivery event export on (every type, to an NDJSON file): its cost on the same drain. */
+  /** Delivery event export on (every type): its cost on the same drain, shipping included. */
   readonly events?: boolean
+  /** Where export sends the events: an NDJSON file (default), or a webhook to `hookPort` on loopback. */
+  readonly eventSink?: 'file' | 'webhook'
+  readonly hookPort?: number
 }
 
 /** bulk-events.ini defaults: the settings an install gets. */
@@ -64,7 +68,17 @@ export async function runV4(o: V4Run): Promise<{ ms: number; cpuMs: number; rssM
     const exporter = o.events
       ? await startEventExporter({
           ...exporterSettings((await eventsConfig()).cfg, dir, 0),
-          sinks: [fileSink({ name: 'file', path: path.join(dir, 'events.ndjson'), rotateBytes: 0 })],
+          sinks: [
+            o.eventSink === 'webhook'
+              ? webhookSink({
+                  name: 'webhook',
+                  url: `http://127.0.0.1:${o.hookPort}/events`,
+                  secret: 'bench',
+                  timeoutMs: 30_000,
+                  allow: addressList(['127.0.0.0/8']),
+                })
+              : fileSink({ name: 'file', path: path.join(dir, 'events.ndjson'), rotateBytes: 0 }),
+          ],
           log,
         })
       : null
@@ -157,9 +171,11 @@ export async function runV4(o: V4Run): Promise<{ ms: number; cpuMs: number; rssM
       await new Promise((r) => setTimeout(r, 20))
     }
     const ms = performance.now() - t0
+    // shipping is part of export's cost: CPU counts until the sink has every event (the wait for a batch is idle)
+    const sink = exporter && (o.eventSink === 'webhook' ? 'webhook' : 'file')
+    while (exporter && exporter.backlog(sink as string) > 0) await new Promise((r) => setTimeout(r, 20))
     const cpu = process.cpuUsage(cpu0)
     await runner.drain(1000)
-    // the events still unsent are cost after the measured drain
     await exporter?.close(5000)
     await pool.close()
     await store.close()

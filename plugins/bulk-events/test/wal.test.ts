@@ -32,11 +32,12 @@ describe('event WAL', () => {
     assert.equal(wal.append(lines(0, 5)), true)
     await wal.flushed()
     const first = await wal.read('a', 3, 1024)
-    assert.deepEqual([first?.ndjson, first?.count], [lines(0, 3), 3])
+    assert.deepEqual([first?.ndjson, first?.count, first?.more], [lines(0, 3), 3, true])
     // unacknowledged: the same batch again
     assert.equal((await wal.read('a', 3, 1024))?.ndjson, lines(0, 3))
     await wal.ack('a', first?.end as never)
-    assert.equal((await wal.read('a', 10, 1024))?.ndjson, lines(3, 5))
+    const rest = await wal.read('a', 10, 1024)
+    assert.deepEqual([rest?.ndjson, rest?.more], [lines(3, 5), false])
     assert.equal(wal.backlog('a'), Buffer.byteLength(lines(3, 5)))
     assert.equal(wal.backlog('b'), Buffer.byteLength(lines(0, 5)))
     await wal.close()
@@ -66,6 +67,7 @@ describe('event WAL', () => {
     }
     const segments = () => fs.readdirSync(o.dir).filter((n) => n.endsWith('.ndjson'))
     assert.equal(segments().length, 6)
+    assert.equal((await wal.read('a', 100, 1 << 16))?.more, true, 'later segments hold more')
     const drain = async (reader: string) => {
       let got = ''
       for (let r = await wal.read(reader, 100, 1 << 16); r; r = await wal.read(reader, 100, 1 << 16)) {
@@ -127,6 +129,31 @@ describe('event WAL', () => {
     const again = await EventWal.open(o)
     assert.equal(again.size, 0)
     await again.close()
+  })
+
+  it('appends over several event-loop turns within writeMs go to disk in one write', async () => {
+    const { o, wal } = await open({ writeMs: 50 })
+    const probe = await fsp.open(path.join(o.dir, 'probe'), 'w')
+    const proto = Object.getPrototypeOf(probe) as { write: FileHandle['write'] }
+    await probe.close()
+    let writes = 0
+    const real = proto.write
+    const m = mock.method(proto, 'write', function (this: FileHandle, ...args: unknown[]) {
+      writes++
+      return (real as (...a: unknown[]) => Promise<unknown>).apply(this, args)
+    })
+    try {
+      for (let i = 0; i < 3; i++) {
+        wal.append(line(i))
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+      await wal.flushed()
+    } finally {
+      m.mock.restore()
+    }
+    assert.equal(writes, 1)
+    assert.equal((await wal.read('a', 10, 100))?.ndjson, lines(0, 3))
+    await wal.close()
   })
 
   it('a failed write leaves no torn line and reports the lines it lost', async () => {

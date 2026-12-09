@@ -68,6 +68,27 @@ export interface DirectDeliverHandle {
 export const recipientCheckRef = createServiceRef<RecipientCheck>('deliver.check')
 export const directDeliverRef = createServiceRef<DirectDeliverHandle>('deliver.direct')
 
+/** One recipient of `LocalRecipientsEnded`. */
+export interface LocalRecipientEnd {
+  readonly address: string
+  readonly reply: Reply
+  /** The account and mailbox a `delivered` copy was stored in; null when it was forwarded or discarded, or failed. */
+  readonly account: string | null
+  readonly mailbox: string | null
+}
+
+/** The recipients of one local delivery that ended in one outcome, published once that outcome is final (event export). */
+export interface LocalRecipientsEnded {
+  readonly type: 'delivered' | 'bounced' | 'deferred' | 'expired'
+  readonly item: QueueItem
+  readonly attempt: number
+  /** The message's `Message-ID`, read only while someone subscribes. */
+  readonly messageId: string | null
+  readonly recipients: readonly LocalRecipientEnd[]
+  /** `deferred` in the queue: when the next attempt is due. Absent where the sending MTA retries (LMTP-in). */
+  readonly nextAttemptAt?: number
+}
+
 /** The diagnostics channels of a local delivery (`@haraka/deliver` publishes them). */
 export interface LocalDeliveryChannels {
   'haraka:delivery:start': {
@@ -85,4 +106,5 @@ export interface LocalDeliveryChannels {
     /** The item's age at the end of the delivery. */
     readonly queuedMs: number
   }
+  'haraka:delivery:local': LocalRecipientsEnded
 }

@@ -54,7 +54,8 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
   `haraka:delivery:delivered`, `haraka:delivery:deferred` (with `nextAttemptAt`; a crashed attempt too),
   `haraka:delivery:bounced` (also recipients a `deferred` handler discarded), `haraka:delivery:expired` (past
   `max_age`). `queueDsn` publishes `haraka:dsn:queued` for every DSN. A `send_email` DELAY or a shaping delay is not an
-  attempt and publishes nothing. Without a subscriber nothing is built and the `Message-ID` is not read.
+  attempt and publishes nothing. Without a subscriber nothing is built and the `Message-ID` is not read; with one it is
+  taken from the body as the transport sends it, read again only when the attempt sent no data.
 
 ## Public API
 

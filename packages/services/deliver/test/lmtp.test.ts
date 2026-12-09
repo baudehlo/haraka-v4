@@ -14,7 +14,7 @@ import { assertLogIds, LogCapture, writerSource } from '../../../../tools/log-id
 import { createDeliverService, createLmtpHandler, type DeliverService, type LmtpHandlerOptions } from '../src/index.ts'
 import { reply } from '../src/replies.ts'
 import { memoryDirectory } from './support/directory.ts'
-import { counts, logger, MESSAGE, memoryStore, stored } from './support/harness.ts'
+import { counts, eventSummary, localEvents, logger, MESSAGE, memoryStore, stored } from './support/harness.ts'
 
 async function serve(
   handler: ProtocolHandler<unknown, unknown>,
@@ -153,6 +153,35 @@ describe('LMTP-in', () => {
       assert.equal(await stored(s.store, 'alice', 'INBOX'), MESSAGE)
       assert.deepEqual(await counts(s.store, 'bob'), { INBOX: 1 })
     } finally {
+      await server.drain(100)
+    }
+  })
+
+  it('publishes delivered, bounced and deferred events as it answers', async () => {
+    const s = setup()
+    s.directory.failing.add('carol@example.com')
+    const server = await serve(s.handler, s.log)
+    const got = localEvents()
+    try {
+      await lmtpSend(server.port, ['alice@example.com', 'nobody@example.com', 'carol@example.com'], MESSAGE)
+      await waitFor(() => got.length === 3, 'three events')
+      const alice = got[0]?.recipients[0]?.account
+      assert.deepEqual(got.map(eventSummary), [
+        ['delivered', 1, [['alice@example.com', 250, alice, 'INBOX']]],
+        ['bounced', 1, [['nobody@example.com', 550, null, null]]],
+        ['deferred', 1, [['carol@example.com', 451, null, null]]],
+      ])
+      assert.deepEqual(
+        got.map((m) => [m.messageId, m.item.destination.class, m.nextAttemptAt]),
+        Array(3).fill(['<m1@example.net>', 'local', undefined]),
+      )
+      s.directory.failing.clear()
+      got.length = 0
+      await lmtpSend(server.port, ['bob@example.com'], MESSAGE)
+      await waitFor(() => got.length === 1, 'the delivery')
+      assert.equal(got[0]?.type, 'delivered')
+    } finally {
+      got.stop()
       await server.drain(100)
     }
   })

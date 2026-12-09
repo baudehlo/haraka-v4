@@ -20,7 +20,7 @@ export {
 export type * from './outbound.ts'
 export { hintQueue, isQueueHint, QUEUE_HINT, type QueueHintMessage } from './hint.ts'
 export { junkNote } from './junk.ts'
-export { messageIdOf, type QueueChannels, queuedEvents } from './events.ts'
+export { messageIdOf, type QueueChannels, queuedEvents, readMessageId, watchMessageId } from './events.ts'
 export { BOUNCE_LANE, OUTBOUND_LANE, routedByDns } from './lanes.ts'
 export * from './local.ts'
 export * from './sender.ts'

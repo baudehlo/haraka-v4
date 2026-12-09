@@ -1,7 +1,8 @@
+import diagnostics_channel from 'node:diagnostics_channel'
 import type { AccountId, JsonValue, Logger, QueueId, SessionId, TraceId, TransactionId } from '@haraka/core'
 import { createLogger, jsonSink } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
-import type { QueueItem, QueueRecipient } from '@haraka/queue'
+import type { LocalRecipientsEnded, QueueItem, QueueRecipient } from '@haraka/queue'
 import {
   type AccountStore,
   createInProcessNotifier,
@@ -109,3 +110,15 @@ export async function stored(store: StoreService, account: string, mailbox: stri
   await s.close()
   return out.join('')
 }
+
+/** Every `haraka:delivery:local` message until `stop()`, as event export receives them. */
+export function localEvents(): LocalRecipientsEnded[] & { stop(): void } {
+  const got: LocalRecipientsEnded[] = []
+  const take = (m: unknown) => void got.push(m as LocalRecipientsEnded)
+  diagnostics_channel.subscribe('haraka:delivery:local', take)
+  return Object.assign(got, { stop: () => diagnostics_channel.unsubscribe('haraka:delivery:local', take) })
+}
+
+/** A `localEvents` message as `[type, attempt, [address, code, account, mailbox][]]`. */
+export const eventSummary = (m: LocalRecipientsEnded) =>
+  [m.type, m.attempt, m.recipients.map((r) => [r.address, r.reply.code, r.account, r.mailbox])] as const

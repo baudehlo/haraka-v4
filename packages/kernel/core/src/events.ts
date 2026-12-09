@@ -74,6 +74,8 @@ export interface DeliveryEvent {
   readonly category?: BounceCategory
   /** `dsn`: the notification's action and its own queue id. */
   readonly dsn?: { readonly action: 'failed' | 'delayed' | 'delivered' | 'relayed'; readonly queueId: string }
+  /** Local delivery (class `local`): the account and mailbox a `delivered` copy was stored in, else null. */
+  readonly local?: { readonly account: string | null; readonly mailbox: string | null }
   /** `fbl`: the report's fields. */
   readonly fbl?: {
     readonly feedbackType: string

@@ -1,5 +1,6 @@
 import fsp, { type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 export interface WalOptions {
   readonly dir: string
@@ -9,6 +10,11 @@ export interface WalOptions {
   readonly maxBytes: number
   /** Written data is fsynced at most this long after the write; 0 never fsyncs. */
   readonly fsyncMs: number
+  /**
+   * Appends wait up to this long to share one write; 0 writes on the next turn. A write costs a system call and a
+   * thread-pool round trip, more than building the events, so one per message is most of the cost of export.
+   */
+  readonly writeMs?: number
   /** The readers (sinks), each with its own acknowledged position. */
   readonly readers: readonly string[]
   /** A write failed (disk full): its `lines` are lost. */
@@ -26,6 +32,8 @@ export interface WalRead {
   readonly ndjson: string
   readonly count: number
   readonly end: WalPosition
+  /** The log held more for the reader than this batch when it was read. */
+  readonly more: boolean
 }
 
 const SEGMENT = /^(\d{16})\.ndjson$/
@@ -36,7 +44,7 @@ const LF = 0x0a
 
 /**
  * The event write-ahead log: NDJSON segment files. `append` only queues the lines, so delivery never waits on the disk;
- * one write at a time takes everything queued (an event is in the file within about one event-loop turn), and fsyncs
+ * one write at a time takes everything queued (an event is in the file within about `writeMs`), and fsyncs
  * are batched every `fsyncMs`, so a power loss can lose at most that much more. Each reader keeps a cursor file; a
  * segment is removed once every reader has passed it.
  */
@@ -126,7 +134,11 @@ export class EventWal {
     this.#total += bytes.length
     if (!this.#flushQueued) {
       this.#flushQueued = true
-      this.#chain = this.#chain.then(() => this.#flush())
+      const wait = this.#o.writeMs ?? 0
+      this.#chain = this.#chain.then(async () => {
+        if (wait > 0) await sleep(wait)
+        await this.#flush()
+      })
     }
     return true
   }
@@ -249,7 +261,12 @@ export class EventWal {
         }
         // a line longer than maxBytes: read on until it ends (every appended line ends in LF)
         if (count === 0) continue
-        return { ndjson: data.toString('utf8', 0, end), count, end: { segment: at.segment, offset: at.offset + end } }
+        return {
+          ndjson: data.toString('utf8', 0, end),
+          count,
+          end: { segment: at.segment, offset: at.offset + end },
+          more: end < left || at.segment < this.#current,
+        }
       }
     } finally {
       await fh.close()

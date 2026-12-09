@@ -179,9 +179,16 @@ describe('Lever 4: deliver.ini [main] direct_local', () => {
         ],
       },
     )
+    const events: { type: string; recipients: { address: string; mailbox: string | null }[] }[] = []
+    const onLocal = (m: unknown) => void events.push(m as (typeof events)[number])
+    diagnostics_channel.subscribe('haraka:delivery:local', onLocal)
     try {
       const out = await sendMail(s.port, 'sender@good.test', ['alice@local.test'])
       assert.match(out.at(-1) ?? '', /^250 2\.0\.0 Delivered \(/)
+      assert.deepEqual(
+        events.map((e) => [e.type, e.recipients.map((r) => [r.address, r.mailbox])]),
+        [['delivered', [['alice@local.test', 'INBOX']]]],
+      )
       assert.equal(enqueues, 0, 'queue.enqueue must not be called on direct_local happy path')
       assert.equal(queueOkReceipts.length, 1, 'queue_ok still fires')
       const msgs = await mailboxMessages(s, 'alice')
@@ -200,6 +207,7 @@ describe('Lever 4: deliver.ini [main] direct_local', () => {
       capture.stop()
       assertLogIds(capture)
     } finally {
+      diagnostics_channel.unsubscribe('haraka:delivery:local', onLocal)
       stopMarks()
       await s.stop()
     }

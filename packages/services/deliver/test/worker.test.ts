@@ -7,7 +7,7 @@ import { assertLogIds, LogCapture, marksFromChannels, writerSource } from '../..
 import { createDeliverService, type DeliverService, LOCAL_RETRY_SCHEDULE, startLocalDelivery } from '../src/index.ts'
 import { toAddress } from '../src/address.ts'
 import { memoryDirectory } from './support/directory.ts'
-import { bodyOf, counts, logger, memoryStore } from './support/harness.ts'
+import { bodyOf, counts, eventSummary, localEvents, logger, memoryStore } from './support/harness.ts'
 import { memoryQueue } from './support/memory-queue.ts'
 
 const LOCAL: Destination = { class: 'local', domain: 'store', transport: 'store', relay: null }
@@ -292,6 +292,76 @@ describe('startLocalDelivery', () => {
       assertLogIds(capture)
     } finally {
       stop()
+    }
+  })
+})
+
+describe('startLocalDelivery events (haraka:delivery:local)', () => {
+  it('a stored copy publishes delivered; bounced and deferred follow once the attempt is recorded', async () => {
+    const got = localEvents()
+    try {
+      const s = setup()
+      s.directory.failing.add('carol@example.com')
+      let attempts = 0
+      const w = startLocalDelivery({
+        queue: s.queue,
+        deliver: s.deliver,
+        log: s.log,
+        retrySchedule: [60],
+        onAttemptEnd: () => {
+          attempts++
+          s.directory.failing.clear()
+        },
+      })
+      const before = Date.now()
+      const [item] = await enqueue(s.queue, ['alice@example.com', 'nobody@example.com', 'carol@example.com'])
+      await waitFor(() => attempts === 1, 'the attempt')
+      await w.close()
+      const alice = got[0]?.recipients[0]?.account
+      assert.ok(alice)
+      assert.deepEqual(got.map(eventSummary), [
+        ['delivered', 1, [['alice@example.com', 250, alice, 'INBOX']]],
+        ['bounced', 1, [['nobody@example.com', 550, null, null]]],
+        ['deferred', 1, [['carol@example.com', 451, null, null]]],
+      ])
+      assert.deepEqual(
+        got.map((m) => [m.item.id, m.messageId, m.nextAttemptAt === undefined]),
+        [
+          [item?.id, '<m1@example.net>', true],
+          [item?.id, '<m1@example.net>', true],
+          [item?.id, '<m1@example.net>', false],
+        ],
+      )
+      const next = got[2]?.nextAttemptAt as number
+      assert.ok(next >= before + 60_000 && next <= Date.now() + 60_000)
+    } finally {
+      got.stop()
+    }
+  })
+
+  it('a recipient deferred past the retry schedule is expired; without a listener nothing is published', async () => {
+    const got = localEvents()
+    try {
+      const s = setup()
+      s.directory.failing.add('carol@example.com')
+      let attempts = 0
+      const w = startLocalDelivery({
+        queue: s.queue,
+        deliver: s.deliver,
+        log: s.log,
+        retrySchedule: [],
+        onAttemptEnd: () => attempts++,
+      })
+      await enqueue(s.queue, ['carol@example.com'])
+      await waitFor(() => attempts === 1, 'the attempt')
+      got.stop()
+      await enqueue(s.queue, ['carol@example.com'])
+      await waitFor(() => attempts === 2, 'the unobserved attempt')
+      await w.close()
+      assert.deepEqual(got.map(eventSummary), [['expired', 1, [['carol@example.com', 550, null, null]]]])
+      assert.equal(got[0]?.recipients[0]?.reply.enhanced, '5.4.7')
+    } finally {
+      got.stop()
     }
   })
 })

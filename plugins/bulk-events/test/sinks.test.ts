@@ -4,6 +4,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
+import { gunzipSync } from 'node:zlib'
 import { createS3Client } from '@haraka/blob-s3'
 import type { DeliveryEvent, EventBatch } from '@haraka/core'
 import { addressList } from '@haraka/core/public-net'
@@ -38,6 +39,7 @@ interface Received {
   readonly method: string
   readonly url: string
   readonly headers: http.IncomingHttpHeaders
+  readonly raw: Buffer
   readonly body: string
 }
 
@@ -45,12 +47,17 @@ interface Received {
 async function receiver(status: () => number = () => 200, location?: string) {
   const got: Received[] = []
   const server = http.createServer((req, res) => {
-    let body = ''
-    req.on('data', (c: Buffer) => {
-      body += c.toString()
-    })
+    const chunks: Buffer[] = []
+    req.on('data', (c: Buffer) => chunks.push(c))
     req.on('end', () => {
-      got.push({ method: req.method as string, url: req.url as string, headers: req.headers, body })
+      const raw = Buffer.concat(chunks)
+      got.push({
+        method: req.method as string,
+        url: req.url as string,
+        headers: req.headers,
+        raw,
+        body: raw.toString(),
+      })
       res.writeHead(status(), location ? { location } : {}).end()
     })
   })
@@ -89,6 +96,25 @@ describe('webhook sink', () => {
     assert.match(req.headers['x-haraka-signature'] as string, /^t=1765195200,v1=[0-9a-f]{64}$/)
   })
 
+  it('gzip: sends the body gzipped with Content-Encoding, signed over the NDJSON', async () => {
+    status = 200
+    const sink = webhookSink({
+      name: 'webhook',
+      url: `http://127.0.0.1:${r.port}/hook`,
+      secret: 's3cret',
+      timeoutMs: 5000,
+      allow: loopback,
+      gzip: true,
+      now: () => 1_765_195_200_000,
+    })
+    const b = batch(1, 2, 3)
+    await sink.send(b, new AbortController().signal)
+    const req = r.got.at(-1) as Received
+    assert.equal(req.headers['content-encoding'], 'gzip')
+    assert.equal(gunzipSync(req.raw).toString(), b.ndjson)
+    assert.equal(req.headers['x-haraka-signature'], webhookSignature('s3cret', 1_765_195_200, b.ndjson))
+  })
+
   it('sends no signature without a secret, and fails on a non-2xx answer', async () => {
     status = 503
     const sink = webhookSink({
@@ -111,7 +137,7 @@ describe('webhook sink', () => {
       'http://10.0.0.1/',
       'http://[::1]/',
     ]) {
-      const sink = webhookSink({ name: 'webhook', url, secret: null, timeoutMs: 5000 })
+      const sink = webhookSink({ name: 'webhook', url, secret: null, timeoutMs: 5000, gzip: true })
       await assert.rejects(sink.send(batch(1), new AbortController().signal), { code: 'NON_PUBLIC_ADDRESS' }, url)
     }
     assert.equal(r.got.length, before)
@@ -136,25 +162,46 @@ describe('webhook sink', () => {
 })
 
 describe('s3 sink', () => {
-  it('PUTs one NDJSON object per batch under a key made from the batch, so a re-send overwrites it', async () => {
+  const client = (port: number) =>
+    createS3Client({
+      endpoint: `http://127.0.0.1:${port}`,
+      bucket: 'ev',
+      accessKeyId: 'k',
+      secretAccessKey: 's',
+      forcePathStyle: true,
+    })
+
+  it('PUTs one gzipped NDJSON object per batch under a key made from the batch, so a re-send overwrites it', async () => {
     const r = await receiver()
     try {
-      const client = createS3Client({
-        endpoint: `http://127.0.0.1:${r.port}`,
-        bucket: 'ev',
-        accessKeyId: 'k',
-        secretAccessKey: 's',
-        forcePathStyle: true,
-      })
-      const sink = s3Sink({ name: 's3', client, prefix: 'events/' })
+      const sink = s3Sink({ name: 's3', client: client(r.port), prefix: 'events/', gzip: true })
       const b = batch(1, 2, 3)
       await sink.send(b, new AbortController().signal)
       await sink.send(b, new AbortController().signal)
       await sink.send({ events: [], ndjson: '' }, new AbortController().signal)
       assert.equal(r.got.length, 2)
       assert.equal(r.got[0]?.url, r.got[1]?.url)
-      assert.equal(r.got[0]?.url, `/ev/events/2026/12/08/${b.events[0]?.id}-3.ndjson`)
-      assert.deepEqual([r.got[0]?.method, r.got[0]?.body], ['PUT', b.ndjson])
+      const req = r.got[0] as Received
+      assert.equal(req.url, `/ev/events/2026/12/08/${b.events[0]?.id}-3.ndjson.gz`)
+      assert.deepEqual(
+        [req.method, req.headers['content-type'], req.headers['content-encoding']],
+        ['PUT', 'application/x-ndjson', 'gzip'],
+      )
+      assert.equal(gunzipSync(req.raw).toString(), b.ndjson)
+    } finally {
+      await r.close()
+    }
+  })
+
+  it('without gzip, PUTs the NDJSON as it is', async () => {
+    const r = await receiver()
+    try {
+      const sink = s3Sink({ name: 's3', client: client(r.port), prefix: 'events/', gzip: false })
+      const b = batch(1)
+      await sink.send(b, new AbortController().signal)
+      const req = r.got[0] as Received
+      assert.equal(req.url, `/ev/events/2026/12/08/${b.events[0]?.id}-1.ndjson`)
+      assert.deepEqual([req.headers['content-encoding'], req.body], [undefined, b.ndjson])
     } finally {
       await r.close()
     }
@@ -179,6 +226,22 @@ describe('file sink', () => {
       await never.close?.()
       await never.close?.()
       assert.equal(await fsp.readFile(file, 'utf8'), batch(3, 4).ndjson)
+    } finally {
+      await t.remove()
+    }
+  })
+
+  it('gzip: a rotated file is compressed to <path>.<epoch ms>.gz', async () => {
+    const t = await tempDir()
+    try {
+      const file = path.join(t.dir, 'events.ndjson')
+      const one = batch(1).ndjson.length
+      const sink = fileSink({ name: 'file', path: file, rotateBytes: one * 2, gzip: true, now: () => 42 })
+      for (const n of [1, 2, 3]) await sink.send(batch(n), new AbortController().signal)
+      await sink.close?.()
+      assert.deepEqual((await fsp.readdir(t.dir)).sort(), ['events.ndjson', 'events.ndjson.42.gz'])
+      assert.equal(gunzipSync(await fsp.readFile(`${file}.42.gz`)).toString(), batch(1, 2).ndjson)
+      assert.equal(await fsp.readFile(file, 'utf8'), batch(3).ndjson)
     } finally {
       await t.remove()
     }
