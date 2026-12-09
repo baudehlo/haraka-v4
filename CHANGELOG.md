@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- perf(queue-sqlite): check lease expiry once a second
 - perf(bulk-inject): queue a request in one commit
 - feat(queue): add QueueStore.enqueueMany
 - fix(shaping): burst 50 ms of a rate, not 1 s
