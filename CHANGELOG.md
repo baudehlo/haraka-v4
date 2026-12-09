@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(jmap): session URLs follow own host names
+- fix(mcp): resource URL follows own host names
 - fix(queue-postgres): cap a refused pool by its connections
 - feat(http): redirect plain http to https on port 80
 - feat(webmail): link all users to account settings
