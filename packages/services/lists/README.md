@@ -31,10 +31,13 @@ before.
   Both need the token and a From that is an owner or moderator.
 - Bounces: an RFC 3464 report with `Action: failed` and a 5.x.x status to a member's VERP address counts a hard bounce;
   `bounce_limit` of them within `bounce_window` disable the member. Delay notices and auto-replies count nothing.
-- Archive: with `archive` set to a shared mailbox's address, each post is stored there too; share that mailbox with
-  the list principal so members read it over IMAP, JMAP or webmail. A post with `X-No-Archive: yes` is not stored.
+- Archive: with `archive` on, each post is stored in the INBOX of the list principal's own store account, created
+  when the archive is turned on. A post with `X-No-Archive: yes` is not stored. Unless `archiveAccess` is `off`, that
+  INBOX is shared read-only (`lrs`) with the list's directory members, who read it over IMAP, JMAP or webmail; the
+  ACL entry names the list itself, so membership changes apply without a new grant. Subscribers who are not
+  directory members read it on the web only.
 - Web archive (`archiveAccess`: `off`, `members` or `public`): server-rendered pages at
-  `/lists/<list address>/archive/` read that mailbox's INBOX: months, a month's threads (RFC 5256 REFERENCES), a
+  `/lists/<list address>/archive/` read the archive: months, a month's threads (RFC 5256 REFERENCES), a
   thread, a message at `msg/<Message-ID>`, search through the store's search index, and `<YYYY-MM>.mbox` (mboxrd).
   `members` takes the `/auth` session cookie (the webmail sign-in) of a member, subscriber, owner or moderator.
   Addresses are shortened (`al…@example.com`) on every page and, for a public archive, in the mbox too (Message-ID
@@ -45,7 +48,7 @@ before.
   With the web archive on, `List-Archive` points to it and each post gets an RFC 5064 `Archived-At` permalink (a post
   without a Message-ID gets one); with it off, `List-Archive` points to the webmail.
 - Homepage: a list whose `archiveAccess` is `public` has one at `/lists/<list address>/`, in the archive's look: its
-  name, description, posting address (shortened), the archive link when an archive is set, and a subscribe form for
+  name, description, posting address (shortened), the archive link once the archive has a post, and a subscribe form for
   `/lists/subscribe` (open lists only). Any other address, a list or not, is 404. The operator API's
   `GET /api/v1/lists/<id>` gives its URL as `homepage`.
 - HTTP: `/lists/unsubscribe` (one-click `POST`), `/lists/confirm`, `/lists/subscribe` (public; a `GET` never changes
@@ -64,6 +67,9 @@ before.
   `listsPublicHandler`; `viewer` returns the signed-in reader's addresses, `script` the bytes of `archive.js`
   (by default a checkout bundles `ui/archive.ts` with esbuild on first use; `npm run build:ui` writes
   `ui-dist/archive.js`, which an installed package ships). `ArchiveMailbox` reads an archive from a `StoreService`.
+- `listArchive({ mail, sharing, directory })` → the `archive` option of `createListEngine` and the `listArchive`
+  option of the HTTP handlers: sets up a list's archive account and share, stores posts, counts them. A list
+  principal saved before lists had accounts gets one through `directory.admin`.
 
 ## Configuration
 

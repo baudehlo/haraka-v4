@@ -91,6 +91,7 @@ export async function setup(
   await store.putSettings(listSettings({ owners: ['owner@example.com'], ...settings }, listSettingsDefaults(LIST.id)))
   const members = ['alice@example.com', 'bob@remote.test']
   const sent: ListMail[] = []
+  const archived: { list: PrincipalId; text: string }[] = []
   const { log, lines } = logger()
   const limiter = limits && createRequestLimiter({ kv: new SqlKeyValueStore(db, now, 'list_kv'), log, limits })
   const directory = {
@@ -112,6 +113,11 @@ export async function setup(
     },
     dmarc: async (domain) =>
       domain === 'strict.test' ? 'reject' : domain === 'down.test' ? Promise.reject(new Error('SERVFAIL')) : 'none',
+    archive: {
+      async append(list, bytes) {
+        archived.push({ list: list.id, text: Buffer.from(bytes).toString() })
+      },
+    },
     log,
     now,
     ...(limiter && { limiter }),
@@ -148,6 +154,7 @@ export async function setup(
     store,
     engine,
     sent,
+    archived,
     lines,
     members,
     deliver,

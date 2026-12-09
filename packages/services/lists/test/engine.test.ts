@@ -18,15 +18,14 @@ const open = async (...a: Parameters<typeof setup>) => {
 
 describe('list posts', () => {
   it('sends a member post to each member with its own bounce address and RFC 2369/2919/8058 headers', async () => {
-    const s = await open({ subjectPrefix: '[team]', archive: 'archive@example.com' })
+    const s = await open({ subjectPrefix: '[team]', archive: true })
     const out = await s.deliver(POST)
-    assert.deepEqual(out, { outcome: 'forwarded', queueIds: ['S1', 'S2', 'S3'] })
+    assert.deepEqual(out, { outcome: 'forwarded', queueIds: ['S1', 'S2'] })
     assert.deepEqual(
       s.sent.map((m) => [m.to, m.mailFrom]),
       [
         ['alice@example.com', `team+bounces-${mac('bounce', LIST.id, 'alice@example.com')}@example.com`],
         ['bob@remote.test', `team+bounces-${mac('bounce', LIST.id, 'bob@remote.test')}@example.com`],
-        ['archive@example.com', 'team+bounces@example.com'],
       ],
     )
     const bob = s.text(s.sent[1] as never)
@@ -52,12 +51,39 @@ describe('list posts', () => {
     // a member of the list's own domain is never rewritten
     assert.match(bob, /\r\nFrom: Alice <alice@example\.com>\r\n/)
     assert.ok(bob.endsWith('\r\n\r\nHello list.\r\n'))
-    assert.doesNotMatch(s.text(s.sent[2] as never), /List-Unsubscribe/)
+    assert.deepEqual(
+      s.archived.map((a) => a.list),
+      [LIST.id],
+    )
+    assert.match(s.archived[0]?.text as string, /^List-Id: Team <team\.example\.com>\r\n/m)
+    assert.doesNotMatch(s.archived[0]?.text as string, /List-Unsubscribe/)
+  })
+
+  it('still sends a post the archive failed to store, and logs it', async () => {
+    const s = await open(
+      { archive: true },
+      {
+        archive: {
+          append: async () => {
+            throw new Error('disk full')
+          },
+        },
+      },
+    )
+    assert.equal((await s.deliver(POST)).outcome, 'forwarded')
+    assert.equal(s.sent.length, 2)
+    assert.ok(s.lines.some((l) => l.includes('team@example.com: post not archived: disk full')))
+  })
+
+  it('archives nothing while the archive is off', async () => {
+    const s = await open()
+    await s.deliver(POST)
+    assert.deepEqual(s.archived, [])
   })
 
   it('links a web archive with List-Archive and the post with Archived-At (RFC 5064)', async () => {
     for (const archiveAccess of ['public', 'members'] as const) {
-      const s = await open({ archive: 'archive@example.com', archiveAccess })
+      const s = await open({ archive: true, archiveAccess })
       await s.deliver(mail({ From: 'alice@example.com', Subject: 'x', 'Message-ID': '<a/1+b@example.com>' }))
       for (const m of s.sent) {
         const t = s.text(m)
@@ -71,18 +97,16 @@ describe('list posts', () => {
   })
 
   it('keeps an X-No-Archive post out of the archive, and gives a post without Message-ID one', async () => {
-    const s = await open({ archive: 'archive@example.com', archiveAccess: 'public' })
+    const s = await open({ archive: true, archiveAccess: 'public' })
     await s.deliver(mail({ From: 'alice@example.com', Subject: 'x', 'X-No-Archive': 'Yes' }))
-    assert.deepEqual(
-      s.sent.map((m) => m.to),
-      ['alice@example.com', 'bob@remote.test'],
-    )
+    assert.equal(s.archived.length, 0)
     assert.doesNotMatch(s.text(s.sent[0] as never), /Archived-At/)
     assert.match(s.text(s.sent[0] as never), /\r\nList-Archive: /)
     s.sent.length = 0
     await s.deliver(mail({ From: 'alice@example.com', Subject: 'x' }))
     const id = /\r\nMessage-ID: <([0-9a-f]{24}@example\.com)>\r\n/.exec(s.text(s.sent[0] as never))?.[1]
-    for (const m of s.sent) assert.match(s.text(m), new RegExp(`\r\nArchived-At: <[^>]+/msg/${id}>\r\n`))
+    for (const m of [...s.sent.map(s.text), s.archived[0]?.text as string])
+      assert.match(m, new RegExp(`\r\nArchived-At: <[^>]+/msg/${id}>\r\n`))
   })
 
   it('keeps one Subject prefix on replies and leaves Reply-To to the author when asked', async () => {

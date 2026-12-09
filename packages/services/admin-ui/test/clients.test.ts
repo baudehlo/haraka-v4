@@ -884,13 +884,13 @@ describe('mailing lists', () => {
         maxSizeMb: '2',
         owners: 'Owner@admin.test, mod@admin.test',
         moderators: '',
-        archive: 'shared@admin.test',
+        archive: 'on',
         archiveAccess: 'members',
       }),
     )
     assert.deepEqual(
       [saved.post, saved.maxSize, saved.owners, saved.archive, saved.archiveAccess],
-      ['moderated', 2 * 1024 * 1024, ['owner@admin.test', 'mod@admin.test'], 'shared@admin.test', 'members'],
+      ['moderated', 2 * 1024 * 1024, ['owner@admin.test', 'mod@admin.test'], true, 'members'],
     )
     assert.equal((await s.lists.list(p.id)).homepage, null)
     await s.lists.put(p.id, { archiveAccess: 'public' })
@@ -905,7 +905,7 @@ describe('mailing lists', () => {
     await assert.rejects(s.lists.decide(p.id, 'nope', 'approve'), (e: ApiError) => e.status === 404)
     await s.lists.remove(p.id)
     await assert.rejects(s.lists.list(p.id), (e: ApiError) => e.status === 404)
-    assert.deepEqual(settingsFromForm({}).maxSize, 10 * 1024 * 1024)
+    assert.deepEqual([settingsFromForm({}).maxSize, settingsFromForm({}).archive], [10 * 1024 * 1024, false])
   })
 
   test('the lists API knows whether the lists service runs: without it every list is a 404', async () => {

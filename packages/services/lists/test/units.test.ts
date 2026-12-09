@@ -66,11 +66,12 @@ describe('ListMessage', () => {
 describe('listSettings', () => {
   const base = listSettingsDefaults(LIST.id)
   it('fills defaults and keeps the base for absent keys', () => {
-    const s = listSettings({ owners: ['Owner@Example.com', 'owner@example.com'], archive: 'Arch@Example.com' }, base)
+    assert.equal(base.archive, false)
+    const s = listSettings({ owners: ['Owner@Example.com', 'owner@example.com'], archive: true }, base)
     assert.deepEqual(s.owners, ['owner@example.com'])
-    assert.equal(s.archive, 'arch@example.com')
-    assert.equal(listSettings({ archive: '' }, s).archive, null)
-    assert.equal(listSettings({}, s).archive, 'arch@example.com')
+    assert.equal(s.archive, true)
+    assert.equal(listSettings({ archive: false }, s).archive, false)
+    assert.equal(listSettings({}, s).archive, true)
     assert.equal(s.archiveAccess, 'off')
     assert.equal(listSettings({ archiveAccess: 'members' }, s).archiveAccess, 'members')
   })
@@ -83,7 +84,8 @@ describe('listSettings', () => {
       { owners: ['not an address'] },
       { owners: 'owner@example.com' },
       { moderators: Array.from({ length: 101 }, (_, i) => `m${i}@x.test`) },
-      { archive: 'a@b' },
+      { archive: 'shared@example.com' },
+      { archive: 'on' },
       { archiveAccess: 'everyone' },
       { post: 'everyone' },
       { replyTo: 'nobody' },

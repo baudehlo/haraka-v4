@@ -131,8 +131,7 @@ export function listsArchiveHandler(o: ListsArchiveOptions) {
       if (!(await o.engine.member(r.list.id, viewer, signal)))
         return plain('Members only', `This archive is for members of ${html(address)}.`, 403)
     }
-    const holder = await o.directory.resolveAddress(settings.archive, signal)
-    const account = holder.type === 'principal' ? holder.principal.account : null
+    const account = r.list.account
     const box = account === null ? null : await ArchiveMailbox.open(o.mail, account, signal)
     if (!box) return notFound()
     let streaming = false

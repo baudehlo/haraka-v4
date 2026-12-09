@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
 import { type ListsHttpOptions, listsAdminHandler, listsPublicHandler } from '../src/web.ts'
 import type { RequestLimits } from '../src/limits.ts'
-import type { ListSettings } from '../src/settings.ts'
+import { invalid, type ListSettings } from '../src/settings.ts'
 import { listMac } from '../src/tokens.ts'
 import { LIST, setup } from './support.ts'
 
@@ -150,13 +150,13 @@ describe('lists public pages', () => {
 describe('the list homepage', () => {
   const HOME = '/lists/team@example.com/'
   const archive = async () => new Response('archive')
+  const kept = (posts: number) => ({ setup: async () => {}, posts: async () => posts })
 
   it('a public list shows its name, description, shortened address, archive link and subscribe form', async () => {
-    const s = await web(
-      { archiveAccess: 'public', archive: 'shared@example.com', description: 'Plans & <news>' },
-      undefined,
-      { archive },
-    )
+    const s = await web({ archiveAccess: 'public', archive: true, description: 'Plans & <news>' }, undefined, {
+      archive,
+      listArchive: kept(1),
+    })
     const r = await s.pub('GET', HOME)
     assert.equal(r.status, 200)
     assert.match(r.headers.get('content-security-policy') ?? '', /form-action 'self'/)
@@ -187,13 +187,14 @@ describe('the list homepage', () => {
     assert.equal(bare.headers.get('location'), HOME)
   })
 
-  it('leaves out an archive no one can read, and the form of a closed list', async () => {
-    const noArchive = await (
-      await (await web({ archiveAccess: 'public' }, undefined, { archive })).pub('GET', HOME)
-    ).text()
-    assert.doesNotMatch(noArchive, /archive\//)
-    const notServed = await web({ archiveAccess: 'public', archive: 'shared@example.com' })
-    assert.doesNotMatch(await (await notServed.pub('GET', HOME)).text(), /archive\//)
+  it('leaves out an archive no one can read or without posts, and the form of a closed list', async () => {
+    const link = async (settings: object, extra: Partial<ListsHttpOptions>) =>
+      /Read the archive/.test(await (await (await web(settings, undefined, extra)).pub('GET', HOME)).text())
+    assert.equal(await link({ archiveAccess: 'public' }, { archive, listArchive: kept(1) }), false)
+    assert.equal(await link({ archiveAccess: 'public', archive: true }, { listArchive: kept(1) }), false)
+    assert.equal(await link({ archiveAccess: 'public', archive: true }, { archive }), false)
+    assert.equal(await link({ archiveAccess: 'public', archive: true }, { archive, listArchive: kept(0) }), false)
+    assert.equal(await link({ archiveAccess: 'public', archive: true }, { archive, listArchive: kept(1) }), true)
     const closed = await (
       await (await web({ archiveAccess: 'public', subscription: 'closed' })).pub('GET', HOME)
     ).text()
@@ -203,7 +204,7 @@ describe('the list homepage', () => {
 
   it('is 404 unless the list is public, for an unknown list, and for another address of it', async () => {
     for (const archiveAccess of ['off', 'members']) {
-      const s = await web({ archiveAccess, archive: 'shared@example.com' }, undefined, { archive })
+      const s = await web({ archiveAccess, archive: true }, undefined, { archive, listArchive: kept(1) })
       assert.equal((await s.pub('GET', HOME)).status, 404)
     }
     const s = await web({ archiveAccess: 'public' })
@@ -226,6 +227,37 @@ describe('the list homepage', () => {
     assert.equal(await home(), 'https://mail.example.com/lists/team@example.com/')
     await s.admin('PUT', `/api/v1/lists/${LIST.id}`, { archiveAccess: 'members' })
     assert.equal(await home(), null)
+  })
+
+  it('the operator API sets the archive up before saving it, and refuses it without the mail store', async () => {
+    const setups: [boolean, string][] = []
+    let fail = false
+    const listArchive = {
+      async setup(_list: unknown, st: ListSettings) {
+        if (fail) throw invalid('archive: the directory gives this list no store account')
+        setups.push([st.archive, st.archiveAccess])
+      },
+      posts: async () => 0,
+    }
+    const s = await web({}, undefined, { listArchive })
+    const put = async (body: object) => (await s.admin('PUT', `/api/v1/lists/${LIST.id}`, body)).status
+    assert.equal(await put({ subjectPrefix: '[t]' }), 200)
+    assert.equal(await put({ archive: true, archiveAccess: 'members' }), 200)
+    assert.equal(await put({ archiveAccess: 'off' }), 200)
+    assert.equal(await put({ archive: false }), 200)
+    assert.equal(await put({ subjectPrefix: '' }), 200)
+    assert.deepEqual(setups, [
+      [true, 'members'],
+      [true, 'off'],
+      [false, 'off'],
+    ])
+    fail = true
+    assert.equal(await put({ archive: true }), 400)
+    assert.equal((await s.store.settings(LIST.id))?.archive, false)
+    const none = await web()
+    const refused = await none.admin('PUT', `/api/v1/lists/${LIST.id}`, { archive: true })
+    assert.equal(refused.status, 400)
+    assert.match(await refused.text(), /archive: the mail store is not running/)
   })
 })
 

@@ -17,6 +17,7 @@ import { messageIds } from '@haraka/message-index'
 import { archiveSegment, archiveUrl } from './archive-url.ts'
 import { hardBounce } from './bounce.ts'
 import type { RequestLimiter } from './limits.ts'
+import type { ListArchive } from './list-archive.ts'
 import { ListMessage, mailbox, phrase, prefixSubject } from './message.ts'
 import type { ListSettings } from './settings.ts'
 import type { ConfirmAction, HeldMessage, ListStore } from './store.ts'
@@ -54,6 +55,8 @@ export interface ListEngineOptions {
   /** DKIM-Signature fields for a copy From the list's domain ('' when it has no key). */
   readonly sign?: (bytes: Uint8Array, domain: string, signal?: Cancellable) => Promise<string>
   readonly seal?: ListSeal
+  /** Keeps posts while a list's `archive` is on. */
+  readonly archive?: Pick<ListArchive, 'append'>
   /** For what no queue item carries (web confirmations, approvals): the process logger, with its scope. */
   readonly log: Logger
   /** Hard bounces within `bounceWindowMs` that disable a member. Default 3 in 30 days. */
@@ -160,7 +163,7 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
   const memberMac = (purpose: string, list: Principal, member: string) => listMac(o.secret, purpose, list.id, member)
 
   /** The members who get posts: the directory's members and active subscribers, less those who left or bounce. */
-  async function roster(list: Principal, s: ListSettings, members: readonly string[] | null, signal?: Cancellable) {
+  async function roster(list: Principal, members: readonly string[] | null, signal?: Cancellable) {
     let fromDirectory = members
     if (fromDirectory === null) {
       const r = await o.directory.resolveAddress(parts(list).primary, signal)
@@ -172,7 +175,6 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
       else out.delete(row.address)
     }
     out.delete(parts(list).primary)
-    if (s.archive) out.delete(s.archive)
     return [...out]
   }
 
@@ -270,7 +272,7 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
         `<mailto:${command(list, 'subscribe')}?subject=subscribe>,\r\n <${url}/lists/subscribe?l=${encodeURIComponent(primary)}>`,
       )
     msg.add('List-Owner', `<mailto:${command(list, 'owner')}>`)
-    const web = s.archive !== null && s.archiveAccess !== 'off'
+    const web = s.archive && s.archiveAccess !== 'off'
     if (s.archive) msg.add('List-Archive', web ? `<${archiveUrl(url, primary)}>` : `<${url}/webmail/>`)
     if (web && archived(msg)) {
       // RFC 5064: the permalink is keyed by Message-ID, so a post without one gets one here
@@ -315,7 +317,7 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
         ),
       )
     }
-    const all = await roster(list, s, members, signal)
+    const all = await roster(list, members, signal)
     for (const member of all) {
       const mac = memberMac('unsubscribe', list, member)
       const web = `${url}/lists/unsubscribe?l=${encodeURIComponent(list.id)}&a=${encodeURIComponent(member)}&t=${mac}`
@@ -323,9 +325,18 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
       const top = `List-Unsubscribe: <${web}>,\r\n <mailto:${command(list, `unsubscribe-${mac}`)}>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n`
       await out(member, command(list, `bounces-${memberMac('bounce', list, member)}`), top)
     }
-    const archive = s.archive && archived(msg) ? s.archive : null
-    if (archive) await out(archive, command(list, 'bounces'), '')
-    log.info(`${parts(list).primary}: post sent to ${all.length} members${archive ? ' and the archive' : ''}`)
+    let kept = false
+    if (s.archive && o.archive && archived(msg)) {
+      // the members' copies are queued: a failure here must not have the post retried and sent twice
+      kept = await o.archive.append(list, msg.bytes(''), signal).then(
+        () => true,
+        (err: Error) => {
+          log.error(`${parts(list).primary}: post not archived: ${err.message}`)
+          return false
+        },
+      )
+    }
+    log.info(`${parts(list).primary}: post sent to ${all.length} members${kept ? ' and the archive' : ''}`)
     return ids
   }
 
@@ -401,7 +412,7 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
     const allowed =
       moderator ||
       s.post === 'anyone' ||
-      (s.post === 'members' && (await roster(d.list, s, d.members, signal)).includes(author))
+      (s.post === 'members' && (await roster(d.list, d.members, signal)).includes(author))
     if (!allowed) return hold(d, s, raw, author, msg, signal)
     return { outcome: 'forwarded', queueIds: await distribute(d.list, s, raw, d.item, d.members, d.log, signal) }
   }
@@ -414,7 +425,7 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
     signal?: Cancellable,
   ): Promise<boolean> {
     if (action === 'subscribe' && s.subscription === 'closed') return false
-    const member = (await roster(list, s, null, signal)).includes(address)
+    const member = (await roster(list, null, signal)).includes(address)
     if ((action === 'subscribe') === member) return false
     const token = await o.store.confirmation(list.id, address, action, cooldown, signal)
     if (token === null) return false
@@ -460,7 +471,7 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
     const arg = rest.join('-')
     if (verb === 'bounces') {
       if (!arg) return discarded('bounce of a list notice')
-      const member = (await roster(d.list, s, d.members, signal)).find((m) =>
+      const member = (await roster(d.list, d.members, signal)).find((m) =>
         macMatches(o.secret, arg, 'bounce', d.list.id, m),
       )
       if (!member) return discarded('bounce for no member')
@@ -485,7 +496,7 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
       case 'subscribe':
       case 'unsubscribe':
         if (verb === 'unsubscribe' && arg) {
-          const member = (await roster(d.list, s, d.members, signal)).find((m) =>
+          const member = (await roster(d.list, d.members, signal)).find((m) =>
             macMatches(o.secret, arg, 'unsubscribe', d.list.id, m),
           )
           if (member) await o.store.setStatus(d.list.id, member, 'unsubscribed', signal)
@@ -611,7 +622,7 @@ export function createListEngine(o: ListEngineOptions): ListEngine {
       if (!s) return false
       const wanted = addresses.map((a) => a.toLowerCase())
       if (wanted.some((a) => s.owners.includes(a) || s.moderators.includes(a))) return true
-      const all = await roster(await principalOf(list, signal), s, null, signal)
+      const all = await roster(await principalOf(list, signal), null, signal)
       return wanted.some((a) => all.includes(a))
     },
   }

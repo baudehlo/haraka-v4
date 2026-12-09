@@ -21,9 +21,12 @@ export interface ListSettings {
   readonly moderators: readonly string[]
   /** `open`: anyone may subscribe (confirmed by reply or link); `closed`: owners add members. */
   readonly subscription: 'open' | 'closed'
-  /** A shared mailbox's address that gets a copy of each post, for members to read over IMAP, JMAP or webmail. */
-  readonly archive: string | null
-  /** Who reads the `archive` mailbox on the web at `/lists/<address>/archive/`: anyone, signed-in members, or nobody. */
+  /** Keep each post in the INBOX of the list's own account (`ListArchive`). */
+  readonly archive: boolean
+  /**
+   * Who reads the archive on the web at `/lists/<address>/archive/`: anyone, signed-in members, or nobody. Unless
+   * `off`, the list's members also read it over IMAP, JMAP and webmail.
+   */
   readonly archiveAccess: ArchiveAccess
   readonly description: string
 }
@@ -39,7 +42,7 @@ export const listSettingsDefaults = (list: PrincipalId): ListSettings => ({
   owners: [],
   moderators: [],
   subscription: 'open',
-  archive: null,
+  archive: false,
   archiveAccess: 'off',
   description: '',
 })
@@ -71,6 +74,11 @@ const oneOf = <T extends string>(v: unknown, name: string, values: readonly T[])
   return v as T
 }
 
+const flag = (v: unknown, name: string): boolean => {
+  if (typeof v !== 'boolean') throw invalid(`${name}: true or false`)
+  return v
+}
+
 /** Settings from an API body over `base` (the stored ones, else the defaults); throws `LIST_INVALID`. */
 export function listSettings(input: Record<string, unknown>, base: ListSettings): ListSettings {
   const has = (k: string) => input[k] !== undefined
@@ -88,11 +96,7 @@ export function listSettings(input: Record<string, unknown>, base: ListSettings)
     subscription: has('subscription')
       ? oneOf(input.subscription, 'subscription', ['open', 'closed'])
       : base.subscription,
-    archive: has('archive')
-      ? input.archive === null || input.archive === ''
-        ? null
-        : listAddress(input.archive, 'archive')
-      : base.archive,
+    archive: has('archive') ? flag(input.archive, 'archive') : base.archive,
     archiveAccess: has('archiveAccess')
       ? oneOf(input.archiveAccess, 'archiveAccess', ['public', 'members', 'off'])
       : base.archiveAccess,

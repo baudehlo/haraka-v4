@@ -5,7 +5,8 @@ import { obscure, page as renderPage } from './archive-render.ts'
 import { archiveUrl, homepageUrl } from './archive-url.ts'
 import type { ListEngine } from './engine.ts'
 import type { RequestLimiter } from './limits.ts'
-import { listAddress, listSettings, listSettingsDefaults } from './settings.ts'
+import type { ListArchive } from './list-archive.ts'
+import { invalid, listAddress, listSettings, listSettingsDefaults } from './settings.ts'
 import type { ListStore, SubscriberStatus } from './store.ts'
 
 export interface ListsHttpOptions {
@@ -18,6 +19,8 @@ export interface ListsHttpOptions {
   readonly url: string
   /** Serves `/lists/<address>/archive/` (`listsArchiveHandler`); without it those pages are 404. */
   readonly archive?: (request: Request, signal: Cancellable) => Promise<Response>
+  /** The archives in the lists' own accounts; without it `archive` cannot be turned on. */
+  readonly listArchive?: Pick<ListArchive, 'setup' | 'posts'>
 }
 
 const html = (s: string) =>
@@ -90,7 +93,8 @@ async function homepage(o: ListsHttpOptions, raw: string, signal: Cancellable): 
   const settings = await o.store.settings(r.list.id, signal)
   if (settings?.archiveAccess !== 'public') return notFound()
   const title = r.list.displayName || obscure(address)
-  const archive = o.archive && settings.archive ? archiveUrl('', address) : ''
+  const posts = o.archive && settings.archive ? ((await o.listArchive?.posts(r.list, signal)) ?? 0) : 0
+  const archive = posts > 0 ? archiveUrl('', address) : ''
   const subscribe =
     settings.subscription === 'open'
       ? form(
@@ -236,6 +240,10 @@ export function listsAdminHandler(o: ListsHttpOptions) {
           const body = (await request.json()) as Record<string, unknown>
           const base = (await o.store.settings(id, signal)) ?? listSettingsDefaults(id)
           const settings = listSettings(body ?? {}, base)
+          if (settings.archive || base.archive) {
+            if (!o.listArchive) throw invalid('archive: the mail store is not running')
+            await o.listArchive.setup(principal, settings, signal)
+          }
           await o.store.putSettings(settings, signal)
           return json(settings)
         }

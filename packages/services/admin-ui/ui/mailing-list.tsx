@@ -242,9 +242,8 @@ function SettingsForm({
         Moderators
         <textarea name="moderators" rows={2} value={s.moderators.join('\n')} />
       </label>
-      <label>
-        Archive mailbox address
-        <input name="archive" type="email" value={s.archive ?? ''} autocomplete="off" />
+      <label class="check">
+        <input name="archive" type="checkbox" defaultChecked={s.archive} /> Archive posts
       </label>
       <label>
         Web archive

@@ -5,6 +5,18 @@ one is settled, delete its entry and put the reason in a code comment or README 
 
 "Matt" is the v4 owner; "Matt Simerson" maintains the haraka org on GitHub and npm.
 
+## Open
+
+### Mail-client access for list subscribers
+
+A list's archive is shared with the list's directory members: the ACL entry names the list, which sharing resolves
+through directory memberships. A local user who joined by `+subscribe` or the web form is a subscriber in the lists
+store, not a directory member, so reads the archive on the web (members only) but not over IMAP, JMAP or webmail.
+
+- Options: leave it; grant each local subscriber its own entry, kept in step with subscriptions (bounded by
+  `store.ini [sharing] max_grants`); have sharing ask the lists service for list memberships.
+- Decides: Matt.
+
 ## Deferred
 
 Parked by Matt; not needed for 4.0.

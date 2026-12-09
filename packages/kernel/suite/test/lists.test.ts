@@ -7,7 +7,7 @@ import { directoryServiceRef, migrate, openSqliteDb, SqlDirectory } from '@harak
 import { type AccountId, dnsServiceRef, type PrincipalId } from '@haraka/core'
 import { ListStore, listSettings, listSettingsDefaults, migrateLists } from '@haraka/lists'
 import type { QueueItem } from '@haraka/queue'
-import { storeServiceRef } from '@haraka/store'
+import { sharingServiceRef, storeServiceRef } from '@haraka/store'
 import { waitFor } from '@haraka/testing'
 import { generateKeyPairSync } from 'node:crypto'
 import { dkimKey, dkimKeyStoreRef, memoryKeyStore } from '@haraka/outbound'
@@ -22,6 +22,8 @@ const queue = memoryQueue()
 const key = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' })
 let s: Started
 let team: PrincipalId
+let alice: PrincipalId
+const directory = new SqlDirectory({ db: dirDb })
 
 async function send(from: string, to: string, message: string): Promise<void> {
   const c = await Client.connect(s.port)
@@ -51,7 +53,6 @@ const inbox = (account: string) => stored(s.server.services.get(storeServiceRef)
 
 before(async () => {
   await migrate(dirDb)
-  const directory = new SqlDirectory({ db: dirDb })
   await directory.admin.upsertDomain({ name: 'local.test' as never, tenant: null, kind: 'local' })
   const person = (name: string) =>
     directory.admin.upsertPrincipal({
@@ -62,9 +63,8 @@ before(async () => {
       emails: [`${name}@local.test`],
       disabled: false,
     })
-  const alice = await person('alice')
+  alice = (await person('alice')).id
   await person('owner')
-  await person('archive')
   const list = await directory.admin.upsertPrincipal({
     kind: 'list',
     name: 'team',
@@ -72,7 +72,7 @@ before(async () => {
     tenant: null,
     account: null,
     emails: ['team@local.test'],
-    members: [alice.id],
+    members: [alice],
     disabled: false,
   })
   team = list.id
@@ -81,7 +81,7 @@ before(async () => {
   const store = new ListStore(listsDb)
   await store.putSettings(
     listSettings(
-      { owners: ['owner@local.test'], subjectPrefix: '[team]', archive: 'archive@local.test', archiveAccess: 'public' },
+      { owners: ['owner@local.test'], subjectPrefix: '[team]', archiveAccess: 'public' },
       listSettingsDefaults(team),
     ),
   )
@@ -97,6 +97,7 @@ before(async () => {
         limits: { per_ip: 3, per_address: 0, global: 0 },
       },
       arc: { seal: { domain: 'local.test' } },
+      http: { admin: { token: 't0k3n' } },
     },
     {
       queue,
@@ -225,7 +226,33 @@ describe('mailing lists end to end (SMTP in, queue out)', () => {
     await waitFor(async () => (await inbox('alice')).includes('Fourth'), 'the fourth post')
     assert.equal((await remote('far@remote.test')).length, before)
   })
-  it('archive: a post is read on the web at its Archived-At permalink, and listed in its month', async () => {
+  it('archive: turned on, it is the list account INBOX, which members read; the web shows it once it has a post', async () => {
+    const put = async (body: object) => {
+      const res = await fetch(`http://127.0.0.1:${s.http}/api/v1/lists/${team}`, {
+        method: 'PUT',
+        headers: { authorization: 'Bearer t0k3n', 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      await res.text()
+      return res.status
+    }
+    const get = async (p: string) => (await fetch(`http://127.0.0.1:${s.http}/lists/team@local.test/${p}`)).text()
+    assert.equal(await put({ archive: true, archiveAccess: 'members' }), 200)
+    const account = (await directory.principal(team))?.account as AccountId
+    const sharing = s.server.services.get(sharingServiceRef)
+    const member = await sharing.openMail(await sharing.actor(alice), account)
+    assert.deepEqual(
+      (await member.mailboxes()).map((m) => [m.name, m.myRights]),
+      [['INBOX', 'lrs']],
+    )
+    await member.close()
+    await assert.rejects(
+      sharing.openMail(await sharing.actor((await directory.lookup('owner'))?.id as PrincipalId), account),
+    )
+
+    assert.equal(await put({ archiveAccess: 'public' }), 200)
+    assert.doesNotMatch(await get(''), /Read the archive/)
+    assert.match(await get('archive/'), /No posts yet/)
     await send(
       'alice@local.test',
       'team@local.test',
@@ -251,6 +278,10 @@ describe('mailing lists end to end (SMTP in, queue out)', () => {
     const month = new Date().toISOString().slice(0, 7)
     const index = await fetch(`http://127.0.0.1:${s.http}/lists/team@local.test/archive/${month}`)
     assert.match(await index.text(), /\/msg\/arch1@local\.test">\[team\] Archived<\/a>/)
+    assert.match(await get(''), /Read the archive/)
+
+    assert.equal(await put({ archiveAccess: 'off' }), 200)
+    await assert.rejects(sharing.openMail(await sharing.actor(alice), account))
   })
 })
 

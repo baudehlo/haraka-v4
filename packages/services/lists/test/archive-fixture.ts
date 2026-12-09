@@ -13,26 +13,17 @@ import { listSettings, listSettingsDefaults, type ListSettings } from '../src/se
 import { listsPublicHandler } from '../src/web.ts'
 import { LIST, openStore } from './support.ts'
 
-const ARCHIVE: Principal = {
-  id: 'p-archive' as PrincipalId,
-  kind: 'shared',
-  name: 'archive',
-  tenant: null,
-  account: 'archive' as AccountId,
-  emails: ['archive@example.com'],
-  displayName: null,
-  disabled: false,
-} as unknown as Principal
+const TEAM: Principal = { ...LIST, account: 'team' as AccountId }
 
 /**
  * A list with a public web archive (`settings` change it) on an in-memory store; `post` stores a raw message in the
  * archive mailbox, `get` asks the public handler.
  */
-export async function archiveFixture(settings: Partial<Record<keyof ListSettings, unknown>> = {}) {
+export async function archiveFixture(settings: Partial<Record<keyof ListSettings, unknown>> = {}, list = TEAM) {
   const { db, store } = await openStore()
   await store.putSettings(
     listSettings(
-      { owners: ['owner@example.com'], archive: 'archive@example.com', archiveAccess: 'public', ...settings },
+      { owners: ['owner@example.com'], archive: true, archiveAccess: 'public', ...settings },
       listSettingsDefaults(LIST.id),
     ),
   )
@@ -42,14 +33,13 @@ export async function archiveFixture(settings: Partial<Record<keyof ListSettings
     notifier: createInProcessNotifier(),
     indexer: messageIndexer,
   })
-  await mail_.ensureAccount('archive' as AccountId)
+  await mail_.ensureAccount(TEAM.account as AccountId)
   const directory = {
     async principal(id: PrincipalId) {
-      return id === LIST.id ? LIST : null
+      return id === LIST.id ? list : null
     },
     async resolveAddress(address: string): Promise<AddressResolution> {
-      if (address === 'team@example.com') return { type: 'list', list: LIST, members: ['alice@example.com'] }
-      if (address === 'archive@example.com') return { type: 'principal', principal: ARCHIVE, detail: null }
+      if (address === 'team@example.com') return { type: 'list', list, members: ['alice@example.com'] }
       return { type: 'unknown' }
     },
   }
@@ -81,7 +71,7 @@ export async function archiveFixture(settings: Partial<Record<keyof ListSettings
     return { res, text: await res.text() }
   }
   const post = async (raw: string, date: number) => {
-    const s = await mail_.open('archive' as AccountId)
+    const s = await mail_.open(TEAM.account as AccountId)
     const inbox = (await s.mailboxes()).find((m) => m.name === 'INBOX')
     const writer = s.blobWriter()
     await writer.write(Buffer.from(raw.replace(/\r?\n/g, '\r\n')))

@@ -13,6 +13,7 @@ test('a public mailing list links its homepage, which renders with a subscribe f
   const homepage = page.getByRole('link', { name: /\/lists\/.*\/$/ })
   await expect(page.getByRole('button', { name: 'Save' })).toBeVisible()
   await expect(homepage).toHaveCount(0)
+  await page.getByRole('checkbox', { name: 'Archive posts' }).check()
   await page.getByRole('combobox', { name: 'Web archive' }).selectOption('public')
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(homepage).toHaveAttribute('href', new RegExp(`/lists/${name}/$`))

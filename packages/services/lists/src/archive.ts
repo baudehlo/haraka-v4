@@ -110,7 +110,7 @@ async function bytesOf(stream: ReadableStream<Uint8Array>, max: number): Promise
   return { bytes: Buffer.concat(chunks), cut: false }
 }
 
-/** A list's archive: the INBOX of the shared mailbox the list sends a copy of each post to. */
+/** A list's archive: the INBOX of the list's own account (`ListArchive`). */
 export class ArchiveMailbox {
   readonly #store: AccountStore
   readonly #mailbox: MailboxId
