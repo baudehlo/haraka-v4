@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- refactor(lanes): queue hooks take whole message
+- feat(lanes): add set_lane after RCPT
 - docs: bulk benchmark final run, 2-16 workers
 - perf(bulk-events): reuse webhook connections
 - perf(bulk-events): fsync event log every 1s
