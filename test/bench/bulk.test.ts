@@ -281,7 +281,7 @@ describe('bench/bulk inject', () => {
       for await (const c of req) body += c
       const status = fail.shift() ?? 200
       if (status !== 200) return void res.writeHead(status).end('no')
-      const b = JSON.parse(body)
+      const b = JSON.parse(body) as Body
       seen.push({ url: req.url as string, auth: req.headers.authorization, body: b })
       const n = b.recipients.length
       // the first batch answers last, so concurrent batches' counts overlap
