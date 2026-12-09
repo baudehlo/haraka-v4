@@ -392,6 +392,11 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
     'Recipients by the final outcome of their attempt or delivery',
     ['step', 'result', 'provider'],
   )
+  const failures = registry.counter(
+    'delivery_failures_total',
+    'Deferred and bounced outbound recipients by bounce category and provider group',
+    ['result', 'category', 'provider'],
+  )
   const activeDeliveries = registry.gauge('delivery_active', 'Outbound attempts and local deliveries in flight', [
     'step',
   ])
@@ -605,6 +610,9 @@ export function subscribeMetrics(registry: Registry, options: MetricsOptions = {
             latency.observe(Math.max(0, message.queuedMs) / 1000, { provider })
         }
         if (any) attemptTime.observe(Math.max(0, message.durationMs) / 1000, { step })
+        if ('outcomes' in message) return
+        for (const [result, byCategory] of Object.entries(message.failures))
+          for (const [category, n] of Object.entries(byCategory)) failures.inc({ result, category, provider }, n)
       },
     ],
     [

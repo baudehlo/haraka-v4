@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import type { BounceCategory, EnhancedStatus, Reply } from '@haraka/core'
+import { BOUNCE_CATEGORIES, type BounceCategory, type EnhancedStatus, type Reply } from '@haraka/core'
 import type { RE2JS } from 're2js'
 import { parse as parseYaml } from 'yaml'
 import { compileRegex, known, list, obj, ShapingError, str } from './rules-doc.ts'
@@ -14,22 +14,6 @@ import { replyText } from './shaping.ts'
  */
 
 export const BOUNCE_PACK_VERSION = 1
-
-/** Every category, with what it means. */
-export const BOUNCE_CATEGORIES: Readonly<Record<BounceCategory, string>> = {
-  invalid_recipient: 'the mailbox or its domain does not exist, or is disabled',
-  mailbox_full: 'the mailbox is over its quota',
-  spam: 'the message was judged spam or phishing',
-  reputation: 'the sending IP or domain is blocked for its reputation or a blocklist listing',
-  policy: "the receiver's local policy refused the mail",
-  rate_limit: 'too much mail or too many connections, too fast',
-  dns: 'a DNS lookup failed, or a record the receiver requires (PTR, the sender domain) is missing',
-  auth: 'SPF, DKIM or DMARC failed or is missing',
-  transient: 'a temporary failure at the receiver or on the way to it',
-  content: 'the message itself: its size, format, headers or attachments',
-  virus: 'malware was found in the message',
-  other: 'none of the above',
-}
 
 export interface BounceRule {
   /** `<pack>/<index>`: `gmail/3`, `bounce_rules.yaml/0`. */

@@ -261,30 +261,39 @@ describe('TrafficShaper', () => {
     s.close()
   })
 
-  it('reports replies that match an automation rule', () => {
+  it('reports replies that match an automation rule, by text or bounce category', () => {
     const backend = new MemoryShapingCoordinator(() => 0)
     const s = shaper(
       {
         default: {
           automation: [
             { match: '^421 4\\.7\\.28 ', action: 'throttle', max_connections: 1, duration: '10m', threshold: 2 },
+            { category: 'reputation', action: 'suspend_source', duration: '1h' },
           ],
         },
       },
       { backend },
     )
     const i = item()
-    s.observe(i, [{ code: 421, enhanced: '4.7.28', lines: ['slow'] }])
+    const slow = { reply: { code: 421, enhanced: '4.7.28' as const, lines: ['slow'] }, category: 'rate_limit' as const }
+    s.observe(i, [slow])
     reserved(s.reserve(site, i, 'default'))
-    const reply = { code: 421, enhanced: '4.7.28' as const, lines: ['slow'] }
-    s.observe(i, [reply, { code: 250, lines: ['ok'] }])
+    s.observe(i, [slow, { reply: { code: 451, lines: ['later'] }, category: 'transient' }])
     assert.deepEqual(backend.overrides(), [])
-    s.observe(i, [reply])
+    s.observe(i, [slow])
     assert.deepEqual(
       backend.overrides().map((o) => [o.action, o.source, o.site, o.set.maxConnections]),
       [['throttle', 'default', site.id, 1]],
     )
     assert.equal(s.limits(site, 'default').maxConnections, 1)
+    s.observe(i, [{ reply: { code: 550, lines: ['go away'] }, category: 'reputation' }])
+    assert.deepEqual(
+      backend.overrides().map((o) => [o.action, o.source, o.site]),
+      [
+        ['throttle', 'default', site.id],
+        ['suspend_source', 'default', null],
+      ],
+    )
     s.close()
     backend.close()
   })

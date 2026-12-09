@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { Reply } from '@haraka/core'
+import { BOUNCE_CATEGORIES, type Reply } from '@haraka/core'
 import {
-  BOUNCE_CATEGORIES,
   type BounceRule,
   classifyReply,
   compileBouncePack,

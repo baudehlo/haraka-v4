@@ -266,6 +266,7 @@ describe('metrics through the server', () => {
         durationMs: 1500,
         queuedMs: 90_000,
         results: { delivered: 2, bounced: 1, deferred: 0, delayed: 0 },
+        failures: { bounced: { invalid_recipient: 1 }, deferred: {} },
       })
       end.publish({
         queue: 'Q2',
@@ -275,6 +276,7 @@ describe('metrics through the server', () => {
         durationMs: 500,
         queuedMs: 3_600_000,
         results: { delivered: 0, bounced: 0, deferred: 1, delayed: 0 },
+        failures: { bounced: {}, deferred: { rate_limit: 1 } },
       })
       end.publish({
         queue: 'Q9',
@@ -296,6 +298,14 @@ describe('metrics through the server', () => {
       assert.match(text, /haraka_delivery_recipients_total\{step="outbound",result="delivered",provider="google"\} 2\n/)
       assert.match(text, /haraka_delivery_recipients_total\{step="outbound",result="bounced",provider="google"\} 1\n/)
       assert.match(text, /haraka_delivery_recipients_total\{step="outbound",result="deferred",provider="other"\} 1\n/)
+      assert.match(
+        text,
+        /haraka_delivery_failures_total\{result="bounced",category="invalid_recipient",provider="google"\} 1\n/,
+      )
+      assert.match(
+        text,
+        /haraka_delivery_failures_total\{result="deferred",category="rate_limit",provider="other"\} 1\n/,
+      )
       assert.match(text, /haraka_delivery_attempts_total\{step="local",result="stored",provider="local"\} 1\n/)
       assert.match(text, /haraka_delivery_recipients_total\{step="local",result="rejected",provider="local"\} 1\n/)
       assert.match(text, /haraka_delivery_active\{step="outbound"\} 0\n/)

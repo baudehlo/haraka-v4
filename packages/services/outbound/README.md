@@ -68,7 +68,7 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
   `MemoryShapingCoordinator`, `ShapingBackend`, `ipcShapingBackend`, `shapingHub`, `overrideId`, `fireOverride`,
   `forgotten` (the coordinator's rules, for cluster backends), `TokenBucket`, `parseRate`.
 - Bounce classification: `classifyReply`, `shippedBounceRules`, `compileBouncePack`, `validateBouncePack`,
-  `parseReplyText`, `BOUNCE_CATEGORIES`.
+  `parseReplyText` (the categories: `BounceCategory` and `BOUNCE_CATEGORIES` in `@haraka/core`).
 - `outboundConfigShape`, `toSettings`, `hostPort`.
 
 ## Configuration
@@ -127,8 +127,8 @@ extra DNS lookup. On, it adds limits per **egress path**, an (egress source, MX 
   `max_connection_rate`, `max_message_rate` (token buckets; `100/s`, `10/min`, `5000/h`, `500/day`, bursting at most one
   second's worth), `max_deliveries_per_connection` (replaces `[pool] max_messages`). Under `smtp.ini nodes = N` each
   worker keeps 1/N of every connection and rate limit.
-- **Automated backoff**: automation rules match the deferral and bounce replies of a path (`<code> <enhanced> <text>`)
-  in a sliding window; at `threshold` matches within `window` the coordinator sets an override for `duration`:
+- **Automated backoff**: automation rules match the deferral and bounce replies of a path in a sliding window, by
+  `match` (re2js regexes on `<code> <enhanced> <text>`), `category` (bounce categories, below) or both; at `threshold` matches within `window` the coordinator sets an override for `duration`:
   `throttle` (lower limits on the path), `suspend` (the path), `suspend_site` (every source to the site) or
   `suspend_source` (the source everywhere: its IP is blocklisted). A repeat while the last override is live doubles the
   duration, up to 8 times. The coordinator runs in the supervisor and reaches every worker over IPC (in the process
@@ -154,6 +154,7 @@ sites:
     max_message_rate: 100/s
     automation:
       - { match: '^421 4\.7\.28 ', threshold: 3, window: 10m, action: throttle, max_connections: 2, duration: 30m }
+      - { category: reputation, threshold: 5, window: 1h, action: suspend, duration: 1h }
 domains:
   example.net: { mx_rollup: false, max_connections: 1 }   # rollup (default): applies to the domain's site
 sources:
@@ -214,6 +215,13 @@ The shipped packs (`data/bounce/`, MIT) are written from the providers' public p
 365 and Outlook.com, Yahoo and AOL, Apple iCloud, Comcast, GMX and WEB.DE, Orange, Mail.ru, Yandex, AT&T,
 Proofpoint, Mimecast, Zoho and Tencent QQ, then `general.yaml` last (RFC 3463 codes and common MTA wording).
 `test/fixtures/bounce-corpus.yaml` holds the reply lines each rule is tested against.
+
+The category goes with the recipient everywhere its outcome goes: `QueueRecipient.category` next to `lastReply` (the
+admin API's queue listing), `category` on each recipient of the `haraka:delivery:deferred`, `bounced` and `expired`
+channels and so on exported events (`@haraka/bulk-events`), `failures` by category on `haraka:delivery:end` (metric
+`haraka_delivery_failures_total{result,category,provider}`), shaping automation rules (`category:`), and
+`@haraka/suppression`, which counts a 5xx reply of `[bounce] categories` (default `invalid_recipient`) as a hard
+bounce. A recipient past `max_age` keeps the category of its last deferral.
 
 ## Standards
 

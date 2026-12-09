@@ -333,6 +333,23 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     }
   })
 
+  t('keeps the bounce category of each outcome with its recipient', async ({ store, clock }) => {
+    const [item] = await store.enqueue(request({ rcpts: ['a@x.example', 'b@x.example', 'c@x.example'] }))
+    const id = (item as QueueItem).id
+    const [lease] = await store.lease(remote('x.example'), 1, 60_000)
+    const [a, b, c] = (lease as { item: QueueItem }).item.rcpts as QueueRecipient[]
+    await store.defer(lease as never, clock.now(), [
+      { ...bounced(a as QueueRecipient), category: 'invalid_recipient' },
+      { ...deferred(b as QueueRecipient), category: 'rate_limit' },
+      deferred(c as QueueRecipient),
+    ])
+    const after = (await store.get(id)) as QueueItem
+    assert.deepEqual(
+      after.rcpts.map((r) => r.category),
+      ['invalid_recipient', 'rate_limit', undefined],
+    )
+  })
+
   t('release keeps the attempt count and fires no event', async ({ store, log }) => {
     await store.enqueue(request({ rcpts: ['a@x.example'] }))
     const [lease] = await store.lease(remote('x.example'), 1, 60_000)

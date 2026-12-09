@@ -3,6 +3,8 @@ import diagnostics_channel from 'node:diagnostics_channel'
 import path from 'node:path'
 import { type Infer, schema } from '@haraka/config/schema'
 import {
+  BOUNCE_CATEGORIES,
+  type BounceCategory,
   clockServiceRef,
   HarakaError,
   type Logger,
@@ -40,8 +42,8 @@ export const suppressionShape = {
     /** Hard bounces of one address within `window` that suppress it; 0 turns bounce suppression off. */
     threshold: { type: 'int', default: 1, min: 0 },
     window: 'duration=30d',
-    /** Enhanced status codes (prefixes) that count; a 5xx reply without an enhanced code does not count. */
-    codes: 'list=5.1.,5.2.1',
+    /** Bounce categories (`@haraka/outbound` README) of a 5xx reply that count. */
+    categories: 'list=invalid_recipient',
     /** How long a bounce entry lasts; 0: until removed. */
     expire: 'duration=0',
   },
@@ -61,10 +63,20 @@ export type SuppressionConfig = Infer<typeof suppressionShape>
 
 const HOUR = 3_600_000
 
-/** A reply counted as a hard bounce: 5xx with an enhanced code that starts with one of `codes`. */
-export function hardBounce(reply: Reply, codes: readonly string[]): boolean {
-  const enhanced = reply.enhanced
-  return reply.code >= 500 && enhanced !== undefined && codes.some((c) => enhanced.startsWith(c))
+/** A recipient counted as a hard bounce: a 5xx reply of one of `categories`. */
+export function hardBounce(
+  r: { readonly reply: Reply; readonly category?: BounceCategory },
+  categories: readonly BounceCategory[],
+): boolean {
+  return r.reply.code >= 500 && r.category !== undefined && categories.includes(r.category)
+}
+
+/** `[bounce] categories`, checked: a misspelt name would count nothing. */
+export function bounceCategories(names: readonly string[]): BounceCategory[] {
+  for (const n of names)
+    if (!Object.hasOwn(BOUNCE_CATEGORIES, n))
+      throw new HarakaError('CONFIG_INVALID', `suppression.ini [bounce] categories: no category '${n}'`)
+  return names as BounceCategory[]
 }
 
 async function openDb(ctx: ServiceContext, cfg: SuppressionConfig): Promise<{ db: Db; backend: string }> {
@@ -85,7 +97,11 @@ async function openDb(ctx: ServiceContext, cfg: SuppressionConfig): Promise<{ db
 /** The bounced recipients of one attempt, as `haraka:delivery:bounced` publishes them (`@haraka/outbound`). */
 interface Bounced {
   readonly item: { readonly id: QueueId; readonly tenant: TenantId | null; readonly traceId: TraceId }
-  readonly recipients: readonly { readonly address: string; readonly reply: Reply }[]
+  readonly recipients: readonly {
+    readonly address: string
+    readonly reply: Reply
+    readonly category?: BounceCategory
+  }[]
 }
 
 /**
@@ -94,6 +110,7 @@ interface Bounced {
  */
 export async function suppressionService(ctx: ServiceContext): Promise<HarakaService> {
   const cfg = (await ctx.config.load('suppression.ini', suppressionSchema)).current().value
+  const hard = bounceCategories(cfg.bounce.categories)
   const log = ctx.log.child({ origin: 'suppression' })
   const { db, backend } = await openDb(ctx, cfg)
   const store = new SuppressionStore(db)
@@ -141,7 +158,7 @@ export async function suppressionService(ctx: ServiceContext): Promise<HarakaSer
   }
   const onBounced = (message: unknown) => {
     if (cfg.bounce.threshold === 0) return
-    track(countBounces(message as Bounced, list, store, cfg, now, log))
+    track(countBounces(message as Bounced, list, store, cfg, hard, now, log))
   }
   const bounced = diagnostics_channel.channel('haraka:delivery:bounced')
   bounced.subscribe(onBounced)
@@ -173,20 +190,23 @@ async function countBounces(
   list: SuppressionList,
   store: SuppressionStore,
   cfg: SuppressionConfig,
+  hard: readonly BounceCategory[],
   now: () => number,
   serviceLog: Logger,
 ): Promise<void> {
   const log = serviceLog.child({ queue_id: m.item.id, trace_id: m.item.traceId })
   const tenant = m.item.tenant
   for (const r of m.recipients) {
-    if (!hardBounce(r.reply, cfg.bounce.codes)) continue
+    if (!hardBounce(r, hard)) continue
     try {
       const count = await store.countBounce(tenant, r.address, now(), cfg.bounce.window)
       if (count < cfg.bounce.threshold) continue
       const expires = cfg.bounce.expire > 0 ? now() + cfg.bounce.expire : null
       await list.add({ tenant, target: r.address, reason: 'bounce', source: 'bounce', expires })
       await store.clearBounces(tenant, r.address)
-      log.info(`suppressed ${r.address}: ${count} hard bounce(s), last ${r.reply.code} ${r.reply.enhanced}`)
+      log.info(
+        `suppressed ${r.address}: ${count} hard bounce(s), last ${r.reply.code} ${r.reply.enhanced} (${r.category})`,
+      )
     } catch (err) {
       log.warn(`could not count the bounce of ${r.address}: ${(err as Error).message}`)
     }

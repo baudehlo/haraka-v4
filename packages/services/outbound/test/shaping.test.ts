@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
+import type { BounceCategory } from '@haraka/core'
 import { parse } from 'yaml'
 import {
   compileShaping,
@@ -47,7 +48,8 @@ describe('shaping rules: validation', () => {
   it('checks automation rules', () => {
     const rule = (r: object) =>
       v({ default: { automation: [{ match: 'x', action: 'suspend', duration: '1h', ...r }] } })
-    fails(rule({ match: [] }), /match: expected at least one regex/)
+    fails(rule({ match: [] }), /automation.0: expected match or category/)
+    fails(rule({ match: undefined, category: 'slow' }), /category.0: expected one of invalid_recipient, /)
     fails(rule({ match: [''] }), /match.0: expected a string/)
     fails(rule({ match: '(' }), /match: .*missing/)
     fails(rule({ action: 'explode' }), /action: expected one of throttle, suspend, suspend_site, suspend_source/)
@@ -58,6 +60,26 @@ describe('shaping rules: validation', () => {
     fails(rule({ window: 'later' }), /window: bad duration/)
     fails(rule({ threshold: 0 }), /threshold: expected an integer >= 1/)
     fails(rule({ why: 1 }), /automation.0.why: unknown key/)
+  })
+
+  it('matches automation rules by reply text, bounce category, or both', () => {
+    const rules = compileShaping([
+      {
+        version: 1,
+        default: {
+          automation: [
+            { match: '4\\.7\\.28', category: 'rate_limit', action: 'suspend', duration: '1h' },
+            { category: ['reputation', 'spam'], action: 'suspend_source', duration: '1h' },
+            { match: 'slow', action: 'suspend', duration: '1h' },
+          ],
+        },
+      },
+    ]).default.automation
+    const id = (text: string, category: BounceCategory) => matchRule(rules, text, category)?.id ?? null
+    assert.equal(id('421 4.7.28 slow', 'rate_limit'), 'default/0')
+    assert.equal(id('421 4.7.28 slow', 'transient'), 'default/2')
+    assert.equal(id('550 5.7.1 listed', 'spam'), 'default/1')
+    assert.equal(id('550 5.7.1 listed', 'policy'), null)
   })
 
   it('checks sites, domains, sources, pools and the selection', () => {
