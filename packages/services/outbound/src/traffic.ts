@@ -26,6 +26,8 @@ export interface TrafficShaperOptions {
    * and rate limit, so the host as a whole keeps to the configured numbers.
    */
   readonly workers?: number
+  /** This process's number among `workers`, from 1 (`HARAKA_WORKER`). */
+  readonly worker?: number
   readonly metrics?: Metrics
   readonly log: Logger
 }
@@ -70,9 +72,16 @@ const MAX_IDLE_PATHS = 10_000
 
 const pathKey = (source: string, site: string) => `${source}\0${site}`
 
-const share = (n: number | undefined, workers: number) => (n === undefined ? undefined : Math.ceil(n / workers))
-const shareRate = (r: Rate | undefined, workers: number) =>
-  r ? { count: r.count / workers, perMs: r.perMs } : undefined
+/**
+ * Worker `worker` (from 1) of `workers`' part of a connection limit at a site: the parts add up to `n`. The workers
+ * take a site's extra connections in one order for all its limits, so a worker's parts of a path and of the site line
+ * up; the order turns with the site, spreading the extras of many sites over the workers.
+ */
+function share(n: number, workers: number, worker: number, site: string): number {
+  let h = 0
+  for (let i = 0; i < site.length; i++) h = (h * 31 + site.charCodeAt(i)) >>> 0
+  return Math.floor(n / workers) + ((worker - 1 + h) % workers < n % workers ? 1 : 0)
+}
 const lower = (a: number | undefined, b: number | undefined) =>
   a === undefined ? b : b === undefined ? a : Math.min(a, b)
 
@@ -119,6 +128,7 @@ export class TrafficShaper implements EgressShaping {
   readonly #o: TrafficShaperOptions
   readonly #now: () => number
   readonly #workers: number
+  readonly #worker: number
   #shaping: Shaping
   readonly #paths = new Map<string, PathState>()
   readonly #siteActive = new Map<string, number>()
@@ -142,6 +152,7 @@ export class TrafficShaper implements EgressShaping {
     this.#o = o
     this.#now = o.now ?? Date.now
     this.#workers = Math.max(1, o.workers ?? 1)
+    this.#worker = o.worker ?? 1
     this.#shaping = o.shaping
     this.sites = new SiteResolver({ dns: o.dns, shaping: () => this.#shaping, now: this.#now })
     this.sites.reset()
@@ -200,12 +211,17 @@ export class TrafficShaper implements EgressShaping {
     const t = this.#throttles.get(pathKey(source, site.id))
     if (t && this.#overrideLive(source, site.id, 'throttle', now)) l = under(l, t)
     if (this.#workers === 1) return l
-    const w = this.#workers
+    const part = (n: number | undefined) =>
+      n === undefined ? undefined : share(n, this.#workers, this.#worker, site.id)
+    // a worker's part of the rates follows its part of the connections: one that may open none holds no rate either
+    const conns = lower(l.maxConnections, l.maxSiteConnections)
+    const ratio = conns ? (part(conns) as number) / conns : 1 / this.#workers
+    const rate = (r: Rate | undefined) => r && { count: r.count * ratio, perMs: r.perMs }
     const out = {
-      maxConnections: share(l.maxConnections, w),
-      maxSiteConnections: share(l.maxSiteConnections, w),
-      maxConnectionRate: shareRate(l.maxConnectionRate, w),
-      maxMessageRate: shareRate(l.maxMessageRate, w),
+      maxConnections: part(l.maxConnections),
+      maxSiteConnections: part(l.maxSiteConnections),
+      maxConnectionRate: rate(l.maxConnectionRate),
+      maxMessageRate: rate(l.maxMessageRate),
       maxDeliveriesPerConnection: l.maxDeliveriesPerConnection,
     }
     return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined)) as Limits

@@ -5,6 +5,7 @@ import type { MxHost, OutboundHooks, OutboundTransport, QueueItem, TlsPolicy } f
 import { waitFor } from '@haraka/testing'
 import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
 import { MemoryShapingCoordinator } from '../src/index.ts'
+import { memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
 import { enqueue, harness } from './support/harness.ts'
 
 /** Ten domains whose MX hosts are the same pair: one site. */
@@ -59,6 +60,26 @@ const toSlow = { transport: 'slow' }
 describe('outbound with traffic shaping', () => {
   const sinks: Sink[] = []
   after(() => Promise.all(sinks.map((s) => s.close())))
+
+  it("keeps a site's limit over every worker of the host, whichever worker has its mail", async () => {
+    const t = slow(20)
+    const store = memoryQueue()
+    const workers = [1, 2, 3].map((worker) =>
+      harness({
+        zone,
+        store,
+        transports: [t],
+        shaping: { default: { max_connections: 2 } },
+        workers: { worker, of: 3 },
+      }),
+    )
+    for (let i = 0; i < 12; i++) await enqueue(store, { to: [`u${i}@d${i % 10}.test`], destination: toSlow })
+    for (const h of workers) h.runner.start()
+    await waitFor(() => store.size === 0, 'all delivered')
+    for (const h of workers) await h.close()
+    await store.close()
+    assert.equal(t.peak, 2)
+  })
 
   it('limits connections per MX site, across every domain of the site', async () => {
     const t = slow(30)

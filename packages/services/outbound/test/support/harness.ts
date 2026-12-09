@@ -61,12 +61,16 @@ export interface HarnessOptions {
   /** Traffic shaping on, with this rules document over nothing (no baseline). */
   readonly shaping?: object
   readonly shapingBackend?: ShapingBackend
+  /** A queue other runners share (`nodes > 1`); its owner closes it. */
+  readonly store?: ReturnType<typeof memoryQueue>
+  /** This runner as worker `worker` of `of` (`smtp.ini nodes`), sharing the host's shaping limits. */
+  readonly workers?: { readonly worker: number; readonly of: number }
 }
 
 /** A runner on the real kernel, a memory queue, a zone resolver and the SMTP transport dialling `port` on every MX. */
 export function harness(opts: HarnessOptions) {
   const dns = zoneResolver(opts.zone)
-  const store = memoryQueue()
+  const store = opts.store ?? memoryQueue()
   const kit = createTestKernel<OutboundHooks>({
     hooks: outboundHookTable as HookTable<OutboundHooks>,
     plugins: opts.plugins ?? [],
@@ -74,7 +78,13 @@ export function harness(opts: HarnessOptions) {
   })
   const backend = opts.shapingBackend ?? new MemoryShapingCoordinator()
   const shaper = opts.shaping
-    ? new TrafficShaper({ dns, shaping: compileShaping([{ version: 1, ...opts.shaping }]), backend, log: kit.log })
+    ? new TrafficShaper({
+        dns,
+        shaping: compileShaping([{ version: 1, ...opts.shaping }]),
+        backend,
+        log: kit.log,
+        ...(opts.workers && { worker: opts.workers.worker, workers: opts.workers.of }),
+      })
     : null
   const pool = new ConnectionPool({
     maxMessages: opts.pool?.maxMessages ?? 100,
@@ -143,7 +153,7 @@ export function harness(opts: HarnessOptions) {
     async close() {
       await runner.drain(100)
       await pool.close()
-      await store.close()
+      if (!opts.store) await store.close()
       shaper?.close()
       backend.close()
     },

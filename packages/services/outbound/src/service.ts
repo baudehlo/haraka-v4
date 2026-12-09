@@ -59,10 +59,10 @@ export interface OutboundServiceOptions {
   /** Runs before a DSN or TLS report is signed and queued: haraka runs `pre_send_trans_email` here, as v3 did. */
   readonly beforeQueue?: PrepareGenerated
   /**
-   * Where shaping overrides live (a supervised worker: the supervisor, over IPC) and how many workers share this
-   * host's limits. Unset: a coordinator in this process, one worker.
+   * Where shaping overrides live (a supervised worker: the supervisor, over IPC), how many workers share this host's
+   * limits and which of them this is (from 1). Unset: a coordinator in this process, one worker.
    */
-  readonly shaping?: { readonly backend: ShapingBackend; readonly workers: number }
+  readonly shaping?: { readonly backend: ShapingBackend; readonly workers: number; readonly worker?: number }
 }
 
 /** The shipped rules, under config/shaping.json and config/shaping.yaml. */
@@ -246,6 +246,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
         shaping: rules(),
         backend,
         workers: opts.shaping?.workers ?? 1,
+        worker: opts.shaping?.worker ?? 1,
         log,
         ...(clock && { now: () => clock.now() }),
         ...(ctx.services.find(metricsServiceRef) && { metrics: ctx.services.find(metricsServiceRef) }),

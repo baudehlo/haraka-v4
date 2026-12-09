@@ -149,8 +149,10 @@ extra DNS lookup. On, it adds limits per **egress path**, an (egress source, MX 
   a period ends. While a shared backend is unreachable, a warm-up source sends nothing.
 - **Limits per path**: `max_connections` (one source to the site), `max_site_connections` (all sources),
   `max_connection_rate`, `max_message_rate` (token buckets; `100/s`, `10/min`, `5000/h`, `500/day`, bursting at most one
-  second's worth), `max_deliveries_per_connection` (replaces `[pool] max_messages`). Under `smtp.ini nodes = N` each
-  worker keeps 1/N of every connection and rate limit.
+  second's worth), `max_deliveries_per_connection` (replaces `[pool] max_messages`). Under `smtp.ini nodes = N` the
+  workers split every connection limit so their parts add up to it (with 12 workers, 20 is 8 × 2 + 4 × 1), and each
+  gets the part of a rate its connections are of the site's. A worker may get no part of a small limit; the queue is
+  shared, so the others deliver that site's mail.
 - **Automated backoff**: automation rules match the deferral and bounce replies of a path in a sliding window, by
   `match` (re2js regexes on `<code> <enhanced> <text>`), `category` (bounce categories, below) or both; at `threshold` matches within `window` the coordinator sets an override for `duration`:
   `throttle` (lower limits on the path), `suspend` (the path), `suspend_site` (every source to the site) or
