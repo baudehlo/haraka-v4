@@ -258,6 +258,10 @@ export function memoryQueue(opts: { readonly now?: () => number } = {}): MemoryQ
         if (suspendKeysOf(e.item.destination).includes(key)) wakeAt(e.item.destination, until ?? now())
       }
     },
+    async suspension(target) {
+      const until = suspended.get(suspendKey(target))
+      return until === undefined || (until !== null && until <= now()) ? null : { until }
+    },
     async rebind(filter, pool) {
       return move(filter, (d) => withPool(d, pool), false)
     },

@@ -1307,6 +1307,23 @@ export class PostgresQueueStore implements QueueStore {
     })
   }
 
+  suspension(target: SuspendTarget, signal?: Cancellable): Promise<{ readonly until: number | null } | null> {
+    return this.#call(signal, async () => {
+      const { rows } =
+        'class' in target
+          ? await this.#pool.query<{ until: number | null }>(
+              'SELECT until FROM suspended WHERE class = $1 AND domain = $2',
+              [target.class, target.domain.toLowerCase()],
+            )
+          : await this.#pool.query<{ until: number | null }>('SELECT until FROM suspended_groups WHERE key = $1', [
+              suspendKey(target),
+            ])
+      return latestUntil(rows, this.#clock.now()) === undefined
+        ? null
+        : { until: (rows[0] as { until: number | null }).until }
+    })
+  }
+
   rebind(filter: QueueFilter, pool: string | null, signal?: Cancellable): Promise<number> {
     return this.#move(filter, (d) => withPool(d, pool), false, 'rebound', signal)
   }

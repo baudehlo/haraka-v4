@@ -7,7 +7,7 @@ deliver step lease from it.
 ## What it does
 
 - Defines `QueueStore`: durable `enqueue` before the 250, per-destination `lease`/`ready`, `complete`/`defer`/
-  `release`/`quarantine`, the admin calls (`get`, `list`, `retryNow`, `remove`, `suspend`, `rebind`, `bounceMatching`, `stats`) and `onReady`
+  `release`/`quarantine`, the admin calls (`get`, `list`, `retryNow`, `remove`, `suspend`, `suspension`, `rebind`, `bounceMatching`, `stats`) and `onReady`
   wake-ups. The contract (durability, leases, terminal events, no loss and no duplicates across crashes) is TSDoc on
   the interface.
 - Optional `hint(target)` for stores several processes share: a wake-up from outside (a change feed). `hintQueue(store,
@@ -36,7 +36,8 @@ deliver step lease from it.
 - Campaigns and egress pools: the store copies the request's `tenant`, `campaign` and `pool` into each item's
   `Destination` (`queuedDestination`), so each tenant, campaign and pool of a domain is a ready queue of its own: the
   scheduler shares a busy domain out between them. `QueueFilter` takes `campaign` and `pool`; `suspend` takes a domain,
-  a tenant's campaign or a pool (`SuspendTarget`); `rebind(filter, pool)` moves queued items to another pool (null
+  a tenant's campaign or a pool (`SuspendTarget`), and `suspension(target)` says whether and until when one holds;
+  `rebind(filter, pool)` moves queued items to another pool (null
   unbinds them); `bounceMatching(filter, reason)` moves them to the bounce lane, due now, so outbound bounces each
   pending recipient with a DSN as for a permanent failure. Leased and quarantined items are left as they are, and a
   suspension holds a bounce until it ends. The reason is one line of printable text, 1 to 512 characters.

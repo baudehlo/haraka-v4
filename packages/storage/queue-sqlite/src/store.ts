@@ -1096,6 +1096,20 @@ export class SqliteQueueStore implements QueueStore {
     return row.id
   }
 
+  suspension(target: SuspendTarget, signal?: Cancellable): Promise<{ readonly until: number | null } | null> {
+    return this.#call(signal, async () => {
+      const s = this.#stmts
+      const row = (
+        'class' in target
+          ? s.suspendedOne.get(target.class, target.domain.toLowerCase())
+          : s.suspendedGroup.get(suspendKey(target))
+      ) as { until: number | null } | undefined
+      return latestUntil([row], this.#clock.now()) === undefined
+        ? null
+        : { until: (row as { until: number | null }).until }
+    })
+  }
+
   rebind(filter: QueueFilter, pool: string | null, signal?: Cancellable): Promise<number> {
     return this.#move(filter, (d) => withPool(d, pool), false, 'rebound', signal)
   }

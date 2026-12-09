@@ -731,7 +731,14 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     const t2 = { ...remote('x.example'), tenant: 't2', campaign: 'promo' } as Destination
     const bulk = { ...remote('x.example'), pool: 'bulk' }
     await store.suspend({ tenant: 't1' as never, campaign: 'promo' }, null)
-    await store.suspend({ pool: 'bulk' }, clock.now() + 60_000)
+    const until = clock.now() + 60_000
+    await store.suspend({ pool: 'bulk' }, until)
+    await store.suspend({ class: 'remote', domain: 'y.example' }, null)
+    assert.deepEqual(await store.suspension({ tenant: 't1' as never, campaign: 'promo' }), { until: null })
+    assert.deepEqual(await store.suspension({ pool: 'bulk' }), { until })
+    assert.deepEqual(await store.suspension({ class: 'remote', domain: 'Y.example' }), { until: null })
+    assert.equal(await store.suspension({ tenant: 't2' as never, campaign: 'promo' }), null)
+    assert.equal(await store.suspension({ class: 'remote', domain: 'x.example' }), null)
     assert.deepEqual(await store.lease(t1, 1, 60_000), [])
     assert.deepEqual(await store.lease(bulk, 1, 60_000), [])
     const rows = await store.ready()
@@ -747,7 +754,9 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     store.onReady((d) => woke.push(d.tenant ?? d.pool ?? '-'))
     await store.suspend({ tenant: 't1' as never, campaign: 'promo' }, clock.now())
     assert.deepEqual(woke, ['t1'])
+    assert.equal(await store.suspension({ tenant: 't1' as never, campaign: 'promo' }), null)
     clock.advance(61_000)
+    assert.equal(await store.suspension({ pool: 'bulk' }), null)
     assert.equal((await store.ready()).find((r) => r.destination.pool === 'bulk')?.count, 1)
     for (const d of [t1, t2, bulk, remote('x.example')]) assert.equal((await store.lease(d, 1, 60_000)).length, 1)
   })

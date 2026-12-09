@@ -290,7 +290,7 @@ describe('TrafficShaper', () => {
     backend.close()
   })
 
-  it('wakes one waiter on a release or after its wait, which hands leftover room on, and all on new rules', async () => {
+  it('wakes one waiter on a release or after its wait, and all on new rules', async () => {
     const s = shaper({ default: { max_connections: 1 } })
     const woke: string[] = []
     const i = item()
@@ -300,15 +300,14 @@ describe('TrafficShaper', () => {
     s.wait(site, 'd1', () => woke.push('d1 again'), Number.POSITIVE_INFINITY)
     s.release(i)
     assert.deepEqual(woke, ['d1 again'], 'one entry per key, and one waiter per release')
-    s.passOn(site)
-    assert.deepEqual(woke, ['d1 again', 'd2'])
-    s.passOn(site)
     const j = item()
     reserved(s.reserve(site, j, 'default'))
     s.wait(site, 'd3', () => woke.push('d3'), Number.POSITIVE_INFINITY)
-    s.passOn(site)
-    assert.equal(woke.length, 2, 'no room to hand on')
     s.release(j)
+    assert.deepEqual(woke, ['d1 again', 'd2'], 'in the order they came')
+    const k = item()
+    reserved(s.reserve(site, k, 'default'))
+    s.release(k)
     s.wait(site, 'late', () => woke.push('late'), 10_000)
     s.wait(site, 'timer', () => woke.push('timer'), 5)
     s.wait(site, 'later', () => woke.push('later'), 50)

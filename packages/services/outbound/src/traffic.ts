@@ -399,8 +399,8 @@ export class TrafficShaper implements EgressShaping {
   }
 
   /**
-   * Calls `fn` once when the site may have room again: after a release or `waitMs` (the first waiter only, which
-   * passes leftover room on), or on new rules or overrides (every waiter). One entry per `key`, however often it waits.
+   * Calls `fn` once when the site may have room again: after a release or `waitMs` (the first waiter only), or on new
+   * rules or overrides (every waiter). One entry per `key`, however often it waits.
    */
   wait(site: Site, key: string, fn: () => void, waitMs: number): void {
     let waiting = this.#waiters.get(site.id)
@@ -417,11 +417,6 @@ export class TrafficShaper implements EgressShaping {
     const timer = setTimeout(() => this.#wake(site.id, false), waitMs)
     timer.unref()
     this.#timers.set(site.id, { at, timer })
-  }
-
-  /** Wakes the next waiter when the site has room left: one that took less than there was hands the rest on. */
-  passOn(site: Site): void {
-    if (this.room(site).n > 0) this.#wake(site.id, false)
   }
 
   // waking one at a time keeps a release O(1) when thousands of domains of one site wait

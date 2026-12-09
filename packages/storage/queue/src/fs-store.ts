@@ -1563,6 +1563,12 @@ export class FsQueueStore implements QueueStore {
     return count
   }
 
+  async suspension(target: SuspendTarget, signal?: Cancellable): Promise<{ readonly until: number | null } | null> {
+    await this.#ready(signal)
+    const until = this.#suspended.get(suspendKey(target))
+    return until === undefined || (until !== null && until <= this.#clock.now()) ? null : { until }
+  }
+
   rebind(filter: QueueFilter, pool: string | null, signal?: Cancellable): Promise<number> {
     return this.#move(filter, (d) => withPool(d, pool), false, 'rebound', signal)
   }
