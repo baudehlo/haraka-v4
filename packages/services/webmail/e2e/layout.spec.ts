@@ -21,6 +21,36 @@ test('dark mode follows the system, and the setting overrides it', async ({ page
   expect(await bg(page)).toBe('rgb(20, 23, 30)')
 })
 
+test('wide screens get a centred, bounded shell; phones keep the full width', async ({ page }) => {
+  const shell = page.locator('.app')
+  const box = async () => (await shell.boundingBox()) as { x: number; width: number }
+  const colours = () =>
+    page.evaluate(() => [
+      getComputedStyle(document.body).backgroundColor,
+      getComputedStyle(document.querySelector('.app') as Element).backgroundColor,
+    ])
+  await page.setViewportSize({ width: 2560, height: 1000 })
+  await login(page)
+  expect(await box()).toMatchObject({ x: 440, width: 1680 })
+  expect(await shell.evaluate((el) => getComputedStyle(el).borderLeftWidth)).toBe('1px')
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme })
+    const [outside, inside] = await colours()
+    expect(outside, scheme).toBe(inside)
+  }
+  await page.getByRole('button', { name: /^Account / }).click()
+  const menu = (await page.locator('.ctx-menu').boundingBox()) as { x: number; width: number }
+  expect(menu.x + menu.width).toBeLessThanOrEqual(440 + 1680)
+  await page.keyboard.press('Escape')
+
+  await page.setViewportSize({ width: 1600, height: 900 })
+  expect(await box()).toMatchObject({ x: 0, width: 1600 })
+  expect(await shell.evaluate((el) => getComputedStyle(el).borderLeftWidth)).toBe('0px')
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await box()).toMatchObject({ x: 0, width: 390 })
+  expect(await bg(page)).toBe('rgb(20, 23, 30)')
+})
+
 test('mobile: one pane at a time, folders in a drawer', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await login(page)

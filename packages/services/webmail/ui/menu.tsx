@@ -128,6 +128,12 @@ function menuKey(e: KeyboardEvent): void {
   }
 }
 
+/** The horizontal room for a popup: the app shell, which is a centred column on screens wider than --shell-max. */
+export function shellEdges(el: Element): { left: number; right: number } {
+  const shell = el.closest('.app')?.getBoundingClientRect()
+  return { left: shell?.left ?? 0, right: shell?.right ?? document.documentElement.clientWidth }
+}
+
 /** The one menu on screen, mounted once by the app. */
 export function MenuHost(): JSX.Element | null {
   const open = useStore(menus, (s) => s.open)
@@ -226,13 +232,13 @@ function MenuList({
     if (el === null) return
     const w = el.offsetWidth
     const h = el.offsetHeight
-    const vw = document.documentElement.clientWidth
+    const edge = shellEdges(el)
     const vh = document.documentElement.clientHeight
     let left = parent ? parent.right - 2 : at.x
     let top = parent ? parent.top - 5 : at.y
-    if (left + w > vw - 4) left = parent ? parent.left - w + 2 : vw - w - 4
+    if (left + w > edge.right - 4) left = parent ? parent.left - w + 2 : edge.right - w - 4
     if (top + h > vh - 4) top = vh - h - 4
-    setPos({ left: Math.max(4, left), top: Math.max(4, top) })
+    setPos({ left: Math.max(edge.left + 4, left), top: Math.max(4, top) })
   }, [])
 
   useEffect(() => {

@@ -39,6 +39,7 @@
   --h-md: 32px;
   --h-lg: 36px;
   --row: 64px; /* must match ROW_HEIGHT in ui/list.tsx */
+  --shell-max: 1680px; /* must match the min-width: 1681px query: media queries cannot read custom properties */
   font:
     14px / 1.45 -apple-system,
     BlinkMacSystemFont,
@@ -349,6 +350,8 @@ time,
   /* viewport-fit=cover draws under the notch, the home indicator and the browser's bottom bar */
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   background: var(--page);
+  max-width: var(--shell-max);
+  margin-inline: auto;
 }
 
 .app.side-hidden {
@@ -3103,7 +3106,8 @@ time,
 
 .cal-alerts {
   position: fixed;
-  right: 16px;
+  /* the right edge of the shell, which is centred on screens wider than --shell-max */
+  right: max(16px, (100vw - var(--shell-max)) / 2 + 16px);
   top: 60px;
   z-index: 35;
   display: flex;
@@ -3477,6 +3481,18 @@ a.button:hover {
 }
 
 /* Responsive breakpoints */
+
+/* Wider than --shell-max: the shell is a centred column, edged so the page colour either side reads as margin */
+@media (min-width: 1681px) {
+  body {
+    background: var(--page);
+  }
+
+  .app {
+    border-inline: 1px solid var(--line);
+    box-shadow: 0 0 48px light-dark(rgba(15, 23, 42, 0.08), rgba(0, 0, 0, 0.5));
+  }
+}
 
 @media (max-width: 1000px) {
   .app,

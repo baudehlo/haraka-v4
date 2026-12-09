@@ -24,7 +24,7 @@ import { myParticipant, type Partstat, statusWords } from '../src/cal/rsvp.ts'
 import { EventDialog, RSVP_CHOICES, ScopeDialog } from './event-dialog.tsx'
 import { type AppContext, useApp, useStore } from './hooks.ts'
 import { Icon } from './icons.tsx'
-import { contextMenu, type MenuItem } from './menu.tsx'
+import { contextMenu, type MenuItem, shellEdges } from './menu.tsx'
 import { dropdown } from './shell.tsx'
 import { firstDayOfWeek, setWeekStartChoice, weekendDays, weekStartChoice } from './theme.ts'
 import { Store } from '../src/state/store.ts'
@@ -718,11 +718,11 @@ function EventPopover({
     const el = ref.current
     if (el === null) return
     const r = anchor.getBoundingClientRect()
-    const vw = document.documentElement.clientWidth
+    const edge = shellEdges(el)
     const vh = document.documentElement.clientHeight
     let left = r.right + 8
-    if (left + el.offsetWidth > vw - 8) left = r.left - el.offsetWidth - 8
-    if (left < 8) left = Math.max(8, Math.min(vw - el.offsetWidth - 8, r.left))
+    if (left + el.offsetWidth > edge.right - 8) left = r.left - el.offsetWidth - 8
+    if (left < edge.left + 8) left = Math.max(edge.left + 8, Math.min(edge.right - el.offsetWidth - 8, r.left))
     const top = Math.max(8, Math.min(vh - el.offsetHeight - 8, r.top))
     setPos({ left, top })
   }, [anchor])
