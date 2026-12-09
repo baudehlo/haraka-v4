@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(bulk-events): gzip webhook, S3, rotated files
+- feat(deliver): export local delivery events
+- perf(bulk-events): cut export CPU per message
 - fix(outbound): share warm-up caps across workers
 - feat(outbound): fair shares per MX site
 - feat(outbound): suspended pools hold routed mail
