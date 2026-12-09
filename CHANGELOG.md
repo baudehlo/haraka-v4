@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(cli): usage names the command that ran
+- build: npm run build builds the UI apps
+- test: packed suite serves webmail and admin
 - build(suite): pin haraka at the same version
 - fix(bundle): print haraka-suite start command
 - test: npm installs of packed tarballs
