@@ -104,6 +104,22 @@ describe('redis client', () => {
     await none.close()
   })
 
+  it('stops at a refused AUTH when the accepted SELECT reply behind it comes in the same read', async () => {
+    // Redis without a password refuses AUTH and accepts SELECT. A real server may send the two replies in separate
+    // reads; this one writes both at once.
+    const server = await fakeServer('-ERR AUTH <password> called without any password configured\r\n+OK\r\n')
+    const { log, lines } = capturedLog()
+    const c = createRedisClient({ port: server.port, password: 'p', db: 1, logger: log })
+    try {
+      await assert.rejects(c.command(['PING']), notRespError(/without any password configured/))
+      assert.equal(lines.length, 1)
+      assert.match(lines[0] as string, /^error redis: handshake with .* failed: ERR AUTH/)
+    } finally {
+      await c.close()
+      await server.stop()
+    }
+  })
+
   it('reconnects on the next command after the server drops the connection', async () => {
     const { port, password } = await valkey()
     const c = createRedisClient({ port, password })
