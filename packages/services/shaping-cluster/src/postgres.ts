@@ -10,7 +10,7 @@ import {
   warmupPeriods,
 } from '@haraka/outbound'
 import pg from 'pg'
-import { type ClusterShapingOptions, ClusterShapingBackend, type ShapingStore } from './backend.ts'
+import { type ClusterShapingOptions, ClusterShapingBackend, type ShapingStore, WARMUP_SKEW_MS } from './backend.ts'
 
 export interface PostgresShapingOptions extends ClusterShapingOptions {
   /** `postgres://user:pass@host:port/db`; or give `pool.connectionString`. */
@@ -39,7 +39,7 @@ const types: pg.CustomTypesConfig = {
 /**
  * `hits` holds one row per reported match, `overrides` one row per override id (kept one duration past its end, for
  * escalation), `warmup` a source's sends per UTC hour (`h<n>`) and day (`d<n>`). All stay small: matches leave once
- * their window passes or their rule fires, warm-up counts once their period ends.
+ * their window passes or their rule fires, warm-up counts `WARMUP_SKEW_MS` after their period ends.
  */
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS hits (
@@ -199,7 +199,7 @@ class PostgresShapingStore implements ShapingStore {
     }
   }
 
-  /** Also deletes matches older than any window and warm-up counts of ended periods. */
+  /** Also deletes matches older than any window and warm-up counts `WARMUP_SKEW_MS` past their period. */
   async poll(now: number): Promise<ShapingOverride[]> {
     await this.#tables()
     const { rows } = await this.#pool.query<{ data: string }>('SELECT data FROM overrides')
@@ -207,7 +207,7 @@ class PostgresShapingStore implements ShapingStore {
     for (const o of all.filter((x) => forgotten(x, now)))
       await this.#pool.query('DELETE FROM overrides WHERE id = $1 AND expires_at = $2', [o.id, o.expiresAt])
     await this.#pool.query('DELETE FROM hits WHERE at < $1', [now - MAX_WINDOW_MS])
-    await this.#pool.query('DELETE FROM warmup WHERE ends_at <= $1', [now])
+    await this.#pool.query('DELETE FROM warmup WHERE ends_at <= $1', [now - WARMUP_SKEW_MS])
     return all
   }
 

@@ -226,6 +226,29 @@ export function shapingStoreConformance(name: string, target: ShapingStoreTarget
         Date.parse('2026-12-01T10:30:00Z'),
       ))
 
+    it("a host whose clock runs ahead does not end another host's warm-up day early", async () => {
+      const cluster = await target.cluster()
+      const midnight = Date.parse('2026-12-02T00:00:00Z')
+      const behind = { t: midnight - 1000 }
+      const ahead = { t: midnight - 500 }
+      const hosts = [behind, ahead].map((clock) => cluster.backend({ pollMs: 30, now: () => clock.t }))
+      const [b, a] = hosts as [ClusterShapingBackend, ClusterShapingBackend]
+      try {
+        for (const h of hosts) await h.ready
+        const ask = { source: 'ip1', n: 5, perHour: null, perDay: 10 }
+        assert.equal((await b.warmup(ask)).granted, 5)
+        assert.equal((await a.warmup({ ...ask, n: 3 })).granted, 3)
+        ahead.t = midnight + 500
+        // the day ends for the host ahead: its polls and the expiry it set fall due
+        await sleep(600)
+        assert.deepEqual(await b.warmup(ask), { granted: 2, waitMs: 0, sent: { hour: 10, day: 10 } })
+      } finally {
+        for (const h of hosts) h.close()
+        await Promise.all(hosts.map((h) => h.ended))
+        await cluster.destroy()
+      }
+    })
+
     it('two processes share overrides', async () =>
       withBackends(1, async ([a], cluster) => {
         await cluster.fromAnotherProcess(shapingEvent({ threshold: 2 }))

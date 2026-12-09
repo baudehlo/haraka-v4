@@ -8,6 +8,13 @@ import {
   warmupGrant,
 } from '@haraka/outbound'
 
+/**
+ * How long a warm-up count is kept past the end of its period. Each host computes the period from its own clock, so a
+ * host whose clock runs ahead must not delete (or expire) a count another host still adds to: that host would start
+ * the period again from zero and could send another full cap.
+ */
+export const WARMUP_SKEW_MS = 3_600_000
+
 /** Where a cluster keeps its shaping state: matches counted per override id, the overrides, and warm-up sends. */
 export interface ShapingStore {
   /** Counts one match at `now`; when its rule fires, writes the override (`fireOverride`) and resolves true. */
