@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(onboard): check unpublished records on zone NS
 - feat(onboard): confirm records on the zone's NS
 - feat(onboard): order client host certs after check
 - feat(admin-ui): wait for published DNS records
