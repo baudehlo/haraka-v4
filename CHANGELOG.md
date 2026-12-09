@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix: scaffolded native plugin test runs
+- fix: install plugins import haraka from server
+- docs: add start guides and plugin tutorial
+- docs: add v4 upgrading guide
 - fix(cli): every subcommand answers --help
 - docs: generated config, CLI, hooks reference
 - docs: generated plugin directory, plugins.json
