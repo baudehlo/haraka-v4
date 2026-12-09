@@ -250,14 +250,21 @@ export class SharingCore {
 
   /** Who may be named. One refusal for unknown, foreign, disabled and non-target principals. */
   async checkTarget(ctx: Ctx, grantee: Grantee, refuse: Refusals, signal?: Cancellable): Promise<void> {
-    if (grantee === ctx.owner.id) throw refuse.cannot("the owner's rights cannot change")
+    // a list's account holds its archive: an entry naming the list itself reaches its members, as a group's does
+    const ownList = grantee === ctx.owner.id && ctx.owner.kind === 'list'
+    if (grantee === ctx.owner.id && !ownList) throw refuse.cannot("the owner's rights cannot change")
     if (grantee === 'anyone') {
       if (ctx.actor.admin === null && !this.config.usersMayShareWithAnyone)
         throw refuse.denied('sharing with anyone is not allowed')
       return
     }
     const p = await this.principals.principal(grantee, signal)
-    if (!p || p.disabled || (p.kind !== 'individual' && p.kind !== 'group') || p.tenant !== ctx.owner.tenant)
+    if (
+      !p ||
+      p.disabled ||
+      !(ownList || p.kind === 'individual' || p.kind === 'group') ||
+      p.tenant !== ctx.owner.tenant
+    )
       throw refuse.denied('not a share target')
   }
 

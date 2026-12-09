@@ -610,4 +610,42 @@ describe('sharing service details', () => {
   })
 })
 
+describe("a list's own account", () => {
+  it('names the list in an ACL entry, which its members read through as a group; nobody else may name a list', async () => {
+    const w = await openWorld(memorySharingHarness)
+    const list = { ...CAST.list, account: 'all' as AccountId }
+    w.principals.set(list)
+    w.principals.set({ ...CAST.carol, memberOf: [list.id] })
+    try {
+      const own = await w.sharing.openMail(await w.sharing.actor(list.id), list.account)
+      const inbox = (await own.mailboxes()).find((m) => m.name === 'INBOX')?.id as MailboxId
+      await own.setAcl(inbox, { identifier: list.id, rights: 'lrs' })
+      const carol = await w.actor('carol')
+      assert.deepEqual(
+        (await w.sharing.accounts(carol)).map((a) => [a.account, a.readOnly]),
+        [
+          ['carol', false],
+          ['all', true],
+        ],
+      )
+      const member = await w.sharing.openMail(carol, list.account)
+      assert.deepEqual(
+        (await member.mailboxes()).map((m) => [m.name, m.myRights]),
+        [['INBOX', 'lrs']],
+      )
+      await member.close()
+      await assert.rejects(w.sharing.openMail(await w.actor('bob'), list.account), code('STORE_NO_MAILBOX'))
+      const alice = await w.sharing.openMail(await w.actor('alice'), ALICE)
+      const box = (await alice.mailboxes())[0]?.id as MailboxId
+      await assert.rejects(alice.setAcl(box, { identifier: list.id, rights: 'lr' }), code('STORE_NO_PERMISSION'))
+      await alice.close()
+      await own.setAcl(inbox, { identifier: list.id, rights: null })
+      await assert.rejects(w.sharing.openMail(carol, list.account), code('STORE_NO_MAILBOX'))
+      await own.close()
+    } finally {
+      await w.close()
+    }
+  })
+})
+
 sharingRowsTests('memory', async () => ({ groupware: createMemoryGroupwareDriver(), destroy: async () => {} }))
