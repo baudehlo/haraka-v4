@@ -2,6 +2,7 @@ import { AbortError, type Logger, type Metrics, type Reply } from '@haraka/core'
 import type { AttemptEnd, Destination, Lease, QueueItem, QueueRecipient, QueueStore, TrafficClass } from '@haraka/queue'
 import { deliveryLogContext } from '@haraka/queue'
 import type { DeliverService, RecipientOutcome } from './index.ts'
+import { eventMessageId, localSubscribed, publishLocal } from './events.ts'
 import { failedDsn, reply } from './replies.ts'
 
 /** Seconds between attempts; past the end a still-deferred recipient bounces with 5.4.7. About four days in all. */
@@ -155,6 +156,7 @@ export function startLocalDelivery(opts: LocalDeliveryOptions): LocalDeliveryHan
       }
     }
     const expired = failure?.enhanced !== '4.3.2' && item.attempts >= schedule.length
+    const timedOut = new Set<QueueRecipient>()
     const updated = item.rcpts.map((r): QueueRecipient => {
       if (r.status === 'delivered' || r.status === 'bounced') return r
       const o = outcomes?.get(r.address.address)
@@ -163,7 +165,9 @@ export function startLocalDelivery(opts: LocalDeliveryOptions): LocalDeliveryHan
         const why = o?.outcome === 'deferred' ? o.reply : (failure ?? reply(451, '4.3.0', 'No outcome for recipient'))
         if (!expired) return { ...r, attempts, status: 'deferred', lastReply: why }
         const bounce = reply(550, '5.4.7', `Delivery time expired: ${why.lines.join(' ')}`)
-        return { ...r, attempts, status: 'bounced', lastReply: bounce, dsn: failedDsn(bounce) }
+        const ended: QueueRecipient = { ...r, attempts, status: 'bounced', lastReply: bounce, dsn: failedDsn(bounce) }
+        timedOut.add(ended)
+        return ended
       }
       if (o.outcome === 'rejected') return { ...r, attempts, status: 'bounced', lastReply: o.reply, dsn: o.dsn }
       return { ...r, attempts, status: 'delivered', lastReply: DELIVERED }
@@ -172,15 +176,42 @@ export function startLocalDelivery(opts: LocalDeliveryOptions): LocalDeliveryHan
     const pick = (s: QueueRecipient['status']) => attempted.filter((r) => r.status === s)
     const later = pick('deferred')
     const delayMs = failure?.enhanced === '4.3.2' ? 0 : (schedule[item.attempts] ?? 0) * 1000
+    const failed = attempted.filter((r) => r.status !== 'delivered')
+    // read before `complete`, which removes the body
+    const messageId =
+      failed.length && localSubscribed() ? await eventMessageId(() => queue.body(item.id, signal)) : null
+    const nextAt = now() + delayMs
     try {
       const final = attempted.filter((r) => r.status !== 'deferred')
       if (final.length) await opts.report?.(item, final)
-      if (later.length) await queue.defer(lease, now() + delayMs, updated)
+      if (later.length) await queue.defer(lease, nextAt, updated)
       else await queue.complete(lease, updated)
     } catch (err) {
       // the lease is gone; the queue turns the lost attempt into a deferral (QueueStore contract 3)
       alog.error('could not record the attempt', err as Error)
       return
+    }
+    if (failed.length && localSubscribed()) {
+      const ended = (type: 'bounced' | 'deferred' | 'expired', rcpts: readonly QueueRecipient[]) =>
+        publishLocal({
+          type,
+          item,
+          attempt: item.attempts + 1,
+          messageId,
+          recipients: rcpts.map((r) => ({
+            address: r.address.address,
+            reply: r.lastReply as Reply,
+            account: null,
+            mailbox: null,
+          })),
+          ...(type === 'deferred' && { nextAttemptAt: nextAt }),
+        })
+      ended(
+        'bounced',
+        pick('bounced').filter((r) => !timedOut.has(r)),
+      )
+      ended('expired', [...timedOut])
+      ended('deferred', later)
     }
     alog.info(
       `attempt ${item.attempts + 1}: ${pick('delivered').length} delivered, ${pick('bounced').length} bounced, ${later.length} deferred`,

@@ -28,7 +28,7 @@ import type {
   TlsPolicy,
 } from '@haraka/queue'
 import { headerValue, readHeaderBlock, stripHeader, tlsRequiredNo } from './headers.ts'
-import { messageIdOf } from '@haraka/queue'
+import { messageIdOf, watchMessageId } from '@haraka/queue'
 import { type BounceRule, classifyReply, shippedBounceRules } from './bounce.ts'
 import { planRetry, retryClass } from './classify.ts'
 import { WeightedRotation } from './egress.ts'
@@ -108,6 +108,23 @@ export interface RunnerOptions {
 interface Egress {
   readonly shaper: TrafficShaper
   readonly site: Site
+}
+
+/** A store ready queue (a destination's tenant, campaign and pool) that may have items, and its `destKey`. */
+interface ReadyQueue {
+  readonly d: Destination
+  readonly key: string
+  readonly kicked: number
+}
+
+/** What shares one room: the ready queues of an MX site (traffic shaping) or of one destination. */
+interface Scope {
+  egress: Egress | null
+  readonly queues: Map<string, ReadyQueue>
+  /** Turns of the tenants' campaigns, by weight. */
+  readonly rotation: WeightedRotation
+  /** Per campaign, the index of its queue whose turn is next. */
+  readonly turns: Map<string, number>
 }
 
 type Outcome = RecipientOutcome['outcome']
@@ -196,6 +213,11 @@ const endedSubscribed = () =>
   endedChannels.bounced.hasSubscribers ||
   endedChannels.expired.hasSubscribers
 
+/** An item whose pool is suspended until resumed looks again after this: the resume cannot name the items. */
+const POOL_RECHECK_MS = 60_000
+/** A pool suspension takes effect within this, with one store read per pool per period. */
+const POOL_SUSPENSION_TTL_MS = 1000
+
 const ok = (r: Reply) => r.code >= 200 && r.code < 300
 const destKey = (d: Destination) =>
   `${d.class}\0${d.domain}\0${d.transport}\0${d.relay?.host ?? ''}:${d.relay?.port ?? ''}\0${d.lane ?? ''}\0${d.laneKey ?? ''}`
@@ -229,10 +251,11 @@ export class OutboundRunner {
   readonly #active = new Map<string, number>()
   readonly #limits = new Map<string, number>()
   readonly #kicking = new Map<string, boolean>()
-  /** Per destination (`destKey`), its ready queues by tenant, campaign and pool that may have items (`#lease`). */
-  readonly #queues = new Map<string, Map<string, { d: Destination; kicked: number }>>()
-  readonly #rotations = new Map<string, WeightedRotation>()
+  /** The scheduler's scopes by key: an MX site (`s\0<site>`) under traffic shaping, else a destination. */
+  readonly #scopes = new Map<string, Scope>()
   #kicks = 0
+  /** The store's answer per pool (`#poolSuspension`); the pools are the shaping rules', so few. */
+  readonly #poolSuspensions = new Map<string, { at: number; held: { readonly until: number | null } | null }>()
   readonly #crashes = new Map<string, number>()
   readonly #inflight = new Set<Promise<void>>()
   /** Each attempt's outcomes by recipient and the host it reached, until its end is published. */
@@ -244,6 +267,8 @@ export class OutboundRunner {
       mx: string | null
     }
   >()
+  /** The header block of the body each attempt sent, watched while event export listens (`#messageId`). */
+  readonly #heads = new WeakMap<DeliveryAttempt, ReturnType<typeof watchMessageId>>()
   readonly #abort = new AbortController()
   #total = 0
   #running = false
@@ -294,28 +319,55 @@ export class OutboundRunner {
     return Math.min(this.#limits.get(destKey(d)) ?? configured, configured)
   }
 
-  /** Leases as many items of `d` as the limits allow. Re-entrant calls while leasing collapse into one more round. */
+  /**
+   * Leases as many items of `d` as the limits allow, sharing them with the other ready queues of its scope: with
+   * traffic shaping its MX site (`d`'s site is looked up first), else `d`'s destination alone.
+   */
   kick(d: Destination): void {
     // `local` items belong to the delivery step (07 §4.2), which leases them itself
     if (!this.#running || d.class === 'local') return
-    const key = destKey(d)
-    let queues = this.#queues.get(key)
-    if (!queues) {
-      queues = new Map()
-      this.#queues.set(key, queues)
+    // a bounce sends nothing, so it takes no room at the recipient's site
+    const shaper = d.lane === BOUNCE_LANE ? null : (this.#o.shaper?.() ?? null)
+    if (!shaper) {
+      this.#enter(`d\0${destKey(d)}`, d, null)
+      return
     }
-    queues.set(queueKey(d), { d, kicked: ++this.#kicks })
+    const routed = viaRelay(d, this.#o.settings())
+    const known = shaper.sites.peek(routed)
+    if (known) {
+      this.#enter(`s\0${known.id}`, d, { shaper, site: known })
+      return
+    }
+    shaper.sites.resolve(routed, this.#abort.signal).then(
+      (site) => this.#enter(`s\0${site.id}`, d, { shaper, site }),
+      (err: unknown) => this.#schedulerFailed('fill', err),
+    )
+  }
+
+  #enter(key: string, d: Destination, egress: Egress | null): void {
+    let scope = this.#scopes.get(key)
+    if (!scope) {
+      scope = { egress, queues: new Map(), rotation: new WeightedRotation(), turns: new Map() }
+      this.#scopes.set(key, scope)
+    }
+    scope.egress = egress
+    scope.queues.set(`${destKey(d)}\0${queueKey(d)}`, { d, key: destKey(d), kicked: ++this.#kicks })
+    this.#fillScope(key)
+  }
+
+  /** Re-entrant calls while a scope fills collapse into one more round. */
+  #fillScope(key: string): void {
     if (this.#kicking.has(key)) {
       this.#kicking.set(key, true)
       return
     }
     this.#kicking.set(key, false)
-    this.#fill(d, key)
+    this.#fill(key)
       .catch((err: unknown) => this.#schedulerFailed('fill', err))
       .finally(() => {
         const again = this.#kicking.get(key)
         this.#kicking.delete(key)
-        if (again) this.kick(d)
+        if (again) this.#fillScope(key)
       })
   }
 
@@ -325,38 +377,62 @@ export class OutboundRunner {
     this.#o.log.crit(`outbound ${step} failed`, err instanceof Error ? err : new Error(String(err)))
   }
 
-  async #fill(d: Destination, key: string): Promise<void> {
+  /**
+   * Leases what the scope has room for, round after round, until its room, its destinations' limits or its ready
+   * queues run out. Each round takes no more of a site than its paths can take now (`room`).
+   */
+  async #fill(key: string): Promise<void> {
     const s = this.#o.settings()
-    // a bounce sends nothing, so it takes no room at the recipient's site
-    const shaper = d.lane === BOUNCE_LANE ? null : (this.#o.shaper?.() ?? null)
-    const egress = shaper && {
-      shaper,
-      site: await shaper.sites.resolve(viaRelay(d, s), this.#abort.signal),
-    }
+    const scope = this.#scopes.get(key) as Scope
     for (;;) {
-      let n = Math.min(this.#limit(d) - (this.#active.get(key) ?? 0), s.maxConnections - this.#total)
+      let n = s.maxConnections - this.#total
       if (n <= 0 || !this.#running) return
+      const egress = scope.egress
       if (egress) {
         const room = egress.shaper.room(egress.site)
         if (room.n === 0) {
-          egress.shaper.wait(egress.site, key, () => this.kick(d), room.waitMs)
+          egress.shaper.wait(egress.site, key, () => this.#fillScope(key), room.waitMs)
           return
         }
         n = Math.min(n, room.n)
-        // held until each leased item has its path (`#reserve`), so other destinations of the site see them
-        egress.shaper.hold(egress.site, n)
       }
-      // slots are taken before the lease awaits, so concurrent fills of other destinations see them
-      this.#take(key, n)
-      const leases = await this.#lease(key, n, s)
-      this.#take(key, -n)
-      egress?.shaper.hold(egress.site, leases.length - n)
-      for (const lease of leases) this.#start(lease, key, egress)
-      if (leases.length < n) {
-        egress?.shaper.passOn(egress.site)
+      const shares = this.#shares(scope, n, s)
+      const want = [...shares.values()].reduce((a, b) => a + b, 0)
+      if (want === 0) return
+      // held until each leased item has its path (`#reserve`), and slots taken before the leases await, so concurrent
+      // fills of other scopes see them
+      egress?.shaper.hold(egress.site, want)
+      const entries = [...shares]
+      for (const [q, k] of entries) this.#take((scope.queues.get(q) as ReadyQueue).key, k)
+      const got = await Promise.all(entries.map(([q, k]) => this.#leaseQueue(scope, q, k, s)))
+      let leased = 0
+      for (const [i, { key: dest, leases }] of got.entries()) {
+        this.#take(dest, -(entries[i] as [string, number])[1])
+        leased += leases.length
+      }
+      egress?.shaper.hold(egress.site, leased - want)
+      for (const { key: dest, leases } of got) for (const lease of leases) this.#start(lease, dest, egress)
+      if (scope.queues.size === 0) {
+        this.#scopes.delete(key)
         return
       }
     }
+  }
+
+  /**
+   * Leases up to `want` items of one ready queue. A queue that gives less is taken as empty until it is kicked again,
+   * unless a kick came while the lease ran.
+   */
+  async #leaseQueue(scope: Scope, q: string, want: number, s: RunnerSettings) {
+    const { d, key, kicked } = scope.queues.get(q) as ReadyQueue
+    let leases: readonly Lease[] = []
+    try {
+      leases = await this.#o.store.lease(d, want, s.leaseMs, this.#abort.signal)
+    } catch (err) {
+      this.#o.log.warn(`lease for ${d.domain} failed: ${(err as Error).message}`)
+    }
+    if (leases.length < want && scope.queues.get(q)?.kicked === kicked) scope.queues.delete(q)
+    return { key, leases }
   }
 
   #take(key: string, n: number): void {
@@ -367,63 +443,44 @@ export class OutboundRunner {
   }
 
   /**
-   * Leases up to `n` items of destination `key` from its ready queues. One queue (no tenant, campaign or pool) is
-   * leased as it is; several share `n` in smooth weighted rotation by tenant and campaign (`fairWeights`), a campaign's
-   * share split over its pools, so a large campaign cannot starve a small one at a busy destination. A queue that
-   * gives less than its share is taken as empty until it is kicked again, and the rest goes to the others.
+   * How many of `n` each ready queue of the scope takes, within its destination's limit. One queue (no tenant,
+   * campaign or pool) takes them all; several share them in smooth weighted rotation by tenant and campaign
+   * (`fairWeights`), the queues of one campaign (its domains and pools) taking turns, so a large campaign cannot starve a
+   * small one at a busy site or destination.
    */
-  async #lease(key: string, n: number, s: RunnerSettings): Promise<Lease[]> {
-    const queues = this.#queues.get(key) as Map<string, { d: Destination; kicked: number }>
-    const out: Lease[] = []
-    while (out.length < n && queues.size > 0) {
-      const shares = this.#shares(key, queues, n - out.length, s)
-      const got = await Promise.all(
-        [...shares].map(async ([q, want]) => {
-          const { d, kicked } = queues.get(q) as { d: Destination; kicked: number }
-          let leases: readonly Lease[] = []
-          try {
-            leases = await this.#o.store.lease(d, want, s.leaseMs, this.#abort.signal)
-          } catch (err) {
-            this.#o.log.warn(`lease for ${d.domain} failed: ${(err as Error).message}`)
-          }
-          // a kick while the lease ran may have found more: the queue stays
-          if (leases.length < want && queues.get(q)?.kicked === kicked) queues.delete(q)
-          return leases
-        }),
-      )
-      out.push(...got.flat())
-      if (!this.#running) break
-    }
-    if (queues.size === 0) {
-      this.#queues.delete(key)
-      this.#rotations.delete(key)
-    }
-    return out
-  }
-
-  /** How many of `n` each ready queue of destination `key` takes. */
-  #shares(
-    key: string,
-    queues: ReadonlyMap<string, { d: Destination }>,
-    n: number,
-    s: RunnerSettings,
-  ): Map<string, number> {
-    if (queues.size === 1) return new Map([[queues.keys().next().value as string, n]])
-    const pools = new Map<string, number>()
-    for (const { d } of queues.values()) pools.set(groupKey(d), (pools.get(groupKey(d)) ?? 0) + 1)
-    const members = [...queues].map(([q, { d }]) => ({
-      source: q,
-      weight: weightOf(d, s.fairWeights) / (pools.get(groupKey(d)) as number),
-    }))
-    let rotation = this.#rotations.get(key)
-    if (!rotation) {
-      rotation = new WeightedRotation()
-      this.#rotations.set(key, rotation)
-    }
+  #shares(scope: Scope, n: number, s: RunnerSettings): Map<string, number> {
+    const free = new Map<string, number>()
+    const freeOf = (q: ReadyQueue) => free.get(q.key) ?? this.#limit(q.d) - (this.#active.get(q.key) ?? 0)
     const shares = new Map<string, number>()
+    if (scope.queues.size === 1) {
+      const [q, queue] = scope.queues.entries().next().value as [string, ReadyQueue]
+      const k = Math.min(n, freeOf(queue))
+      if (k > 0) shares.set(q, k)
+      return shares
+    }
+    const groups = new Map<string, { weight: number; queues: [string, ReadyQueue][] }>()
+    for (const [q, queue] of scope.queues) {
+      const g = groupKey(queue.d)
+      const group = groups.get(g) ?? { weight: weightOf(queue.d, s.fairWeights), queues: [] }
+      group.queues.push([q, queue])
+      groups.set(g, group)
+    }
     for (let i = 0; i < n; i++) {
-      const q = rotation.pick(members) as string
-      shares.set(q, (shares.get(q) ?? 0) + 1)
+      const members = [...groups]
+        .filter(([, g]) => g.queues.some(([, queue]) => freeOf(queue) > 0))
+        .map(([g, { weight }]) => ({ source: g, weight }))
+      const g = scope.rotation.pick(members)
+      if (g === null) break
+      const { queues } = groups.get(g) as { queues: [string, ReadyQueue][] }
+      const start = scope.turns.get(g) ?? 0
+      for (let j = 0; j < queues.length; j++) {
+        const [q, queue] = queues[(start + j) % queues.length] as [string, ReadyQueue]
+        if (freeOf(queue) <= 0) continue
+        shares.set(q, (shares.get(q) ?? 0) + 1)
+        free.set(queue.key, freeOf(queue) - 1)
+        scope.turns.set(g, (start + j + 1) % queues.length)
+        break
+      }
     }
     return shares
   }
@@ -641,7 +698,12 @@ export class OutboundRunner {
       ? hosts.map((h) => (h.bindIp ? h : { ...h, bindIp: source.address as string }))
       : hosts
     const header = egress?.shaper.shaping.poolSelection.header
-    const stored = await this.#o.store.body(item.id, signal)
+    let stored = await this.#o.store.body(item.id, signal)
+    if (endedSubscribed()) {
+      const watched = watchMessageId(stored)
+      this.#heads.set(attempt, watched)
+      stored = watched.body
+    }
     const body = header ? stripHeader(stored, header) : stored
     const result = await transport.deliver(item, egressHosts, tls.policy, body, log, signal)
     const extra = result as Partial<{
@@ -768,10 +830,28 @@ export class OutboundRunner {
         log.warn(`select_egress named pool '${pool}', which the shaping rules do not define; using '${chosen}'`)
         pool = chosen
       }
+      // the store holds the items bound to a suspended pool; one chosen here is put off the same way
+      const held = await this.#poolSuspension(pool, signal)
+      if (held) {
+        const ms = held.until === null ? POOL_RECHECK_MS : Math.max(0, held.until - this.#now)
+        return { waitMs: ms, reason: `suspended pool ${pool}` }
+      }
       return egress.shaper.reserve(egress.site, item, pool)
     } finally {
       egress.shaper.hold(egress.site, -1)
     }
+  }
+
+  /** The pool's suspension, as the store said it at most POOL_SUSPENSION_TTL_MS ago. */
+  async #poolSuspension(pool: string, signal: AbortSignal) {
+    const now = this.#now
+    let cached = this.#poolSuspensions.get(pool)
+    if (!cached || now - cached.at >= POOL_SUSPENSION_TTL_MS) {
+      cached = { at: now, held: await this.#o.store.suspension({ pool }, signal) }
+      this.#poolSuspensions.set(pool, cached)
+    }
+    const { held } = cached
+    return held?.until != null && held.until <= now ? null : held
   }
 
   async #delay(
@@ -917,7 +997,7 @@ export class OutboundRunner {
       )
 
     // read before `complete`, which removes the body
-    const messageId = endedSubscribed() ? await this.#messageId(item) : null
+    const messageId = endedSubscribed() ? await this.#messageId(item, this.#heads.get(attempt)) : null
     if (nextAt !== null) await this.#o.store.defer(lease, nextAt, rcpts)
     else await this.#o.store.complete(lease, rcpts)
 
@@ -954,7 +1034,9 @@ export class OutboundRunner {
     }
   }
 
-  async #messageId(item: QueueItem): Promise<string | null> {
+  /** From the body the attempt sent when its header block went by; else read again (an attempt that sent no data). */
+  async #messageId(item: QueueItem, sent?: ReturnType<typeof watchMessageId>): Promise<string | null> {
+    if (sent?.seen) return sent.messageId()
     try {
       return messageIdOf(await readHeaderBlock(await this.#o.store.body(item.id)))
     } catch (err) {

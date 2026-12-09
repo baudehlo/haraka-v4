@@ -55,9 +55,12 @@ export function shapingStoreConformance(name: string, target: ShapingStoreTarget
   async function withBackends(
     n: number,
     fn: (b: ClusterShapingBackend[], c: ShapingCluster, clock: { t: number }) => Promise<void>,
+    start = Date.now(),
   ): Promise<void> {
     const cluster = await target.cluster()
-    const clock = { t: Date.now() }
+    // a test moves the clock forward only: a poll still running from before a jump back would delete, as ended,
+    // the counts made after it
+    const clock = { t: start }
     const backends = Array.from({ length: n }, () => cluster.backend({ pollMs: 30, now: () => clock.t }))
     try {
       for (const b of backends) await b.ready
@@ -185,6 +188,30 @@ export function shapingStoreConformance(name: string, target: ShapingStoreTarget
         )
       }))
 
+    it("hosts share a source's warm-up caps: grants add up to no more than either cap", async () =>
+      withBackends(
+        3,
+        async (hosts, _cluster, clock) => {
+          const ask = { source: 'ip1', n: 4, perHour: 10, perDay: 12 }
+          const grants = await Promise.all(hosts.map((h) => h.warmup(ask)))
+          assert.equal(
+            grants.reduce((a, g) => a + g.granted, 0),
+            10,
+          )
+          const none = await (hosts[0] as ClusterShapingBackend).warmup(ask)
+          assert.deepEqual(none, { granted: 0, waitMs: 1_800_000, sent: { hour: 10, day: 10 } })
+          assert.equal((await (hosts[1] as ClusterShapingBackend).warmup({ ...ask, source: 'ip2' })).granted, 4)
+          clock.t += 3_600_000
+          assert.deepEqual(await (hosts[2] as ClusterShapingBackend).warmup(ask), {
+            granted: 2,
+            waitMs: 0,
+            sent: { hour: 2, day: 12 },
+          })
+          assert.equal((await (hosts[0] as ClusterShapingBackend).warmup(ask)).granted, 0, 'the day cap')
+        },
+        Date.parse('2026-12-01T10:30:00Z'),
+      ))
+
     it('two processes share overrides', async () =>
       withBackends(1, async ([a], cluster) => {
         await cluster.fromAnotherProcess(shapingEvent({ threshold: 2 }))
@@ -218,6 +245,8 @@ export function shapingStoreConformance(name: string, target: ShapingStoreTarget
       b.report(shapingEvent())
       await waitFor(() => (lines.some((l) => l.startsWith('warn shaping database')) ? true : undefined), 'the warning')
       assert.deepEqual(b.overrides(), [])
+      const ask = { source: 'ip1', n: 1, perHour: null, perDay: 5 }
+      assert.deepEqual(await b.warmup(ask), { granted: 0, waitMs: 1000 }, 'no grant without the shared count')
       lines.length = 0
       await assert.rejects(b.set({ ...({} as ShapingOverride), id: 'x' }))
       await assert.rejects(b.clear('x'))
@@ -229,6 +258,7 @@ export function shapingStoreConformance(name: string, target: ShapingStoreTarget
       b.close()
       b.close()
       b.report(shapingEvent())
+      assert.equal((await b.warmup(ask)).granted, 0)
       await b.ended
     })
   })

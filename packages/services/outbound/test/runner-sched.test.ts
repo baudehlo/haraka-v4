@@ -3,7 +3,7 @@ import { after, describe, it } from 'node:test'
 import type { Cancellable, Logger } from '@haraka/core'
 import type { MxHost, OutboundTransport, QueueItem, TlsPolicy } from '@haraka/queue'
 import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
-import { localReply } from '../src/index.ts'
+import { localReply, type TrafficShaper } from '../src/index.ts'
 import { waitFor } from '@haraka/testing'
 import { enqueue, harness, settings } from './support/harness.ts'
 
@@ -296,5 +296,24 @@ describe('scheduler failures (00 §1.3)', () => {
     await runner.drain(100)
     await h.close()
     assert.ok(h.kit.lines.some((l) => /outbound fill failed/.test(l) && /"level":"crit"/.test(l)))
+
+    const sites = { peek: () => undefined, resolve: () => Promise.reject(new Error('site bug')) }
+    const shaped = new OutboundRunner({
+      store: h.store,
+      kernel: h.kit.kernel,
+      transports: new Map(),
+      dns: h.dns,
+      sts: null,
+      tlsReports: null,
+      settings: () => base,
+      log: h.kit.log,
+      metrics,
+      shaper: () => ({ sites }) as unknown as TrafficShaper,
+    })
+    shaped.start()
+    counted.length = 0
+    shaped.kick({ class: 'remote', domain: 'a.test', transport: 'smtp', relay: null })
+    await waitFor(() => counted.includes('fill'), 'a failed site lookup counted')
+    await shaped.drain(100)
   })
 })

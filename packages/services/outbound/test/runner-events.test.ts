@@ -101,6 +101,26 @@ describe('runner: recipient outcome channels', () => {
     assert.equal(dsn.queued[0]?.destination.class, 'dsn')
   })
 
+  it('takes the Message-ID from the body as the transport sends it, without opening the body again', async () => {
+    const sink = await startSink()
+    sinks.push(sink)
+    const l = listen()
+    const h = harness({ zone, ports: { '*': sink.port } })
+    const [item] = await enqueue(h.store, { to: ['ok@example.test'] })
+    let opened = 0
+    const body = h.store.body.bind(h.store)
+    h.store.body = (...args) => {
+      opened++
+      return body(...args)
+    }
+    h.runner.start()
+    await waitFor(() => l.seen.some((s) => s.msg.item.id === item?.id), 'the outcome')
+    await h.close()
+    l.stop()
+    assert.equal(l.seen.find((x) => x.msg.item.id === item?.id)?.msg.messageId, '<m1@src.test>')
+    assert.equal(opened, 1, 'one read of the queued body: the delivery')
+  })
+
   it('publishes recipients out of queue lifetime as expired, not bounced', async () => {
     const sink = await startSink({ onRcpt: () => ({ code: 451, enhanced: '4.2.0', lines: ['try later'] }) })
     sinks.push(sink)

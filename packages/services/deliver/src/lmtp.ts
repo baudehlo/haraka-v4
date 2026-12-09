@@ -18,6 +18,7 @@ import {
 } from '@haraka/smtp'
 import type { DriverConnection, ProtocolHandler } from '@haraka/wire'
 import { toAddress } from './address.ts'
+import { eventMessageId, localSubscribed, publishLocal } from './events.ts'
 import type { DeliverService, RecipientOutcome } from './index.ts'
 import type { MessageSource } from '@haraka/queue'
 import { streamOf } from './message.ts'
@@ -149,8 +150,8 @@ export function createLmtpHandler(opts: LmtpHandlerOptions): ProtocolHandler<Smt
       priority: 0,
     }
     // deliver re-reads the message for each pass: from the spool, or from the chunks held in memory
-    const body: MessageSource =
-      spool !== null ? { open: async () => spool.stream() } : { open: async () => streamOf(txn.chunks) }
+    const open = spool !== null ? async () => spool.stream() : async () => streamOf(txn.chunks)
+    const body: MessageSource = { open }
     let outcomes: ReadonlyMap<string, RecipientOutcome> = new Map()
     try {
       outcomes = await opts.deliver.deliver(item, body, conn.signal)
@@ -158,10 +159,25 @@ export function createLmtpHandler(opts: LmtpHandlerOptions): ProtocolHandler<Smt
       if (conn.signal.aborted) return
       conn.log.error('delivery failed', err as Error)
     }
-    conn.submit({
-      type: 'lmtp-replies',
-      replies: rcpts.map((r) => lmtpReply(r.address, outcomes.get(r.address.address))),
-    })
+    const replies = rcpts.map((r) => lmtpReply(r.address, outcomes.get(r.address.address)))
+    conn.submit({ type: 'lmtp-replies', replies })
+    if (localSubscribed()) {
+      // the LMTP client owns a refused or deferred message from here: it bounces or retries it
+      const failed = rcpts.flatMap((r, i) => {
+        const why = replies[i] as Reply
+        return why.code >= 400 ? [{ address: r.address.address, reply: why, account: null, mailbox: null }] : []
+      })
+      if (failed.length === 0) return
+      const messageId = await eventMessageId(open)
+      for (const type of ['bounced', 'deferred'] as const)
+        publishLocal({
+          type,
+          item,
+          attempt: 1,
+          messageId,
+          recipients: failed.filter((f) => f.reply.code >= 500 === (type === 'bounced')),
+        })
+    }
   }
 
   return {

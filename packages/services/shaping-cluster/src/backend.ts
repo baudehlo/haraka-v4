@@ -1,7 +1,14 @@
 import { createLogger, type Logger } from '@haraka/core'
-import type { ShapingBackend, ShapingEvent, ShapingOverride } from '@haraka/outbound'
+import {
+  type ShapingBackend,
+  type ShapingEvent,
+  type ShapingOverride,
+  type WarmupGrant,
+  type WarmupRequest,
+  warmupGrant,
+} from '@haraka/outbound'
 
-/** Where a cluster keeps its shaping state: the matches counted per override id, and the overrides. */
+/** Where a cluster keeps its shaping state: matches counted per override id, the overrides, and warm-up sends. */
 export interface ShapingStore {
   /** Counts one match at `now`; when its rule fires, writes the override (`fireOverride`) and resolves true. */
   report(event: ShapingEvent, now: number): Promise<boolean>
@@ -9,6 +16,11 @@ export interface ShapingStore {
   set(override: ShapingOverride): Promise<void>
   /** Deletes an override and the matches counted towards it; the override deleted, if there was one. */
   clear(id: string): Promise<ShapingOverride | null>
+  /**
+   * Adds the sends `warmupGrant(request, counts, now)` grants to the source's counts for the UTC hour and day of `now`,
+   * in one atomic step; resolves with the counts before.
+   */
+  warmup(request: WarmupRequest, now: number): Promise<{ hour: number; day: number }>
   /** Every stored override, ended ones included; deletes those `forgotten` at `now`. */
   poll(now: number): Promise<ShapingOverride[]>
   /** Closes the connections; called once the reports in flight are written. */
@@ -40,6 +52,7 @@ export class ClusterShapingBackend implements ShapingBackend {
   readonly ready: Promise<void>
   readonly #store: ShapingStore
   readonly #now: () => number
+  readonly #pollMs: number
   readonly #log: Logger
   readonly #subs = new Set<(o: readonly ShapingOverride[]) => void>()
   readonly #pending = new Set<Promise<void>>()
@@ -52,10 +65,11 @@ export class ClusterShapingBackend implements ShapingBackend {
   constructor(store: ShapingStore, options: ClusterShapingOptions = {}) {
     this.#store = store
     this.#now = options.now ?? Date.now
+    this.#pollMs = options.pollMs ?? 1000
     this.#log = (options.log ?? createLogger({ sinks: [] }, { scope: 'boot' })).child({ origin: 'shaping' })
     this.ready = this.#refresh()
     this.ready.catch(ignore)
-    this.#timer = setInterval(() => this.#track(this.#refresh()), options.pollMs ?? 1000)
+    this.#timer = setInterval(() => this.#track(this.#refresh()), this.#pollMs)
     this.#timer.unref()
   }
 
@@ -102,6 +116,17 @@ export class ClusterShapingBackend implements ShapingBackend {
     if (shown === this.#shown || this.#closed) return
     this.#shown = shown
     for (const fn of this.#subs) fn(live)
+  }
+
+  /** A store that cannot be reached grants nothing until it answers again: a warm-up cap must never be exceeded. */
+  async warmup(request: WarmupRequest): Promise<WarmupGrant> {
+    const now = this.#now()
+    const none = { granted: 0, waitMs: this.#pollMs }
+    if (this.#closed) return none
+    const counted = this.#store.warmup(request, now)
+    // `ended` waits for it, so the connections close after it
+    this.#track(counted.then(ignore))
+    return counted.then((before) => warmupGrant(request, before, now)).catch(() => none)
   }
 
   overrides(): readonly ShapingOverride[] {

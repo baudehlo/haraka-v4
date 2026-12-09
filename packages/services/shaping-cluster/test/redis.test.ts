@@ -84,6 +84,7 @@ async function racingServer(conflicts: number) {
     socket.on('data', (chunk) => {
       for (const cmd of parse(chunk) as string[][]) {
         if (cmd[0] === 'HGETALL') socket.write('*0\r\n')
+        else if (cmd[1]?.includes('INCRBY')) socket.write(`*2\r\n:${++state.swaps}\r\n:${state.swaps}\r\n`)
         else if (cmd[2] === '2') socket.write('$0\r\n\r\n')
         else if (++state.swaps > conflicts) socket.write(':1\r\n')
         else {
@@ -136,6 +137,19 @@ test('an override that keeps changing under a firing host is given up and logged
       'the warning',
     )
     assert.equal(s.state.swaps, 8)
+  } finally {
+    await s.stop()
+  }
+})
+
+test('a warm-up count that keeps changing under a host is given up: nothing granted, logged', async () => {
+  const s = await racingServer(Number.POSITIVE_INFINITY)
+  try {
+    await s.b.ready
+    const grant = await s.b.warmup({ source: 'ip1', n: 1, perHour: 1000, perDay: null })
+    assert.equal(grant.granted, 0)
+    assert.equal(s.state.swaps, 8)
+    assert.match(s.lines.join('\n'), /warm-up count of ip1 changed 8 times/)
   } finally {
     await s.stop()
   }

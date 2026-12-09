@@ -4,6 +4,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- test(shaping): start warm-up test at its fixed time
+- feat(bulk-events): gzip webhook, S3, rotated files
+- feat(deliver): export local delivery events
+- perf(bulk-events): cut export CPU per message
+- fix(outbound): share warm-up caps across workers
+- feat(outbound): fair shares per MX site
+- feat(outbound): suspended pools hold routed mail
+- feat(queue): add QueueStore.suspension
 - fix(admin): resolve MX sites in by-site views
 - fix(admin-ui): Queue Filter reloads unchanged filter
 - feat(admin): shaping overrides, IP quarantine

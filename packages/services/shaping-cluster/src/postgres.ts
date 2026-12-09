@@ -1,4 +1,13 @@
-import { fireOverride, forgotten, overrideId, type ShapingEvent, type ShapingOverride } from '@haraka/outbound'
+import {
+  fireOverride,
+  forgotten,
+  overrideId,
+  type ShapingEvent,
+  type ShapingOverride,
+  type WarmupRequest,
+  warmupGrant,
+  warmupPeriods,
+} from '@haraka/outbound'
 import pg from 'pg'
 import { type ClusterShapingOptions, ClusterShapingBackend, type ShapingStore } from './backend.ts'
 
@@ -19,6 +28,8 @@ const ignore = () => {}
 const INT8 = 20
 /** Matches older than this are deleted whatever their rule's window: no shipped or sane window is longer. */
 const MAX_WINDOW_MS = 86_400_000
+const HOUR = 3_600_000
+const DAY = 86_400_000
 const types: pg.CustomTypesConfig = {
   getTypeParser: ((oid: number, format?: string) =>
     oid === INT8 ? Number : pg.types.getTypeParser(oid, format as 'text')) as pg.CustomTypesConfig['getTypeParser'],
@@ -26,7 +37,8 @@ const types: pg.CustomTypesConfig = {
 
 /**
  * `hits` holds one row per reported match, `overrides` one row per override id (kept one duration past its end, for
- * escalation). Both stay small: matches leave once their window passes or their rule fires.
+ * escalation), `warmup` a source's sends per UTC hour (`h<n>`) and day (`d<n>`). All stay small: matches leave once
+ * their window passes or their rule fires, warm-up counts once their period ends.
  */
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS hits (
@@ -39,6 +51,13 @@ CREATE TABLE IF NOT EXISTS overrides (
   id text PRIMARY KEY,
   data text NOT NULL,
   expires_at bigint NOT NULL
+);
+CREATE TABLE IF NOT EXISTS warmup (
+  source text NOT NULL,
+  period text NOT NULL,
+  sent integer NOT NULL,
+  ends_at bigint NOT NULL,
+  PRIMARY KEY (source, period)
 );
 `
 
@@ -137,7 +156,43 @@ class PostgresShapingStore implements ShapingStore {
     return rows[0] ? (JSON.parse(rows[0].data) as ShapingOverride) : null
   }
 
-  /** Also deletes matches older than any window. */
+  async warmup(request: WarmupRequest, now: number): Promise<{ hour: number; day: number }> {
+    await this.#tables()
+    const { hour, day } = warmupPeriods(now)
+    const client = await this.#pool.connect()
+    try {
+      await client.query('BEGIN')
+      await client.query(
+        `INSERT INTO warmup (source, period, sent, ends_at) VALUES ($1, $2, 0, $3), ($1, $4, 0, $5)
+         ON CONFLICT (source, period) DO NOTHING`,
+        [request.source, `h${hour}`, (hour + 1) * HOUR, `d${day}`, (day + 1) * DAY],
+      )
+      // the row locks serialise hosts asking for the same source, so their grants add up to no more than the caps
+      const { rows } = await client.query<{ period: string; sent: number }>(
+        'SELECT period, sent FROM warmup WHERE source = $1 AND period IN ($2, $3) ORDER BY period FOR UPDATE',
+        [request.source, `h${hour}`, `d${day}`],
+      )
+      const sent = (p: string) => (rows.find((r) => r.period === p) as { sent: number }).sent
+      const before = { hour: sent(`h${hour}`), day: sent(`d${day}`) }
+      const { granted } = warmupGrant(request, before, now)
+      if (granted > 0)
+        await client.query('UPDATE warmup SET sent = sent + $1 WHERE source = $2 AND period IN ($3, $4)', [
+          granted,
+          request.source,
+          `h${hour}`,
+          `d${day}`,
+        ])
+      await client.query('COMMIT')
+      return before
+    } catch (err) {
+      await client.query('ROLLBACK').catch(ignore)
+      throw err
+    } finally {
+      client.release()
+    }
+  }
+
+  /** Also deletes matches older than any window and warm-up counts of ended periods. */
   async poll(now: number): Promise<ShapingOverride[]> {
     await this.#tables()
     const { rows } = await this.#pool.query<{ data: string }>('SELECT data FROM overrides')
@@ -145,6 +200,7 @@ class PostgresShapingStore implements ShapingStore {
     for (const o of all.filter((x) => forgotten(x, now)))
       await this.#pool.query('DELETE FROM overrides WHERE id = $1 AND expires_at = $2', [o.id, o.expiresAt])
     await this.#pool.query('DELETE FROM hits WHERE at < $1', [now - MAX_WINDOW_MS])
+    await this.#pool.query('DELETE FROM warmup WHERE ends_at <= $1', [now])
     return all
   }
 

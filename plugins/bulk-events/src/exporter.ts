@@ -10,9 +10,9 @@ import {
   type Metrics,
 } from '@haraka/core'
 import type { DsnChannels, RecipientsEnded } from '@haraka/outbound'
-import type { QueueChannels } from '@haraka/queue'
+import type { LocalRecipientsEnded, QueueChannels } from '@haraka/queue'
 import type { FblChannels } from '@haraka/suppression'
-import { dsnEvents, type EndedType, endedEvents, fblEvents, queuedEvents } from './schema.ts'
+import { dsnEvents, type EndedType, endedEvents, fblEvents, localEvents, queuedEvents } from './schema.ts'
 import { EventWal } from './wal.ts'
 
 export interface EventExporterOptions {
@@ -45,6 +45,8 @@ export interface EventExporter {
 }
 
 const SINK_NAME = /^[A-Za-z0-9_-]{1,64}$/
+/** The log's `writeMs`: a process crash loses at most this much more, a power loss at most `fsyncMs`. */
+const WRITE_MS = 10
 
 /**
  * Event export: subscribes to the delivery channels of the chosen `types`, appends their events to the local WAL, and
@@ -64,6 +66,7 @@ export async function startEventExporter(o: EventExporterOptions): Promise<Event
     segmentBytes: o.segmentBytes,
     maxBytes: o.maxBytes,
     fsyncMs: o.fsyncMs,
+    writeMs: WRITE_MS,
     readers: names,
     onError: (err, lines) => failure(err, lines),
   })
@@ -109,13 +112,21 @@ export async function startEventExporter(o: EventExporterOptions): Promise<Event
       'haraka:queue:queued',
       (m) => record(() => queuedEvents(m as QueueChannels['haraka:queue:queued'], now())),
     ])
-  for (const type of ['delivered', 'deferred', 'bounced', 'expired'] as const satisfies readonly EndedType[]) {
+  const ended = ['delivered', 'deferred', 'bounced', 'expired'] as const satisfies readonly EndedType[]
+  for (const type of ended) {
     if (o.types.has(type))
       subscriptions.push([
         `haraka:delivery:${type}`,
         (m) => record(() => endedEvents(type, m as RecipientsEnded, now())),
       ])
   }
+  if (ended.some((t) => o.types.has(t)))
+    subscriptions.push([
+      'haraka:delivery:local',
+      (m) => {
+        if (o.types.has((m as LocalRecipientsEnded).type)) record(() => localEvents(m as LocalRecipientsEnded, now()))
+      },
+    ])
   if (o.types.has('dsn'))
     subscriptions.push([
       'haraka:dsn:queued',
@@ -153,6 +164,9 @@ export async function startEventExporter(o: EventExporterOptions): Promise<Event
         sent?.inc({ sink: sink.name }, batch.count)
         backlog?.set(wal.backlog(sink.name), { sink: sink.name })
         walBytes?.set(wal.size)
+        // under a steady flow the next batch would hold only what arrived during this send: a request, a cursor write
+        // and an fsync for a handful of events
+        if (!batch.more) await pause(o.batchWaitMs)
       } catch (err) {
         if (stop.signal.aborted) return
         failures++

@@ -110,6 +110,50 @@ describe('event exporter', () => {
     assert.equal(metrics.value('events_written_total', { type: 'delivered' }), 0)
   })
 
+  it('records local deliveries of the chosen types', async () => {
+    const sink = new SwitchSink()
+    const { exporter } = await start([sink], { types: new Set(['delivered', 'bounced']) })
+    const local = (type: string, address: string) =>
+      diagnostics_channel.channel('haraka:delivery:local').publish({
+        type,
+        item: item({ destination: { class: 'local', domain: 'here.test', transport: 'store', relay: null } }),
+        attempt: 1,
+        messageId: null,
+        recipients: [{ address, reply: { code: 250, lines: ['ok'] }, account: 'a1', mailbox: 'INBOX' }],
+      })
+    local('deferred', 'd@here.test')
+    local('delivered', 'b@here.test')
+    local('bounced', 'c@here.test')
+    await waitFor(() => sink.taken.length === 2, 'two local events shipped')
+    await exporter.close(100)
+    assert.deepEqual(
+      sink.taken.map((e) => [e.type, e.recipient, e.local?.mailbox]),
+      [
+        ['delivered', 'b@here.test', 'INBOX'],
+        ['bounced', 'c@here.test', 'INBOX'],
+      ],
+    )
+  })
+
+  it('under a steady flow a batch that is not full still waits batchWait for company', async () => {
+    const sizes: number[] = []
+    const slow: EventSink = {
+      name: 'slow',
+      async send(batch) {
+        sizes.push(batch.events.length)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      },
+    }
+    const { exporter } = await start([slow], { batchWaitMs: 150 })
+    for (let n = 0; n < 100; n++) {
+      diagnostics_channel.channel('haraka:delivery:delivered').publish(delivered(n))
+      await new Promise((resolve) => setTimeout(resolve, 4))
+    }
+    await waitFor(() => sizes.reduce((a, b) => a + b, 0) === 100, 'every event shipped')
+    await exporter.close(100)
+    assert.ok(sizes.length <= 6, `${sizes.length} batches: ${sizes.join(',')}`)
+  })
+
   it('a sink that is down builds a backlog, delivery goes on, and it catches up in order once back', async () => {
     const down = new SwitchSink('down')
     const ok = new SwitchSink('ok')

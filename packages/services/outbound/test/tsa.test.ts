@@ -11,11 +11,15 @@ import {
   SHAPING_SET,
   ShapingError,
   MemoryShapingCoordinator,
+  SHAPING_GRANT,
   SHAPING_OVERRIDES,
   SHAPING_REPORT,
+  SHAPING_WARMUP,
   type ShapingEvent,
   type ShapingOverride,
   shapingHub,
+  warmupGrant,
+  warmupPeriods,
 } from '../src/index.ts'
 
 const event = (o: Partial<ShapingEvent> = {}): ShapingEvent => ({
@@ -29,6 +33,42 @@ const event = (o: Partial<ShapingEvent> = {}): ShapingEvent => ({
   set: { maxConnections: 1 },
   text: '421 4.7.28 slow down',
   ...o,
+})
+
+const noReply = () => assert.fail('no reply')
+
+describe('warm-up grants', () => {
+  const HOUR = 3_600_000
+  const t = 5 * HOUR + 600_000
+  const ask = (n: number, perHour: number | null, perDay: number | null) => ({ source: 'a', n, perHour, perDay })
+
+  it('grants what both caps leave, counted at once, and says when to ask again', () => {
+    assert.deepEqual(warmupGrant(ask(5, 3, 10), { hour: 1, day: 1 }, t), {
+      granted: 2,
+      waitMs: 0,
+      sent: { hour: 3, day: 3 },
+    })
+    assert.deepEqual(warmupGrant(ask(5, 3, 10), { hour: 3, day: 3 }, t), {
+      granted: 0,
+      waitMs: HOUR - 600_000,
+      sent: { hour: 3, day: 3 },
+    })
+    assert.deepEqual(warmupGrant(ask(5, null, 4), { hour: 0, day: 4 }, t).waitMs, 19 * HOUR - 600_000)
+    assert.equal(warmupGrant(ask(5, null, null), { hour: 99, day: 99 }, t).granted, 5)
+    assert.equal(warmupGrant(ask(1, 2, null), { hour: 7, day: 7 }, t).granted, 0, 'a lowered cap grants none')
+    assert.deepEqual(warmupPeriods(t), { hour: 5, day: 0 })
+  })
+
+  it('the coordinator counts every grant per source, hour and day', async () => {
+    const now = { t }
+    const c = new MemoryShapingCoordinator(() => now.t)
+    assert.equal((await c.warmup(ask(2, 3, 4))).granted, 2)
+    assert.equal((await c.warmup(ask(2, 3, 4))).granted, 1)
+    assert.equal((await c.warmup({ ...ask(2, 3, 4), source: 'b' })).granted, 2)
+    now.t += HOUR
+    assert.deepEqual(await c.warmup(ask(2, 3, 4)), { granted: 1, waitMs: 0, sent: { hour: 1, day: 4 } })
+    c.close()
+  })
 })
 
 describe('MemoryShapingCoordinator', () => {
@@ -145,10 +185,11 @@ describe('shaping over IPC', () => {
     backends[0]?.report(event({ threshold: 1 }))
     const report = workers[0]?.sent[0]
     assert.equal((report as { type: string }).type, SHAPING_REPORT)
-    assert.equal(hub.message(report), true)
-    assert.equal(hub.message({ type: 'other' }), false)
-    assert.equal(hub.message({ type: SHAPING_REPORT }), false)
-    assert.equal(hub.message(null), false)
+    assert.equal(hub.message(report, noReply), true)
+    assert.equal(hub.message({ type: 'other' }, noReply), false)
+    assert.equal(hub.message({ type: SHAPING_REPORT }, noReply), false)
+    assert.equal(hub.message({ type: SHAPING_WARMUP, id: 1 }, noReply), false)
+    assert.equal(hub.message(null, noReply), false)
     assert.equal(backends[0]?.overrides().length, 1)
     assert.deepEqual(seen, [1])
     workers[1]?.emit('message', { type: SHAPING_OVERRIDES, overrides: 'nope' })
@@ -161,6 +202,29 @@ describe('shaping over IPC', () => {
     for (const b of backends) b.close()
     hub.close()
     assert.equal(workers[0]?.listenerCount('message'), 0)
+  })
+
+  it('asks the supervisor for warm-up sends and gets the answer back', async () => {
+    const worker = new Pipe()
+    const backend = ipcShapingBackend(worker)
+    const hub = shapingHub(new MemoryShapingCoordinator(() => 0), () => undefined)
+    const ask = { source: 'a', n: 3, perHour: 4, perDay: null }
+    const first = backend.warmup(ask)
+    const second = backend.warmup(ask)
+    assert.equal((worker.sent[0] as { type: string }).type, SHAPING_WARMUP)
+    for (const m of worker.sent)
+      assert.equal(
+        hub.message(m, (r) => worker.emit('message', r)),
+        true,
+      )
+    assert.equal((await first).granted, 3)
+    assert.equal((await second).granted, 1)
+    worker.emit('message', { type: SHAPING_GRANT, id: 99, grant: {} })
+    const unanswered = backend.warmup(ask)
+    backend.close()
+    hub.close()
+    assert.equal(worker.listenerCount('message'), 0)
+    assert.equal((await unanswered).granted, 0)
   })
 
   it("uses the process's own channel by default", () => {
@@ -261,16 +325,16 @@ describe('operator overrides', () => {
     assert.deepEqual(b.overrides(), [o])
     assert.deepEqual(worker.sent.at(-1), { type: SHAPING_SET, override: o })
     const others = ipcShapingBackend(other)
-    assert.equal(hub.message(worker.sent.at(-1)), true)
+    assert.equal(hub.message(worker.sent.at(-1), noReply), true)
     assert.deepEqual(others.overrides(), [o])
     assert.equal(await b.clear(o.id), true)
     assert.equal(await b.clear(o.id), false)
     assert.deepEqual(b.overrides(), [])
     assert.deepEqual(worker.sent.at(-1), { type: SHAPING_CLEAR, id: o.id })
-    assert.equal(hub.message(worker.sent.at(-1)), true)
+    assert.equal(hub.message(worker.sent.at(-1), noReply), true)
     assert.deepEqual(others.overrides(), [])
-    assert.equal(hub.message({ type: SHAPING_SET, override: null }), false)
-    assert.equal(hub.message({ type: SHAPING_CLEAR, id: 5 }), false)
+    assert.equal(hub.message({ type: SHAPING_SET, override: null }, noReply), false)
+    assert.equal(hub.message({ type: SHAPING_CLEAR, id: 5 }, noReply), false)
     b.close()
     others.close()
     hub.close()
@@ -282,8 +346,8 @@ describe('operator overrides', () => {
       clear: () => Promise.reject(new Error('db away')),
     })
     const hub = shapingHub(failing, () => {})
-    assert.equal(hub.message({ type: SHAPING_SET, override: { id: 'x' } }), true)
-    assert.equal(hub.message({ type: SHAPING_CLEAR, id: 'x' }), true)
+    assert.equal(hub.message({ type: SHAPING_SET, override: { id: 'x' } }, noReply), true)
+    assert.equal(hub.message({ type: SHAPING_CLEAR, id: 'x' }, noReply), true)
     await new Promise((r) => setImmediate(r))
     hub.close()
   })

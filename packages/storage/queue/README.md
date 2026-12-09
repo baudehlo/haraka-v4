@@ -7,11 +7,11 @@ deliver step lease from it.
 ## What it does
 
 - Defines `QueueStore`: durable `enqueue` before the 250, per-destination `lease`/`ready`, `complete`/`defer`/
-  `release`/`quarantine`, the admin calls (`get`, `list`, `retryNow`, `remove`, `suspend`, `rebind`, `bounceMatching`, `stats`, `summary`) and `onReady`
+  `release`/`quarantine`, the admin calls (`get`, `list`, `retryNow`, `remove`, `suspend`, `suspension`, `rebind`, `bounceMatching`, `stats`, `summary`) and `onReady`
   wake-ups. The contract (durability, leases, terminal events, no loss and no duplicates across crashes) is TSDoc on
   the interface.
 - Optional `hint(target)` for stores several processes share: a wake-up from outside (a change feed). `hintQueue(store,
-  target)` reaches every worker: a supervised worker sends a `QUEUE_HINT` message, which the supervisor passes to
+target)` reaches every worker: a supervised worker sends a `QUEUE_HINT` message, which the supervisor passes to
   every worker.
 - Terminal-event rule (`AttemptEnd`): every attempt reports each recipient once as `delivered`, `bounced` or
   `deferred`, or the item once as `delayed` after a `send_email` DELAY.
@@ -36,7 +36,8 @@ deliver step lease from it.
 - Campaigns and egress pools: the store copies the request's `tenant`, `campaign` and `pool` into each item's
   `Destination` (`queuedDestination`), so each tenant, campaign and pool of a domain is a ready queue of its own: the
   scheduler shares a busy domain out between them. `QueueFilter` takes `campaign` and `pool`; `suspend` takes a domain,
-  a tenant's campaign or a pool (`SuspendTarget`); `rebind(filter, pool)` moves queued items to another pool (null
+  a tenant's campaign or a pool (`SuspendTarget`), and `suspension(target)` says whether and until when one holds;
+  `rebind(filter, pool)` moves queued items to another pool (null
   unbinds them); `bounceMatching(filter, reason)` moves them to the bounce lane, due now, so outbound bounces each
   pending recipient with a DSN as for a permanent failure. Leased and quarantined items are left as they are, and a
   suspension holds a bounce until it ends. The reason is one line of printable text, 1 to 512 characters.
@@ -47,6 +48,7 @@ deliver step lease from it.
   (`QueueRecipient.category`); `QueueFilter.category` selects items with a deferred recipient of one category.
 - `haraka:queue:queued` (`QueueChannels`): every store publishes the items of an `enqueue` once durable, with the
   message's `Message-ID` (`queuedEvents`, `messageIdOf`); without a subscriber the body is not watched.
+  `readMessageId(stream)` reads it from the start of a message.
 
 ## On-disk format
 
@@ -82,7 +84,8 @@ Each file is a 4-byte big-endian header length, a JSON header, then the raw mess
   `TlsFailureType`, `MxHost`, `DeliveryReport`, `AttemptEnd`, `OutboundTransport`, `OutboundOptions`,
   `V3QueueFileName`.
 - Local delivery seam: `recipientCheckRef`, `directDeliverRef` (`DirectDeliverHandle`),
-  `PendingMessage`, `MessageSource`, `RefusalRequest`, `LocalOutcome`, `LocalDeliveryChannels`; `@haraka/deliver`
+  `PendingMessage`, `MessageSource`, `RefusalRequest`, `LocalOutcome`, `LocalDeliveryChannels`,
+  `LocalRecipientsEnded`; `@haraka/deliver`
   provides them, the SMTP session uses them when present.
 - Sender verdict the session notes and outbound and deliver read: `SENDER_AUTH_NOTE` (`sender_auth`), `SenderAuth`,
   `senderAuth`, `senderVerified`, `mayReply`, `dkimAligned`, `unverifiedReason`, `UnverifiedPolicy`; `junkNote`;
@@ -96,11 +99,11 @@ Each file is a 4-byte big-endian header length, a JSON header, then the raw mess
 
 The store takes options; `haraka` fills them from `queue.ini`:
 
-| Key | Default | Meaning |
-| --- | --- | --- |
-| `[main] store` | `fs` | `fs` is this store; `sqlite` is `@haraka/queue-sqlite` |
-| `[main] dir` | `queue` (daemon); none in library mode | queue directory, relative to the install root |
-| `[main] fsync` | `true` | off only for benchmarks and tests |
+| Key            | Default                                | Meaning                                                |
+| -------------- | -------------------------------------- | ------------------------------------------------------ |
+| `[main] store` | `fs`                                   | `fs` is this store; `sqlite` is `@haraka/queue-sqlite` |
+| `[main] dir`   | `queue` (daemon); none in library mode | queue directory, relative to the install root          |
+| `[main] fsync` | `true`                                 | off only for benchmarks and tests                      |
 
 ## Standards
 

@@ -26,7 +26,10 @@ export interface QueueFilter {
   readonly category?: BounceCategory
 }
 
-/** What `suspend` holds: a destination domain, one tenant's campaign, or the items bound to an egress pool. */
+/**
+ * What `suspend` holds: a destination domain, one tenant's campaign, or an egress pool. The store holds the items bound
+ * to the pool; outbound holds those its pool selection sends there (`suspension`).
+ */
 export type SuspendTarget =
   | Pick<Destination, 'class' | 'domain'>
   | { readonly tenant: TenantId | null; readonly campaign: string }
@@ -132,6 +135,11 @@ export interface QueueStore {
   remove(id: QueueId, signal?: Cancellable): Promise<boolean>
   /** Holds the target's items until `until` (null: until resumed); an `until` in the past resumes them. */
   suspend(target: SuspendTarget, until: number | null): Promise<void>
+  /**
+   * The target's suspension now: when it ends (null: when resumed), or null when it is not suspended. Outbound asks it
+   * for the pool it picked for an item, which holds items the pool selection sends there, not only those bound to it.
+   */
+  suspension(target: SuspendTarget, signal?: Cancellable): Promise<{ readonly until: number | null } | null>
   /**
    * Binds the matching items to egress pool `pool` (null unbinds them), each moving to the ready queue of its new
    * destination. Leased and quarantined items are left as they are. Resolves to the number of items moved.

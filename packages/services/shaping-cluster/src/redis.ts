@@ -1,6 +1,15 @@
 import { randomBytes } from 'node:crypto'
 import { createRedisClient, type RedisClient, type RedisEndpointOptions } from '@haraka/redis'
-import { fireOverride, forgotten, overrideId, type ShapingEvent, type ShapingOverride } from '@haraka/outbound'
+import {
+  fireOverride,
+  forgotten,
+  overrideId,
+  type ShapingEvent,
+  type ShapingOverride,
+  type WarmupRequest,
+  warmupGrant,
+  warmupPeriods,
+} from '@haraka/outbound'
 import { type ClusterShapingOptions, ClusterShapingBackend, type ShapingStore } from './backend.ts'
 
 export interface RedisShapingOptions extends ClusterShapingOptions, RedisEndpointOptions {
@@ -30,13 +39,32 @@ if ARGV[3] == '' then redis.call('HDEL', KEYS[1], ARGV[1]) else redis.call('HSET
 return 1
 `
 
-/** Hosts firing the same rule at once each retry once per other host's write; more means something is wrong. */
+/**
+ * Adds ARGV[3] to the counters KEYS[1] (the hour's) and KEYS[2] (the day's) if they still hold ARGV[1] and ARGV[2],
+ * each then expiring at the end of its period (ARGV[4], ARGV[5] ms from now); else returns what they hold.
+ */
+const ADD = `
+local h = tonumber(redis.call('GET', KEYS[1]) or '0')
+local d = tonumber(redis.call('GET', KEYS[2]) or '0')
+if h ~= tonumber(ARGV[1]) or d ~= tonumber(ARGV[2]) then return {h, d} end
+if ARGV[3] == '0' then return 1 end
+redis.call('INCRBY', KEYS[1], ARGV[3])
+redis.call('PEXPIRE', KEYS[1], ARGV[4])
+redis.call('INCRBY', KEYS[2], ARGV[3])
+redis.call('PEXPIRE', KEYS[2], ARGV[5])
+return 1
+`
+
+/** Hosts writing the same key at once each retry once per other host's write; more means something is wrong. */
 const MAX_SWAPS = 8
+const HOUR = 3_600_000
+const DAY = 86_400_000
 
 /**
- * Redis or Valkey: per override id a sorted set of match times (`<prefix>hits:<id>`), and one hash of the overrides
- * (`<prefix>overrides`, id → JSON). Each match is counted by one script, so counting is exact; an override is written
- * by compare-and-swap, so two hosts firing the same rule together count as two firings.
+ * Redis or Valkey: per override id a sorted set of match times (`<prefix>hits:<id>`), one hash of the overrides
+ * (`<prefix>overrides`, id → JSON), and per source a counter of warm-up sends for the hour and the day
+ * (`<prefix>warmup:<source>:h<n>`, `:d<n>`). Each match is counted by one script, so counting is exact; overrides and
+ * warm-up counts are written by compare-and-swap, so two hosts writing at once both count.
  */
 class RedisShapingStore implements ShapingStore {
   readonly #client: RedisClient
@@ -80,6 +108,21 @@ class RedisShapingStore implements ShapingStore {
     if (held === null) return null
     await this.#swap(id, held, '')
     return JSON.parse(held) as ShapingOverride
+  }
+
+  async warmup(request: WarmupRequest, now: number): Promise<{ hour: number; day: number }> {
+    const { hour, day } = warmupPeriods(now)
+    const keys = [`${this.#prefix}warmup:${request.source}:h${hour}`, `${this.#prefix}warmup:${request.source}:d${day}`]
+    const ttl = [(hour + 1) * HOUR - now, (day + 1) * DAY - now].map(String)
+    let before = { hour: 0, day: 0 }
+    for (let attempt = 1; ; attempt++) {
+      const granted = String(warmupGrant(request, before, now).granted)
+      const args = [String(before.hour), String(before.day), granted, ...ttl]
+      const added = (await this.#client.command(['EVAL', ADD, '2', ...keys, ...args])) as 1 | [number, number]
+      if (added === 1) return before
+      if (attempt >= MAX_SWAPS) throw new Error(`warm-up count of ${request.source} changed ${attempt} times`)
+      before = { hour: added[0], day: added[1] }
+    }
   }
 
   async poll(now: number): Promise<ShapingOverride[]> {

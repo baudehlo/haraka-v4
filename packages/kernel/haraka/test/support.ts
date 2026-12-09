@@ -225,6 +225,7 @@ export function memoryQueue(): QueueStore & { items: Map<string, { item: QueueIt
     retryNow: async () => items.size,
     remove: async (id) => items.delete(id),
     suspend: async () => undefined,
+    suspension: async () => null,
     rebind: async () => 0,
     bounceMatching: async () => 0,
     summary: async () => ({ groups: [], cursor: null }),

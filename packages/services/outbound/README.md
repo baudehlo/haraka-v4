@@ -54,7 +54,8 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
   `haraka:delivery:delivered`, `haraka:delivery:deferred` (with `nextAttemptAt`; a crashed attempt too),
   `haraka:delivery:bounced` (also recipients a `deferred` handler discarded), `haraka:delivery:expired` (past
   `max_age`). `queueDsn` publishes `haraka:dsn:queued` for every DSN. A `send_email` DELAY or a shaping delay is not an
-  attempt and publishes nothing. Without a subscriber nothing is built and the `Message-ID` is not read.
+  attempt and publishes nothing. Without a subscriber nothing is built and the `Message-ID` is not read; with one it is
+  taken from the body as the transport sends it, read again only when the attempt sent no data.
 
 ## Public API
 
@@ -72,7 +73,8 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
   `retryClass` and `planRetry`, `outboundHookTable`, `deliveryContext`.
 - Traffic shaping: `TrafficShaper`, `SiteResolver`, `compileShaping`, `validateLayer`, `mergeLayers`,
   `MemoryShapingCoordinator`, `ShapingBackend`, `ipcShapingBackend`, `shapingHub`, `overrideId`, `fireOverride`,
-  `forgotten` (the coordinator's rules, for cluster backends), `parseOverrideRequest`, `manualOverride`, `egressAdmin`, `TokenBucket`, `parseRate`.
+  `forgotten`, `warmupGrant`, `warmupPeriods` (the coordinator's rules, for cluster backends), `parseOverrideRequest`,
+  `manualOverride`, `egressAdmin`, `TokenBucket`, `parseRate`.
 - Bounce classification: `classifyReply`, `shippedBounceRules`, `loadBounceRules`, `compileBouncePack`,
   `validateBouncePack`, `parseReplyText` (the categories: `BounceCategory` and `BOUNCE_CATEGORIES` in `@haraka/core`).
 - `outboundConfigShape`, `toSettings`, `hostPort`.
@@ -107,10 +109,11 @@ Per MX address, strictest wins (`hostPolicy`): a `verify_hosts` match raises the
 policy a domain list, MTA-STS, REQUIRETLS, DANE or a `tls_policy` plugin set.
 
 **Fair scheduling.** The queue keeps each tenant, campaign and egress pool of a destination as a ready queue of its
-own. When several have mail for one destination, each lease is shared between them in smooth weighted rotation by
-`[fairness] weights` (a campaign's share split over its pools), so a large campaign cannot starve a small one or
-another tenant's mail. It applies wherever the destination's room is short: `max_per_destination`, or with shaping the
-room of its MX site, whose domains take turns. Mail with no tenant, campaign or pool is one queue, scheduled as before.
+own. Where they share one room, each lease is shared between them in smooth weighted rotation by `[fairness] weights`,
+the queues of one campaign (its domains and pools) taking turns, so a large campaign cannot starve a small one or
+another tenant's mail. With shaping the room is the MX site's: a campaign to fifty Workspace domains and one to a single
+domain of the same site get their weights' shares of the site. Without shaping it is `max_per_destination`. Each
+destination keeps its own limit either way. Mail with no tenant, campaign or pool is one queue, scheduled as before.
 
 **Backscatter rule.** `queueDsn` makes
 every DSN, from this runner and from the delivery step's `DsnReporter`. When the queue item's envelope sender is not
@@ -136,8 +139,14 @@ extra DNS lookup. On, it adds limits per **egress path**, an (egress source, MX 
   is the one it is bound to (`Destination.pool`: bulk-inject's `pool`, or `rebind`), else the pool header
   (authenticated senders only; the header is removed before delivery), else `pool_selection` by its campaign, tenant,
   sender's domain and recipient domain, else `default`. A `select_egress` plugin sees that choice and may name another
-  pool; a name the rules do not define keeps the choice. Without sources there is one, `default`, with the system's
+  pool; a name the rules do not define keeps the choice. A suspended pool (`QueueStore.suspend({ pool })`) holds the
+  items so routed too: each is put off (`delayed`, no attempt used) until the suspension ends, or for a minute at a time
+  while it lasts until resumed. A suspension reaches the workers within a second. Without sources there is one, `default`, with the system's
   address and `main.me`.
+- **Warm-up caps** (`per_hour`, `per_day`, by UTC hour and day) hold for the host, or for the cluster with a shared
+  `[shaping] backend`: each delivering process asks the coordinator for sends in blocks of 1% of the smaller cap (1 to
+  100) and they count as sent when granted. So the caps are never exceeded; a process can strand up to one block when
+  a period ends. While a shared backend is unreachable, a warm-up source sends nothing.
 - **Limits per path**: `max_connections` (one source to the site), `max_site_connections` (all sources),
   `max_connection_rate`, `max_message_rate` (token buckets; `100/s`, `10/min`, `5000/h`, `500/day`, bursting at most one
   second's worth), `max_deliveries_per_connection` (replaces `[pool] max_messages`). Under `smtp.ini nodes = N` each
@@ -150,7 +159,7 @@ extra DNS lookup. On, it adds limits per **egress path**, an (egress source, MX 
   itself without a supervisor); `ShapingBackend` is the interface a cluster backend implements. With `[shaping] backend
   = postgres` the coordinator keeps its state in Postgres or YugabyteDB, with `redis` in Redis or Valkey
   (`@haraka/shaping-cluster`), shared by every host that names the same `url` and `schema` (or `prefix`); each host
-  reads the overrides every `poll` (1 s). Warm-up counts stay in each process.
+  reads the overrides every `poll` (1 s).
 - Leasing waits for room: the runner leases no more items of a site than its paths can take now, and an item whose
   pool has no room after all is put off (`delayed`) without using an attempt.
 
@@ -196,8 +205,8 @@ earlier ones by name.
 Operators (the admin API core, `haraka`):
 
 - `GET /api/v1/outbound/shaping` shows the sources (warm-up day and caps, sent and left today, quarantine), pools,
-  busy sites with their limits, and the live overrides, as one worker sees them. Sent counts are that worker's: under
-  `nodes = N` each worker counts its own.
+  busy sites with their limits, and the live overrides, as one worker sees them. Sent counts are the host's (or the
+  cluster's, with a shared backend) as of that worker's last warm-up grant.
 - `GET`/`POST /api/v1/outbound/shaping/overrides`, `DELETE .../overrides/:id`: list, add or end an override. A request
   is `{ action, source, site, duration, reason, ...limits }` (limits as in a rules file); it gets `rule: admin`, lasts
   at most 30 days, and replaces the operator's last override of the same action and scope. At most 1000 operator

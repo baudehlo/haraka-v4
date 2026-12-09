@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import diagnostics_channel from 'node:diagnostics_channel'
 import { describe, it } from 'node:test'
+import { eventMessageId } from '../src/events.ts'
 import type { AccountId, QueueId } from '@haraka/core'
 import { StoreError, type StoreService } from '@haraka/store'
 import {
@@ -13,7 +14,18 @@ import {
   type SieveRunner,
 } from '../src/index.ts'
 import { type DirectoryFixture, memoryDirectory, quota } from './support/directory.ts'
-import { bodyOf, counts, logger, MESSAGE, makeItem, memoryStore, NO_JUNK, stored } from './support/harness.ts'
+import {
+  bodyOf,
+  counts,
+  eventSummary,
+  localEvents,
+  logger,
+  MESSAGE,
+  makeItem,
+  memoryStore,
+  NO_JUNK,
+  stored,
+} from './support/harness.ts'
 
 const DOMAINS: DirectoryFixture['domains'] = [
   { name: 'example.com' },
@@ -109,6 +121,48 @@ describe('createDeliverService: resolve', () => {
         ['alice@example.com', 'stored'],
         ['dave@example.com', 'rejected'],
       ],
+    )
+  })
+
+  it('publishes one delivered event for the stored, forwarded and discarded copies, none for refusals', async () => {
+    const got = localEvents()
+    try {
+      const s = setup()
+      await deliver(s, ['alice@example.com', 'fwd@example.com', 'dave@example.com'])
+      const discard: SieveRunner = {
+        script: async () => ({ id: 'main', source: 'discard;' }),
+        run: async () => [{ action: 'discard' }],
+      }
+      await deliver(setup({ sieve: discard }), ['bob@example.com'])
+      await deliver(s, ['dave@example.com'])
+      const alice = got[0]?.recipients[0]?.account
+      assert.deepEqual(got.map(eventSummary), [
+        [
+          'delivered',
+          1,
+          [
+            ['alice@example.com', 250, alice, 'INBOX'],
+            ['fwd@example.com', 250, null, null],
+          ],
+        ],
+        ['delivered', 1, [['bob@example.com', 250, null, null]]],
+      ])
+      assert.deepEqual(
+        got.flatMap((m) => m.recipients.map((r) => r.reply.lines[0])),
+        ['Delivered to the mail store', 'Forwarded', 'Discarded'],
+      )
+      assert.equal(got[0]?.messageId, '<m1@example.net>')
+    } finally {
+      got.stop()
+    }
+  })
+
+  it('an unreadable body costs the event its Message-ID', async () => {
+    assert.equal(
+      await eventMessageId(async () => {
+        throw new Error('gone')
+      }),
+      null,
     )
   })
 

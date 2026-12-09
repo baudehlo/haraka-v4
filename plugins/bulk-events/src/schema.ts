@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { DeliveryEvent, DeliveryEventType, Reply } from '@haraka/core'
 import type { DsnChannels, OutboundChannels, RecipientsEnded } from '@haraka/outbound'
-import { campaignOf, poolOf, type QueueChannels, type QueueItem } from '@haraka/queue'
+import { campaignOf, type LocalRecipientsEnded, poolOf, type QueueChannels, type QueueItem } from '@haraka/queue'
 import type { FblChannels } from '@haraka/suppression'
 
 /**
@@ -56,14 +56,10 @@ const destination = (item: QueueItem, mx: string | null, ip: string | null, site
   site,
 })
 
-/**
- * `haraka:queue:queued` as events, one per recipient. Items for the delivery step (class `local`) are left out: their
- * outcomes are not exported, so neither is their arrival.
- */
+/** `haraka:queue:queued` as events, one per recipient. */
 export function queuedEvents(m: QueueChannels['haraka:queue:queued'], now: number): DeliveryEvent[] {
   const out: DeliveryEvent[] = []
   for (const item of m.items) {
-    if (item.destination.class === 'local') continue
     for (const r of item.rcpts) {
       const recipient = r.address.address
       out.push({
@@ -101,6 +97,29 @@ export function endedEvents(
     reply: replyOf(r.reply),
     ...(m.nextAttemptAt === undefined ? {} : { nextAttempt: iso(m.nextAttemptAt) }),
     ...(r.category && { category: r.category }),
+  }))
+}
+
+/** `haraka:delivery:local` as events, one per recipient: the outcomes of the delivery step (store, LMTP-in). */
+export function localEvents(m: LocalRecipientsEnded, now: number): DeliveryEvent[] {
+  return m.recipients.map((r) => ({
+    ...base(m.item, m.messageId, now),
+    id: eventId(m.type, m.item.id, m.attempt, r.address),
+    type: m.type,
+    recipient: r.address,
+    attempt: m.attempt,
+    // an LMTP-in item's domain is `lmtp`, and a direct delivery's the first recipient's: the recipient's own is the one
+    destination: {
+      domain: r.address.slice(r.address.lastIndexOf('@') + 1),
+      class: 'local',
+      mx: null,
+      ip: null,
+      site: null,
+    },
+    source: null,
+    reply: replyOf(r.reply),
+    ...(m.nextAttemptAt === undefined ? {} : { nextAttempt: iso(m.nextAttemptAt) }),
+    local: { account: r.account, mailbox: r.mailbox },
   }))
 }
 

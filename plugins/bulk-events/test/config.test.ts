@@ -24,6 +24,7 @@ describe('bulk-events.ini', () => {
       [100, 500, 1000, 1000, 300_000],
     )
     assert.equal(exporterSettings((await load({ main: { fsync: false } })).cfg, null, 0).fsyncMs, 0)
+    assert.deepEqual([cfg.webhook.gzip, cfg.s3.gzip, cfg.file.gzip], [false, true, false])
   })
 
   it('builds the webhook, S3, file and module sinks, in that order', async () => {

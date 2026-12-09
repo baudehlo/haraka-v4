@@ -3,7 +3,7 @@ import os from 'node:os'
 import type { AccountId, Cancellable, Decision, HookKernel, Logger, PrincipalId, QueueId, Reply } from '@haraka/core'
 import type { DirectoryBackend } from '@haraka/auth'
 import type { MessageIndex } from '@haraka/message-index'
-import type { QueueItem } from '@haraka/queue'
+import type { LocalRecipientEnd, QueueItem } from '@haraka/queue'
 import {
   type AccountStore,
   type BlobWriteResult,
@@ -17,6 +17,7 @@ import {
   type StoreService,
 } from '@haraka/store'
 import { junkReason } from './classify.ts'
+import { eventMessageId, localSubscribed, publishLocal } from './events.ts'
 import { deliveryLogContext } from '@haraka/queue'
 import type {
   DeliverHooks,
@@ -174,6 +175,9 @@ const exceeds = (quota: Quota, usage: { storage: number; messages: number }, siz
 const hasQuota = (quota: Quota) => !!quota && (quota.storage !== null || quota.messages !== null)
 
 const MAILBOX_FULL = reply(552, '5.2.2', 'Mailbox full')
+const STORED = reply(250, '2.0.0', 'Delivered to the mail store')
+const FORWARDED = reply(250, '2.0.0', 'Forwarded')
+const DISCARDED = reply(250, '2.0.0', 'Discarded')
 
 /** The hooks whose context carries `LocalDelivery.index`. */
 const INDEX_READERS = ['deliver_resolve', 'deliver_sieve', 'deliver_classify', 'deliver_encrypt', 'delivered_local']
@@ -441,6 +445,25 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
         durationMs: now() - startedAt,
         queuedMs: now() - item.queuedAt,
       })
+    // a stored, forwarded or discarded copy is final on every path (queue, direct_local, LMTP-in), so its event goes
+    // from here; what a failure means depends on the path, so the queue worker and LMTP-in publish those
+    if (localSubscribed()) {
+      const recipients = [...outcomes].flatMap(([address, o]): LocalRecipientEnd[] => {
+        if (o.outcome === 'stored')
+          return [{ address, reply: STORED, account: o.account as string, mailbox: o.mailbox.name }]
+        if (o.outcome === 'forwarded') return [{ address, reply: FORWARDED, account: null, mailbox: null }]
+        if (o.outcome === 'discarded') return [{ address, reply: DISCARDED, account: null, mailbox: null }]
+        return []
+      })
+      if (recipients.length > 0)
+        publishLocal({
+          type: 'delivered',
+          item,
+          attempt: item.attempts + 1,
+          messageId: await eventMessageId(() => message.open()),
+          recipients,
+        })
+    }
     return outcomes
 
     async function deliverAccount(delivery: LocalDelivery, alog: Logger): Promise<RecipientOutcome> {

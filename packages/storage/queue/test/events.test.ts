@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import diagnostics_channel from 'node:diagnostics_channel'
 import { test } from 'node:test'
-import { messageIdOf, type QueueChannels, type QueueItem, queuedEvents } from '../src/index.ts'
+import { messageIdOf, type QueueChannels, type QueueItem, queuedEvents, readMessageId } from '../src/index.ts'
 
 const stream = (...chunks: string[]) =>
   new ReadableStream<Uint8Array>({
@@ -23,6 +23,15 @@ test('messageIdOf: the unfolded field, case-insensitive, cut to one line; null w
   assert.equal(messageIdOf('Message-ID:   '), null)
   assert.equal(messageIdOf('X-Message-ID: <a@b>'), null)
   assert.equal(messageIdOf(`Message-ID: <${'x'.repeat(2000)}>`)?.length, 998)
+})
+
+test('readMessageId: the header block across chunks, without a body, and not past the cap', async () => {
+  assert.equal(await readMessageId(stream('Message-ID: <a@b>\r', '\n\r', '\nMessage-ID: <body@b>\r\n')), '<a@b>')
+  assert.equal(await readMessageId(stream('Subject: x\r\nMessage-ID: <h@b>')), '<h@b>')
+  assert.equal(
+    await readMessageId(stream(`X-Long: ${'y'.repeat(70 * 1024)}\r\n`, 'Message-ID: <late@b>\r\n\r\n')),
+    null,
+  )
 })
 
 test('queuedEvents: without a subscriber the body is the request stream and publish is a no-op', () => {

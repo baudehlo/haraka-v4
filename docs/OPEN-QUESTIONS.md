@@ -108,17 +108,6 @@ hook for unlaned mail, but its `get_mx` would no longer route relayed mail from 
 - Options: keep v3's (no lane); own the lane with `check_recipient` and accept the `get_mx` change; wait for v3.
 - Decides: Matt Simerson (v3 first), then Matt.
 
-### Warm-up counts across workers and hosts
-
-A source's warm-up caps (`per_hour`, `per_day`) are counted by each delivering process: under `smtp.ini nodes = N`
-a source can send up to N times its cap, while connection and rate limits are split 1/N. The cluster shaping backends
-share only automation overrides. Should warm-up counts be split per worker, shared through the shaping backend, or
-stay per process (a source's IP usually belongs to one host)?
-
-- Options: divide the caps by the worker count, as the rate limits are; count sends in the supervisor (or the cluster
-  store); keep per process and document it.
-- Decides: Matt.
-
 ## Testing
 
 ### Multi-host cluster test
