@@ -53,7 +53,7 @@
     "@haraka/store-postgres": "*",
     "@haraka/store-sqlite": "*",
     "@haraka/webmail": "*",
-    "haraka": "*"
+    "haraka": "4.0.0-dev.0"
   },
   "devDependencies": {
     "@haraka/ban": "*",

@@ -5,9 +5,23 @@ and an admin UI at `/admin`.
 
 ## Install
 
+### From npm
+
+Node 24.22 or later.
+
+```sh
+npm i -g haraka-suite
+haraka-suite quickstart example.com --dir /srv/haraka
+haraka-suite -c /srv/haraka
+```
+
+`haraka-suite` is the whole server: every `npx haraka …` command in this guide is `haraka-suite …` here. `npm i -g
+haraka` installs the mail server alone (SMTP in and out, the v3 plugins) as the `haraka` command; with haraka-suite
+also installed globally, `haraka` runs the whole server too. In a project, `npm i haraka-suite` gives `npx haraka`.
+
 ### Quickstart
 
-Node 24.22 or later. From a checkout:
+From a checkout:
 
 ```sh
 npm ci

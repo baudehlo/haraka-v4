@@ -7,16 +7,6 @@ one is settled, delete its entry and put the reason in a code comment or README 
 
 ## Release and repository
 
-### Global install of the full suite
-
-`npm i -g haraka haraka-suite` installs both commands. `haraka-suite` declares only the `haraka-suite` bin, because a
-second `haraka` bin fails `npm i -g` with EEXIST next to an installed `haraka`. Is a two-package global install
-acceptable?
-
-- Options: keep it and document it; give the suite a `haraka` bin and drop `haraka`'s (the MTA-only install loses its
-  command); one meta package that depends on both.
-- Decides: Matt, with Matt Simerson.
-
 ### npm: publish rights, names and `latest`
 
 v4 needs publish rights on `haraka` and the `@haraka` org, agreement on the new `@haraka/*` names (`@haraka/sasl` is

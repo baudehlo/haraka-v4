@@ -113,6 +113,14 @@ describe('the haraka / haraka-suite split', () => {
     assert.deepEqual(unplaced, [])
   })
 
+  it('haraka-suite depends on haraka at its own exact version (lockstep releases)', () => {
+    const [haraka, suite] = ['haraka', 'haraka-suite'].map((name) =>
+      JSON.parse(fs.readFileSync(path.join(pkgs.get(name)?.dir as string, 'package.json'), 'utf8')),
+    )
+    assert.equal(suite.version, haraka.version)
+    assert.equal(suite.dependencies.haraka, haraka.version)
+  })
+
   it("haraka's packages import only what they declare, type-only imports included", () => {
     const undeclared: string[] = []
     for (const name of mta) {

@@ -16,14 +16,24 @@ The native mail-authentication checks are opt-in: they run only when `config/plu
 `dmarc`, their code loads only then, and they skip relaying and authenticated sessions by default. An installed
 `haraka-plugin-<name>` takes precedence over the built-in of that name.
 
-`haraka-suite` starts at 4.0.0 and is released in lockstep with `haraka`, pinning its exact version. It extends
-`haraka` through an extension seam; `haraka` imports nothing from the suite, and
-`test/package-split.test.ts` fails if a suite package becomes reachable from it. Only `haraka` declares the
-`haraka` bin, and it hands over to haraka-suite's CLI when that is installed: `npx haraka` runs the suite's commands
-(`auth`, `quickstart`, `store verify`, …) in a suite install and the MTA's otherwise. `haraka-suite` declares the bin
-`haraka-suite` (`npx haraka-suite quickstart <domain>` needs no install); globally, `npm i -g haraka haraka-suite`
-gives both commands. A `haraka` bin in both packages fails `npm i -g haraka-suite` next to an installed `haraka`
-(EEXIST), checked with packed packages of this layout.
+`haraka-suite` starts at 4.0.0 and is released in lockstep with `haraka`, pinning its exact version
+(`test/package-split.test.ts` checks both). It extends `haraka` through an extension seam; `haraka` imports nothing
+from the suite, and the same test fails if a suite package becomes reachable from it.
+
+Commands, as `test/npm-install.test.ts` installs the packed tarballs:
+
+- `npm i -g haraka`: the `haraka` command, the MTA. A suite command (`auth`, `quickstart`, `store`, …) exits 2 with
+  `install haraka-suite and run the haraka command`.
+- `npm i -g haraka-suite`: the `haraka-suite` command, the whole server. Its `haraka` dependency is nested in it, and
+  npm links no bin of a dependency in a global install.
+- Both, in either order: `haraka` runs the suite too, because its bin hands over to a `haraka-suite` that Node resolves
+  from it, here the global one beside it. Removing haraka-suite makes it the MTA again.
+- In a project, `npm i haraka-suite` hoists `haraka`; `npx haraka` and `npx haraka-suite` both run the suite.
+  `npx haraka-suite quickstart <domain>` needs no install.
+
+Only `haraka` declares the `haraka` bin. A `haraka` bin in haraka-suite too fails `npm i -g haraka-suite` next to an
+installed `haraka` with EEXIST and changes nothing; with `--force` it installs, but a later `npm rm -g haraka` deletes
+the link both packages declared.
 
 ## Libraries
 
@@ -59,8 +69,10 @@ their names. None of the new names is taken on npm.
   commands live in `haraka-suite` (`packages/kernel/suite`), which registers them.
 - [x] Check v3 parity for internal servers: the native `spf` skips private client IPs, as v3 did; DMARC then judges
   their mail on DKIM alone.
-- [ ] Smoke-test the packed tarballs (built `dist/`): `haraka` alone with a v3 config dir, `haraka-suite` through
-  quickstart, and `npx haraka` / `npx haraka-suite` in both.
-- [ ] Package metadata (`files`, `repository`, `engines`, READMEs) and a release-ready CHANGELOG.
+- [x] Install the packed tarballs (built `dist/`) globally and in a project, and run `haraka` / `haraka-suite`
+  through quickstart (`test/npm-install.test.ts`).
+- [ ] Smoke-test the packed `haraka` with a v3 config dir and an npm plugin.
+- [ ] Package metadata (`files`, `repository`, `engines`, READMEs) and a release-ready CHANGELOG. The packed webmail
+  and admin UI lack their built apps (`ui-dist/`), so they answer 503.
 
 Related: [bulk outbound plan](bulk-outbound.md), [routing lanes](../reference/routing-lanes.md).
