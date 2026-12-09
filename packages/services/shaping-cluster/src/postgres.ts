@@ -129,7 +129,11 @@ class PostgresShapingStore implements ShapingStore {
       ])
       await client.query('DELETE FROM hits WHERE key = $1 AND at <= $2', [key, now - e.windowMs])
       await client.query('INSERT INTO hits (key, at) VALUES ($1, $2)', [key, now])
-      const { rows } = await client.query<{ n: number }>('SELECT count(*) AS n FROM hits WHERE key = $1', [key])
+      // a report delayed past a later one (load, another host) must not count that later match as inside its window
+      const { rows } = await client.query<{ n: number }>('SELECT count(*) AS n FROM hits WHERE key = $1 AND at <= $2', [
+        key,
+        now,
+      ])
       if (Number(rows[0]?.n) >= e.threshold) {
         await client.query('DELETE FROM hits WHERE key = $1', [key])
         // the row lock serialises two hosts firing the same rule: the second sees the first's override
