@@ -72,6 +72,13 @@ export function stringField(body: Record<string, unknown>, name: string, require
   return v
 }
 
+/** An optional JSON boolean; absent is false. */
+export function booleanField(body: Record<string, unknown>, name: string): boolean {
+  const v = body[name] ?? false
+  if (typeof v !== 'boolean') throw new HttpError(400, 'invalid-request', `${name} must be a boolean`)
+  return v
+}
+
 export function cookies(request: Request): Map<string, string> {
   const out = new Map<string, string>()
   for (const part of (request.headers.get('cookie') ?? '').split(';')) {

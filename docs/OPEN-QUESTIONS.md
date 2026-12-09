@@ -5,16 +5,6 @@ one is settled, delete its entry and put the reason in a code comment or README 
 
 "Matt" is the v4 owner; "Matt Simerson" maintains the haraka org on GitHub and npm.
 
-## Behaviour to confirm
-
-### Password change keeps app passwords
-
-A password change ends web sessions, OAuth grants and protocol logins, but keeps app passwords: they are listed
-credentials the user revokes one by one, or all with "sign out everywhere".
-
-- Options: keep; also revoke app passwords; ask the user on the password form.
-- Decides: Matt.
-
 ## Deferred
 
 Parked by Matt; not needed for 4.0.

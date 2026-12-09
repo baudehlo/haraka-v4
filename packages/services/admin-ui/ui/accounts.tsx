@@ -13,7 +13,7 @@ import { formatTime } from '../src/format.ts'
 import { formatRoute } from '../src/routes.ts'
 import { addressList, emailAddress, formatBytes, passwordProblem, quotaFrom } from '../src/validate.ts'
 import { ConnectedApps } from './connected.tsx'
-import { formValues, useAction, useApp, useLoad } from './hooks.ts'
+import { formValues, type Loaded, useAction, useApp, useLoad } from './hooks.ts'
 import { AccountSharingCard } from './sharing.tsx'
 import {
   Badge,
@@ -364,16 +364,7 @@ export function AccountDetail({ id }: { id: string }): JSX.Element {
         </form>
       </Card>
       {principal.account !== null ? <AccountSharingCard owner={principal} /> : null}
-      {principal.kind === 'shared' ? null : (
-        <>
-          <SetPassword principal={principal} />
-          <AppPasswords
-            list={() => session.directory.credentials(principal.id)}
-            create={(label, scopes) => session.directory.createAppPassword(principal.id, { label, scopes })}
-            revoke={(c) => session.directory.revokeCredential(principal.id, c)}
-          />
-        </>
-      )}
+      {principal.kind === 'shared' ? null : <AccountCredentials principal={principal} />}
       {access.operator ? (
         <ConnectedApps
           list={() => session.directory.grants(principal.id)}
@@ -412,7 +403,28 @@ export function AccountDetail({ id }: { id: string }): JSX.Element {
   )
 }
 
-function SetPassword({ principal }: { principal: Principal }): JSX.Element {
+function AccountCredentials({ principal }: { principal: Principal }): JSX.Element {
+  const { session } = useApp()
+  const creds = useLoad(() => session.directory.credentials(principal.id), [principal.id])
+  return (
+    <>
+      <SetPassword principal={principal} creds={creds} />
+      <AppPasswords
+        creds={creds}
+        create={(label, scopes) => session.directory.createAppPassword(principal.id, { label, scopes })}
+        revoke={(c) => session.directory.revokeCredential(principal.id, c)}
+      />
+    </>
+  )
+}
+
+function SetPassword({
+  principal,
+  creds,
+}: {
+  principal: Principal
+  creds: Loaded<readonly Credential[]>
+}): JSX.Element {
   const { session, notify } = useApp()
   const action = useAction()
   const [problem, setProblem] = useState<string | null>(null)
@@ -422,10 +434,14 @@ function SetPassword({ principal }: { principal: Principal }): JSX.Element {
     const p = passwordProblem(f.password ?? '', f.confirm ?? '')
     setProblem(p)
     if (p) return
+    const revokeAppPasswords = f.revokeAppPasswords === 'on'
     void action.run(async () => {
-      await session.directory.setPassword(principal.id, f.password ?? '')
+      await session.directory.setPassword(principal.id, f.password ?? '', { revokeAppPasswords })
       form.reset()
-      notify(`Password set for ${principal.name}; its sessions were signed out`)
+      notify(
+        `Password set for ${principal.name}; its sessions${revokeAppPasswords ? ' and app passwords' : ''} were signed out`,
+      )
+      if (revokeAppPasswords) creds.reload()
     })
   }
   return (
@@ -439,6 +455,7 @@ function SetPassword({ principal }: { principal: Principal }): JSX.Element {
           Repeat new password
           <input name="confirm" type="password" autocomplete="new-password" required />
         </label>
+        <RevokeAppPasswords creds={creds} />
         <ErrorText error={problem ?? action.error} />
         <button type="submit" disabled={action.busy}>
           Set password
@@ -448,18 +465,33 @@ function SetPassword({ principal }: { principal: Principal }): JSX.Element {
   )
 }
 
-/** App passwords for mail clients that cannot do the web sign-in; the secret is shown once. */
+/** The password forms' choice to also revoke every app password; unchecked, mail apps stay signed in. */
+export function RevokeAppPasswords({ creds }: { creds: Loaded<readonly Credential[]> }): JSX.Element {
+  const count = creds.data?.filter((c) => c.kind === 'app-password').length
+  return (
+    <label class="check">
+      <input type="checkbox" name="revokeAppPasswords" /> Also revoke app passwords (sign out mail apps)
+      {count === undefined ? null : (
+        <span class="muted">{count === 1 ? '1 app password' : `${count} app passwords`}</span>
+      )}
+    </label>
+  )
+}
+
+/**
+ * App passwords for mail clients that cannot do the web sign-in; the secret is shown once. `creds` is shared with the
+ * password form, which shows the count and reloads it after revoking them.
+ */
 export function AppPasswords({
-  list,
+  creds,
   create,
   revoke,
 }: {
-  list: () => Promise<readonly Credential[]>
+  creds: Loaded<readonly Credential[]>
   create: (label: string, scopes: string[]) => Promise<CreatedAppPassword>
   revoke: (id: string) => Promise<void>
 }): JSX.Element {
   const { notify } = useApp()
-  const creds = useLoad(list, [])
   const action = useAction()
   const [created, setCreated] = useState<CreatedAppPassword | null>(null)
   const submit = (e: Event) => {

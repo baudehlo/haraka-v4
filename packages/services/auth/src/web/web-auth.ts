@@ -9,6 +9,7 @@ import type { AuthResult, SaslContext } from '@haraka/sasl'
 import { newTotpSecret, totpUri, verifyTotp } from '../totp.ts'
 import { type Expected, verifyAssertion, verifyRegistration, WebAuthnError } from '../webauthn.ts'
 import {
+  booleanField,
   type ClientInfo,
   cookies,
   HttpError,
@@ -473,6 +474,7 @@ export class WebAuth {
     const body = await readBody(request)
     const current = stringField(body, 'current', true)
     const next = stringField(body, 'new', true)
+    const revokeAppPasswords = booleanField(body, 'revokeAppPasswords')
     if ([...next].length < this.#minPassword) {
       throw new HttpError(400, 'weak-password', `at least ${this.#minPassword} characters`)
     }
@@ -488,7 +490,7 @@ export class WebAuth {
     )
     if (!check.ok) return statusOf(check)
     await admin.setPassword(auth.principal.id, next, signal)
-    await this.#credentials.changed(auth.principal.id, 'password', { keep: auth.token, signal })
+    await this.#credentials.changed(auth.principal.id, 'password', { keep: auth.token, revokeAppPasswords, signal })
     return this.#afterChange(auth, signal)
   }
 

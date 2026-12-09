@@ -11,7 +11,7 @@ import { SessionStore } from './web/sessions.ts'
 
 export const AUTH_USAGE = `usage: haraka auth -c <dir> <command>
   user add <login> [--email <addr>]... [--password-stdin] [--display-name <n>] [--tenant <t>] [--operator|--tenant-admin]
-  user passwd <login> --password-stdin
+  user passwd <login> --password-stdin [--revoke-app-passwords]
   user role <login> (--add <role>)... (--remove <role>)...   roles: operator, tenant-admin
   user enable|disable|del <login>
   user sign-out-everywhere <login>
@@ -64,6 +64,7 @@ export async function runAuthCli(argv: readonly string[], io: AuthCliIo = defaul
       email: { type: 'string', multiple: true, default: [] },
       scope: { type: 'string', multiple: true, default: [] },
       'password-stdin': { type: 'boolean', default: false },
+      'revoke-app-passwords': { type: 'boolean', default: false },
       'display-name': { type: 'string' },
       tenant: { type: 'string' },
       'alias-of': { type: 'string' },
@@ -97,10 +98,10 @@ export async function runAuthCli(argv: readonly string[], io: AuthCliIo = defaul
     try {
       const sessions = new SessionStore({ kv: store.kv, idleMs: cfg.web.idle, absoluteMs: cfg.web.absolute })
       const credentials = new Credentials({ sessions, directory, log })
-      const changed = async (principal: PrincipalId, change: CredentialChange) => {
+      const changed = async (principal: PrincipalId, change: CredentialChange, revokeAppPasswords = false) => {
         if (cfg.kv.backend === 'memory')
           io.err('auth.ini [kv] backend = memory: a running server keeps its sessions until it restarts\n')
-        await credentials.changed(principal, change)
+        await credentials.changed(principal, change, { revokeAppPasswords })
       }
       await command(directory, positionals, values, io, changed)
     } finally {
@@ -120,6 +121,7 @@ type Values = {
   email: string[]
   scope: string[]
   'password-stdin': boolean
+  'revoke-app-passwords': boolean
   'display-name'?: string | undefined
   tenant?: string | undefined
   'alias-of'?: string | undefined
@@ -184,7 +186,7 @@ async function command(
   args: readonly string[],
   v: Values,
   io: AuthCliIo,
-  changed: (principal: PrincipalId, change: CredentialChange) => Promise<void>,
+  changed: (principal: PrincipalId, change: CredentialChange, revokeAppPasswords?: boolean) => Promise<void>,
 ): Promise<void> {
   const admin = directory.admin
   const writable = (): DirectoryAdmin => {
@@ -228,8 +230,8 @@ async function command(
     case 'user passwd': {
       const p = await principal(arg as string)
       await writable().setPassword(p.id, await password())
-      await changed(p.id, 'password')
-      return io.out(`password set for ${p.name}\n`)
+      await changed(p.id, 'password', v['revoke-app-passwords'])
+      return io.out(`password set for ${p.name}${v['revoke-app-passwords'] ? '; app passwords revoked' : ''}\n`)
     }
     case 'user role': {
       const { add, remove } = roleArgs(v.add, v.remove)

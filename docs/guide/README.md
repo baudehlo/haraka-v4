@@ -292,7 +292,8 @@ if it sends RFC 7239 `Forwarded`); otherwise bans and rate limits see every visi
 
 "Sign out everywhere" ends every web session, OAuth grant and app password of an account: in webmail Settings, in the
 admin UI (My account, or an account's page for operators), or `haraka auth -c <dir> user sign-out-everywhere <login>`.
-A password change does the same except for the current session and app passwords.
+A password change does the same except for the current session and app passwords; its form has an unchecked "Also
+revoke app passwords (sign out mail apps)" box (`user passwd --revoke-app-passwords` on the CLI).
 
 ## Durability (fsync)
 

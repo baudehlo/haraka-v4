@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { totpNow } from '../test/support/totp.ts'
-import { newUser, signIn, watchErrors, withFrozenClock } from './support.ts'
+import { newUser, operatorApi, signIn, watchErrors, withFrozenClock } from './support.ts'
 
 test('self-service: app password, TOTP enrol and disable, password change', async ({ page }) => {
   const errors = watchErrors(page)
@@ -59,5 +59,48 @@ test('self-service: app password, TOTP enrol and disable, password change', asyn
   await expect(apps.locator('[data-secret]')).toBeVisible()
   await page.getByRole('button', { name: 'Sign out', exact: true }).click()
   await signIn(page, user.name, 'changed-password')
+  expect(errors).toEqual([])
+})
+
+test('password change: app passwords stay unless the box is checked', async ({ page }) => {
+  const errors = watchErrors(page)
+  const user = await newUser('revoke')
+  const { directory } = await operatorApi()
+  const appPasswords = async () => (await directory.credentials(user.id)).filter((c) => c.kind === 'app-password')
+  await signIn(page, user.name, user.password)
+  const apps = page.getByRole('region', { name: 'App passwords' })
+  const create = async (label: string) => {
+    await apps.getByLabel('Label').fill(label)
+    await apps.getByRole('button', { name: 'Create app password' }).click()
+    await apps.getByRole('button', { name: 'Done' }).click()
+  }
+  const pw = page.getByRole('region', { name: 'Change password' })
+  const revoke = pw.getByRole('checkbox', { name: 'Also revoke app passwords (sign out mail apps)' })
+  const change = async (from: string, to: string) => {
+    await pw.getByLabel('Current password').fill(from)
+    await pw.getByLabel('New password', { exact: true }).fill(to)
+    await pw.getByLabel('Repeat new password').fill(to)
+    await pw.getByRole('button', { name: 'Change password' }).click()
+  }
+
+  await create('iPhone')
+  await expect(revoke).not.toBeChecked()
+  await expect(pw).toContainText('1 app password')
+  await change(user.password, 'changed-password-1')
+  await expect(page.getByRole('status').filter({ hasText: 'Password changed' })).toBeVisible()
+  await expect(apps.getByRole('row').filter({ hasText: 'iPhone' })).toBeVisible()
+  expect(await appPasswords()).toHaveLength(1)
+
+  await create('iPad')
+  await expect(pw).toContainText('2 app passwords')
+  await revoke.check()
+  await change('changed-password-1', 'changed-password-2')
+  await expect(
+    page.getByRole('status').filter({ hasText: 'app passwords of this account were signed out' }),
+  ).toBeVisible()
+  await expect(apps.getByText('No app passwords.')).toBeVisible()
+  await expect(pw).toContainText('0 app passwords')
+  await expect(revoke).not.toBeChecked()
+  expect(await appPasswords()).toEqual([])
   expect(errors).toEqual([])
 })

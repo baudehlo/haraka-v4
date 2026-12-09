@@ -25,7 +25,7 @@ async function world() {
   const f = await fixture()
   const kv = new SqlKeyValueStore(f.db)
   const sessions = new SessionStore({ kv, idleMs: 3_600_000, absoluteMs: 86_400_000, now: () => now })
-  const { auth } = authenticator(f.dir, {
+  const { auth, records } = authenticator(f.dir, {
     tokens: [sessions.verifier()],
     generation: (p, s) => sessions.generation(p, s),
   })
@@ -59,6 +59,7 @@ async function world() {
     f,
     web,
     sessions,
+    records,
     alice: f.alice.id,
     app,
     /** A bearer session from /auth/token (the TOTP code when enrolled, a fresh step each time). */
@@ -235,6 +236,66 @@ describe('an administrator or operator change', () => {
     assert.equal(await w.alive(other), false)
     await w.f.close()
   })
+})
+
+describe('a password change with revokeAppPasswords', () => {
+  const rows: [string, (w: World, self: string, revoke?: unknown) => Promise<Response>][] = [
+    [
+      'POST /auth/password',
+      (w, self, revoke) =>
+        w.auth(self, 'POST', '/password', { current: 'pencil', new: 'new-pencil-1', revokeAppPasswords: revoke }),
+    ],
+    [
+      'PUT directory/principals/:id/password',
+      async (w, _self, revoke) =>
+        w.api(await w.rootToken(), 'PUT', `directory/principals/${w.alice}/password`, {
+          password: 'new-pencil-1',
+          revokeAppPasswords: revoke,
+        }),
+    ],
+  ]
+  for (const [site, change] of rows) {
+    test(`${site} also revokes every app password and ends what they opened`, async () => {
+      const w = await world()
+      const s = await before(w)
+      const res = await change(w, s.self, true)
+      assert.ok(res.status < 300, `${site}: ${res.status}`)
+      assert.equal(await w.alive(s.fromApp), false, 'a token made from an app password')
+      assert.equal(await w.holds(s.imapApp), false, 'an IMAP login with an app password')
+      assert.equal(await w.basic('alice', w.app.secret), false, 'the app password')
+      assert.deepEqual(
+        (await w.f.dir.credentials(w.alice)).filter((c) => c.kind === 'app-password'),
+        [],
+      )
+      assert.equal(await w.alive(s.self), site.startsWith('POST /auth'), 'the session that made the change')
+      assert.equal(await w.basic('alice', 'new-pencil-1'), true, 'the new password')
+      assert.ok(
+        w.records.some((r) => /change=password app-passwords=revoked/.test(r.msg)),
+        'the audit line records the choice',
+      )
+      await w.f.close()
+    })
+
+    test(`${site} keeps app passwords by default and says so`, async () => {
+      const w = await world()
+      const s = await before(w)
+      assert.ok((await change(w, s.self)).status < 300)
+      assert.equal(await w.basic('alice', w.app.secret), true)
+      assert.equal(await w.holds(s.imapApp), true)
+      assert.ok(w.records.some((r) => /change=password app-passwords=kept/.test(r.msg)))
+      await w.f.close()
+    })
+
+    test(`${site} refuses a revokeAppPasswords that is not a boolean`, async () => {
+      const w = await world()
+      const s = await before(w)
+      const res = await change(w, s.self, 'yes')
+      assert.equal(res.status, 400)
+      assert.equal(await w.basic('alice', 'pencil'), true, 'the password is unchanged')
+      assert.equal(await w.basic('alice', w.app.secret), true)
+      await w.f.close()
+    })
+  }
 })
 
 describe('revoking one app password', () => {

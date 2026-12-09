@@ -45,15 +45,27 @@ test('create an account with a quota, then alias, group, disable, password and a
   await page.getByRole('button', { name: 'Enable account' }).click()
   await expect(page.getByRole('button', { name: 'Disable account' })).toBeVisible()
 
-  // set password
+  // set password; the second reset also revokes the app passwords
   const pw = page.getByRole('region', { name: 'Set password' })
+  const apps = page.getByRole('region', { name: 'App passwords' })
+  const revoke = pw.getByRole('checkbox', { name: 'Also revoke app passwords (sign out mail apps)' })
   await pw.getByLabel('New password', { exact: true }).fill('carol-new-password')
   await pw.getByLabel('Repeat new password').fill('carol-new-password')
   await pw.getByRole('button', { name: 'Set password' }).click()
   await expect(page.getByRole('status').filter({ hasText: 'Password set' })).toBeVisible()
+  await apps.getByLabel('Label').fill('Carol iPhone')
+  await apps.getByRole('button', { name: 'Create app password' }).click()
+  await apps.getByRole('button', { name: 'Done' }).click()
+  await expect(pw).toContainText('1 app password')
+  await expect(revoke).not.toBeChecked()
+  await revoke.check()
+  await pw.getByLabel('New password', { exact: true }).fill('carol-newer-password')
+  await pw.getByLabel('Repeat new password').fill('carol-newer-password')
+  await pw.getByRole('button', { name: 'Set password' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'sessions and app passwords were signed out' })).toBeVisible()
+  await expect(apps.getByText('No app passwords.')).toBeVisible()
 
   // app password for the account
-  const apps = page.getByRole('region', { name: 'App passwords' })
   await apps.getByLabel('Label').fill('Carol phone')
   await apps.getByLabel('IMAP').check()
   await apps.getByRole('button', { name: 'Create app password' }).click()

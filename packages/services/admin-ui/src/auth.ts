@@ -18,6 +18,11 @@ export interface LoginInput {
   readonly totp?: string
 }
 
+export interface PasswordChangeOptions {
+  /** Also revoke every app password, which ends the mail apps signed in with them. */
+  readonly revokeAppPasswords?: boolean
+}
+
 export interface TotpEnrolment {
   /** Base32 (RFC 4648), for typing into an authenticator. */
   readonly secret: string
@@ -95,8 +100,9 @@ export class AuthClient {
   }
 
   /** Every other session of the account ends; this one continues. */
-  async changePassword(current: string, next: string): Promise<void> {
-    this.#session = (await (await this.#call('/password', 'POST', { current, new: next })).json()) as AuthSession
+  async changePassword(current: string, next: string, options: PasswordChangeOptions = {}): Promise<void> {
+    const body = { current, new: next, revokeAppPasswords: options.revokeAppPasswords ?? false }
+    this.#session = (await (await this.#call('/password', 'POST', body)).json()) as AuthSession
   }
 
   /** Ends every session of the account (this one too), its OAuth grants and app passwords. */

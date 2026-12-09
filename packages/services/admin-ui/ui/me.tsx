@@ -4,15 +4,17 @@ import type { TotpEnrolment } from '../src/auth.ts'
 import { qrPath } from '../src/qr.ts'
 import { formatTime } from '../src/format.ts'
 import { passwordProblem, totpCode } from '../src/validate.ts'
-import { AppPasswords } from './accounts.tsx'
+import type { Credential } from '../src/directory.ts'
+import { AppPasswords, RevokeAppPasswords } from './accounts.tsx'
 import { ConnectedApps } from './connected.tsx'
-import { formValues, useAction, useApp, useLoad } from './hooks.ts'
+import { formValues, type Loaded, useAction, useApp, useLoad } from './hooks.ts'
 import { createPasskey, passkeysSupported } from './passkey.ts'
 import { Badge, Card, ConfirmButton, CopyButton, EmptyState, ErrorText, Page, Table } from './widgets.tsx'
 
 export function Me(): JSX.Element {
   const { session } = useApp()
   const me = session.store.get().principal
+  const creds = useLoad(() => session.me.credentials(), [])
   return (
     <Page title="My account">
       {me ? (
@@ -39,11 +41,11 @@ export function Me(): JSX.Element {
           </dl>
         </div>
       ) : null}
-      <ChangePassword />
+      <ChangePassword creds={creds} />
       <TwoStep />
       <Passkeys />
       <AppPasswords
-        list={() => session.me.credentials()}
+        creds={creds}
         create={(label, scopes) => session.me.createAppPassword({ label, scopes })}
         revoke={(id) => session.me.revoke(id)}
       />
@@ -72,7 +74,7 @@ function SignOutEverywhere(): JSX.Element {
   )
 }
 
-function ChangePassword(): JSX.Element {
+function ChangePassword({ creds }: { creds: Loaded<readonly Credential[]> }): JSX.Element {
   const { session, notify } = useApp()
   const action = useAction()
   const [problem, setProblem] = useState<string | null>(null)
@@ -82,10 +84,16 @@ function ChangePassword(): JSX.Element {
     const p = passwordProblem(f.new ?? '', f.confirm ?? '')
     setProblem(p)
     if (p) return
+    const revokeAppPasswords = f.revokeAppPasswords === 'on'
     void action.run(async () => {
-      await session.auth.changePassword(f.current ?? '', f.new ?? '')
+      await session.auth.changePassword(f.current ?? '', f.new ?? '', { revokeAppPasswords })
       form.reset()
-      notify('Password changed. Other sessions of this account were signed out.')
+      notify(
+        revokeAppPasswords
+          ? 'Password changed. Other sessions and app passwords of this account were signed out.'
+          : 'Password changed. Other sessions of this account were signed out.',
+      )
+      if (revokeAppPasswords) creds.reload()
     })
   }
   return (
@@ -103,6 +111,7 @@ function ChangePassword(): JSX.Element {
           Repeat new password
           <input name="confirm" type="password" autocomplete="new-password" required />
         </label>
+        <RevokeAppPasswords creds={creds} />
         <ErrorText error={problem ?? action.error} />
         <button type="submit" disabled={action.busy}>
           Change password

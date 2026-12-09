@@ -40,7 +40,7 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
   tile on the dashboard. The status is read again on every navigation, after a check or publish, and every 5 minutes.
 - Directory: accounts (individual, shared, resource) with password, quota, addresses, tenant and roles at creation
   (operators may grant `operator`; tenant admins are offered `tenant-admin` only) and on the account page;
-  enable/disable, app passwords, sign out everywhere; groups and lists (LDAP groups read-only); aliases; tenants.
+  enable/disable, password reset (optionally revoking every app password), app passwords, sign out everywhere; groups and lists (LDAP groups read-only); aliases; tenants.
 - Mailing lists (operators, with the `lists` service): on a list's page, make it a mailing list; its settings (who
   may post, Reply-To, Subject prefix, size limit, owners, moderators, open or closed subscription, archive mailbox),
   subscribers with their status and bounce count, and held posts to approve or reject (`/api/v1/lists`).
@@ -68,7 +68,7 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
 - Suppression (operators, with the `suppression` service): the suppression list per tenant (empty: the server's
   own) with reason, source, added and expiry; filter by reason and text, add an address or domain, remove, import a
   CSV file and export the list (`/api/v1/suppression`).
-- Self-service: password change, sign out everywhere, app passwords (shown once), TOTP enrolment with a locally drawn QR code, passkeys,
+- Self-service: password change (optionally revoking every app password), sign out everywhere, app passwords (shown once), TOTP enrolment with a locally drawn QR code, passkeys,
   connected apps (OAuth/MCP grants) with Disconnect; operators see and revoke any account's connected apps.
 - Accessibility: labelled controls, focus management, skip link, live status region; mobile layout.
 

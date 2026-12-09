@@ -134,6 +134,16 @@ describe('open sessions end with their credentials', () => {
     assert.equal((await post('/auth/password', { current: 'alice-password-2', new: PASSWORD }, fresh)).status, 200)
   })
 
+  test('IMAP IDLE: a password change with revokeAppPasswords also ends the app password login', async () => {
+    const changer = await token()
+    const byApp = await idle(await appPassword(changer))
+    const change = { current: PASSWORD, new: 'alice-password-4', revokeAppPasswords: true }
+    assert.equal((await post('/auth/password', change, changer)).status, 200)
+    await byApp.until(/^\* BYE \[EXPIRED\]/m)
+    byApp.close()
+    assert.equal((await post('/auth/password', { current: 'alice-password-4', new: PASSWORD }, changer)).status, 200)
+  })
+
   test('JMAP EventSource and WebSocket close; the session that made the change keeps its stream', async () => {
     const changer = await token()
     const other = await token()

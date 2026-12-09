@@ -13,7 +13,7 @@ import type {
 } from '@haraka/sasl'
 import { DirectoryError } from '../directory/errors.ts'
 import type { ClientInfo } from './http.ts'
-import { HttpError, json, noContent, problem, readBody } from './http.ts'
+import { booleanField, HttpError, json, noContent, problem, readBody } from './http.ts'
 import type { CredentialChange, Credentials } from '../credentials.ts'
 import type { VerifiedRequest, WebAuth } from './web-auth.ts'
 import { sharingRoutes } from './sharing-admin.ts'
@@ -210,9 +210,15 @@ export class AdminApi {
   }
 
   /** `Credentials.changed` for `id`; the caller's own session stays when it changed its own credentials. */
-  #changed(caller: Caller, id: PrincipalId, change: CredentialChange, signal: Cancellable): Promise<void> {
+  #changed(
+    caller: Caller,
+    id: PrincipalId,
+    change: CredentialChange,
+    signal: Cancellable,
+    revokeAppPasswords = false,
+  ): Promise<void> {
     const keep = caller.principal.id === id ? caller.token : null
-    return this.#changes.changed(id, change, { keep, signal })
+    return this.#changes.changed(id, change, { keep, revokeAppPasswords, signal })
   }
 
   async #revokeCredential(caller: Caller, id: PrincipalId, credential: StoredCredential, signal: Cancellable) {
@@ -348,8 +354,11 @@ export class AdminApi {
       }),
       route('PUT', 'directory/principals/:id/password', 'tenant', async (ctx) => {
         const p = await this.#managed(ctx.caller, ctx.params.id as string, ctx.signal)
-        await this.#admin.setPassword(p.id, this.#password(await body(ctx)), ctx.signal)
-        await this.#changed(ctx.caller, p.id, 'password', ctx.signal)
+        const b = await body(ctx)
+        const password = this.#password(b)
+        const revokeAppPasswords = booleanField(b, 'revokeAppPasswords')
+        await this.#admin.setPassword(p.id, password, ctx.signal)
+        await this.#changed(ctx.caller, p.id, 'password', ctx.signal, revokeAppPasswords)
         return noContent()
       }),
       route('POST', 'directory/principals/:id/sign-out-everywhere', 'tenant', async (ctx) => {
