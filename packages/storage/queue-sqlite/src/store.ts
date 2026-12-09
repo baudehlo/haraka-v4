@@ -24,6 +24,7 @@ import {
   groupCursor,
   type Lease,
   makeAddress,
+  NONCE_BYTES,
   type QueueErrorCode,
   type QueueFilter,
   type QueueGroup,
@@ -41,6 +42,7 @@ import {
   suspendKeysOf,
   type TrafficClass,
   withPool,
+  writeBodies,
 } from '@haraka/queue'
 import type { BlobStore } from '@haraka/core/blob'
 import { LEASED, MIGRATIONS, QUARANTINED, READY, SCHEMA_VERSION, WAITING } from './schema.ts'
@@ -62,12 +64,6 @@ export interface SqliteQueueStoreOptions {
   readonly onAttemptEnd?: (item: QueueItem, end: AttemptEnd) => void
 }
 
-/**
- * Each body blob starts with this many random bytes. Blob ids are content hashes, so two enqueues of the same bytes
- * would otherwise share a blob, and deleting it with the last item of one enqueue would race an enqueue of the same
- * bytes in another process. With the prefix a blob belongs to one enqueue only, and `bodies.refs` is exact.
- */
-const NONCE_BYTES = 16
 /** Rows one promotion or expiry pass changes in one transaction; a larger backlog continues on the next tick. */
 const BATCH = 5000
 /** Commits between WAL checkpoints: each touches a handful of pages, so about SQLite's default of 1000 pages. */
@@ -728,100 +724,94 @@ export class SqliteQueueStore implements QueueStore {
     return (this.#stmts.idExists.get(id) ? `${batch}.${k}` : id) as QueueId
   }
 
-  /** Streams the body into a new blob; resolves once it is durable. */
-  async #writeBody(
-    body: ReadableStream<Uint8Array>,
-    signal: Cancellable | undefined,
-  ): Promise<{ id: string; size: number }> {
-    const writer = (this.#blobs as BlobStore).writer(signal)
-    const reader = body.getReader()
-    try {
-      await writer.write(randomBytes(NONCE_BYTES))
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        signal?.throwIfAborted()
-        await writer.write(value)
-      }
-      const { id, size } = await writer.commit(signal)
-      return { id, size: size - NONCE_BYTES }
-    } catch (err) {
-      await writer.abort().catch(ignore)
-      await reader.cancel().catch(ignore)
-      throw err
-    } finally {
-      reader.releaseLock()
-    }
-  }
-
   // ---------------------------------------------------------------------------------------------- QueueStore
 
-  enqueue(req: EnqueueRequest, signal?: Cancellable): Promise<readonly QueueItem[]> {
+  async enqueue(req: EnqueueRequest, signal?: Cancellable): Promise<readonly QueueItem[]> {
+    return (await this.enqueueMany([req], signal))[0] as readonly QueueItem[]
+  }
+
+  enqueueMany(reqs: readonly EnqueueRequest[], signal?: Cancellable): Promise<readonly (readonly QueueItem[])[]> {
     return this.#call(signal, async () => {
-      const groups = new Map<string, { destination: Destination; rcpts: QueueRecipient[] }>()
-      for (const r of req.rcpts) {
-        const destination = queuedDestination({ ...r.destination, domain: r.destination.domain.toLowerCase() }, req)
-        const k = destKey(destination)
-        const g = groups.get(k) ?? { destination, rcpts: [] }
-        groups.set(k, g)
-        g.rcpts.push({ address: r.address, params: r.params, status: 'pending', attempts: 0 })
-      }
-      if (groups.size === 0) {
-        await req.body.cancel()
-        return []
-      }
-      const queued = queuedEvents(req.body)
-      const body = await this.#writeBody(queued.body, signal)
+      const split = reqs.map((req, n) => {
+        const groups = new Map<string, { destination: Destination; rcpts: QueueRecipient[] }>()
+        for (const r of req.rcpts) {
+          const destination = queuedDestination({ ...r.destination, domain: r.destination.domain.toLowerCase() }, req)
+          const k = destKey(destination)
+          const g = groups.get(k) ?? { destination, rcpts: [] }
+          groups.set(k, g)
+          g.rcpts.push({ address: r.address, params: r.params, status: 'pending', attempts: 0 })
+        }
+        return { req, groups, n }
+      })
+      const todo = split.filter((x) => x.groups.size > 0)
+      for (const x of split) if (x.groups.size === 0) await x.req.body.cancel()
+      if (todo.length === 0) return reqs.map(() => [])
+      const queued = todo.map((x) => queuedEvents(x.req.body))
+      const body = await writeBodies(
+        this.#blobs as BlobStore,
+        queued.map((q) => q.body),
+        signal,
+      )
       const now = this.#clock.now()
-      // a held item (JMAP delayed send) is not leased before `holdUntil`; remove() before then cancels it
-      const next = Math.max(now, req.holdUntil ?? now)
-      const state = next <= now ? READY : WAITING
-      const batch = randomUUID().toUpperCase()
       const s = this.#stmts
-      const items: QueueItem[] = []
-      const destIds: number[] = []
+      const out: QueueItem[][] = reqs.map(() => [])
+      const ready: number[] = []
+      const waiting: number[] = []
       try {
         signal?.throwIfAborted()
         await this.#tx(() => {
-          s.insertBody.run(body.id, groups.size)
-          let k = 0
-          for (const g of groups.values()) {
-            const dest = { id: this.#destId(g.destination) }
-            const item: QueueItem = {
-              id: this.#newId(req, ++k, batch),
-              traceId: req.traceId,
-              tenant: req.tenant,
-              destination: g.destination,
-              mailFrom: req.mailFrom,
-              mailParams: req.mailParams,
-              rcpts: g.rcpts,
-              notes: req.notes,
-              origin: req.origin,
-              size: body.size,
-              queuedAt: now,
-              nextAttemptAt: next,
-              attempts: 0,
-              tlsPolicy: null,
-              tlsAttempts: [],
-              dsn: req.dsn,
-              priority: req.priority ?? 0,
-              ...(req.holdUntil === undefined ? {} : { holdUntil: req.holdUntil }),
+          s.insertBody.run(
+            body.id,
+            todo.reduce((n, x) => n + x.groups.size, 0),
+          )
+          todo.forEach(({ req, groups, n }, r) => {
+            const part = body.parts[r] as { at: number; size: number }
+            // a held item (JMAP delayed send) is not leased before `holdUntil`; remove() before then cancels it
+            const next = Math.max(now, req.holdUntil ?? now)
+            const state = next <= now ? READY : WAITING
+            const batch = randomUUID().toUpperCase()
+            const items = out[n] as QueueItem[]
+            let k = 0
+            for (const g of groups.values()) {
+              const destId = this.#destId(g.destination)
+              const item: QueueItem = {
+                id: this.#newId(req, ++k, batch),
+                traceId: req.traceId,
+                tenant: req.tenant,
+                destination: g.destination,
+                mailFrom: req.mailFrom,
+                mailParams: req.mailParams,
+                rcpts: g.rcpts,
+                notes: req.notes,
+                origin: req.origin,
+                size: part.size,
+                queuedAt: now,
+                nextAttemptAt: next,
+                attempts: 0,
+                tlsPolicy: null,
+                tlsAttempts: [],
+                dsn: req.dsn,
+                priority: req.priority ?? 0,
+                ...(req.holdUntil === undefined ? {} : { holdUntil: req.holdUntil }),
+              }
+              s.insertItem.run(
+                item.id,
+                destId,
+                state,
+                next,
+                item.priority,
+                now,
+                item.tenant,
+                part.size,
+                body.id,
+                part.at,
+                encodeData(dataOf(item)),
+              )
+              items.push(item)
+              if (state === READY) ready.push(destId)
+              else waiting.push(next)
             }
-            s.insertItem.run(
-              item.id,
-              dest.id,
-              state,
-              next,
-              item.priority,
-              now,
-              item.tenant,
-              body.size,
-              body.id,
-              encodeData(dataOf(item)),
-            )
-            items.push(item)
-            destIds.push(dest.id)
-          }
+          })
         })
       } catch (err) {
         // a body without a row goes now rather than at the next sweep
@@ -829,7 +819,7 @@ export class SqliteQueueStore implements QueueStore {
         throw err
       }
       await this.#sync()
-      for (const item of items) {
+      for (const item of out.flat()) {
         this.#itemLog(item).info('queued', {
           class: item.destination.class,
           domain: item.destination.domain,
@@ -837,10 +827,10 @@ export class SqliteQueueStore implements QueueStore {
           size: item.size,
         })
       }
-      if (state === READY) this.#announce(destIds)
-      else this.#armAt(next)
-      queued.publish(items)
-      return items
+      this.#announce(ready)
+      if (waiting.length) this.#armAt(Math.min(...waiting))
+      for (const [r, x] of todo.entries()) queued[r]?.publish(out[x.n] as QueueItem[])
+      return out
     })
   }
 
@@ -915,14 +905,11 @@ export class SqliteQueueStore implements QueueStore {
   body(id: QueueId, signal?: Cancellable): Promise<ReadableStream<Uint8Array>> {
     return this.#call(signal, async () => {
       const notFound = () => queueError('QUEUE_NOT_FOUND', `queue item ${id} not found`)
-      const row = this.#stmts.bodyOf.get(id) as { body: string; size: number } | undefined
+      const row = this.#stmts.bodyOf.get(id) as { body: string; body_at: number; size: number } | undefined
       if (!row) throw notFound()
       try {
-        return await (this.#blobs as BlobStore).get(
-          row.body as BlobId,
-          { start: NONCE_BYTES, end: NONCE_BYTES + row.size },
-          signal,
-        )
+        const start = NONCE_BYTES + row.body_at
+        return await (this.#blobs as BlobStore).get(row.body as BlobId, { start, end: start + row.size }, signal)
       } catch (err) {
         // the item ended (and its body went) between the read and the open
         if (!this.#stmts.bodyOf.get(id)) throw notFound()
@@ -1450,11 +1437,11 @@ function prepare(db: DatabaseSync) {
     ),
     idExists: q('SELECT 1 FROM items WHERE id = ?'),
     insertItem:
-      q(`INSERT INTO items (id, dest_id, state, next_at, priority, queued_at, attempts, tenant, size, body, data)
-      VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`),
+      q(`INSERT INTO items (id, dest_id, state, next_at, priority, queued_at, attempts, tenant, size, body, body_at, data)
+      VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`),
     itemById: q(`${itemFrom} WHERE i.id = ?`),
     held: q(`${itemFrom} WHERE i.id = ? AND i.state = ${LEASED} AND i.lease_token = ?`),
-    bodyOf: q('SELECT body, size FROM items WHERE id = ?'),
+    bodyOf: q('SELECT body, body_at, size FROM items WHERE id = ?'),
     expired: q(`${itemFrom} WHERE i.state = ${LEASED} AND i.lease_expires <= ? LIMIT ?`),
     expire: q(`UPDATE items SET state = ${READY}, next_at = ?, attempts = ?, lease_token = NULL, lease_expires = NULL,
       lease_holder = NULL WHERE seq = ? AND state = ${LEASED} AND lease_token = ?`),

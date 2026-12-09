@@ -6,7 +6,8 @@ deliver step lease from it.
 
 ## What it does
 
-- Defines `QueueStore`: durable `enqueue` before the 250, per-destination `lease`/`ready`, `complete`/`defer`/
+- Defines `QueueStore`: durable `enqueue` before the 250, `enqueueMany` (many messages, all or none; the SQL stores
+  write them in one blob and one transaction), per-destination `lease`/`ready`, `complete`/`defer`/
   `release`/`quarantine`, the admin calls (`get`, `list`, `retryNow`, `remove`, `suspend`, `suspension`, `rebind`, `bounceMatching`, `stats`, `summary`) and `onReady`
   wake-ups. The contract (durability, leases, terminal events, no loss and no duplicates across crashes) is TSDoc on
   the interface.

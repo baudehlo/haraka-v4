@@ -1056,6 +1056,18 @@ export class FsQueueStore implements QueueStore {
 
   // ---------------------------------------------------------------------------------------------- QueueStore
 
+  /** One file per item, so each request is an enqueue of its own; a failure removes the requests queued before it. */
+  async enqueueMany(reqs: readonly EnqueueRequest[], signal?: Cancellable): Promise<readonly (readonly QueueItem[])[]> {
+    const out: (readonly QueueItem[])[] = []
+    try {
+      for (const req of reqs) out.push(await this.enqueue(req, signal))
+    } catch (err) {
+      for (const item of out.flat()) await this.remove(item.id).catch(() => {})
+      throw err
+    }
+    return out
+  }
+
   async enqueue(req: EnqueueRequest, signal?: Cancellable): Promise<readonly QueueItem[]> {
     await this.#ready(signal)
     const groups = new Map<string, { destination: Destination; rcpts: QueueRecipient[] }>()

@@ -152,8 +152,7 @@ describe('TrafficShaper', () => {
   it('puts an attempt off until the message rate allows it', () => {
     const now = { t: 0 }
     const s = shaper({ default: { max_message_rate: '2/s' } }, { now })
-    assert.equal(s.room(site).n, 2)
-    reserved(s.reserve(site, item(), 'default'))
+    assert.equal(s.room(site).n, 1)
     reserved(s.reserve(site, item(), 'default'))
     assert.deepEqual(s.room(site), { n: 0, waitMs: 500 })
     assert.deepEqual(s.reserve(site, item(), 'default'), { waitMs: 500, reason: 'rate' })
@@ -235,6 +234,34 @@ describe('TrafficShaper', () => {
     assert.equal(values['outbound_shaping_delayed_total{"reason":"suspended"}'], 1)
     assert.equal(values['outbound_egress_attempts_total{"source":"b"}'], 1)
     s.close()
+  })
+
+  it("keeps every second's messages within 5 % of the rate over all workers, also after an idle spell", () => {
+    const now = { t: 0 }
+    const doc = { default: { max_connections: 1000, max_message_rate: '300/s' } }
+    const workers = Array.from({ length: 8 }, (_, i) => shaper(doc, { now, workers: 8, worker: i + 1 }))
+    const sent: number[] = []
+    // busy for 2 s, idle for 3 s (every bucket fills up), then busy again for 3 s
+    for (now.t = 0; now.t < 8000; now.t++) {
+      if (now.t >= 2000 && now.t < 5000) continue
+      for (const s of workers) {
+        for (;;) {
+          const i = item()
+          if ('waitMs' in s.reserve(site, i, 'default')) break
+          s.release(i)
+          sent.push(now.t)
+        }
+      }
+    }
+    let peak = 0
+    for (let from = 0; from < 8000; from++) {
+      const n = sent.filter((t) => t >= from && t < from + 1000).length
+      peak = Math.max(peak, n)
+    }
+    assert.ok(peak <= 300 * 1.05, `${peak} messages in one second`)
+    const busy = sent.filter((t) => t >= 5000).length / 3
+    assert.ok(busy >= 300 * 0.98, `${busy} messages per second while busy`)
+    for (const s of workers) s.close()
   })
 
   it("shares each limit among the host's workers: the shares add up to the limit", () => {

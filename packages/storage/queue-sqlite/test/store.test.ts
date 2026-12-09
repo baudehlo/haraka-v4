@@ -163,6 +163,36 @@ const logTo = (lines: string[]) =>
     { scope: 'boot' },
   )
 
+/** The body blobs under `dir`/bodies, by blob-fs's `<ab>/<sha256>` layout. */
+async function blobFiles(dir: string): Promise<string[]> {
+  const root = path.join(dir, 'bodies')
+  const shards = (await fs.readdir(root)).filter((s) => /^[0-9a-f]{2}$/.test(s))
+  return (await Promise.all(shards.map((s) => fs.readdir(path.join(root, s))))).flat()
+}
+
+test('enqueueMany writes one body blob for the batch, removed with its last item', async () =>
+  withDir(async (dir) => {
+    const store = await open({ dir })
+    try {
+      const batch = await store.enqueueMany(
+        Array.from({ length: 5 }, (_, i) =>
+          request({ rcpts: [`r${i}@x.example`], body: `X: ${i}\r\n\r\nbody ${i}\r\n` }),
+        ),
+      )
+      assert.equal((await blobFiles(dir)).length, 1)
+      const leases = await store.lease(remote('x.example'), 10, 60_000)
+      assert.equal(leases.length, 5)
+      for (const [k, l] of leases.entries()) {
+        const i = batch.findIndex((items) => items[0]?.id === l.item.id)
+        assert.equal(await readBody(await store.body(l.item.id)), `X: ${i}\r\n\r\nbody ${i}\r\n`)
+        await store.complete(l, l.item.rcpts.map(delivered))
+        assert.equal((await blobFiles(dir)).length, k === 4 ? 0 : 1)
+      }
+    } finally {
+      await store.close()
+    }
+  }))
+
 test('a newer schema is refused', async () =>
   withDir(async (dir) => {
     const db = new DatabaseSync(path.join(dir, 'queue.sqlite'))

@@ -41,27 +41,28 @@ describe('rates', () => {
 })
 
 describe('TokenBucket', () => {
-  it('bursts one second of a per-second rate, then refills continuously', () => {
-    const b = new TokenBucket(parseRate('4/s'), 0)
-    for (let i = 0; i < 4; i++) assert.equal(b.take(0), true)
+  it('bursts 50 ms of a per-second rate, then refills continuously', () => {
+    const b = new TokenBucket(parseRate('100/s'), 0)
+    for (let i = 0; i < 5; i++) assert.equal(b.take(0), true)
     assert.equal(b.take(0), false)
-    assert.equal(b.waitMs(0), 250)
-    assert.equal(b.take(250), true)
-    assert.equal(b.available(250), 0)
-    assert.equal(b.available(1250), 4)
+    assert.equal(b.waitMs(0), 10)
+    assert.equal(b.take(10), true)
+    assert.equal(b.available(10), 0)
+    assert.equal(b.available(1010), 5)
   })
 
-  it('does not burst an hourly limit', () => {
+  it('bursts at least one token', () => {
     const b = new TokenBucket(parseRate('3600/h'), 0)
     assert.equal(TokenBucket.capacity(b.rate), 1)
     assert.equal(b.take(0), true)
     assert.equal(b.take(0), false)
     assert.equal(b.waitMs(0), 1000)
     assert.equal(TokenBucket.capacity(parseRate('1/min')), 1)
+    assert.equal(TokenBucket.capacity(parseRate('4/s')), 1)
   })
 
   it('refunds a token and reports when it is full', () => {
-    const b = new TokenBucket(parseRate('2/s'), 0)
+    const b = new TokenBucket(parseRate('40/s'), 0)
     b.take(0)
     assert.equal(b.full(0), false)
     b.refund()
@@ -71,14 +72,14 @@ describe('TokenBucket', () => {
   })
 
   it('keeps saved tokens up to the new burst when the rate changes', () => {
-    const b = new TokenBucket(parseRate('10/s'), 0)
-    b.setRate(parseRate('10/s'), 0)
-    b.setRate(parseRate('2/s'), 0)
+    const b = new TokenBucket(parseRate('200/s'), 0)
+    b.setRate(parseRate('200/s'), 0)
+    b.setRate(parseRate('40/s'), 0)
     assert.equal(b.available(0), 2)
     b.take(0)
     b.take(0)
-    b.setRate(parseRate('100/s'), 0)
+    b.setRate(parseRate('2000/s'), 0)
     assert.equal(b.available(0), 0)
-    assert.equal(b.waitMs(0), 10)
+    assert.equal(b.waitMs(0), 1)
   })
 })
