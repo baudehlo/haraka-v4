@@ -13,7 +13,8 @@ The POP3 server: a sans-IO engine, the session over `@haraka/store` and the `pop
 - The engine answers one line at a time; pipelined lines wait in the buffer. STLS drops everything buffered after the
   STLS line.
 - Before TLS (default): USER/PASS are refused and PLAIN/LOGIN are hidden.
-- The maildrop is a snapshot of INBOX at login; message numbers never shift; UIDL is `<uidvalidity>.<uid>`.
+- The maildrop is a snapshot of INBOX at login; message numbers never shift; UIDL is `<uidvalidity>.<uid>`. The first
+  login creates a missing account with the default mailboxes, as IMAP and JMAP do.
 - DELE marks in memory; QUIT in TRANSACTION sets `\Deleted` on exactly those UIDs and expunges them. A dropped
   connection changes nothing.
 - RETR sets `\Seen` (configurable); TOP does not. Messages stream from the blob store with dot-stuffing.

@@ -49,8 +49,8 @@ interface MaildropMessage {
 /** The INBOX as it was at login (RFC 1939 §5): message numbers index `messages` and never shift. */
 interface Maildrop {
   readonly account: AccountId
-  /** Null when the account or its INBOX does not exist: an empty maildrop. */
-  readonly store: AccountStore | null
+  readonly store: AccountStore
+  /** Null when the account has no INBOX: an empty maildrop. */
   readonly inbox: MailboxId | null
   readonly uidValidity: number
   readonly messages: readonly MaildropMessage[]
@@ -190,7 +190,7 @@ export class Pop3Session {
     if (this.#state === 'transaction')
       this.#conn.log.info(`disconnected without QUIT; ${drop.deleted.size} deletions discarded`)
     if (this.#opts.config.main.exclusive) this.#opts.shared.accounts.delete(drop.account)
-    await drop.store?.close()
+    await drop.store.close()
   }
 
   /** One POP3 command answered: `ok`, `err` (a `-ERR`), `challenge` (SASL), or `none` (nothing went back). */
@@ -470,8 +470,8 @@ export class Pop3Session {
   async #retrieve(drop: Maildrop, msg: number, top: number | undefined): Promise<Answer> {
     const m = this.#message(drop, msg)
     if (!m) return NO_SUCH_MESSAGE
-    // a message is only in the snapshot when the maildrop has a store
-    const store = drop.store as AccountStore
+    // a message is only in the snapshot when the maildrop has an INBOX
+    const store = drop.store
     const inbox = drop.inbox as MailboxId
     const signal = this.#conn.signal
     const uids = uidSet([m.uid])
@@ -500,7 +500,7 @@ export class Pop3Session {
     const uids = uidSet([...drop.deleted].map((n) => (drop.messages[n - 1] as MaildropMessage).uid))
     const left = drop.messages.length - drop.deleted.size
     if (drop.deleted.size === 0) return closeWith({ ok: true, text: `Signing off (${left} messages left)` })
-    const store = drop.store as AccountStore
+    const store = drop.store
     const inbox = drop.inbox as MailboxId
     try {
       await store.store(inbox, uids, { op: 'add', flags: ['\\Deleted'] }, null, this.#origin, this.#conn.signal)
@@ -517,9 +517,9 @@ export class Pop3Session {
 const uidsLabel = (ranges: readonly (readonly [number, number])[]) =>
   ranges.map(([a, b]) => (a === b ? `${a}` : `${a}:${b}`)).join(',')
 
-/** Snapshots INBOX: UIDs, sizes and blobs at this moment. A missing account or INBOX is an empty maildrop. */
+/** Snapshots INBOX: UIDs, sizes and blobs at this moment. A missing account is created; a missing INBOX is empty. */
 async function openMaildrop(service: StoreService, account: AccountId, signal?: AbortSignal): Promise<Maildrop> {
-  const empty = (store: AccountStore | null): Maildrop => ({
+  const empty = (store: AccountStore): Maildrop => ({
     account,
     store,
     inbox: null,
@@ -527,13 +527,11 @@ async function openMaildrop(service: StoreService, account: AccountId, signal?: 
     messages: [],
     deleted: new Set(),
   })
-  let store: AccountStore
-  try {
-    store = await service.open(account, signal)
-  } catch (error) {
-    if (error instanceof StoreError && error.code === 'STORE_NO_MAILBOX') return empty(null)
-    throw error
-  }
+  const store = await service.open(account, signal).catch(async (error: unknown) => {
+    if (!(error instanceof StoreError && error.code === 'STORE_NO_MAILBOX')) throw error
+    await service.ensureAccount(account, signal)
+    return service.open(account, signal)
+  })
   try {
     const inbox = (await store.mailboxes(signal)).find((m) => m.name.toUpperCase() === 'INBOX')
     if (!inbox) return empty(store)
