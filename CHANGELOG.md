@@ -4,6 +4,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(queue-postgres): give a released client to a refused call
+- fix(retention): list same-millisecond records in order
+- test(notify): peers exit with the test process
+- test(queue): allow a deferred item due by the read
+- test(outbound): site rate bound that survives load
 - fix(http): cancel the body when the client leaves
 - feat(http): serve a static site from [static]
 - feat(http): scope an HttpMount to Host names
