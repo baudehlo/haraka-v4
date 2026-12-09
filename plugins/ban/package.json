@@ -13,7 +13,8 @@
   },
   "dependencies": {
     "@haraka/config": "^2.2.0",
-    "@haraka/core": "*"
+    "@haraka/core": "*",
+    "@haraka/redis": "*"
   },
   "devDependencies": {
     "@haraka/testing": "*"

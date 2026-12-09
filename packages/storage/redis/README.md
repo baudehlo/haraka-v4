@@ -1,7 +1,7 @@
 # @haraka/redis
 
 A small Redis and Valkey client over `node:net`: RESP2 encoding and parsing, and commands with replies. Used by
-`@haraka/notify` (pub/sub) and `@haraka/shaping-cluster` (shaping state).
+`@haraka/notify` (pub/sub), `@haraka/shaping-cluster` (shaping state) and `@haraka/ban` (its key-value store).
 
 ## What it does
 
@@ -36,7 +36,7 @@ None read by the package.
 ## Depends on / used by
 
 - Depends on: nothing.
-- Used by: `@haraka/notify`, `@haraka/shaping-cluster`.
+- Used by: `@haraka/notify`, `@haraka/shaping-cluster`, `@haraka/ban`.
 
 ## Tests
 
