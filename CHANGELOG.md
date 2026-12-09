@@ -4,6 +4,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(queue): add campaign and pool to items
+- feat(queue): suspend by campaign or pool
+- feat(queue): add rebind and bounceMatching
+- feat(outbound): add select_egress hook
+- feat(outbound): share busy destinations fairly
+- feat(bulk-inject): queue campaign/pool as fields
+- feat(bulk-events): campaign and pool on events
 - feat(redis): add @haraka/redis client
 - feat(shaping): add Redis/Valkey shaping backend
 - fix(notify): refuse non-redis:// URLs
