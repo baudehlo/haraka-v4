@@ -15,6 +15,7 @@ import { mailingListsRef } from '@haraka/deliver'
 import {
   createListEngine,
   createRequestLimiter,
+  type ListArchive,
   ListStore,
   listArchive,
   listsArchiveHandler,
@@ -90,7 +91,10 @@ export async function listsService(ctx: ServiceContext): Promise<HarakaService> 
   }
   await migrateLists(db)
   const clock = ctx.services.find(clockServiceRef)
-  const store = new ListStore(db, clock ? () => clock.now() : undefined)
+  let archives: ListArchive | undefined
+  const store = new ListStore(db, clock ? () => clock.now() : undefined, async (list, address, signal) => {
+    await archives?.subscriber(list, address, signal)
+  })
   const directory = ctx.services.get(directoryServiceRef)
   const dns = ctx.services.get(dnsServiceRef)
   const log = ctx.log.child({ origin: 'lists' })
@@ -116,7 +120,7 @@ export async function listsService(ctx: ServiceContext): Promise<HarakaService> 
   const url = cfg.main.url ?? `https://${ctx.me}`
   const mail = ctx.services.find(storeServiceRef)
   const sharing = ctx.services.find(sharingServiceRef)
-  const archives = mail && sharing && listArchive({ mail, sharing, directory, ...(now && { now }) })
+  if (mail && sharing) archives = listArchive({ mail, sharing, directory, store, log, ...(now && { now }) })
   const engine = createListEngine({
     store,
     directory,

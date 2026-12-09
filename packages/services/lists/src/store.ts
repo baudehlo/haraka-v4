@@ -121,13 +121,18 @@ export async function migrateLists(db: SqlDb, signal?: Cancellable): Promise<voi
 }
 
 /** Mailing list state on a `SqlDb`: settings, subscribers, pending confirmations, held posts. Addresses lower-case. */
+/** Told after a subscriber's status changed or it was removed (`ListArchive.subscriber`). */
+export type SubscriberListener = (list: PrincipalId, address: string, signal?: Cancellable) => Promise<void>
+
 export class ListStore {
   readonly #db: SqlDb
   readonly #now: () => number
+  readonly #changed: SubscriberListener
 
-  constructor(db: SqlDb, now: () => number = Date.now) {
+  constructor(db: SqlDb, now: () => number = Date.now, changed: SubscriberListener = async () => {}) {
     this.#db = db
     this.#now = now
+    this.#changed = changed
   }
 
   async settings(list: PrincipalId, signal?: Cancellable): Promise<ListSettings | null> {
@@ -176,6 +181,7 @@ export class ListStore {
       [list, address.toLowerCase(), status, this.#now()],
       signal,
     )
+    await this.#changed(list, address.toLowerCase(), signal)
   }
 
   async removeSubscriber(list: PrincipalId, address: string, signal?: Cancellable): Promise<boolean> {
@@ -184,6 +190,7 @@ export class ListStore {
       [list, address.toLowerCase()],
       signal,
     )
+    if (n > 0) await this.#changed(list, address.toLowerCase(), signal)
     return n > 0
   }
 
@@ -199,9 +206,11 @@ export class ListStore {
   ): Promise<Subscriber> {
     const now = this.#now()
     const a = address.toLowerCase()
-    return this.#db.transaction(async (tx) => {
+    let before: SubscriberStatus | undefined
+    const after = await this.#db.transaction(async (tx) => {
       const rows = await tx.all('SELECT * FROM list_subscribers WHERE list = $1 AND address = $2', [list, a])
       const old = rows[0] ? subscriberOf(rows[0]) : null
+      before = old?.status
       const fresh = old?.lastBounceAt !== null && old !== null && now - (old.lastBounceAt as number) <= limits.windowMs
       const bounces = (fresh ? (old as Subscriber).bounces : 0) + 1
       const status: SubscriberStatus =
@@ -215,6 +224,8 @@ export class ListStore {
       )
       return { address: a, status, bounces, lastBounceAt: now, updatedAt: now }
     }, signal)
+    if (after.status === 'disabled' && before !== 'disabled') await this.#changed(list, a, signal)
+    return after
   }
 
   /**

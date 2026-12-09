@@ -247,10 +247,14 @@ export function listsAdminHandler(o: ListsHttpOptions) {
           await o.store.putSettings(settings, signal)
           return json(settings)
         }
-        if (m === 'DELETE')
+        if (m === 'DELETE') {
+          const settings = await o.store.settings(id, signal)
+          // the subscribers go with the list, so does every share of its archive
+          if (settings?.archive) await o.listArchive?.setup(principal, { ...settings, archive: false }, signal)
           return (await o.store.deleteList(id, signal))
             ? new Response(null, { status: 204 })
             : problem(404, 'not a mailing list')
+        }
         return problem(405, 'GET, PUT or DELETE')
       }
       if (!(await o.store.settings(id, signal))) return problem(404, `${id} is not a mailing list`)
