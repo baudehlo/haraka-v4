@@ -29,9 +29,17 @@ export interface ArchiveThread {
   readonly children: readonly ArchiveThread[]
 }
 
+export interface ArchivedText {
+  readonly type: 'text' | 'html'
+  readonly text: string
+  readonly truncated: boolean
+}
+
 export interface ArchivedBody {
   /** In display order: the text/plain or text/html parts of RFC 8621 `textBody`. */
-  readonly parts: readonly { readonly type: 'text' | 'html'; readonly text: string; readonly truncated: boolean }[]
+  readonly parts: readonly ArchivedText[]
+  /** The text/html parts of RFC 8621 `htmlBody`; empty for a post without HTML. */
+  readonly html: readonly ArchivedText[]
   readonly attachments: readonly { readonly name: string | null; readonly type: string; readonly size: number }[]
 }
 
@@ -203,37 +211,51 @@ export class ArchiveMailbox {
     const [meta] = await this.#meta(uidSet([uid]), ['index'], signal)
     const index = meta?.index as MessageIndex
     const jmap = jmapParts(index.jmap.bodyStructure)
-    const parts: { type: 'text' | 'html'; text: string; truncated: boolean }[] = []
+    // an HTML-only post has its one part in both textBody and htmlBody
+    const read = new Map<string, ArchivedText>()
+    const text = async (id: string, part: JmapBodyPart) => {
+      const found = read.get(id) ?? (await this.#text(index, id, part, signal))
+      read.set(id, found)
+      return found
+    }
+    const isText = (part: JmapBodyPart) => part.type === 'text/plain' || part.type === 'text/html'
+    const parts: ArchivedText[] = []
+    const html: ArchivedText[] = []
     const attachments: ArchivedBody['attachments'][number][] = []
     for (const id of index.jmap.textBody) {
       const part = jmap.get(id) as JmapBodyPart
-      if (part.type !== 'text/plain' && part.type !== 'text/html') {
-        attachments.push({ name: part.name, type: part.type, size: part.size })
-        continue
-      }
-      const mime = mimePart(index.root, id) as MimePart
-      const stream = await this.#store.openPart(
-        {
-          blob: index.blob,
-          start: mime.body.start,
-          end: mime.body.end,
-          decode: true,
-          encoding: mime.transferEncoding,
-        },
-        signal,
-      )
-      const { bytes, cut } = await bytesOf(stream, MAX_PART_BYTES)
-      parts.push({
-        type: part.type === 'text/html' ? 'html' : 'text',
-        text: decodeText(bytes, part.charset ?? undefined),
-        truncated: cut,
-      })
+      if (isText(part)) parts.push(await text(id, part))
+      else attachments.push({ name: part.name, type: part.type, size: part.size })
+    }
+    for (const id of index.jmap.htmlBody) {
+      const part = jmap.get(id) as JmapBodyPart
+      if (part.type === 'text/html') html.push(await text(id, part))
     }
     for (const id of index.jmap.attachments) {
       const part = jmap.get(id) as JmapBodyPart
       attachments.push({ name: part.name, type: part.type, size: part.size })
     }
-    return { parts, attachments }
+    return { parts, html, attachments }
+  }
+
+  async #text(index: MessageIndex, id: string, part: JmapBodyPart, signal?: Cancellable): Promise<ArchivedText> {
+    const mime = mimePart(index.root, id) as MimePart
+    const stream = await this.#store.openPart(
+      {
+        blob: index.blob,
+        start: mime.body.start,
+        end: mime.body.end,
+        decode: true,
+        encoding: mime.transferEncoding,
+      },
+      signal,
+    )
+    const { bytes, cut } = await bytesOf(stream, MAX_PART_BYTES)
+    return {
+      type: part.type === 'text/html' ? 'html' : 'text',
+      text: decodeText(bytes, part.charset ?? undefined),
+      truncated: cut,
+    }
   }
 
   /** The month's posts as stored, oldest first, for the mbox download. */

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { after, describe, it } from 'node:test'
 import type { PrincipalId } from '@haraka/core'
+import { archiveScript } from '../src/archive-script.ts'
 import { hardBounce } from '../src/bounce.ts'
 import { ListMessage, mailbox, phrase, prefixSubject } from '../src/message.ts'
 import { listSettings, listSettingsDefaults } from '../src/settings.ts'
@@ -144,5 +148,18 @@ describe('ListStore', () => {
       [null, [], []],
     )
     assert.equal(await store.confirm('0'.repeat(32), 1000), null)
+  })
+})
+
+describe('archive script', () => {
+  it('reads the shipped script where the package has no ui/ sources', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'lists-script-'))
+    try {
+      await writeFile(path.join(dir, 'archive.js'), 'shipped()')
+      const script = await archiveScript(path.join(dir, 'missing.ts'), path.join(dir, 'archive.js'))
+      assert.equal(Buffer.from(script).toString(), 'shipped()')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

@@ -4,6 +4,7 @@ import type { DirectoryBackend } from '@haraka/auth'
 import type { StoreService } from '@haraka/store'
 import { type ArchivedMessage, ArchiveMailbox, type ArchiveThread, monthOf } from './archive.ts'
 import { bodyHtml } from './archive-html.ts'
+import { archiveScript } from './archive-script.ts'
 import { article, type Frame, html, monthName, obscure, page, searchResults, threadList } from './archive-render.ts'
 import { archiveUrl } from './archive-url.ts'
 import type { ListEngine } from './engine.ts'
@@ -17,10 +18,12 @@ export interface ListsArchiveOptions {
   readonly mail: StoreService
   /** The signed-in reader's addresses (the `/auth` session cookie), else null; members-only archives ask for it. */
   readonly viewer?: (request: Request, signal: Cancellable) => Promise<readonly string[] | null>
+  /** The archive script's bytes; default `archiveScript`, loaded on the first request for it. */
+  readonly script?: () => Promise<Uint8Array<ArrayBuffer>>
 }
 
 /** Part of every ETag, so pages cached before a change to the markup are not served again. */
-const MARKUP = '1'
+const MARKUP = '2'
 const MAX_QUERY = 200
 const MAX_RESULTS = 100
 /** A longer thread shows its first posts in full and lists the rest. */
@@ -28,9 +31,13 @@ const MAX_THREAD_BODIES = 50
 const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/
 
 const CSP =
-  "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+  "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
-function respond(body: string | ReadableStream<Uint8Array> | null, status: number, headers: Record<string, string>) {
+function respond(
+  body: string | Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array> | null,
+  status: number,
+  headers: Record<string, string>,
+) {
   return new Response(body, {
     status,
     headers: {
@@ -80,9 +87,21 @@ async function* mbox(box: ArchiveMailbox, month: string, obscured: boolean, sign
 
 /**
  * The web archive under `/lists/<list address>/archive/`: months, a month's threads, a thread, a message by its
- * Message-ID, search, and a month as mbox. Server-rendered, no scripts; each page's ETag follows the mailbox's MODSEQ.
+ * Message-ID, search, and a month as mbox. Server-rendered; a page with an HTML post loads `archive.js`, which shows
+ * it sanitised in place of its text. Each page's ETag follows the mailbox's MODSEQ.
  */
 export function listsArchiveHandler(o: ListsArchiveOptions) {
+  let script: Promise<{ body: Uint8Array<ArrayBuffer>; etag: string }> | undefined
+  const serveScript = async (request: Request) => {
+    script ??= (o.script ?? archiveScript)().then((body) => ({
+      body,
+      etag: `"${createHash('sha256').update(body).digest('base64url').slice(0, 22)}"`,
+    }))
+    const { body, etag } = await script
+    const headers = { etag, 'cache-control': 'public, no-cache', 'content-type': 'text/javascript; charset=utf-8' }
+    if (request.headers.get('if-none-match') === etag) return respond(null, 304, headers)
+    return respond(body, 200, headers)
+  }
   return async (request: Request, signal: Cancellable): Promise<Response> => {
     if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } })
     const url = new URL(request.url)
@@ -99,6 +118,7 @@ export function listsArchiveHandler(o: ListsArchiveOptions) {
     if (!settings?.archive || settings.archiveAccess === 'off') return notFound()
     const base = archiveUrl('', address)
     if (rest.length === 0) return new Response(null, { status: 301, headers: { location: base } })
+    if (rest.length === 1 && rest[0] === 'archive.js') return serveScript(request)
     if (settings.archiveAccess === 'members') {
       const viewer = (await o.viewer?.(request, signal)) ?? null
       // the session cookie is SameSite=Strict: a link followed from a mail app arrives without it, a click here has it
@@ -128,7 +148,14 @@ export function listsArchiveHandler(o: ListsArchiveOptions) {
         return new Response(null, { status: 304, headers: caching })
       const query = url.searchParams.get('q')?.slice(0, MAX_QUERY).trim() ?? ''
       const f: Frame = { title, base, query }
-      const ok = (heading: string, body: string) => respond(page(f, heading, body), 200, caching)
+      let scripted = false
+      const ok = (heading: string, body: string) =>
+        respond(page({ ...f, script: scripted }, heading, body), 200, caching)
+      const render = async (uid: ArchivedMessage['uid']) => {
+        const body = await box.body(uid, signal)
+        scripted ||= body.html.length > 0
+        return bodyHtml(body)
+      }
       const [first = '', second] = rest
       if (first === '' && rest.length === 1) {
         const months = await box.months(signal)
@@ -196,7 +223,7 @@ export function listsArchiveHandler(o: ListsArchiveOptions) {
         if (first === 'msg')
           return ok(
             subjectOf(message),
-            `${article(f, message, await bodyHtml(await box.body(message.uid, signal)), 0, false)}` +
+            `${article(f, message, await render(message.uid), 0, false)}` +
               `<p class="meta"><a href="${base}thread/${second}">Whole thread</a> · ` +
               `<a href="${base}${month}">${monthName(month)}</a></p>`,
           )
@@ -208,7 +235,7 @@ export function listsArchiveHandler(o: ListsArchiveOptions) {
           for (const t of nodes) {
             root ??= t.message
             if (t.message && shown++ < MAX_THREAD_BODIES)
-              posts.push(article(f, t.message, await bodyHtml(await box.body(t.message.uid, signal)), depth))
+              posts.push(article(f, t.message, await render(t.message.uid), depth))
             await walk(t.children, depth + 1)
           }
         }

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
-import type { AddressResolution, Principal } from '@haraka/auth'
-import type { AccountId, PrincipalId } from '@haraka/core'
+import type { AccountId } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import {
   createInProcessNotifier,
@@ -11,22 +10,12 @@ import {
   type StoreService,
 } from '@haraka/store'
 import { ArchiveMailbox } from '../src/archive.ts'
-import { listsArchiveHandler, mboxEntry } from '../src/archive-http.ts'
+import { mboxEntry } from '../src/archive-http.ts'
 import { obscure } from '../src/archive-render.ts'
-import { listSettings, listSettingsDefaults, type ListSettings } from '../src/settings.ts'
+import { listSettings, type ListSettings } from '../src/settings.ts'
 import { listsPublicHandler } from '../src/web.ts'
-import { LIST, mail, openStore } from './support.ts'
-
-const ARCHIVE: Principal = {
-  id: 'p-archive' as PrincipalId,
-  kind: 'shared',
-  name: 'archive',
-  tenant: null,
-  account: 'archive' as AccountId,
-  emails: ['archive@example.com'],
-  displayName: null,
-  disabled: false,
-} as unknown as Principal
+import { archiveFixture } from './archive-fixture.ts'
+import { LIST, mail } from './support.ts'
 
 const DEC = Date.UTC(2026, 11, 9, 12)
 const NOV = Date.UTC(2026, 10, 3, 9)
@@ -36,76 +25,10 @@ after(async () => {
   for (const c of closers) await c()
 })
 
-async function setup(settings: Partial<Record<keyof ListSettings, unknown>> = {}) {
-  const { db, store } = await openStore()
-  closers.push(() => db.close())
-  await store.putSettings(
-    listSettings(
-      { owners: ['owner@example.com'], archive: 'archive@example.com', archiveAccess: 'public', ...settings },
-      listSettingsDefaults(LIST.id),
-    ),
-  )
-  const mail_: StoreService = createStoreService({
-    driver: createMemoryDriver(),
-    blobs: createMemoryBlobStore(),
-    notifier: createInProcessNotifier(),
-    indexer: messageIndexer,
-  })
-  closers.push(() => mail_.close())
-  await mail_.ensureAccount('archive' as AccountId)
-  const directory = {
-    async principal(id: PrincipalId) {
-      return id === LIST.id ? LIST : null
-    },
-    async resolveAddress(address: string): Promise<AddressResolution> {
-      if (address === 'team@example.com') return { type: 'list', list: LIST, members: ['alice@example.com'] }
-      if (address === 'archive@example.com') return { type: 'principal', principal: ARCHIVE, detail: null }
-      return { type: 'unknown' }
-    },
-  }
-  const members = new Set(['alice@example.com', 'owner@example.com'])
-  const viewers: (readonly string[] | null)[] = []
-  let viewer: readonly string[] | null = null
-  const archive = listsArchiveHandler({
-    engine: { member: async (_list, addresses) => addresses.some((a) => members.has(a)) },
-    store,
-    directory,
-    mail: mail_,
-    viewer: async () => {
-      viewers.push(viewer)
-      return viewer
-    },
-  })
-  const handler = listsPublicHandler({ engine: {} as never, store, directory, archive })
-  const get = async (path: string, headers: Record<string, string> = {}, method = 'GET') => {
-    const res = await handler(
-      new Request(`https://mail.example.com${path}`, { headers, method }),
-      new AbortController().signal,
-    )
-    return { res, text: await res.text() }
-  }
-  const post = async (raw: string, date: number) => {
-    const s = await mail_.open('archive' as AccountId)
-    const inbox = (await s.mailboxes()).find((m) => m.name === 'INBOX')
-    const writer = s.blobWriter()
-    await writer.write(Buffer.from(raw.replace(/\r?\n/g, '\r\n')))
-    const blob = await writer.commit()
-    await s.append(inbox?.id as never, [{ blob, flags: [], internalDate: date }], {
-      protocol: 'deliver',
-      session: null,
-    })
-    await s.close()
-  }
-  return {
-    get,
-    handler: (request: Request) => handler(request, new AbortController().signal),
-    post,
-    store,
-    setViewer: (v: readonly string[] | null) => {
-      viewer = v
-    },
-    viewers,
-  }
+async function setup(settings: Parameters<typeof archiveFixture>[0] = {}) {
+  const a = await archiveFixture(settings)
+  closers.push(a.close)
+  return a
 }
 
 const ROOT = mail(
@@ -267,8 +190,8 @@ describe('web archive access', () => {
   })
 })
 
-describe('web archive sanitising', () => {
-  it('shows an HTML post through the webmail sanitiser in a sandboxed frame: no script, no remote image, no address', async () => {
+describe('web archive HTML posts', () => {
+  it('shows an HTML post as text, with the HTML left to the archive script: works without scripts', async () => {
     const a = await setup()
     await a.post(
       [
@@ -277,27 +200,61 @@ describe('web archive sanitising', () => {
         'Message-ID: <h1@example.com>',
         'Content-Type: text/html; charset=utf-8',
         '',
-        '<p onclick="steal()">Hi <a href="mailto:eve.long@example.com">eve.long@example.com</a></p>',
-        '<script>steal()</script><img src="https://tracker.test/pixel.gif"><img src="data:image/gif;base64,R0lGOD">',
-        '<div style="background:url(https://tracker.test/bg.png)">x</div>',
+        '<p onclick="steal()">Hi <a href="mailto:eve.long@example.com">eve.long&#64;example.com</a></p>',
+        '<script>steal()</script><img src="https://tracker.test/pixel.gif">',
       ].join('\n'),
       DEC,
     )
-    const { text } = await a.get('/lists/team@example.com/archive/msg/h1@example.com')
-    const frame = /<iframe class="html" sandbox="([^"]*)" title="Message" srcdoc="([^"]*)"><\/iframe>/.exec(text)
-    assert.ok(frame)
-    assert.equal(frame[1], 'allow-popups allow-popups-to-escape-sandbox')
-    const doc = (frame[2] as string)
-      .replaceAll('&quot;', '"')
-      .replaceAll('&#39;', "'")
-      .replaceAll('&lt;', '<')
-      .replaceAll('&gt;', '>')
-      .replaceAll('&amp;', '&')
-    assert.match(doc, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:/)
-    assert.doesNotMatch(doc, /<script|onclick|steal\(\)<| src="https:|url\(https:/)
-    assert.match(doc, /src="data:image\/gif/)
-    assert.match(doc, /<a href="mailto:ev…@example\.com"[^>]*>ev…@example\.com<\/a>/)
-    assert.doesNotMatch(text, /eve\.long|eve@example/)
+    const { res, text } = await a.get('/lists/team@example.com/archive/msg/h1@example.com')
+    assert.match(res.headers.get('content-security-policy') as string, /script-src 'self';/)
+    assert.match(text, /<script src="\/lists\/team@example\.com\/archive\/archive\.js" defer><\/script>/)
+    const post = /<div class="post" data-html="([^"]*)"><div class="text">([^<]*)<\/div><\/div>/.exec(text)
+    assert.ok(post)
+    assert.equal(post[2], 'Hi ev…@example.com')
+    assert.match(
+      post[1] as string,
+      /^&lt;p onclick=&quot;steal\(\)&quot;&gt;Hi &lt;a href=&quot;mailto:ev…@example\.com&quot;/,
+    )
+    assert.doesNotMatch(text, /<iframe|eve\.long|eve@example/)
+
+    const script = await a.get('/lists/team@example.com/archive/archive.js')
+    assert.equal(script.res.headers.get('content-type'), 'text/javascript; charset=utf-8')
+    assert.match(script.text, /DOMPurify/)
+    const again = await a.get('/lists/team@example.com/archive/archive.js', {
+      'if-none-match': script.res.headers.get('etag') as string,
+    })
+    assert.equal(again.res.status, 304)
+  })
+
+  it('shows the text alternative of a multipart post and offers its HTML part', async () => {
+    const a = await setup()
+    await a.post(
+      [
+        'From: f@example.com',
+        'Subject: Both',
+        'Message-ID: <alt@example.com>',
+        'Content-Type: multipart/alternative; boundary=a',
+        '',
+        '--a',
+        'Content-Type: text/plain',
+        '',
+        'plain words',
+        '--a',
+        'Content-Type: text/html',
+        '',
+        '<p>rich words</p>',
+        '--a--',
+      ].join('\n'),
+      DEC,
+    )
+    await a.post(ROOT, DEC + 60_000)
+    const { text } = await a.get('/lists/team@example.com/archive/msg/alt@example.com')
+    assert.match(
+      text,
+      /<div class="post" data-html="&lt;p&gt;rich words&lt;\/p&gt;"><div class="text">plain words<\/div><\/div>/,
+    )
+    const plain = await a.get('/lists/team@example.com/archive/msg/root/1@example.com')
+    assert.doesNotMatch(plain.text, /<script|data-html/)
   })
 
   it('cuts an oversized part and lists attachments', async () => {
