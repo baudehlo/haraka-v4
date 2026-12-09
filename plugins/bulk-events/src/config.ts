@@ -42,6 +42,8 @@ export const bulkEventsShape = {
     timeout: 'duration=30s',
     /** CIDRs reachable although not public (a collector on the LAN); everything else must be a public address. */
     allow: 'list=',
+    /** The body goes gzipped (`Content-Encoding: gzip`); the receiver must accept it. */
+    gzip: 'bool=false',
   },
   s3: {
     /** Unset: no S3 sink. */
@@ -53,11 +55,15 @@ export const bulkEventsShape = {
     session_token: 'secret?',
     prefix: 'string=events/',
     force_path_style: 'bool=false',
+    /** Objects are gzipped: `.ndjson.gz`, `Content-Encoding: gzip`. */
+    gzip: 'bool=true',
   },
   file: {
     /** An NDJSON file, relative to the install root; unset: no file sink. */
     path: 'path?',
     rotate_bytes: 'bytes=100MiB',
+    /** A rotated file is compressed to `<path>.<epoch ms>.gz`. */
+    gzip: 'bool=false',
   },
 } as const
 
@@ -86,6 +92,7 @@ export async function sinksFromConfig(cfg: BulkEventsConfig, ctx: SinkModuleCont
         url: w.url,
         secret: w.secret,
         timeoutMs: w.timeout,
+        gzip: w.gzip,
         ...(w.allow.length && { allow: addressList(w.allow) }),
       }),
     )
@@ -103,10 +110,17 @@ export async function sinksFromConfig(cfg: BulkEventsConfig, ctx: SinkModuleCont
       ...(s.session_token && { sessionToken: s.session_token }),
       forcePathStyle: s.force_path_style,
     })
-    sinks.push(s3Sink({ name: 's3', client, prefix: s.prefix }))
+    sinks.push(s3Sink({ name: 's3', client, prefix: s.prefix, gzip: s.gzip }))
   }
   if (cfg.file.path) {
-    sinks.push(fileSink({ name: 'file', path: path.resolve(base, cfg.file.path), rotateBytes: cfg.file.rotate_bytes }))
+    sinks.push(
+      fileSink({
+        name: 'file',
+        path: path.resolve(base, cfg.file.path),
+        rotateBytes: cfg.file.rotate_bytes,
+        gzip: cfg.file.gzip,
+      }),
+    )
   }
   for (const name of cfg.main.modules) {
     const url = pathToFileURL(createRequire(path.join(base, 'package.json')).resolve(name)).href

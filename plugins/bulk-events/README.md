@@ -63,13 +63,15 @@ One JSON object per recipient and event; `v` changes only when a field is rename
 
 - **Webhook** (`[webhook] url`): `POST` of the batch as `application/x-ndjson`, with `X-Haraka-Event-Count` and, with
   a `secret`, `X-Haraka-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">` (check the time to refuse
-  replays). Any 2xx acknowledges. The URL must be `https`. The request goes through `@haraka/core/public-net`: it
+  replays). With `gzip` the body goes gzipped with `Content-Encoding: gzip`; the signature still covers the NDJSON
+  text. Any 2xx acknowledges. The URL must be `https`. The request goes through `@haraka/core/public-net`: it
   reaches only public addresses, checked on the address connected to (so DNS rebinding cannot pass), and a redirect
   is a failure; `allow` opens CIDRs for a collector on the LAN.
-- **S3** (`[s3] bucket`): one object per batch, `<prefix><yyyy>/<mm>/<dd>/<first event id>-<count>.ndjson`. The key
-  is made from the batch, so a batch sent again overwrites its own object.
+- **S3** (`[s3] bucket`): one object per batch, `<prefix><yyyy>/<mm>/<dd>/<first event id>-<count>.ndjson.gz`,
+  gzipped with `Content-Encoding: gzip` (`gzip = false`: `.ndjson`, plain). The key is made from the batch, so a batch
+  sent again overwrites its own object.
 - **File** (`[file] path`): appended and fsynced before the acknowledgement; renamed to `<path>.<epoch ms>` at
-  `rotate_bytes`. For Vector, Fluent Bit or `tail -F`.
+  `rotate_bytes`, and with `gzip` compressed to `<path>.<epoch ms>.gz`. For Vector, Fluent Bit or `tail -F`.
 - **Third-party** (`[main] modules`): an npm module exporting `createSink({ config, log, root })` that returns an
   `EventSink` (`@haraka/core`): `send(batch, signal)` resolves once the receiver holds the batch durably. Kafka or
   ClickHouse sinks need only `@haraka/core`.
@@ -89,9 +91,9 @@ One JSON object per recipient and event; `v` changes only when a field is rename
 | Section | Keys (defaults) |
 | --- | --- |
 | `[main]` | `types` (all seven), `dir` (`queue/events`, relative to the install root), `max_bytes` (`1GiB`), `segment_bytes` (`16MiB`), `fsync` (true), `fsync_interval` (`100ms`), `batch_max` (500), `batch_bytes` (`1MiB`), `batch_wait` (`1s`), `retry_min` (`1s`), `retry_max` (`5m`), `modules` |
-| `[webhook]` | `url` (unset: no webhook), `secret`, `timeout` (`30s`), `allow` (CIDRs) |
-| `[s3]` | `bucket` (unset: no S3), `endpoint`, `region` (`us-east-1`), `access_key_id`, `secret_access_key`, `session_token`, `prefix` (`events/`), `force_path_style` (false) |
-| `[file]` | `path` (unset: no file), `rotate_bytes` (`100MiB`) |
+| `[webhook]` | `url` (unset: no webhook), `secret`, `timeout` (`30s`), `allow` (CIDRs), `gzip` (false) |
+| `[s3]` | `bucket` (unset: no S3), `endpoint`, `region` (`us-east-1`), `access_key_id`, `secret_access_key`, `session_token`, `prefix` (`events/`), `force_path_style` (false), `gzip` (true) |
+| `[file]` | `path` (unset: no file), `rotate_bytes` (`100MiB`), `gzip` (false) |
 
 ## Metrics
 
@@ -117,4 +119,4 @@ repeats keeping their ids.
 
 ## Limits and gaps
 
-- The file sink does not compress rotated files; S3 objects are not gzipped.
+- A crash while a rotated file is compressed leaves it uncompressed (and possibly a `.gz.tmp`); it is not retried.
