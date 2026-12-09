@@ -24,4 +24,11 @@ describe('RESP2', () => {
   it('rejects an unknown type byte', () => {
     assert.throws(() => createRespParser()(Buffer.from('?\r\n')), RespError)
   })
+
+  it('rejects oversized frames to bound memory', () => {
+    const parse = createRespParser()
+    assert.throws(() => parse(Buffer.from(`$${64 * 1024 * 1024}\r\n`)), /too large|limit/i)
+    assert.throws(() => parse(Buffer.alloc(17 * 1024 * 1024, 0x41)), /too large|limit/i)
+    assert.throws(() => createRespParser()(Buffer.from('$1x\r\n')), RespError)
+  })
 })

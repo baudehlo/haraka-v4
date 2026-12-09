@@ -5,7 +5,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { waitFor } from '@haraka/testing'
 import { unusedPort } from '../../../conformance/auth/ports.ts'
 import { docker, runDetached } from '../../../conformance/lib/docker.ts'
-import { createRedisKv, type RedisKv, type RedisKvOptions, redisEndpoint } from '../src/redis-kv.ts'
+import { redisEndpoint } from '@haraka/redis'
+import { createRedisKv, type RedisKv, type RedisKvOptions } from '../src/redis-kv.ts'
 import { createBanService } from '../src/service.ts'
 import { capturedLog } from './support.ts'
 
@@ -291,4 +292,9 @@ test('redisEndpoint: url wins, defaults otherwise', () => {
     password: 'p',
     db: 2,
   })
+})
+
+test('a rediss:// URL is refused: there is no TLS, and AUTH would cross the network in the clear', () => {
+  const { log } = capturedLog()
+  assert.throws(() => createRedisKv({ url: 'rediss://:secret@127.0.0.1:1', log }), /only redis:\/\//)
 })

@@ -259,6 +259,35 @@ describe('event exporter', () => {
     assert.ok(second.exporter.backlog('stuck') > 0, 'kept for the next start')
   })
 
+  it('a batch read as close begins is left for the next start, not sent', async () => {
+    let sends = 0
+    const stuck: EventSink = {
+      name: 'stuck',
+      send: (_b, signal) => {
+        sends++
+        return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+      },
+    }
+    const { exporter } = await start([stuck])
+    // close lands while the sink's next batch is being read: it has begun, and stopped the sinks, by the time the
+    // read returns
+    const read = exporter.wal.read.bind(exporter.wal)
+    let closing: Promise<void> | undefined
+    exporter.wal.read = async (...args: Parameters<typeof read>) => {
+      const batch = await read(...args)
+      if (batch !== null) {
+        closing ??= exporter.close(20)
+        await new Promise((r) => setImmediate(r))
+      }
+      return batch
+    }
+    diagnostics_channel.channel('haraka:delivery:delivered').publish(delivered(1))
+    await waitFor(() => closing !== undefined, 'the close')
+    await closing
+    assert.equal(sends, 0)
+    assert.ok(exporter.backlog('stuck') > 0, 'kept for the next start')
+  })
+
   it('refuses a sink name unfit for a file name, and two sinks of one name', async () => {
     await assert.rejects(start([new SwitchSink('../x')]), /event sink name/)
     await assert.rejects(start([new SwitchSink('a'), new SwitchSink('a')]), /two event sinks named a/)

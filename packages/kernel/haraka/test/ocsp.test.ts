@@ -9,6 +9,7 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import tls from 'node:tls'
 import { createLogger, type ListenerName, textSink } from '@haraka/core'
+import { waitFor } from '@haraka/testing'
 import { createWireDriver, type RunningListener } from '@haraka/wire'
 import { tlsSchema } from '../src/config.ts'
 import { startHttp } from '../src/http.ts'
@@ -198,9 +199,11 @@ describe('OCSP stapling (RFC 6960, v3 tls.ini requestOCSP)', () => {
     now += 2.5 * 3_600_000
     answer = () => ({ status: 503, body: Buffer.alloc(0) })
     assert.deepEqual(await staple(der(leafPem), der(caPem)), good, 'a valid response is stapled while it refreshes')
-    await new Promise((r) => setTimeout(r, 50))
+    await waitFor(
+      () => lines.some((l) => l.includes('OCSP request to') && l.includes('HTTP 503')),
+      'the failed refresh',
+    )
     assert.equal(requests.length, 2)
-    assert.ok(lines.some((l) => l.includes('OCSP request to') && l.includes('HTTP 503')))
     assert.deepEqual(await staple(der(leafPem), der(caPem)), good, 'kept after the failed refresh')
     assert.equal(requests.length, 2, 'the failure backs off')
     now += 2 * 3_600_000

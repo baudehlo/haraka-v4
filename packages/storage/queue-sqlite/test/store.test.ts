@@ -163,6 +163,62 @@ const logTo = (lines: string[]) =>
     { scope: 'boot' },
   )
 
+/** The body blobs under `dir`/bodies, by blob-fs's `<ab>/<sha256>` layout. */
+async function blobFiles(dir: string): Promise<string[]> {
+  const root = path.join(dir, 'bodies')
+  const shards = (await fs.readdir(root)).filter((s) => /^[0-9a-f]{2}$/.test(s))
+  return (await Promise.all(shards.map((s) => fs.readdir(path.join(root, s))))).flat()
+}
+
+test('enqueueMany writes one body blob for the batch, removed with its last item', async () =>
+  withDir(async (dir) => {
+    const store = await open({ dir })
+    try {
+      const batch = await store.enqueueMany(
+        Array.from({ length: 5 }, (_, i) =>
+          request({ rcpts: [`r${i}@x.example`], body: `X: ${i}\r\n\r\nbody ${i}\r\n` }),
+        ),
+      )
+      assert.equal((await blobFiles(dir)).length, 1)
+      const leases = await store.lease(remote('x.example'), 10, 60_000)
+      assert.equal(leases.length, 5)
+      for (const [k, l] of leases.entries()) {
+        const i = batch.findIndex((items) => items[0]?.id === l.item.id)
+        assert.equal(await readBody(await store.body(l.item.id)), `X: ${i}\r\n\r\nbody ${i}\r\n`)
+        await store.complete(l, l.item.rcpts.map(delivered))
+        assert.equal((await blobFiles(dir)).length, k === 4 ? 0 : 1)
+      }
+    } finally {
+      await store.close()
+    }
+  }))
+
+test("lease() takes back another process's expired lease within a second of its expiry", async () =>
+  withDir(async (dir) => {
+    const clock = testClock()
+    const log = new EventLog()
+    const store = await open({ dir, clock, onAttemptEnd: log.onAttemptEnd })
+    const peer = await open({ dir, clock })
+    try {
+      const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+      await peer.lease(remote('x.example'), 1, 60_000)
+      clock.advance(59_500)
+      assert.deepEqual(await store.lease(remote('y.example'), 1, 60_000), [])
+      clock.advance(501)
+      assert.deepEqual(await store.lease(remote('x.example'), 1, 60_000), [], 'looked less than a second ago')
+      clock.advance(500)
+      const [again] = await store.lease(remote('x.example'), 1, 60_000)
+      assert.equal(again?.item.attempts, 1)
+      assert.deepEqual(
+        log.of((item as QueueItem).id).map((e) => [e.event, e.attempt]),
+        [['deferred', 1]],
+      )
+    } finally {
+      await peer.close()
+      await store.close()
+    }
+  }))
+
 test('a newer schema is refused', async () =>
   withDir(async (dir) => {
     const db = new DatabaseSync(path.join(dir, 'queue.sqlite'))
@@ -476,6 +532,92 @@ test('after one lease expires, the timer is armed for the next one even with not
       await waitFor(() => woke.length === 2, 'both expiries', { timeoutMs: 3000 })
       assert.deepEqual(woke, ['x.example', 'y.example'])
     } finally {
+      await store.close()
+    }
+  }))
+
+/** Holds the file's write lock from another connection until the returned function is called. */
+function holdWriteLock(dir: string): () => void {
+  const db = new DatabaseSync(path.join(dir, 'queue.sqlite'))
+  db.exec('BEGIN IMMEDIATE')
+  return () => {
+    db.exec('COMMIT')
+    db.close()
+  }
+}
+
+test("a write waits for another process's write lock with the event loop running; a write that fails undoes only itself", async () =>
+  withDir(async (dir) => {
+    const store = await open({ dir })
+    try {
+      const release = holdWriteLock(dir)
+      let ticks = 0
+      const timer = setInterval(() => ticks++, 5)
+      const writes = Promise.allSettled([
+        store.enqueue(request({ rcpts: ['a@x.example'] })),
+        store.quarantine('nope' as QueueId, 'test'),
+        store.enqueue(request({ rcpts: ['b@x.example'] })),
+      ])
+      await new Promise((r) => setTimeout(r, 200))
+      clearInterval(timer)
+      release()
+      assert.ok(ticks >= 10, `the event loop ran ${ticks} ticks in 200 ms`)
+      const [a, missing, b] = await writes
+      assert.equal(a.status, 'fulfilled')
+      assert.equal(b.status, 'fulfilled')
+      assert.equal((missing as PromiseRejectedResult).reason.code, 'QUEUE_NOT_FOUND')
+      assert.equal((await store.stats()).items, 2)
+    } finally {
+      await store.close()
+    }
+  }))
+
+test('a write rolled back whole takes the writes of its round with it; a failed commit fails its round', async () =>
+  withDir(async (dir) => {
+    const store = await open({ dir })
+    try {
+      sql(
+        dir,
+        `CREATE TRIGGER doomed BEFORE INSERT ON items WHEN NEW.tenant = 'doomed' BEGIN SELECT RAISE(ROLLBACK, 'disk full'); END`,
+      )
+      let release = holdWriteLock(dir)
+      const round = Promise.allSettled([
+        store.enqueue(request({ rcpts: ['a@x.example'] })),
+        store.enqueue(request({ rcpts: ['b@x.example'], tenant: 'doomed' })),
+      ])
+      await new Promise((r) => setTimeout(r, 50))
+      release()
+      for (const r of await round) assert.match((r as PromiseRejectedResult).reason.message, /disk full/)
+      sql(dir, 'DROP TRIGGER doomed')
+      // a deferred foreign key is checked at COMMIT
+      sql(dir, 'CREATE TABLE parent (id INTEGER PRIMARY KEY)')
+      sql(dir, 'CREATE TABLE child (pid INTEGER REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED)')
+      sql(dir, 'CREATE TRIGGER orphan AFTER INSERT ON items BEGIN INSERT INTO child VALUES (1); END')
+      release = holdWriteLock(dir)
+      const refused = Promise.allSettled([store.enqueue(request({ rcpts: ['c@x.example'] }))])
+      await new Promise((r) => setTimeout(r, 50))
+      release()
+      assert.match(((await refused)[0] as PromiseRejectedResult).reason.message, /FOREIGN KEY/)
+      sql(dir, 'DROP TRIGGER orphan')
+      await store.enqueue(request({ rcpts: ['d@x.example'] }))
+      assert.equal((await store.stats()).items, 1)
+    } finally {
+      await store.close()
+    }
+  }))
+
+test('a write gives up on a write lock held for 30 s', async () =>
+  withDir(async (dir) => {
+    const clock = testClock()
+    const store = await open({ dir, clock })
+    const release = holdWriteLock(dir)
+    try {
+      const write = store.enqueue(request({ rcpts: ['a@x.example'] }))
+      await new Promise((r) => setTimeout(r, 50))
+      clock.advance(30_001)
+      await assert.rejects(write, { code: 'QUEUE_IO', message: /database is locked/ })
+    } finally {
+      release()
       await store.close()
     }
   }))

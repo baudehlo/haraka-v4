@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { after, before, describe, it } from 'node:test'
+import v8 from 'node:v8'
+import vm from 'node:vm'
 import assert from 'node:assert/strict'
 import type { BlobId } from '@haraka/core'
 import { waitFor } from '@haraka/testing'
@@ -97,6 +99,20 @@ export function blobStoreConformance(name: string, create: () => Promise<BlobSto
         const got = await readAll(await store.get(id, { start, end }))
         assert.ok(got.equals(bytes.subarray(start, end)), `[${start}, ${end})`)
       }
+    })
+
+    it('a stream from get keeps its bytes through a garbage collection before the first read', async () => {
+      v8.setFlagsFromString('--expose-gc')
+      const gc = vm.runInNewContext('gc') as () => void
+      const bytes = Buffer.from(`collected ${Math.random()}`)
+      const { id } = await putChunks(store, [bytes])
+      const whole = await store.get(id)
+      const part = await store.get(id, { start: 1, end: 5 })
+      await new Promise((r) => setTimeout(r, 20))
+      gc()
+      await new Promise((r) => setTimeout(r, 20))
+      assert.equal(String(await readAll(whole)), String(bytes))
+      assert.equal(String(await readAll(part)), String(bytes.subarray(1, 5)))
     })
 
     it('stores identical bytes once', async () => {

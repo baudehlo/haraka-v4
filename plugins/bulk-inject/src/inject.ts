@@ -9,7 +9,8 @@ import type {
   TraceId,
 } from '@haraka/core'
 import { Address, parseAddress, parseFrom } from '@haraka/email-address'
-import { type Destination, makeAddress, type QueueStore } from '@haraka/queue'
+import { bytesStream } from '@haraka/core/blob'
+import { type Destination, type EnqueueRequest, makeAddress, type QueueStore } from '@haraka/queue'
 import { fingerprint, Idempotency } from './idempotency.ts'
 import {
   attachmentPart,
@@ -70,8 +71,12 @@ export type RecipientResult =
   | { readonly email: string; readonly status: 'invalid' | 'failed'; readonly error: string }
 
 const CRLF = '\r\n'
-/** Enqueues in flight per request: enough to overlap queue fsyncs, few enough not to starve other work. */
-const CONCURRENCY = 8
+/**
+ * The bytes of messages one enqueueMany takes, each batch one commit and one fsync. Its messages are held in memory
+ * until it is queued: 8 MiB batches cost a worker about 25 MB more at its peak than 1 MiB ones, for no gain that
+ * matters (20 000 recipients/s either way).
+ */
+const CHUNK_BYTES = 1024 * 1024
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(`${JSON.stringify(body)}\n`, { status, headers: { 'content-type': 'application/json', ...headers } })
@@ -279,7 +284,16 @@ export function createInjector(deps: InjectorDeps) {
       log.error(`${step} the message to ${r.email} failed: ${(err as Error).message}`)
       return { email: r.email, status: 'failed', error: `${step} failed; retry this recipient` }
     }
-    const one = async (i: number): Promise<RecipientResult> => {
+    const routes = new Map<string, Promise<Destination>>()
+    const routeOf = (domain: string) => {
+      let d = routes.get(domain)
+      if (d === undefined) {
+        d = deps.route(domain)
+        routes.set(domain, d)
+      }
+      return d
+    }
+    const message = async (i: number): Promise<RecipientResult | { req: EnqueueRequest; size: number }> => {
       const r = req.recipients[i] as InjectRecipient
       let bytes: Buffer
       try {
@@ -295,43 +309,54 @@ export function createInjector(deps: InjectorDeps) {
       }
       const address = plain(r.email)
       try {
-        const [item] = await queue.enqueue({
+        const queued: EnqueueRequest = {
           traceId,
           tenant: token.tenant,
           mailFrom,
           mailParams: bytes.some((b) => b > 0x7f) ? { BODY: '8BITMIME' } : {},
-          rcpts: [
-            {
-              address,
-              params: {},
-              destination: await deps.route((address.host as string).toLowerCase()),
-            },
-          ],
+          rcpts: [{ address, params: {}, destination: await routeOf((address.host as string).toLowerCase()) }],
           ...(req.campaign !== null && { campaign: req.campaign }),
           ...(req.pool !== null && { pool: req.pool }),
           notes: { bulk_inject: { token: token.name } },
           origin: { session: null, txn: null, remoteIp, auth },
           dsn: {},
-          body: new ReadableStream({
-            start(ctl) {
-              ctl.enqueue(bytes)
-              ctl.close()
-            },
-          }),
-        })
-        return { email: r.email, status: 'queued', queue_id: item?.id as string }
+          body: bytesStream(bytes),
+        }
+        return { req: queued, size: bytes.length }
       } catch (err) {
         return failed(r, 'queueing', err)
       }
     }
-    let next = 0
-    const worker = async () => {
-      while (next < todo.length) {
-        const i = todo[next++] as number
-        results[i] = await one(i)
+    // each chunk is one enqueueMany: one body blob, one commit and one fsync for all its recipients
+    let chunk: { i: number; req: EnqueueRequest }[] = []
+    let chunkBytes = 0
+    const flush = async () => {
+      const batch = chunk
+      chunk = []
+      chunkBytes = 0
+      try {
+        const queued = await queue.enqueueMany(batch.map((x) => x.req))
+        for (const [k, { i }] of batch.entries())
+          results[i] = {
+            email: (req.recipients[i] as InjectRecipient).email,
+            status: 'queued',
+            queue_id: queued[k]?.[0]?.id as string,
+          }
+      } catch (err) {
+        for (const { i } of batch) results[i] = failed(req.recipients[i] as InjectRecipient, 'queueing', err)
       }
     }
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, todo.length) }, worker))
+    for (const i of todo) {
+      const m = await message(i)
+      if ('status' in m) {
+        results[i] = m
+        continue
+      }
+      chunk.push({ i, req: m.req })
+      chunkBytes += m.size
+      if (chunkBytes >= CHUNK_BYTES) await flush()
+    }
+    if (chunk.length) await flush()
     return results as RecipientResult[]
   }
 

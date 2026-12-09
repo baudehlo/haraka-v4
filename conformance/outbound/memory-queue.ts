@@ -121,6 +121,11 @@ export function memoryQueue(opts: { readonly now?: () => number } = {}): MemoryQ
     get size() {
       return items.size
     },
+    async enqueueMany(reqs: readonly EnqueueRequest[]) {
+      const out: (readonly QueueItem[])[] = []
+      for (const req of reqs) out.push(await store.enqueue(req))
+      return out
+    },
     async enqueue(req: EnqueueRequest) {
       const chunks: Uint8Array[] = []
       for await (const c of req.body) chunks.push(c)

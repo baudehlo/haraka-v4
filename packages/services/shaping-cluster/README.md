@@ -19,22 +19,22 @@ PostgreSQL or YugabyteDB, or on Redis or Valkey, so an automated backoff one hos
 - A host that cannot reach the store keeps its last overrides until they end, and logs and drops its reports.
 - Warm-up sends are counted per source, UTC hour and day across all hosts: a grant is counted at once and atomically,
   so the hosts together never exceed a cap. A host that cannot reach the store grants none (its warm-up sources wait).
+  Counts are kept an hour past their period, so a host whose clock runs ahead cannot end another host's period early.
 
 ### Postgres and YugabyteDB
 
-- Tables `hits` (one row per match), `overrides` and `warmup` (a source's sends per hour and per day) in `schema`,
-  created at the first start (also after a failed one; a newer version adds its tables to an existing schema).
-  Counting is approximate: two hosts reporting at the same moment may each miss the other's uncommitted match, so a
-  rule can fire one match late. Firing takes a row lock on the override, a warm-up grant on the source's two count
-  rows.
+- Tables `hits` (one row per match), `counting` (one row per counted key), `overrides` and `warmup` (a source's sends
+  per hour and per day) in `schema`, created at the first start (also after a failed one; a newer version adds its
+  tables to an existing schema). A report takes a row lock on its key's `counting` row, so counting is exact. Firing
+  takes a row lock on the override, a warm-up grant on the source's two count rows.
 - No `LISTEN`/`NOTIFY`, which serialises notifying commits and is missing from YugabyteDB.
 
 ### Redis and Valkey
 
 - Keys under `prefix`: a sorted set of match times per rule, source and site (`<prefix>hits:<id>`, expiring one
   window after its last match), one hash of the overrides (`<prefix>overrides`), and warm-up counters per source
-  (`<prefix>warmup:<source>:h<hour>` and `:d<day>`, expiring with their period). A Lua script counts each match, so
-  counting is exact; overrides and warm-up counts are written by compare-and-swap.
+  (`<prefix>warmup:<source>:h<hour>` and `:d<day>`, expiring an hour after their period). A Lua script counts each
+  match, so counting is exact; overrides and warm-up counts are written by compare-and-swap.
 - Commands go through `@haraka/redis`'s `createRedisClient`: one connection, made again on the first command after it
   drops. One endpoint only: no Redis Cluster, Sentinel or TLS (`rediss://` is refused). Needs `EVAL` (Redis 2.6+, any
   Valkey); a Redis ACL user needs `+eval +hgetall +zadd +zremrangebyscore +zcard +pexpire +del +hget +hset +hdel +get
@@ -68,6 +68,7 @@ node --test packages/services/shaping-cluster/test/*.test.ts     # postgres:17 a
 ```
 
 `shapingStoreConformance` (`conformance/outbound/shaping-kit.ts`) runs against both stores: hosts counting together,
-escalation and expiry, one firing per burst over every host, the window, quarantine, shared warm-up caps, a second OS process, separate
-clusters, dropped connections and an unreachable server. Postgres adds a refused report, a refused warm-up count and
-tables made after a failed start; Redis adds key expiry and compare-and-swaps that keep losing.
+escalation and expiry, one firing per burst over every host, the window, quarantine, shared warm-up caps, a host clock
+ahead, a second OS process, separate clusters, dropped connections and an unreachable server. Postgres adds a refused
+report, a refused warm-up count and tables made after a failed start; Redis adds key expiry and compare-and-swaps that
+keep losing.

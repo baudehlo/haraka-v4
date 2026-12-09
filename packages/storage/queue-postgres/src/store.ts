@@ -40,7 +40,10 @@ import {
   suspendKey,
   suspendKeysOf,
   type TrafficClass,
+  NONCE_BYTES,
   withPool,
+  writeBodies,
+  type BodyPart,
 } from '@haraka/queue'
 import pg from 'pg'
 import { migrateQueueSchema, QUARANTINED, READY, SAFE_NAME, WAITING } from './schema.ts'
@@ -75,12 +78,6 @@ export interface PostgresQueueStoreOptions {
   readonly onAttemptEnd?: (item: QueueItem, end: AttemptEnd) => void
 }
 
-/**
- * Each body blob starts with this many random bytes. Blob ids are content hashes, so two enqueues of the same bytes
- * would otherwise share a blob, and deleting it with the last item of one enqueue would race an enqueue of the same
- * bytes in another process. With the prefix a blob belongs to one enqueue only, and `bodies.refs` is exact.
- */
-const NONCE_BYTES = 16
 /** Rows one promotion or expiry pass changes in one transaction; a larger backlog continues on the next tick. */
 const BATCH = 5000
 /** `ready()` counts at most this many ready items per destination: the scheduler only needs to know there are some. */
@@ -720,32 +717,6 @@ export class PostgresQueueStore implements QueueStore {
     this.#dests.set(key, id)
   }
 
-  /** Streams the body into a new blob; resolves once it is durable. */
-  async #writeBody(
-    body: ReadableStream<Uint8Array>,
-    signal: Cancellable | undefined,
-  ): Promise<{ id: string; size: number }> {
-    const writer = (this.#blobs as BlobStore).writer(signal)
-    const reader = body.getReader()
-    try {
-      await writer.write(randomBytes(NONCE_BYTES))
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        signal?.throwIfAborted()
-        await writer.write(value)
-      }
-      const { id, size } = await writer.commit(signal)
-      return { id, size: size - NONCE_BYTES }
-    } catch (err) {
-      await writer.abort().catch(ignore)
-      await reader.cancel().catch(ignore)
-      throw err
-    } finally {
-      reader.releaseLock()
-    }
-  }
-
   /** Drops one reference to a body; its blob goes after commit when it was the last. */
   async #unref(tx: Tx, body: string, a: After): Promise<void> {
     // two statements: the UPDATE takes the row lock and re-reads `refs` after a concurrent drop, so exactly one
@@ -761,93 +732,120 @@ export class PostgresQueueStore implements QueueStore {
 
   // ---------------------------------------------------------------------------------------------- QueueStore
 
-  enqueue(req: EnqueueRequest, signal?: Cancellable): Promise<readonly QueueItem[]> {
+  async enqueue(req: EnqueueRequest, signal?: Cancellable): Promise<readonly QueueItem[]> {
+    return (await this.enqueueMany([req], signal))[0] as readonly QueueItem[]
+  }
+
+  enqueueMany(reqs: readonly EnqueueRequest[], signal?: Cancellable): Promise<readonly (readonly QueueItem[])[]> {
     return this.#call(signal, async () => {
-      const groups = new Map<string, { destination: Destination; rcpts: QueueRecipient[] }>()
-      for (const r of req.rcpts) {
-        const destination = queuedDestination({ ...r.destination, domain: r.destination.domain.toLowerCase() }, req)
-        const k = destKey(destination)
-        const g = groups.get(k) ?? { destination, rcpts: [] }
-        groups.set(k, g)
-        g.rcpts.push({ address: r.address, params: r.params, status: 'pending', attempts: 0 })
-      }
-      if (groups.size === 0) {
-        await req.body.cancel()
-        return []
-      }
-      const queued = queuedEvents(req.body)
-      const body = await this.#writeBody(queued.body, signal)
+      const split = reqs.map((req, n) => {
+        const groups = new Map<string, { destination: Destination; rcpts: QueueRecipient[] }>()
+        for (const r of req.rcpts) {
+          const destination = queuedDestination({ ...r.destination, domain: r.destination.domain.toLowerCase() }, req)
+          const k = destKey(destination)
+          const g = groups.get(k) ?? { destination, rcpts: [] }
+          groups.set(k, g)
+          g.rcpts.push({ address: r.address, params: r.params, status: 'pending', attempts: 0 })
+        }
+        return { req, groups, n }
+      })
+      const todo = split.filter((x) => x.groups.size > 0)
+      for (const x of split) if (x.groups.size === 0) await x.req.body.cancel()
+      if (todo.length === 0) return reqs.map(() => [])
+      const queued = todo.map((x) => queuedEvents(x.req.body))
+      const body = await writeBodies(
+        this.#blobs as BlobStore,
+        queued.map((q) => q.body),
+        signal,
+      )
       const now = this.#clock.now()
-      // a held item (JMAP delayed send) is not leased before `holdUntil`; remove() before then cancels it
-      const next = Math.max(now, req.holdUntil ?? now)
-      const state = next <= now ? READY : WAITING
-      const batch = randomUUID().toUpperCase()
-      const txn = req.origin.txn && SAFE_ID.test(req.origin.txn) ? req.origin.txn : null
       const made = new Map<string, number>()
-      let items: QueueItem[] = []
-      const destIds: number[] = []
+      let out: QueueItem[][] = []
+      const ready: number[] = []
+      const waiting: number[] = []
       try {
         signal?.throwIfAborted()
-        items = await this.#tx(async (tx) => {
-          const out: QueueItem[] = []
-          destIds.length = 0
-          await tx.query('INSERT INTO bodies (id, refs) VALUES ($1, $2)', [body.id, groups.size])
-          const wanted = [...groups.keys()].map((_, k) => (txn ? `${txn}.${k + 1}` : `${batch}.${k + 1}`))
-          const taken = txn
+        out = await this.#tx(async (tx) => {
+          const items: QueueItem[][] = reqs.map(() => [])
+          const rows: { item: QueueItem; destId: number; state: number; at: number }[] = []
+          ready.length = 0
+          waiting.length = 0
+          await tx.query('INSERT INTO bodies (id, refs) VALUES ($1, $2)', [
+            body.id,
+            todo.reduce((n, x) => n + x.groups.size, 0),
+          ])
+          const wanted = todo.map(({ req, groups }) => {
+            const batch = randomUUID().toUpperCase()
+            const txn = req.origin.txn && SAFE_ID.test(req.origin.txn) ? req.origin.txn : null
+            return { batch, ids: [...groups.keys()].map((_, k) => (txn ? `${txn}.${k + 1}` : `${batch}.${k + 1}`)) }
+          })
+          const asked = todo.flatMap((x, r) => (x.req.origin.txn ? (wanted[r]?.ids ?? []) : []))
+          const taken = asked.length
             ? new Set(
-                (await tx.query<{ id: string }>('SELECT id FROM items WHERE id = ANY($1::text[])', [wanted])).rows.map(
+                (await tx.query<{ id: string }>('SELECT id FROM items WHERE id = ANY($1::text[])', [asked])).rows.map(
                   (r) => r.id,
                 ),
               )
             : new Set<string>()
-          let k = 0
-          for (const [key, g] of groups) {
-            const destId = (await this.#destId(tx, g.destination, true)) as number
-            made.set(key, destId)
-            const id = wanted[k] as string
-            const item: QueueItem = {
-              id: (taken.has(id) ? `${batch}.${k + 1}` : id) as QueueId,
-              traceId: req.traceId,
-              tenant: req.tenant,
-              destination: g.destination,
-              mailFrom: req.mailFrom,
-              mailParams: req.mailParams,
-              rcpts: g.rcpts,
-              notes: req.notes,
-              origin: req.origin,
-              size: body.size,
-              queuedAt: now,
-              nextAttemptAt: next,
-              attempts: 0,
-              tlsPolicy: null,
-              tlsAttempts: [],
-              dsn: req.dsn,
-              priority: req.priority ?? 0,
-              ...(req.holdUntil === undefined ? {} : { holdUntil: req.holdUntil }),
+          for (const [r, { req, groups, n }] of todo.entries()) {
+            const part = body.parts[r] as BodyPart
+            const { batch, ids } = wanted[r] as { batch: string; ids: string[] }
+            // a held item (JMAP delayed send) is not leased before `holdUntil`; remove() before then cancels it
+            const next = Math.max(now, req.holdUntil ?? now)
+            const state = next <= now ? READY : WAITING
+            let k = 0
+            for (const [key, g] of groups) {
+              const destId = (await this.#destId(tx, g.destination, true)) as number
+              made.set(key, destId)
+              const id = ids[k] as string
+              const item: QueueItem = {
+                id: (taken.has(id) ? `${batch}.${k + 1}` : id) as QueueId,
+                traceId: req.traceId,
+                tenant: req.tenant,
+                destination: g.destination,
+                mailFrom: req.mailFrom,
+                mailParams: req.mailParams,
+                rcpts: g.rcpts,
+                notes: req.notes,
+                origin: req.origin,
+                size: part.size,
+                queuedAt: now,
+                nextAttemptAt: next,
+                attempts: 0,
+                tlsPolicy: null,
+                tlsAttempts: [],
+                dsn: req.dsn,
+                priority: req.priority ?? 0,
+                ...(req.holdUntil === undefined ? {} : { holdUntil: req.holdUntil }),
+              }
+              k++
+              ;(items[n] as QueueItem[]).push(item)
+              rows.push({ item, destId, state, at: part.at })
+              if (state === READY) ready.push(destId)
+              else waiting.push(next)
             }
-            k++
-            out.push(item)
-            destIds.push(destId)
           }
-          // one statement for all of the message's items, however many destinations it splits into
+          // one statement for all of the batch's items, however many messages and destinations
           await tx.query(
-            `INSERT INTO items (id, dest_id, state, next_at, priority, queued_at, attempts, tenant, size, body, data)
-             SELECT u.id, u.dest_id, $3, $4, $5, $6, 0, $7, $8, $9, u.data
-             FROM unnest($1::text[], $2::bigint[], $10::text[]) AS u (id, dest_id, data)`,
+            `INSERT INTO items (id, dest_id, state, next_at, priority, queued_at, attempts, tenant, size, body, body_at, data)
+             SELECT u.id, u.dest_id, u.state, u.next_at, u.priority, $1, 0, u.tenant, u.size, $2, u.body_at, u.data
+             FROM unnest($3::text[], $4::bigint[], $5::int[], $6::bigint[], $7::int[], $8::text[], $9::bigint[],
+               $10::bigint[], $11::text[]) AS u (id, dest_id, state, next_at, priority, tenant, size, body_at, data)`,
             [
-              out.map((x) => x.id),
-              destIds,
-              state,
-              next,
-              req.priority ?? 0,
               now,
-              req.tenant,
-              body.size,
               body.id,
-              out.map((x) => encodeData(dataOf(x))),
+              rows.map((x) => x.item.id),
+              rows.map((x) => x.destId),
+              rows.map((x) => x.state),
+              rows.map((x) => x.item.nextAttemptAt),
+              rows.map((x) => x.item.priority),
+              rows.map((x) => x.item.tenant),
+              rows.map((x) => x.item.size),
+              rows.map((x) => x.at),
+              rows.map((x) => encodeData(dataOf(x.item))),
             ],
           )
-          return out
+          return items
         })
       } catch (err) {
         // a body without a row goes now rather than at the next sweep
@@ -855,7 +853,7 @@ export class PostgresQueueStore implements QueueStore {
         throw err
       }
       for (const [key, id] of made) this.#remember(key, id)
-      for (const item of items) {
+      for (const item of out.flat()) {
         this.#itemLog(item).info('queued', {
           class: item.destination.class,
           domain: item.destination.domain,
@@ -863,10 +861,10 @@ export class PostgresQueueStore implements QueueStore {
           size: item.size,
         })
       }
-      if (state === READY) await this.#announce(destIds)
-      else this.#armAt(next)
-      queued.publish(items)
-      return items
+      if (ready.length) await this.#announce(ready)
+      if (waiting.length) this.#armAt(Math.min(...waiting))
+      for (const [r, x] of todo.entries()) queued[r]?.publish(out[x.n] as QueueItem[])
+      return out
     })
   }
 
@@ -988,16 +986,17 @@ export class PostgresQueueStore implements QueueStore {
     return this.#call(signal, async () => {
       const notFound = () => queueError('QUEUE_NOT_FOUND', `queue item ${id} not found`)
       const bodyOf = async () =>
-        (await this.#pool.query<{ body: string; size: number }>('SELECT body, size FROM items WHERE id = $1', [id]))
-          .rows[0]
+        (
+          await this.#pool.query<{ body: string; body_at: number; size: number }>(
+            'SELECT body, body_at, size FROM items WHERE id = $1',
+            [id],
+          )
+        ).rows[0]
       const row = await bodyOf()
       if (!row) throw notFound()
       try {
-        return await (this.#blobs as BlobStore).get(
-          row.body as BlobId,
-          { start: NONCE_BYTES, end: NONCE_BYTES + row.size },
-          signal,
-        )
+        const start = NONCE_BYTES + row.body_at
+        return await (this.#blobs as BlobStore).get(row.body as BlobId, { start, end: start + row.size }, signal)
       } catch (err) {
         // the item ended (and its body went) between the read and the open
         if (!(await bodyOf())) throw notFound()

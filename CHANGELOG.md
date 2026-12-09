@@ -4,6 +4,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- perf(queue-sqlite): check lease expiry once a second
+- perf(bulk-inject): queue a request in one commit
+- feat(queue): add QueueStore.enqueueMany
+- fix(shaping): burst 50 ms of a rate, not 1 s
+- test(redis): pin the refused-AUTH read path
+- perf(queue-sqlite): wait for write lock off loop
+- perf(queue-sqlite): one write txn per round
+- fix(redis): bound RESP replies to 16 MiB
+- fix(redis): hold commands until AUTH and SELECT
+- feat(redis): add reconnect, quit and logging
+- refactor(ban): use @haraka/redis
+- fix(ban): refuse rediss:// redis_url
+- test(wire): drain a failed test's listeners
+- fix(shaping-cluster): keep warm-up counts past skew
+- fix(blob-s3): keep a read stream through GC
+- fix(shaping-cluster): count Postgres matches exactly
+- fix(bulk-events): send no batch once close stops
+- test: fix nine load-dependent test races
 - fix(outbound): fill of a deleted site scope
 - fix(shaping): fire a rule once per burst
 - fix(shaping): worker shares add up to the limit

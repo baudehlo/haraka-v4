@@ -102,6 +102,7 @@ export function memoryQueue(): QueueStore & { readonly items: { req: EnqueueRequ
   return {
     name: 'test',
     items,
+    enqueueMany: no,
     async enqueue(req) {
       const chunks: Uint8Array[] = []
       for await (const c of req.body as unknown as AsyncIterable<Uint8Array>) chunks.push(c)

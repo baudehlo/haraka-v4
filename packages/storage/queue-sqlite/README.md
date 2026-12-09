@@ -11,9 +11,14 @@ server uses it when `queue.ini [main] store = sqlite`; the file queue stays the 
 - Every process of the server (`smtp.ini nodes > 0`) opens the same file. A lease is one `UPDATE … RETURNING` in a
   write transaction, which SQLite serialises across processes: every worker leases from every destination, with no
   partitioning and no file watch.
+- A process waits for the file's write lock on a timer (1 to 16 ms, up to 30 s), never in SQLite's busy handler,
+  which blocks the event loop (on macOS a second per try). The writes the process queues meanwhile (enqueues, leases,
+  outcomes) run as one transaction once it has the lock, each in a savepoint, so one that fails undoes only itself.
 - Leases carry a token, an expiry and their holder (`pid@process start`). An expired lease ends as one `deferred` for
   the lost attempt; at open, the leases of a process that is gone (a crashed worker, an earlier run of a container's
-  pid 1) are taken back at once instead of after their expiry.
+  pid 1) are taken back at once instead of after their expiry. `lease` looks for expired leases when one of the
+  process's own is due and otherwise at most once a second, so another process's expired lease may wait up to a
+  second for it (the timers and `ready()` take it back when due).
 - `onReady` fires for enqueues, releases, retries, resumes, and items that become due. No polling: each process arms
   one timer on the next due time in the file (next attempt, lease expiry, suspension end). Changes another process
   makes are seen at its next wake or at the next `ready()`, which the schedulers call on their poll.
@@ -38,9 +43,12 @@ server uses it when `queue.ini [main] store = sqlite`; the file queue stays the 
   it; the items are not rewritten.
 - A waiting item becomes ready (state 1 → 0) when its time comes; the lease index then holds only ready items, so a
   lease reads `limit` rows whatever the backlog.
-- `bodies`: how many items share a body blob (the items one enqueue splits per destination). The blob is deleted after
-  the last of them is gone and that deletion is durable. Each blob starts with 16 random bytes, so no two enqueues
-  share one (blob ids are content hashes); `body()` skips them.
+- `bodies`: how many items share a body blob (the items one enqueue splits per destination, or all the items of an
+  `enqueueMany`). The blob is deleted after the last of them is gone and that deletion is durable. Each blob starts
+  with 16 random bytes, so no two enqueues share one (blob ids are content hashes); `body()` skips them.
+- `items.body_at` (schema 3): where the item's body starts in its blob. `enqueueMany` writes the bodies of a batch one
+  after another into one blob and commits all its items in one transaction with one WAL fsync; a deferred item keeps
+  the whole blob on disk until the last item of its batch is gone.
 - `dests.campaign` and `dests.pool` (schema 2): the campaign and pool filters match `dests` rows, as the domain
   filter does. `rebind` and `bounceMatching` move items to another `dests` row.
 - `suspended`: per class and domain; `suspended_groups`: per campaign or pool (`suspendKey`). Both are read by every

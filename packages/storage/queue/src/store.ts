@@ -112,6 +112,12 @@ export interface QueueStats {
 export interface QueueStore {
   readonly name: string
   enqueue(req: EnqueueRequest, signal?: Cancellable): Promise<readonly QueueItem[]>
+  /**
+   * Queues several requests, each as `enqueue` would, and resolves with each one's items once all are durable. A
+   * rejection queued none of them. The SQL stores write all the bodies into one blob and commit all the items in one
+   * transaction with one fsync, so a batch of single-recipient messages costs about what one message does.
+   */
+  enqueueMany(reqs: readonly EnqueueRequest[], signal?: Cancellable): Promise<readonly (readonly QueueItem[])[]>
   /** Ready items for one destination queue, oldest-priority first. */
   lease(destination: Destination, limit: number, leaseMs: number, signal?: Cancellable): Promise<readonly Lease[]>
   /** Destinations with ready items, for the scheduler. */

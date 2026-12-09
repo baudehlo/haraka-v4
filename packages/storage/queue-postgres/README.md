@@ -19,7 +19,7 @@ keeps moving. The server uses it when `queue.ini [main] store = postgres`; the f
 - Durability: a call resolves after its transaction commits; a body is durable in the blob store before its row
   commits. `fsync = false` sets `synchronous_commit = off` and skips body fsyncs.
 - Batching: promotion of due items and expiry of leases change at most 5000 rows per transaction; an enqueue writes all
-  its items and its body row in one transaction.
+  its items and its body row in one transaction, and an `enqueueMany` all of its requests'.
 - `suspend` (a domain, a campaign or a pool), `rebind`, `bounceMatching`, `retryNow`, `list`, `get`, `remove`,
   `quarantine`, `stats` and `summary` for the admin API.
 
@@ -60,8 +60,11 @@ All tables live in one schema (`haraka_queue` by default), created and migrated 
   reads `limit` rows whatever the backlog. Waiting items have one index by destination and one by due time.
 - `leases`: `item_id`, `token`, `expires_at`, `holder`; deleted with the item.
 - `dests`: one row per destination key (the whole `Destination` as JSON); never pruned, so every process caches ids.
-- `bodies`: how many items share a body blob (the items one enqueue splits per destination). The blob is deleted after
-  the last of them is gone. Each blob starts with 16 random bytes, so no two enqueues share one; `body()` skips them.
+- `bodies`: how many items share a body blob (the items one enqueue splits per destination, or all the items of an
+  `enqueueMany`). The blob is deleted after the last of them is gone. Each blob starts with 16 random bytes, so no two
+  enqueues share one; `body()` skips them.
+- `items.body_at` (schema 3): where the item's body starts in its blob. `enqueueMany` writes the bodies of a batch one
+  after another into one blob; a deferred item keeps the whole blob until the last item of its batch is gone.
 - `dests.campaign` and `dests.pool` (schema 2): the campaign and pool filters match `dests` rows, as the domain
   filter does. `rebind` and `bounceMatching` move items to another `dests` row.
 - `suspended` (per class and domain), `suspended_groups` (per campaign or pool, `suspendKey`), `meta` (the body

@@ -82,7 +82,8 @@ describe('session edges through inject()', () => {
   })
 
   it('envelope edits are logged, headers added before DATA land on top, discard answers 250', async () => {
-    const out = await talk('10.1.1.1', [
+    // private but on no interface: GitHub runners use 10.1.x.x addresses, and v3's is_local_ip counts the host's own
+    const out = await talk('10.254.254.254', [
       'EHLO x',
       'MAIL FROM:<a@b.test>',
       'RCPT TO:<one@example.com>',
