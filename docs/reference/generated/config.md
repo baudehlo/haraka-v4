@@ -904,7 +904,7 @@ Keys from [`webmailConfigShape`](../../../packages/services/webmail/src/config.t
 | `[main] auth_url` | `string` | `/auth` | Where the sign-in endpoints live (`POST <auth_url>/login`, `GET <auth_url>/session`, `POST <auth_url>/logout`). |
 | `[main] auth` | `cookie` \| `basic` | `cookie` | `cookie`: sign in through `auth_url`; `basic`: HTTP Basic straight to JMAP. |
 | `[main] undo_send` | `duration` (≥ 0, ≤ 1m) | `10s` | How long a sent message can still be recalled before it goes out; 0 turns undo off. |
-| `[main] admin_url` | `string` | `/admin/` | The admin UI, linked from the account menu for operators and tenant admins; empty = no link. |
+| `[main] admin_url` | `string` | `/admin/` | The admin UI: account settings for every user, the admin panel for admins; empty = no links. |
 | `[main] assets` | `string` | empty | The built app; empty = this package's `ui-dist`, built at start when missing. |
 | `[csp] connect` | `list` | empty | Extra `connect-src` origins (a JMAP server on another origin). |
 | `[smime] enabled` | `bool` | `false` | S/MIME in the app: certificates in Settings, signed and encrypted mail read and sent. |

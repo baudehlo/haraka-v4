@@ -16,7 +16,7 @@ export const webmailConfigShape = {
     auth: 'enum:cookie|basic=cookie',
     /** How long a sent message can still be recalled before it goes out; 0 turns undo off. */
     undo_send: { type: 'duration', default: '10s', min: 0, max: 60_000 },
-    /** The admin UI, linked from the account menu for operators and tenant admins; empty = no link. */
+    /** The admin UI: account settings for every user, the admin panel for admins; empty = no links. */
     admin_url: 'string=/admin/',
     /** The built app; empty = this package's `ui-dist`, built at start when missing. */
     assets: 'string=',

@@ -1,8 +1,5 @@
 import { expect, type Page, test } from '@playwright/test'
-import { ALICE } from './global-setup.ts'
-
-/** examples/suite's `[bootstrap] operator`. */
-const OPERATOR = { username: 'admin@suite.test', password: 'admin-dev-password' }
+import { ALICE, OPERATOR } from './global-setup.ts'
 
 /** Signs in and opens the account menu once the app has asked the admin API for the roles. */
 async function accountMenu(page: Page, who: { username: string; password: string }): Promise<void> {
@@ -19,6 +16,7 @@ async function accountMenu(page: Page, who: { username: string; password: string
 
 test('an operator opens the admin panel from the account menu, signed in, and comes back', async ({ page }) => {
   await accountMenu(page, OPERATOR)
+  await expect(page.getByRole('menuitem', { name: 'Account & security' })).toBeVisible()
   await page.getByRole('menuitem', { name: 'Admin panel' }).click()
   await expect(page).toHaveURL(/\/admin\/(#.*)?$/)
   await expect(
