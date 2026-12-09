@@ -35,6 +35,7 @@ describe('haraka shaping classify', () => {
       ).out,
       /^invalid_recipient \(general\/\d+\): /,
     )
+    assert.match((await run('550 5.1.1 gone')).out, /^invalid_recipient /)
     assert.deepEqual(await run('-c', empty, '554 Transaction failed'), {
       code: 0,
       out: 'other (no rule): none of the above\n',
