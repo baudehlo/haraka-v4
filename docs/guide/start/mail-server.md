@@ -69,7 +69,8 @@ and gives a zone file for any other DNS host: sign in to `https://mail.example.c
 Then ask your hosting provider to set the PTR of `203.0.113.10` to `mail.example.com`. Receivers junk or refuse mail
 from an address without one.
 
-The domain page checks every record live and says what to change. The server checks again every hour and shows a
+The domain page checks every record live and says what to change; a record published but still hidden by a DNS
+cache shows as published, not yet visible, for up to the zone's negative TTL. The server checks again every hour and shows a
 banner while something is wrong. Details: [Setting up DNS](../README.md#setting-up-dns).
 
 ## TLS with Let's Encrypt
