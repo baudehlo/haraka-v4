@@ -75,6 +75,23 @@ describe('unknown config keys', () => {
     assert.match(a.out.join(''), /^config OK .*\nkeys not checked \(no schema\): legacy_one\.ini\n/)
   })
 
+  it('config check resolves each config/services line as boot does, and names the right one', async () => {
+    const dir = install({ 'config/services': 'smtp\n@haraka/lists\n' })
+    const problem = 'config/services names @haraka/lists, which exports no service factory; did you mean lists?'
+    assert.deepEqual((await checkConfig(dir, [suite])).problems, [`services: ${problem}`])
+    process.env.HARAKA = path.dirname(dir)
+    try {
+      await assert.rejects(createServer({ config: { dir }, extensions: [suite], log: { sinks: [] } }), {
+        message: problem,
+      })
+    } finally {
+      delete process.env.HARAKA
+    }
+    fs.writeFileSync(path.join(dir, 'services'), 'smtp\nlists\n')
+    assert.deepEqual((await checkConfig(dir, [suite])).problems, [])
+    assert.match((await checkConfig(dir)).problems.join('\n'), /names lists, a haraka-suite service/)
+  })
+
   it('config check finds a bad value in store.ini', async () => {
     const dir = install({
       'config/services': 'store\n',

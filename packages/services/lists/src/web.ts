@@ -1,6 +1,8 @@
 import type { Cancellable, PrincipalId } from '@haraka/core'
 import { HarakaError } from '@haraka/core'
 import type { DirectoryBackend } from '@haraka/auth'
+import { obscure, page as renderPage } from './archive-render.ts'
+import { archiveUrl, homepageUrl } from './archive-url.ts'
 import type { ListEngine } from './engine.ts'
 import type { RequestLimiter } from './limits.ts'
 import { listAddress, listSettings, listSettingsDefaults } from './settings.ts'
@@ -12,6 +14,8 @@ export interface ListsHttpOptions {
   readonly directory: Pick<DirectoryBackend, 'principal' | 'resolveAddress'>
   /** Bounds the subscribe form; without it only the per-address cooldown holds. */
   readonly limiter?: RequestLimiter
+  /** The pages' public origin (lists.ini `[main] url`), for the homepage URL the operator API gives. */
+  readonly url: string
   /** Serves `/lists/<address>/archive/` (`listsArchiveHandler`); without it those pages are 404. */
   readonly archive?: (request: Request, signal: Cancellable) => Promise<Response>
 }
@@ -19,22 +23,25 @@ export interface ListsHttpOptions {
 const html = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string)
 
-function page(title: string, body: string, status = 200, headers: Record<string, string> = {}): Response {
-  return new Response(
+const respond = (body: string, status = 200, headers: Record<string, string> = {}) =>
+  new Response(body, {
+    status,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
+      ...headers,
+    },
+  })
+
+const page = (title: string, body: string, status = 200, headers: Record<string, string> = {}) =>
+  respond(
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
       `<title>${html(title)}</title></head><body style="font-family:system-ui;max-width:32rem;margin:3rem auto">` +
       `<h1>${html(title)}</h1>${body}</body></html>`,
-    {
-      status,
-      headers: {
-        'content-type': 'text/html; charset=utf-8',
-        'cache-control': 'no-store',
-        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
-        ...headers,
-      },
-    },
+    status,
+    headers,
   )
-}
 
 const form = (action: string, button: string, fields = '') =>
   `<form method="post" action="${html(action)}">${fields}<button type="submit">${html(button)}</button></form>`
@@ -63,6 +70,49 @@ function sameOrigin(request: Request, url: URL): boolean {
 }
 
 const ARCHIVE_PATH = /^\/lists\/[^/]+\/archive(?:\/|$)/
+const HOME_PATH = /^\/lists\/([^/@]*@[^/]*)(\/?)$/
+
+/**
+ * `/lists/<list address>/`, in the archive's look: name, description, the posting address shortened, the archive
+ * and a subscribe form for the double opt-in at `/lists/subscribe`. A list is public when its archive is: any other
+ * list, known or not, gets the same 404.
+ */
+async function homepage(o: ListsHttpOptions, raw: string, signal: Cancellable): Promise<Response> {
+  const notFound = () => page('Not found', '', 404)
+  let address: string
+  try {
+    address = decodeURIComponent(raw).toLowerCase()
+  } catch {
+    return notFound()
+  }
+  const r = await o.directory.resolveAddress(address, signal).catch(() => null)
+  if (r?.type !== 'list' || !r.list.emails.includes(address)) return notFound()
+  const settings = await o.store.settings(r.list.id, signal)
+  if (settings?.archiveAccess !== 'public') return notFound()
+  const title = r.list.displayName || obscure(address)
+  const archive = o.archive && settings.archive ? archiveUrl('', address) : ''
+  const subscribe =
+    settings.subscription === 'open'
+      ? form(
+          '/lists/subscribe',
+          'Subscribe',
+          `<input type="hidden" name="l" value="${html(address)}"><label>Your address <input type="email" name="email" required></label> `,
+        )
+      : '<p class="muted">Subscription is closed: the list\'s owners add members.</p>'
+  return respond(
+    renderPage(
+      { title, base: archive },
+      title,
+      (settings.description ? `<p>${html(settings.description)}</p>` : '') +
+        `<p>Post to <strong>${html(obscure(address))}</strong>.</p>` +
+        (archive ? `<p><a href="${html(archive)}">Read the archive</a></p>` : '') +
+        `<h2>Subscribe</h2>${subscribe}`,
+      title,
+    ),
+    200,
+    { 'cache-control': 'no-cache' },
+  )
+}
 
 /**
  * The public pages under `/lists`: RFC 8058 one-click unsubscribe (`POST`), confirmation links and a subscribe
@@ -72,6 +122,11 @@ export function listsPublicHandler(o: ListsHttpOptions) {
   return async (request: Request, signal: Cancellable, client?: { readonly ip: string }): Promise<Response> => {
     const url = new URL(request.url)
     if (o.archive && ARCHIVE_PATH.test(url.pathname)) return o.archive(request, signal)
+    const home = request.method === 'GET' ? HOME_PATH.exec(url.pathname) : null
+    if (home)
+      return home[2]
+        ? homepage(o, home[1] as string, signal)
+        : new Response(null, { status: 301, headers: { location: `${url.pathname}/` } })
     const q = url.searchParams
     const post = request.method === 'POST'
     if (request.method !== 'GET' && !post) return new Response(null, { status: 405, headers: { allow: 'GET, POST' } })
@@ -138,6 +193,8 @@ const problem = (status: number, detail: string) => json({ type: 'about:blank', 
 
 /** The operator API under `/api/v1/lists` (the admin UI's Lists screens). */
 export function listsAdminHandler(o: ListsHttpOptions) {
+  let origin = o.url
+  while (origin.endsWith('/')) origin = origin.slice(0, -1)
   return async (request: Request, signal: Cancellable): Promise<Response> => {
     const path = new URL(request.url).pathname.replace(/^\/api\/v1\/lists\/?/, '')
     const [rawId, sub, key, action] = path.split('/').map(decodeURIComponent)
@@ -165,9 +222,11 @@ export function listsAdminHandler(o: ListsHttpOptions) {
         if (m === 'GET') {
           const settings = await o.store.settings(id, signal)
           if (!settings) return problem(404, `${id} is not a mailing list`)
-          const r = await o.directory.resolveAddress(principal.emails[0] ?? '', signal)
+          const address = principal.emails[0] ?? ''
+          const r = await o.directory.resolveAddress(address, signal)
           return json({
             settings,
+            homepage: settings.archiveAccess === 'public' ? homepageUrl(origin, address) : null,
             members: r.type === 'list' ? r.members : [],
             subscribers: await o.store.subscribers(id, signal),
             held: await o.store.held(id, signal),

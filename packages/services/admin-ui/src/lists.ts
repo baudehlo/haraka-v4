@@ -1,4 +1,5 @@
 import type { ApiClient } from './api.ts'
+import type { ServerApi } from './server-api.ts'
 
 const seg = encodeURIComponent
 
@@ -35,6 +36,8 @@ export interface HeldPost {
 
 export interface MailingList {
   readonly settings: MailingListSettings
+  /** `/lists/<address>/`, while the archive is public; else null. */
+  readonly homepage: string | null
   /** The directory members' addresses. */
   readonly members: readonly string[]
   readonly subscribers: readonly ListSubscriber[]
@@ -62,12 +65,20 @@ export function settingsFromForm(f: Readonly<Record<string, string>>): Partial<M
   }
 }
 
-/** `/api/v1/lists/*` (the `lists` service): operators only. A 404 for the list means it is not a mailing list yet. */
+/**
+ * `/api/v1/lists/*` (the `lists` service): operators only. A 404 for the list means it is not a mailing list yet, or
+ * that the service does not run (`running`).
+ */
 export class ListsApi {
   readonly #api: ApiClient
-  constructor(api: ApiClient) {
+  readonly #server: ServerApi
+  constructor(api: ApiClient, server: ServerApi) {
     this.#api = api
+    this.#server = server
   }
+
+  /** Without the service nothing serves `/api/v1/lists`; its health check (`name: 'lists'`) shows it runs. */
+  running = async (): Promise<boolean> => (await this.#server.readyz()).checks.some((c) => c.name === 'lists')
 
   list = (id: string): Promise<MailingList> => this.#api.get(`/lists/${seg(id)}`)
   /** Makes a list principal a mailing list on the first call. */

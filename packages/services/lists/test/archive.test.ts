@@ -180,7 +180,12 @@ describe('web archive access', () => {
     const res = await a.get('/lists/team@example.com/archive/', {}, 'POST')
     assert.equal(res.res.status, 405)
     assert.equal(res.res.headers.get('allow'), 'GET')
-    const bare = listsPublicHandler({ engine: {} as never, store: a.store, directory: {} as never })
+    const bare = listsPublicHandler({
+      engine: {} as never,
+      store: a.store,
+      directory: {} as never,
+      url: 'https://mail.example.com',
+    })
     const r = await bare(
       new Request('https://mail.example.com/lists/team@example.com/archive/'),
       AbortSignal.timeout(1000),

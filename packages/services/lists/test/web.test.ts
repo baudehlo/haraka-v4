@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
-import { listsAdminHandler, listsPublicHandler } from '../src/web.ts'
+import { type ListsHttpOptions, listsAdminHandler, listsPublicHandler } from '../src/web.ts'
 import type { RequestLimits } from '../src/limits.ts'
 import type { ListSettings } from '../src/settings.ts'
 import { listMac } from '../src/tokens.ts'
@@ -12,10 +12,17 @@ after(async () => {
   for (const c of closers) await c()
 })
 
-async function web(settings = {}, limits?: Partial<RequestLimits>) {
+async function web(settings = {}, limits?: Partial<RequestLimits>, extra: Partial<ListsHttpOptions> = {}) {
   const s = await setup(settings, {}, limits)
   closers.push(s.close)
-  const options = { engine: s.engine, store: s.store, directory: s.directory, ...(s.limiter && { limiter: s.limiter }) }
+  const options = {
+    engine: s.engine,
+    store: s.store,
+    directory: s.directory,
+    url: 'https://mail.example.com/',
+    ...(s.limiter && { limiter: s.limiter }),
+    ...extra,
+  }
   const pub = listsPublicHandler(options)
   const admin = listsAdminHandler(options)
   const call = (
@@ -137,6 +144,88 @@ describe('lists public pages', () => {
     const t = listMac('test-secret', 'unsubscribe', LIST.id, 'bob@remote.test')
     const unsub = `/lists/unsubscribe?l=${LIST.id}&a=bob%40remote.test&t=${t}`
     assert.equal((await s.post(unsub, { origin: 'https://mail.provider.test' })).status, 200)
+  })
+})
+
+describe('the list homepage', () => {
+  const HOME = '/lists/team@example.com/'
+  const archive = async () => new Response('archive')
+
+  it('a public list shows its name, description, shortened address, archive link and subscribe form', async () => {
+    const s = await web(
+      { archiveAccess: 'public', archive: 'shared@example.com', description: 'Plans & <news>' },
+      undefined,
+      { archive },
+    )
+    const r = await s.pub('GET', HOME)
+    assert.equal(r.status, 200)
+    assert.match(r.headers.get('content-security-policy') ?? '', /form-action 'self'/)
+    const body = await r.text()
+    assert.match(body, /<h1>Team<\/h1>/)
+    assert.match(body, /Plans &amp; &lt;news&gt;/)
+    assert.match(body, /te…@example\.com/)
+    assert.doesNotMatch(body, />team@example\.com</)
+    assert.match(body, /<a href="\/lists\/team@example\.com\/archive\/">/)
+    // the archive's look
+    assert.match(body, /--link:#0b57d0/)
+
+    const action = /<form method="post" action="([^"]+)"/.exec(body)?.[1]
+    const list = /name="l" value="([^"]+)"/.exec(body)?.[1]
+    assert.equal(action, '/lists/subscribe')
+    const sent = await s.pub(
+      'POST',
+      action,
+      new URLSearchParams({ l: list as string, email: 'new@else.test' }).toString(),
+      'application/x-www-form-urlencoded',
+    )
+    assert.match(await sent.text(), /a confirmation request is on its way/)
+    assert.equal(s.sent.length, 1)
+    assert.match(s.text(s.sent[0] as never), /\/lists\/confirm\?t=[0-9a-f]{32}/)
+
+    const bare = await s.pub('GET', '/lists/team@example.com')
+    assert.equal(bare.status, 301)
+    assert.equal(bare.headers.get('location'), HOME)
+  })
+
+  it('leaves out an archive no one can read, and the form of a closed list', async () => {
+    const noArchive = await (
+      await (await web({ archiveAccess: 'public' }, undefined, { archive })).pub('GET', HOME)
+    ).text()
+    assert.doesNotMatch(noArchive, /archive\//)
+    const notServed = await web({ archiveAccess: 'public', archive: 'shared@example.com' })
+    assert.doesNotMatch(await (await notServed.pub('GET', HOME)).text(), /archive\//)
+    const closed = await (
+      await (await web({ archiveAccess: 'public', subscription: 'closed' })).pub('GET', HOME)
+    ).text()
+    assert.doesNotMatch(closed, /<form/)
+    assert.match(closed, /owners add members/)
+  })
+
+  it('is 404 unless the list is public, for an unknown list, and for another address of it', async () => {
+    for (const archiveAccess of ['off', 'members']) {
+      const s = await web({ archiveAccess, archive: 'shared@example.com' }, undefined, { archive })
+      assert.equal((await s.pub('GET', HOME)).status, 404)
+    }
+    const s = await web({ archiveAccess: 'public' })
+    for (const p of ['/lists/nolist@example.com/', '/lists/TEAM@example.com/x', '/lists/%E0%A4%A@example.com/'])
+      assert.equal((await s.pub('GET', p)).status, 404, p)
+    assert.equal((await s.pub('POST', HOME, '', 'application/x-www-form-urlencoded')).status, 404)
+    const down = await web({ archiveAccess: 'public' }, undefined, {
+      directory: {
+        principal: async () => null,
+        resolveAddress: () => Promise.reject(new Error('directory down')),
+      },
+    })
+    assert.equal((await down.pub('GET', HOME)).status, 404)
+  })
+
+  it("the operator API gives a public list's homepage URL", async () => {
+    const s = await web({ archiveAccess: 'public' })
+    const home = async () =>
+      ((await (await s.admin('GET', `/api/v1/lists/${LIST.id}`)).json()) as { homepage: unknown }).homepage
+    assert.equal(await home(), 'https://mail.example.com/lists/team@example.com/')
+    await s.admin('PUT', `/api/v1/lists/${LIST.id}`, { archiveAccess: 'members' })
+    assert.equal(await home(), null)
   })
 })
 
