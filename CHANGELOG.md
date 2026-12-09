@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(outbound): keep the site rate while leasing
+- fix(outbound): fewer, larger worker shares (SQLite)
+- fix(queue-sqlite): wake other workers on new mail
 - fix(queue-sqlite): bound the WAL with nodes > 0
 - feat(bench): report peak WAL size in inject
 - perf(queue-postgres): end batch items without a row lock
