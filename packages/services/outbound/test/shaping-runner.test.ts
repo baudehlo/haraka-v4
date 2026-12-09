@@ -5,6 +5,7 @@ import type { MxHost, OutboundHooks, OutboundTransport, QueueItem, TlsPolicy } f
 import { waitFor } from '@haraka/testing'
 import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
 import { MemoryShapingCoordinator } from '../src/index.ts'
+import { memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
 import { enqueue, harness } from './support/harness.ts'
 
 /** Ten domains whose MX hosts are the same pair: one site. */
@@ -59,6 +60,26 @@ const toSlow = { transport: 'slow' }
 describe('outbound with traffic shaping', () => {
   const sinks: Sink[] = []
   after(() => Promise.all(sinks.map((s) => s.close())))
+
+  it("keeps a site's limit over every worker of the host, whichever worker has its mail", async () => {
+    const t = slow(20)
+    const store = memoryQueue()
+    const workers = [1, 2, 3].map((worker) =>
+      harness({
+        zone,
+        store,
+        transports: [t],
+        shaping: { default: { max_connections: 2 } },
+        workers: { worker, of: 3 },
+      }),
+    )
+    for (let i = 0; i < 12; i++) await enqueue(store, { to: [`u${i}@d${i % 10}.test`], destination: toSlow })
+    for (const h of workers) h.runner.start()
+    await waitFor(() => store.size === 0, 'all delivered')
+    for (const h of workers) await h.close()
+    await store.close()
+    assert.equal(t.peak, 2)
+  })
 
   it('limits connections per MX site, across every domain of the site', async () => {
     const t = slow(30)
@@ -118,6 +139,19 @@ describe('outbound with traffic shaping', () => {
     await h.close()
     assert.deepEqual([...peaks.values()], [1, 1, 1])
     assert.equal(sitePeak, 3)
+  })
+
+  it('fails nothing when a fill wakes for a site whose ready queues emptied', async () => {
+    const t = slow(5)
+    const h = harness({ zone, transports: [t], shaping: { default: { max_connections: 1 } } })
+    for (let i = 0; i < 6; i++) await enqueue(h.store, { to: [`u${i}@d${i % 2}.test`], destination: toSlow })
+    h.runner.start()
+    await waitFor(() => h.store.size === 0, 'all delivered')
+    await h.close()
+    assert.deepEqual(
+      h.kit.lines.filter((l) => /failed/.test(l)),
+      [],
+    )
   })
 
   it('keeps per-domain limits only when shaping is off', async () => {
@@ -301,5 +335,40 @@ describe('outbound with traffic shaping', () => {
       [['suspend_site', 'mx:mx1.shared.test,mx2.shared.test']],
     )
     assert.equal(h.runner.counts.deferred, 2, 'no attempt after the suspension')
+  })
+
+  it('a burst of matching replies from attempts in flight fires a rule once', async () => {
+    const s = await startSink({ onRcpt: () => ({ code: 421, enhanced: '4.7.28', lines: ['slow down'] }) })
+    sinks.push(s)
+    const backend = new MemoryShapingCoordinator()
+    const h = harness({
+      zone,
+      ports: { '*': s.port },
+      settings: { retryScheduleMs: [60_000] },
+      shapingBackend: backend,
+      shaping: {
+        default: {
+          max_connections: 6,
+          automation: [
+            {
+              match: '^421 4\\.7\\.28 ',
+              action: 'throttle',
+              duration: '30s',
+              threshold: 2,
+              window: '1m',
+              max_connections: 1,
+            },
+          ],
+        },
+      },
+    })
+    for (let i = 0; i < 6; i++) await enqueue(h.store, { to: [`u@d${i}.test`] })
+    h.runner.start()
+    await waitFor(() => h.runner.counts.deferred === 6, 'every attempt deferred')
+    await h.close()
+    assert.deepEqual(
+      backend.overrides().map((o) => [o.action, o.triggers, o.expiresAt - o.createdAt]),
+      [['throttle', 1, 30_000]],
+    )
   })
 })

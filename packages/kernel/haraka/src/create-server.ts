@@ -497,7 +497,11 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
         ...(configDir !== null && { configDir }),
         beforeQueue: transEmail,
         ...(supervised && {
-          shaping: { backend: ipcShapingBackend(), workers: Number(process.env.HARAKA_WORKERS) || 1 },
+          shaping: {
+            backend: ipcShapingBackend(),
+            workers: Number(process.env.HARAKA_WORKERS) || 1,
+            worker: Number(process.env.HARAKA_WORKER) || 1,
+          },
         }),
         ...(cluster && { shaping: { backend: cluster, workers: 1 } }),
       })(c)

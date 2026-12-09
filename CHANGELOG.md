@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(outbound): fill of a deleted site scope
+- fix(shaping): fire a rule once per burst
+- fix(shaping): worker shares add up to the limit
 - test(shaping): start warm-up test at its fixed time
 - feat(bulk-events): gzip webhook, S3, rotated files
 - feat(deliver): export local delivery events

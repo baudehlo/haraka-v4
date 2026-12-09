@@ -53,7 +53,10 @@ test('keys live under the prefix; a match set expires one window after its last 
     b.report(shapingEvent({ threshold: 2, windowMs: 5000 }))
     const hits = `${prefix}hits:site:google/0|ip1|google`
     const ttl = await withClient((c) =>
-      waitFor(async () => ((await c.command(['PTTL', hits])) as number) || undefined, 'the match set'),
+      waitFor(async () => {
+        const ms = (await c.command(['PTTL', hits])) as number
+        return ms > 0 ? ms : undefined
+      }, 'the match set'),
     )
     assert.ok(ttl > 0 && ttl <= 5000, `pttl ${ttl}`)
     b.report(shapingEvent({ threshold: 2, windowMs: 5000 }))
@@ -72,10 +75,10 @@ test('a URL other than redis:// is refused', () => {
 })
 
 /**
- * A server whose override changed since it was read, `conflicts` times in a row: each swap answers with new data.
- * `swaps` counts the swaps it was asked for.
+ * A server whose override changed since it was read, `conflicts` times in a row: each swap answers with new data, an
+ * ended override unless `live`. `swaps` counts the swaps it was asked for.
  */
-async function racingServer(conflicts: number) {
+async function racingServer(conflicts: number, live = false) {
   const state = { swaps: 0 }
   const sockets: net.Socket[] = []
   const server = net.createServer((socket) => {
@@ -84,11 +87,13 @@ async function racingServer(conflicts: number) {
     socket.on('data', (chunk) => {
       for (const cmd of parse(chunk) as string[][]) {
         if (cmd[0] === 'HGETALL') socket.write('*0\r\n')
+        else if (cmd[0] === 'HGET') socket.write('$-1\r\n')
         else if (cmd[1]?.includes('INCRBY')) socket.write(`*2\r\n:${++state.swaps}\r\n:${state.swaps}\r\n`)
         else if (cmd[2] === '2') socket.write('$0\r\n\r\n')
         else if (++state.swaps > conflicts) socket.write(':1\r\n')
         else {
-          const o = JSON.stringify({ id: cmd[4], createdAt: 0, expiresAt: Date.now() + 60_000, triggers: state.swaps })
+          const expiresAt = live ? Date.now() + 60_000 : 1
+          const o = JSON.stringify({ id: cmd[4], createdAt: 0, expiresAt, triggers: state.swaps })
           socket.write(`$${Buffer.byteLength(o)}\r\n${o}\r\n`)
         }
       }
@@ -121,6 +126,20 @@ test('an override that changed under a firing host is read again and swapped', a
     s.b.report(shapingEvent({ threshold: 1 }))
     await waitFor(() => s.state.swaps === 2, 'the second swap')
     await new Promise((r) => setTimeout(r, 50))
+    assert.deepEqual(s.lines, [])
+  } finally {
+    await s.stop()
+  }
+})
+
+test('a host that finds the rule fired by another while it writes leaves that override', async () => {
+  const s = await racingServer(1, true)
+  try {
+    await s.b.ready
+    s.b.report(shapingEvent({ threshold: 1 }))
+    await waitFor(() => s.state.swaps === 1, 'the first swap')
+    await new Promise((r) => setTimeout(r, 50))
+    assert.equal(s.state.swaps, 1)
     assert.deepEqual(s.lines, [])
   } finally {
     await s.stop()

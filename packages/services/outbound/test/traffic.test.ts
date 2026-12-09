@@ -95,7 +95,7 @@ function recorder() {
 
 function shaper(
   doc: object,
-  o: { now?: { t: number }; backend?: ShapingBackend; workers?: number; metrics?: Metrics } = {},
+  o: { now?: { t: number }; backend?: ShapingBackend; workers?: number; worker?: number; metrics?: Metrics } = {},
 ) {
   const now = o.now ?? { t: 0 }
   return new TrafficShaper({
@@ -105,6 +105,7 @@ function shaper(
     now: () => now.t,
     log,
     ...(o.workers && { workers: o.workers }),
+    ...(o.worker && { worker: o.worker }),
     ...(o.metrics && { metrics: o.metrics }),
   })
 }
@@ -236,28 +237,50 @@ describe('TrafficShaper', () => {
     s.close()
   })
 
-  it("shares each limit among the host's workers", () => {
-    const s = shaper(
-      {
-        default: {
-          max_connections: 5,
-          max_site_connections: 9,
-          max_message_rate: '10/s',
-          max_connection_rate: '4/s',
-          max_deliveries_per_connection: 7,
-        },
+  it("shares each limit among the host's workers: the shares add up to the limit", () => {
+    const doc = {
+      default: {
+        max_connections: 20,
+        max_site_connections: 5,
+        max_message_rate: '12/s',
+        max_connection_rate: '4/s',
+        max_deliveries_per_connection: 7,
       },
-      { workers: 4 },
+    }
+    const workers = Array.from({ length: 12 }, (_, i) => shaper(doc, { workers: 12, worker: i + 1 }))
+    const limits = workers.map((s) => s.limits(site, 'default'))
+    const sum = (f: (l: (typeof limits)[number]) => number | undefined) => limits.reduce((a, l) => a + (f(l) ?? 0), 0)
+    assert.equal(
+      sum((l) => l.maxConnections),
+      20,
     )
-    assert.deepEqual(s.limits(site, 'default'), {
-      maxConnections: 2,
-      maxSiteConnections: 3,
-      maxConnectionRate: { count: 1, perMs: 1000 },
-      maxMessageRate: { count: 2.5, perMs: 1000 },
-      maxDeliveriesPerConnection: 7,
+    assert.equal(
+      sum((l) => l.maxSiteConnections),
+      5,
+    )
+    assert.deepEqual(new Set(limits.map((l) => l.maxConnections)), new Set([1, 2]))
+    assert.ok(
+      limits.every((l) => (l.maxSiteConnections ? (l.maxConnections as number) === 2 : true)),
+      "a worker's parts of the path and the site line up",
+    )
+    assert.ok(Math.abs(sum((l) => l.maxMessageRate?.count) - 12) < 1e-9)
+    assert.ok(Math.abs(sum((l) => l.maxConnectionRate?.count) - 4) < 1e-9)
+    for (const l of limits) {
+      const rate = (l.maxMessageRate?.count ?? 0) - (l.maxSiteConnections ?? 0) * 2.4
+      assert.ok(Math.abs(rate) < 1e-9, 'the rate follows the connections')
+    }
+    assert.equal(limits[0]?.maxDeliveriesPerConnection, 7)
+    assert.deepEqual(shaper({ default: { max_message_rate: '8/s' } }, { workers: 4 }).limits(site, 'default'), {
+      maxMessageRate: { count: 2, perMs: 1000 },
     })
+    const other = { id: 'mx:other.test', policy: null }
+    assert.notDeepEqual(
+      workers.map((s) => s.limits(other, 'default').maxSiteConnections),
+      limits.map((l) => l.maxSiteConnections),
+      "another site's extra connections go to other workers",
+    )
     assert.deepEqual(shaper({}, { workers: 4 }).limits(site, 'default'), {})
-    s.close()
+    for (const s of workers) s.close()
   })
 
   it('answers the transport: EHLO name, connection rate, transactions per connection', async () => {
