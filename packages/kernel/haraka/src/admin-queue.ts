@@ -8,6 +8,7 @@ import {
   type QueueGroup,
   type QueueGroupBy,
   type QueueStore,
+  type SuspendTarget,
 } from '@haraka/queue'
 import type { AdminRoute } from './server.ts'
 
@@ -168,25 +169,36 @@ export function queueBulkRoutes(core: QueueAdminCore): AdminRoute[] {
     if (!t.domain && !t.tenant && !t.campaign && !t.pool && !t.site)
       throw new BadRequest('name a site, domain, tenant, campaign or pool: this action never takes the whole queue')
   }
-  /** The one thing a suspension holds, and how many items that is now. */
-  const suspension = async (q: QueueStore, t: QueueTarget) => {
+  /** What a suspension holds (a site, or the store's targets), and how many items that is now. */
+  const suspension = async (
+    q: QueueStore,
+    t: QueueTarget,
+  ): Promise<{ site: string; items: number } | { targets: SuspendTarget[]; items: number }> => {
     const kinds = [t.site, t.domain, t.campaign, t.pool].filter((v) => v !== undefined).length
     if (kinds !== 1 || (t.tenant !== undefined && t.campaign === undefined))
-      throw new BadRequest('suspend takes one of site, domain, campaign (with its tenant) or pool')
-    const count = async (by: QueueGroupBy, f: QueueFilter) =>
-      (await q.summary(by, f, { limit: 1 })).groups.reduce((n, g) => n + total(g), 0)
+      throw new BadRequest('suspend takes one of site, domain, campaign (and its tenant) or pool')
     if (t.site !== undefined) {
       const site = (await siteGroups(q, shaping(), t)).groups.find((g) => g.key === t.site)
       return { site: t.site, items: site ? total(site) : 0 }
     }
-    if (t.campaign !== undefined)
-      return {
-        target: { tenant: (t.tenant ?? null) as TenantId | null, campaign: t.campaign },
-        items: await count('campaign', filterOf(t)),
-      }
-    if (t.pool !== undefined) return { target: { pool: t.pool }, items: await count('pool', { pool: t.pool }) }
-    const domain = { class: t.class ?? 'remote', domain: t.domain as string }
-    return { target: domain, items: await count('domain', domain) }
+    // a campaign without a tenant: the campaign of every tenant that has queued items in it
+    const by: QueueGroupBy = t.campaign !== undefined ? 'tenant' : t.pool !== undefined ? 'pool' : 'domain'
+    const filter = t.domain !== undefined ? { class: t.class ?? 'remote', domain: t.domain } : filterOf(t)
+    const groups: QueueGroup[] = []
+    let cursor: string | undefined
+    do {
+      const page = await q.summary(by, filter, { limit: 500, ...(cursor && { cursor }) })
+      groups.push(...page.groups)
+      cursor = page.cursor ?? undefined
+    } while (cursor)
+    const items = groups.reduce((n, g) => n + total(g), 0)
+    if (t.campaign === undefined)
+      return { targets: [t.pool !== undefined ? { pool: t.pool } : (filter as SuspendTarget)], items }
+    const tenants = t.tenant !== undefined ? [t.tenant] : groups.map((g) => g.key)
+    return {
+      targets: tenants.map((tenant) => ({ tenant: tenant as TenantId | null, campaign: t.campaign as string })),
+      items,
+    }
   }
   return [
     {
@@ -248,7 +260,7 @@ export function queueBulkRoutes(core: QueueAdminCore): AdminRoute[] {
             duration: ms,
             reason: 'suspended by an operator',
           })
-        } else await q.suspend(s.target, until)
+        } else for (const target of s.targets) await q.suspend(target, until)
         core.audit(req, 'queue.suspend', describe(t, { until }), s.items)
         return json({ suspended: true, items: s.items })
       }),
@@ -261,7 +273,7 @@ export function queueBulkRoutes(core: QueueAdminCore): AdminRoute[] {
         const t = targetOf(await body(req))
         const s = await suspension(q, t)
         if ('site' in s) await shaping().clearOverride(`admin:suspend_site|*|${s.site}`)
-        else await q.suspend(s.target, 0)
+        else for (const target of s.targets) await q.suspend(target, 0)
         core.audit(req, 'queue.resume', describe(t), s.items)
         return json({ resumed: true, items: s.items })
       }),

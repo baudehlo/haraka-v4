@@ -133,6 +133,9 @@ describe('admin API: the queue by site, domain, tenant, campaign and pool (/api/
       resumed: true,
       items: 3,
     })
+    assert.equal((await call('/queue/suspend', { json: { campaign: 'promo' } })).body.items, 3, "every tenant's promo")
+    assert.equal((await call('/queue/suspend', { json: { tenant: 't2', campaign: 'promo' } })).body.items, 0)
+    assert.equal((await call('/queue/resume', { json: { campaign: 'promo' } })).body.items, 3)
     assert.equal((await call('/queue/suspend', { json: { pool: 'bulk', until: Date.now() + 60_000 } })).body.items, 3)
     assert.equal((await call('/queue/resume', { json: { pool: 'bulk' } })).body.items, 3)
     assert.equal((await call('/queue/suspend', { json: { domain: 'o.example' } })).body.items, 1)

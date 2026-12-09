@@ -72,7 +72,7 @@ host_list`; authenticated sessions relay. Without the suite, local mail goes to 
   attempt; a page of up to 500 groups from the store's own aggregate; `site` folds the busiest 10 000 domains into MX
   sites as the answering worker resolved them, unresolved ones under `null`, and says `truncated`). Writes take the
   selectors `site`, `domain`, `tenant`, `campaign`, `pool` (`class`): `queue/retry` (query string), `queue/suspend`
-  and `queue/resume` (one of site, domain, campaign with its tenant, or pool; `until` ms or null; a site is a
+  and `queue/resume` (one of site, domain, campaign (one tenant's, or without `tenant` every tenant's) or pool; `until` ms or null; a site is a
   `suspend_site` shaping override of at most 30 days), `queue/rebind` (`to`: a pool, or null) and `queue/bounce`
   (`reason`, one line of 1 to 512 characters). Rebind and bounce refuse a request without a selector. Each answers
   the number of items it matched.
