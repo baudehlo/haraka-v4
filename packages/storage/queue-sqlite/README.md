@@ -101,6 +101,10 @@ trigger-kept counters and the body references.
   outcome; `retryNow` or `list` with a filter over a million items take longer). A PASSIVE WAL checkpoint runs after
   a WAL fsync once 200 commits piled up, on the loop of that process (SQLite's automatic checkpoint is off: it ran
   inside whichever commit crossed its threshold, often a lease).
+- The WAL file stays near 16 MB with any number of processes: past that size, the checkpoint after a sync is followed
+  by a TRUNCATE checkpoint, which empties the file once it gets the write lock with no reader on an older snapshot. A
+  PASSIVE checkpoint alone never starts the WAL over while other processes keep committing, and a WAL of tens of GB
+  makes every read and every open after a crash slow.
 - Memory: the SQLite page cache (8 MB) is the only part that grows with the queue. `node bench/queue/million.ts`
   (1M deferred items, 1000 destinations, M-series Mac under load): 32 MB RSS beyond the loaded modules, `lease` p99
   1.2 ms, `ready` p99 1.3 ms, `complete` p99 10 ms (WAL fsync), list of a domain 1 ms, 871 MB on disk.

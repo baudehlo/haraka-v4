@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
+import fs from 'node:fs'
 import fsp, { type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite'
@@ -68,6 +69,8 @@ export interface SqliteQueueStoreOptions {
 const BATCH = 5000
 /** Commits between WAL checkpoints: each touches a handful of pages, so about SQLite's default of 1000 pages. */
 const CHECKPOINT_COMMITS = 200
+/** The WAL file size past which a checkpoint empties it (`SqliteQueueStore.#checkpoint`). */
+const WAL_LIMIT_BYTES = 16 * 1024 * 1024
 /** A body blob without a row this old is an orphan of a crash between the blob commit and the row commit. */
 const SWEEP_GRACE_MS = 3_600_000
 const SWEEP_EVERY_MS = 6 * 3_600_000
@@ -544,11 +547,29 @@ export class SqliteQueueStore implements QueueStore {
     return st.queued
   }
 
-  /** A PASSIVE checkpoint once enough commits piled up: it waits for no other process's reader or writer. */
+  /**
+   * A PASSIVE checkpoint once enough commits piled up: it waits for no other process's reader or writer. The WAL starts
+   * over only when a writer finds all of it checkpointed, and while other processes write, another commit lands between
+   * a PASSIVE checkpoint and the next write: the WAL grew without bound (87 GB in a 16-process fill). Past
+   * WAL_LIMIT_BYTES a TRUNCATE checkpoint follows, which holds the write lock while it copies the rest and then empties
+   * the file. It waits neither for the lock nor for readers (busy_timeout 0, as in `#begin`): a busy try is repeated
+   * after the next sync.
+   */
   #checkpoint(): void {
-    if (this.#commits < CHECKPOINT_COMMITS) return
+    // the WAL exists while this connection is open
+    const big = fs.statSync(`${this.#file}-wal`).size > WAL_LIMIT_BYTES
+    if (this.#commits < CHECKPOINT_COMMITS && !big) return
     this.#commits = 0
-    ;(this.#db as DatabaseSync).exec('PRAGMA wal_checkpoint(PASSIVE)')
+    const db = this.#db as DatabaseSync
+    const s = this.#stmts
+    s.checkpoint.get()
+    if (!big) return
+    db.exec('PRAGMA busy_timeout = 0')
+    try {
+      s.truncate.get()
+    } finally {
+      db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
+    }
   }
 
   /** Runs `fn` as a tracked call, so close() waits for it. */
@@ -1430,6 +1451,8 @@ function prepare(db: DatabaseSync) {
   const q = (sql: string): StatementSync => db.prepare(sql)
   const itemFrom = `SELECT ${ITEM_COLUMNS} FROM items i JOIN dests d ON d.id = i.dest_id`
   return {
+    checkpoint: q('PRAGMA wal_checkpoint(PASSIVE)'),
+    truncate: q('PRAGMA wal_checkpoint(TRUNCATE)'),
     counts: q(`SELECT sum(n_ready) AS ready, sum(n_waiting) AS waiting, sum(n_leased) AS leased,
       sum(n_quarantined) AS quarantined FROM dests`),
     holders: q(`SELECT DISTINCT lease_holder FROM items WHERE state = ${LEASED} AND lease_holder IS NOT NULL`),
