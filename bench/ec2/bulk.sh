@@ -271,7 +271,7 @@ sample() { # <row> <rep> <metrics json>
 ms_since() { echo $(($(now_ms) - $1)); }
 
 deferred_row() { # <server>: fill, then restart and kill -9 on the full queue; writes its own samples
-  local server=$1 n=$DEFERRED_RECIPIENTS t0 cpu0 cpu1 fill_ms fill_mem steady disk got i kind t1 stop_ms ready_ms c0 d0 \
+  local server=$1 n=$DEFERRED_RECIPIENTS t0 cpu0 cpu1 fill_ms fill_mem steady disk wal got i kind t1 stop_ms ready_ms c0 d0 \
     probe_ms queue_ms mem left probe=0
   # the ISP defers every attempt at the campaign's sites for the whole row; yahoo takes the probes after each restart
   isp_post limits '{"deferAll":true}'
@@ -290,11 +290,14 @@ deferred_row() { # <server>: fill, then restart and kill -9 on the full queue; w
   steady=$(mem_stop)
   got=$(queued "$server")
   disk=$(docker run --rm -v "$WORK:/w" "$NODE_IMAGE" du -sm "/w/$server" | cut -f1)
-  sample deferred-fill 0 "$(node -e 'const [inj, n, ms, cpu, fill, steady, disk, got] = process.argv.slice(1)
+  # the SQLite queue's write-ahead log (0 for the other servers)
+  wal=$(($(cat "$WORK/$server/haraka/data/queue/queue.sqlite-wal" 2>/dev/null | wc -c) / 1048576))
+  sample deferred-fill 0 "$(node -e 'const [inj, n, ms, cpu, fill, steady, disk, wal, got] = process.argv.slice(1)
     const i = JSON.parse(inj)
     console.log(JSON.stringify({ injected: i.queued, inject_msgs_per_s: i.per_s, fill_s: ms / 1000,
-      cpu_ms_per_msg: cpu / 1000 / n, fill_peak_anon_mb: +fill, steady_anon_mb: +steady, disk_mb: +disk, queued: +got }))' \
-    "$(cat "$RUN_DIR/inject.json")" "$n" "$fill_ms" "$((cpu1 - cpu0))" "$fill_mem" "$steady" "$disk" "$got")"
+      cpu_ms_per_msg: cpu / 1000 / n, fill_peak_anon_mb: +fill, steady_anon_mb: +steady, disk_mb: +disk, wal_mb: +wal,
+      queued: +got }))' \
+    "$(cat "$RUN_DIR/inject.json")" "$n" "$fill_ms" "$((cpu1 - cpu0))" "$fill_mem" "$steady" "$disk" "$wal" "$got")"
   isp_post limits '{"site":"yahoo","deferAll":false}'
   for ((i = 0; i < RESTARTS; i++)); do
     for kind in restart crash; do
