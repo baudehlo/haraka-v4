@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(lists): render archive HTML in the browser
 - feat(lists): web archive pages for list posts
 - feat(lists): add Archived-At, honour X-No-Archive
 - feat(admin-ui): set a list's web archive access
