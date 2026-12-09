@@ -4,7 +4,7 @@ import net from 'node:net'
 import tls from 'node:tls'
 import v8 from 'node:v8'
 import vm from 'node:vm'
-import { describe, it } from 'node:test'
+import { afterEach, describe, it } from 'node:test'
 import type { SessionId } from '@haraka/core'
 import { closedPort, waitFor } from '@haraka/testing'
 import { assertLogIds, LogCapture, writerSource } from '../../../../tools/log-ids/index.ts'
@@ -19,6 +19,7 @@ import {
   normaliseIp,
   offersPqKeyExchange,
   type ProtocolHandler,
+  type RunningListener,
 } from '../src/index.ts'
 import { SocketConnection } from '../src/socket-driver.ts'
 import { captureLog, cert, certStore, key, Client, driverOptions, type LineEvent, LineEngine, tick } from './support.ts'
@@ -63,6 +64,13 @@ function lineHandler(
   }
 }
 
+/** Listeners the running test opened; a failing test skips its own drain, and an open one keeps the file running. */
+const opened = new Set<RunningListener>()
+afterEach(async () => {
+  for (const l of opened) await l.drain(0)
+  opened.clear()
+})
+
 async function listen(
   handler: ProtocolHandler<string, LineEvent>,
   opts = driverOptions(),
@@ -73,6 +81,7 @@ async function listen(
     { options: opts, handler, reusePort: true, backlog: 16, ...extra },
     log,
   )
+  opened.add(listener)
   return { listener, lines, port: listener.info.port }
 }
 
@@ -245,6 +254,7 @@ describe('wire driver: plain TCP', () => {
       { options: driverOptions({ logProtocol: true }), handler: h, reusePort: false, backlog: 8 },
       log,
     )
+    opened.add(listener)
     capture.sessionStart('SESSION-1')
     const c = await Client.connect(listener.info.port)
     await c.until('HELLO')
@@ -592,11 +602,14 @@ describe('wire driver: outbound connect and STARTTLS', () => {
     assert.match(String(refused), /ECONNREFUSED/)
     const ac = new AbortController()
     const hang = net.createServer().listen(0)
-    await new Promise((r) => hang.once('listening', r))
-    const p = createWireDriver().connect({ host: '10.255.255.1', port: 9 }, lineHandler(), log, ac.signal)
-    ac.abort(new Error('gave up'))
-    await assert.rejects(p, /gave up/)
-    hang.close()
+    try {
+      await new Promise((r) => hang.once('listening', r))
+      const p = createWireDriver().connect({ host: '10.255.255.1', port: 9 }, lineHandler(), log, ac.signal)
+      ac.abort(new Error('gave up'))
+      await assert.rejects(p, /gave up/)
+    } finally {
+      hang.close()
+    }
   })
 })
 
