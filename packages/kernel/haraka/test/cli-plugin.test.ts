@@ -20,6 +20,15 @@ async function runCli(args: string[]): Promise<{ code: unknown; out: string; err
   return { code, out: out.join(''), err: err.join('') }
 }
 
+/**
+ * Runs a scaffolded test file as its author would. Without NODE_TEST_CONTEXT, which this runner sets: a child that
+ * inherits it reports to the parent and exits 0 even when its tests fail.
+ */
+function runGeneratedTest(root: string, testFile: string): void {
+  const { NODE_V8_COVERAGE: _coverage, NODE_TEST_CONTEXT: _context, ...env } = process.env
+  execFileSync(process.execPath, ['--test', testFile], { cwd: root, env, stdio: 'pipe' })
+}
+
 describe('haraka -p / --plugin scaffold', () => {
   let root: string
 
@@ -72,9 +81,7 @@ describe('haraka -p / --plugin scaffold', () => {
     assert.match(doc, /haraka -t greeting_guard/)
 
     // The generated node:test file runs and passes against the real haraka server
-    const env = { ...process.env }
-    delete env.NODE_V8_COVERAGE
-    execFileSync(process.execPath, ['--test', testFile], { cwd: root, env, stdio: 'pipe' })
+    runGeneratedTest(root, testFile)
 
     // And haraka -t runs the scaffolded native plugin directly
     const tested = await runCli(['-t', 'greeting_guard', '-c', root])
@@ -91,9 +98,7 @@ describe('haraka -p / --plugin scaffold', () => {
     const testFile = path.join(root, 'test', 'sender_check.test.ts')
     assert.match(fs.readFileSync(pluginFile, 'utf8'), /defineCheck/)
 
-    const env = { ...process.env }
-    delete env.NODE_V8_COVERAGE
-    execFileSync(process.execPath, ['--test', testFile], { cwd: root, env, stdio: 'pipe' })
+    runGeneratedTest(root, testFile)
   })
 
   it('scaffolds a v3 legacy JS plugin with --legacy and runs it through haraka -t', async () => {
@@ -114,9 +119,7 @@ describe('haraka -p / --plugin scaffold', () => {
     assert.match(src, /this\.register_hook\('mail', 'check_mail_from'\)/)
 
     // Generated legacy test passes
-    const env = { ...process.env }
-    delete env.NODE_V8_COVERAGE
-    execFileSync(process.execPath, ['--test', testFile], { cwd: root, env, stdio: 'pipe' })
+    runGeneratedTest(root, testFile)
 
     // And haraka -t runs the scaffolded legacy plugin directly
     const tested = await runCli(['-t', 'data.legacy-one', '-c', root])

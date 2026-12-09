@@ -123,10 +123,10 @@ describe('${name} plugin', () => {
   it('accepts normal mail and rejects the configured blocked domain', async () => {
     const server = await createServer({
       config: {
-        'smtp.ini': { main: { host_list: ['example.com'] }, 'listener:mx': { host: '127.0.0.1', port: 0, tls: 'none' } },
-        'http.ini': { main: { enabled: false } },
-        'log.ini': { main: { level: 'emerg' } },
-        '${name}.ini': { main: { enabled: true, reject_domain: 'blocked.example' } },
+        smtp: { main: { host_list: ['example.com'] }, 'listener:mx': { host: '127.0.0.1', port: 0, tls: 'none' } },
+        http: { main: { enabled: false } },
+        log: { main: { level: 'emerg' } },
+        '${name}': { main: { enabled: true, reject_domain: 'blocked.example' } },
         plugins: ['${name}'],
       },
       plugins: [plugin],
