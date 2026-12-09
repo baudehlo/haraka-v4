@@ -23,11 +23,10 @@ PostgreSQL or YugabyteDB, or on Redis or Valkey, so an automated backoff one hos
 
 ### Postgres and YugabyteDB
 
-- Tables `hits` (one row per match), `overrides` and `warmup` (a source's sends per hour and per day) in `schema`,
-  created at the first start (also after a failed one; a newer version adds its tables to an existing schema).
-  Counting is approximate: two hosts reporting at the same moment may each miss the other's uncommitted match, so a
-  rule can fire one match late. Firing takes a row lock on the override, a warm-up grant on the source's two count
-  rows.
+- Tables `hits` (one row per match), `counting` (one row per counted key), `overrides` and `warmup` (a source's sends
+  per hour and per day) in `schema`, created at the first start (also after a failed one; a newer version adds its
+  tables to an existing schema). A report takes a row lock on its key's `counting` row, so counting is exact. Firing
+  takes a row lock on the override, a warm-up grant on the source's two count rows.
 - No `LISTEN`/`NOTIFY`, which serialises notifying commits and is missing from YugabyteDB.
 
 ### Redis and Valkey

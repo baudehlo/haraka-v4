@@ -116,6 +116,16 @@ export function shapingStoreConformance(name: string, target: ShapingStoreTarget
         off()
       }))
 
+    it('matches one host reports at once all count', async () =>
+      withBackends(1, async ([a]) => {
+        const b = a as ClusterShapingBackend
+        // two warm-up counts at once leave two open connections, so the reports below run side by side
+        await Promise.all(['x', 'y'].map((source) => b.warmup({ source, n: 1, perHour: null, perDay: null })))
+        const e = shapingEvent({ threshold: 4 })
+        for (let i = 0; i < 4; i++) b.report(e)
+        await waitFor(() => held(b), 'the override')
+      }))
+
     it('a burst from every host fires a rule once; replies of attempts started before it do not fire it again', async () =>
       withBackends(3, async (hosts, _cluster, clock) => {
         const e = shapingEvent({ threshold: 2, durationMs: 1000 })
@@ -131,8 +141,6 @@ export function shapingStoreConformance(name: string, target: ShapingStoreTarget
         assert.deepEqual(first.overrides(), [])
         for (const h of hosts) {
           h.report({ ...e, startedAt: clock.t })
-          // Postgres counting is approximate: a match reported at the same moment can miss the other's
-          await sleep(100)
         }
         await waitFor(() => (first.overrides()[0]?.triggers === 2 ? true : undefined), 'fired again, escalated')
       }))
@@ -155,8 +163,6 @@ export function shapingStoreConformance(name: string, target: ShapingStoreTarget
       withBackends(2, async ([a, b]) => {
         const e = shapingEvent({ action: 'suspend_source', threshold: 2, set: {} })
         a?.report(e)
-        // Postgres counting is approximate: a match reported at the same moment can miss the other's
-        await sleep(100)
         b?.report({ ...e, site: 'yahoo' })
         await waitFor(() => held(a as ClusterShapingBackend), 'the quarantine')
         assert.deepEqual(scopes(a?.overrides() ?? []), [[null, 'ip1', 1]])

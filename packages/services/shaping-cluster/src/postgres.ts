@@ -37,7 +37,8 @@ const types: pg.CustomTypesConfig = {
 }
 
 /**
- * `hits` holds one row per reported match, `overrides` one row per override id (kept one duration past its end, for
+ * `hits` holds one row per reported match, `counting` one row per key whose matches are being counted (its row lock
+ * serialises the reports of that key), `overrides` one row per override id (kept one duration past its end, for
  * escalation), `warmup` a source's sends per UTC hour (`h<n>`) and day (`d<n>`). All stay small: matches leave once
  * their window passes or their rule fires, warm-up counts `WARMUP_SKEW_MS` after their period ends.
  */
@@ -48,6 +49,9 @@ CREATE TABLE IF NOT EXISTS hits (
 );
 CREATE INDEX IF NOT EXISTS hits_key ON hits (key ASC, at);
 CREATE INDEX IF NOT EXISTS hits_at ON hits (at ASC);
+CREATE TABLE IF NOT EXISTS counting (
+  key text PRIMARY KEY
+);
 CREATE TABLE IF NOT EXISTS overrides (
   id text PRIMARY KEY,
   data text NOT NULL,
@@ -118,6 +122,11 @@ class PostgresShapingStore implements ShapingStore {
     let fired = false
     try {
       await client.query('BEGIN')
+      // without the lock two reports at once each count only their own match and the committed ones, and a rule
+      // whose matches all arrive together never fires; YugabyteDB has no advisory locks, so a row is the lock
+      await client.query('INSERT INTO counting (key) VALUES ($1) ON CONFLICT (key) DO UPDATE SET key = EXCLUDED.key', [
+        key,
+      ])
       await client.query('DELETE FROM hits WHERE key = $1 AND at <= $2', [key, now - e.windowMs])
       await client.query('INSERT INTO hits (key, at) VALUES ($1, $2)', [key, now])
       const { rows } = await client.query<{ n: number }>('SELECT count(*) AS n FROM hits WHERE key = $1', [key])
@@ -207,6 +216,7 @@ class PostgresShapingStore implements ShapingStore {
     for (const o of all.filter((x) => forgotten(x, now)))
       await this.#pool.query('DELETE FROM overrides WHERE id = $1 AND expires_at = $2', [o.id, o.expiresAt])
     await this.#pool.query('DELETE FROM hits WHERE at < $1', [now - MAX_WINDOW_MS])
+    await this.#pool.query('DELETE FROM counting c WHERE NOT EXISTS (SELECT 1 FROM hits h WHERE h.key = c.key)')
     await this.#pool.query('DELETE FROM warmup WHERE ends_at <= $1', [now - WARMUP_SKEW_MS])
     return all
   }
@@ -217,9 +227,8 @@ class PostgresShapingStore implements ShapingStore {
 }
 
 /**
- * The cluster backend on Postgres or YugabyteDB. Counting is approximate: two hosts reporting at the same moment may
- * each miss the other's uncommitted match, so a rule can fire one match late. Polling needs no `LISTEN`/`NOTIFY`
- * (one lock for every notifying commit, and missing from YugabyteDB).
+ * The cluster backend on Postgres or YugabyteDB. Polling needs no `LISTEN`/`NOTIFY` (one lock for every notifying
+ * commit, and missing from YugabyteDB).
  */
 export class PostgresShapingBackend extends ClusterShapingBackend {
   constructor(options: PostgresShapingOptions) {
