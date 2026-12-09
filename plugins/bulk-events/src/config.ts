@@ -25,7 +25,11 @@ export const bulkEventsShape = {
     segment_bytes: 'bytes=16MiB',
     /** Off: a power loss can lose events written since the last write-back (a process crash cannot). */
     fsync: 'bool=true',
-    fsync_interval: 'duration=100ms',
+    /**
+     * Every worker fsyncs its own log this often, so the cost grows with `smtp.ini nodes`. An event waits about
+     * `batch_wait` in the log before a sink holds it anyway.
+     */
+    fsync_interval: 'duration=1s',
     batch_max: { type: 'int', default: 500, min: 1, max: 100_000 },
     batch_bytes: 'bytes=1MiB',
     batch_wait: 'duration=1s',

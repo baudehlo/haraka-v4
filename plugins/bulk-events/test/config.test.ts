@@ -21,7 +21,7 @@ describe('bulk-events.ini', () => {
     assert.deepEqual([...s.types], ['queued', 'delivered', 'deferred', 'bounced', 'expired', 'dsn', 'fbl'])
     assert.deepEqual(
       [s.fsyncMs, s.batchMax, s.batchWaitMs, s.retryMinMs, s.retryMaxMs],
-      [100, 500, 1000, 1000, 300_000],
+      [1000, 500, 1000, 1000, 300_000],
     )
     assert.equal(exporterSettings((await load({ main: { fsync: false } })).cfg, null, 0).fsyncMs, 0)
     assert.deepEqual([cfg.webhook.gzip, cfg.s3.gzip, cfg.file.gzip], [false, true, false])
