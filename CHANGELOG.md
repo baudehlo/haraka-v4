@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(webmail): link all users to account settings
+- test(auth): guard /me against other accounts
 - fix(onboard): check unpublished records on zone NS
 - feat(onboard): confirm records on the zone's NS
 - feat(onboard): order client host certs after check
