@@ -18,6 +18,8 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 - Pools: RSET on checkout, `max_messages` per connection, idle QUIT; reuse only when the TLS policy is still met.
 - Scheduler: per-destination leases, `max_connections`, `max_per_destination`, per-class limits (`dsn`, `report`);
   a throttle reply halves a destination's limit; wakes on `onReady` plus a poll; crash → defer → quarantine after N.
+  An outcome the queue fails to record is written again while the lease lasts, never deferred as a crash (that would
+  resend what the peer took); unrecorded, its lease expires into a deferral.
   With traffic shaping on, also limits per (egress source, MX site) (below).
 - Retries: a 5xx reply bounces, a 4xx one is retried on the schedule (`*n` repeats, jitter); the reply's bounce
   category (below) says how: `rate_limit` and `reputation` (and any 421) back off (the destination's concurrency

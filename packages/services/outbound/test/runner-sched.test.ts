@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
-import type { Cancellable, Logger } from '@haraka/core'
+import { type Cancellable, HarakaError, type Logger, type QueueId } from '@haraka/core'
 import type { MxHost, OutboundTransport, QueueItem, TlsPolicy } from '@haraka/queue'
 import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
 import { localReply, type TrafficShaper } from '../src/index.ts'
@@ -241,6 +241,71 @@ describe('scheduler', () => {
     await runner.scan()
     await h.close()
     assert.ok(warns().some((w) => /queue scan failed: disk gone/.test(w.msg)))
+  })
+
+  it('a failed write of a delivered outcome is tried again: the message is sent once', async () => {
+    const slow = slowTransport(1)
+    const h = harness({ zone, transports: [slow] })
+    const store = h.store
+    const complete = store.complete
+    let refusals = 2
+    store.complete = (...args) =>
+      refusals-- > 0
+        ? Promise.reject(new HarakaError('QUEUE_IO', 'queue: sorry, too many clients already', { temporary: true }))
+        : complete(...args)
+    const [item] = await enqueue(store, { to: ['x@a.test'], destination: slowDest })
+    h.runner.start()
+    await waitFor(() => store.done.includes(item?.id as QueueId), 'the item completed')
+    // past the retry schedule (40 ms): a crash-path deferral would have sent it again by now
+    await new Promise((r) => setTimeout(r, 200))
+    await h.close()
+    assert.equal(slow.starts.length, 1)
+    assert.equal(h.kit.lines.filter((l) => l.includes('trying again')).length, 2)
+    assert.ok(!h.kit.lines.some((l) => l.includes('crashed')))
+  })
+
+  it('an outcome the store will not take is left to the lease, never deferred as a crash', async () => {
+    const slow = slowTransport(1)
+    const h = harness({ zone, transports: [slow], settings: { leaseMs: 300 } })
+    const store = h.store
+    const defer = store.defer
+    const deferred: QueueItem[] = []
+    store.defer = (lease, ...rest) => {
+      deferred.push(lease.item)
+      return defer(lease, ...rest)
+    }
+    let calls = 0
+    store.complete = () => {
+      calls++
+      return Promise.reject(new HarakaError('QUEUE_IO', 'queue: connection refused', { temporary: true }))
+    }
+    await enqueue(store, { to: ['x@a.test'], destination: slowDest })
+    h.runner.start()
+    await waitFor(() => h.kit.lines.some((l) => l.includes('not recorded')), 'the unrecorded outcome')
+    h.runner.stop()
+    await h.close()
+    assert.ok(calls > 1)
+    assert.deepEqual(deferred, [])
+    assert.ok(!h.kit.lines.some((l) => l.includes('crashed')))
+
+    // a lost lease or an error that is not temporary is not tried again
+    for (const err of [
+      new HarakaError('QUEUE_LEASE_LOST', 'lease lost', { temporary: true }),
+      new HarakaError('QUEUE_CORRUPT', 'bad row'),
+    ]) {
+      const again = harness({ zone, transports: [slowTransport(1)] })
+      let tries = 0
+      again.store.complete = () => {
+        tries++
+        return Promise.reject(err)
+      }
+      await enqueue(again.store, { to: ['x@a.test'], destination: slowDest })
+      again.runner.start()
+      await waitFor(() => again.kit.lines.some((l) => l.includes('not recorded')), 'the unrecorded outcome')
+      again.runner.stop()
+      await again.close()
+      assert.equal(tries, 1)
+    }
   })
 
   it('records a crash even when the store then fails', async () => {
