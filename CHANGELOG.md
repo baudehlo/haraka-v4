@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- ci: release workflow for lockstep workspaces
+- chore: add the .release submodule
+- test: every workspace has the root version
+- docs(publishing): describe the release flow
 - feat(cli): usage names the command that ran
 - build: npm run build builds the UI apps
 - test: packed suite serves webmail and admin
