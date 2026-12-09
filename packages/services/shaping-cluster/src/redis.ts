@@ -70,6 +70,18 @@ class RedisShapingStore implements ShapingStore {
     }
   }
 
+  async set(o: ShapingOverride): Promise<void> {
+    await this.#client.command(['HSET', this.#overrides, o.id, JSON.stringify(o)])
+  }
+
+  async clear(id: string): Promise<ShapingOverride | null> {
+    await this.#client.command(['DEL', `${this.#prefix}hits:${id}`])
+    const held = (await this.#client.command(['HGET', this.#overrides, id])) as string | null
+    if (held === null) return null
+    await this.#swap(id, held, '')
+    return JSON.parse(held) as ShapingOverride
+  }
+
   async poll(now: number): Promise<ShapingOverride[]> {
     const flat = (await this.#client.command(['HGETALL', this.#overrides])) as string[]
     const all: ShapingOverride[] = []

@@ -47,6 +47,18 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
   people, groups or everyone in the tenant, a plain-word level per kind (mail, calendars, contacts) and a send right
   (as / on behalf); the read/unread mode (per person or shared). Shared mailboxes have no password.
 - Queue: filters, paging, retry, detail, delete, and `explain` (decisions and changes).
+- Bulk queue (operators): queued mail grouped by MX site, domain, tenant, campaign or egress pool, with counts by
+  state, the oldest item, the next attempt and why its deferred recipients failed (the bounce categories), filtered
+  by tenant, campaign, pool and domain, a page at a time. Each group suspends (an hour, a day, or until resumed),
+  resumes, retries now, moves to another pool, or bounces with a reason; retry, move and bounce can be narrowed to one
+  failure category. Each says how many items it changes and asks to confirm (`/api/v1/queue/summary`, `suspend`,
+  `resume`, `retry`, `rebind`, `bounce`).
+- Egress IPs (operators, with `outbound.ini [shaping] enabled`): each source's address, EHLO name, state, warm-up day
+  and caps, what is left of today's cap, and its quarantine with reason and end; the pools with their weights;
+  busy sites. Quarantine a source (reason, 15 minutes to 30 days, asks to confirm) and restore it.
+- Shaping (operators, the same setting): the live overrides with what they apply to, their limits, origin (the
+  automation rule, or Operator), reason and end; clear one (asks to confirm); add a throttle, path or site suspension,
+  or source quarantine for a time (`/api/v1/outbound/shaping`).
 - Bans: list, ban an address or CIDR for a duration, unban, unlock an account.
 - Retention (operators, when `retention.ini` enables `@haraka/retention`): the last run with a per-mailbox table, dry
   run and run now; policies (everyone, a tenant or an account; a special-use mailbox, all, or one by name; days;

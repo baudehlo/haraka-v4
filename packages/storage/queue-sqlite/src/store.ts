@@ -5,6 +5,7 @@ import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlit
 import { createFsBlobStore } from '@haraka/blob-fs'
 import {
   type BlobId,
+  type BounceCategory,
   type Cancellable,
   type Clock,
   createLogger,
@@ -15,14 +16,19 @@ import {
 } from '@haraka/core'
 import {
   type AttemptEnd,
+  afterGroup,
   bounceDestination,
   checkBounceReason,
   type Destination,
   type EnqueueRequest,
+  groupCursor,
   type Lease,
   makeAddress,
   type QueueErrorCode,
   type QueueFilter,
+  type QueueGroup,
+  type QueueGroupBy,
+  type QueueGroupFilter,
   type QueueItem,
   type QueueRecipient,
   type QueueState,
@@ -236,7 +242,22 @@ function filterSql(
     parts.push('i.queued_at < ?')
     params.push(f.olderThan)
   }
+  if (f.category !== undefined) {
+    parts.push(`EXISTS (SELECT 1 FROM json_each(i.data, '$.rcpts') r WHERE ${DEFERRED_RCPT} AND ${RCPT_CATEGORY} = ?)`)
+    params.push(f.category)
+  }
   return { where: parts.length ? parts.join(' AND ') : '1', params }
+}
+
+const DEFERRED_RCPT = "json_extract(r.value, '$.status') = 'deferred'"
+const RCPT_CATEGORY = "json_extract(r.value, '$.category')"
+
+/** A group's key over `dests d` (`d.data` is the destination's JSON, with its tenant). */
+const GROUP_SQL: Readonly<Record<QueueGroupBy, string>> = {
+  domain: 'lower(d.domain)',
+  tenant: "json_extract(d.data, '$.tenant')",
+  campaign: 'd.campaign',
+  pool: 'd.pool',
 }
 
 /** The latest end of the suspensions in `rows` that hold now: null for one until resumed, undefined for none. */
@@ -1186,6 +1207,94 @@ export class SqliteQueueStore implements QueueStore {
       const oldest = (this.#stmts.oldest.get() as { at: number | null }).at
       return { items, bytes, byClass, oldest, byClassState }
     })
+  }
+
+  /** From the per-destination counters in `dests`: one row per destination is read, never an item. */
+  async summary(
+    by: QueueGroupBy,
+    filter: QueueGroupFilter,
+    page: { readonly cursor?: string; readonly limit: number; readonly categories?: boolean },
+    signal?: Cancellable,
+  ): Promise<{ readonly groups: readonly QueueGroup[]; readonly cursor: string | null }> {
+    // a bad cursor is the caller's error: a RangeError, not a store failure
+    const after = afterGroup(page.cursor)
+    return this.#call(signal, async () => {
+      const key = GROUP_SQL[by]
+      const parts: string[] = []
+      const params: SQLInputValue[] = []
+      const where = (sql: string, v: SQLInputValue) => {
+        parts.push(sql)
+        params.push(v)
+      }
+      if (filter.class !== undefined) where('d.class = ?', filter.class)
+      if (filter.domain !== undefined) where('lower(d.domain) = ?', filter.domain.toLowerCase())
+      if (filter.tenant !== undefined) where(`${GROUP_SQL.tenant} = ?`, filter.tenant)
+      if (filter.campaign !== undefined) where('d.campaign = ?', filter.campaign)
+      if (filter.pool !== undefined) where('d.pool = ?', filter.pool)
+      if (after?.key === null) parts.push(`${key} IS NOT NULL`)
+      else if (after) where(`${key} > ?`, after.key)
+      params.push(page.limit + 1)
+      const rows = (this.#db as DatabaseSync)
+        .prepare(
+          `SELECT ${key} AS key, sum(d.n_ready) AS ready, sum(d.n_waiting) AS deferred, sum(d.n_leased) AS leased,
+             sum(d.n_quarantined) AS quarantined, min(d.wait_next) AS next_at,
+             min((SELECT min(queued_at) FROM items WHERE dest_id = d.id)) AS oldest
+           FROM dests d WHERE ${parts.length ? parts.join(' AND ') : '1'}
+           GROUP BY 1 ORDER BY 1 LIMIT ?`,
+        )
+        .all(...params) as {
+        key: string | null
+        ready: number
+        deferred: number
+        leased: number
+        quarantined: number
+        next_at: number | null
+        oldest: number
+      }[]
+      const shown = rows.slice(0, page.limit)
+      const categories = page.categories ? this.#categories(key, parts, params.slice(0, -1), shown) : null
+      const groups = shown.map((r) => ({
+        key: r.key,
+        ready: r.ready,
+        deferred: r.deferred,
+        leased: r.leased,
+        quarantined: r.quarantined,
+        oldest: r.oldest,
+        nextAttempt: r.next_at,
+        ...(categories && { categories: categories.get(r.key) ?? {} }),
+      }))
+      return {
+        groups,
+        cursor: rows.length > page.limit ? groupCursor((groups.at(-1) as QueueGroup).key) : null,
+      }
+    })
+  }
+
+  /** The deferred recipients of the groups' waiting items by category: one pass over those items' JSON. */
+  #categories(
+    key: string,
+    parts: readonly string[],
+    params: readonly SQLInputValue[],
+    groups: readonly { key: string | null }[],
+  ): Map<string | null, Partial<Record<BounceCategory, number>>> {
+    const named = groups.flatMap((g) => (g.key === null ? [] : [g.key]))
+    const keys = [
+      ...(named.length ? [`${key} IN (${named.map(() => '?').join(', ')})`] : []),
+      ...(groups.some((g) => g.key === null) ? [`${key} IS NULL`] : []),
+    ]
+    const out = new Map<string | null, Partial<Record<BounceCategory, number>>>()
+    if (keys.length === 0) return out
+    const where = [...parts, `(${keys.join(' OR ')})`].join(' AND ')
+    const rows = (this.#db as DatabaseSync)
+      .prepare(
+        `SELECT ${key} AS key, ${RCPT_CATEGORY} AS category, count(*) AS n
+         FROM dests d JOIN items i ON i.dest_id = d.id, json_each(i.data, '$.rcpts') r
+         WHERE i.state = ${WAITING} AND ${DEFERRED_RCPT} AND ${RCPT_CATEGORY} IS NOT NULL AND ${where}
+         GROUP BY 1, 2`,
+      )
+      .all(...params, ...named) as { key: string | null; category: BounceCategory; n: number }[]
+    for (const r of rows) out.set(r.key, { ...out.get(r.key), [r.category]: r.n })
+    return out
   }
 
   onReady(listener: (destination: Destination) => void): () => void {

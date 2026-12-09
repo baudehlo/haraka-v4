@@ -116,7 +116,8 @@ const LIMIT_KEYS = [
   'max_deliveries_per_connection',
 ] as const
 
-function limits(o: Obj, path: readonly string[]): Limits {
+/** The limits keys of a mapping, as in a rules file (`max_message_rate: 100/m`); other keys are ignored. */
+export function parseLimits(o: Obj, path: readonly string[]): Limits {
   const at = (k: string) => [...path, k]
   return {
     ...(o.max_connections != null && { maxConnections: int(o.max_connections, at('max_connections'), 1) }),
@@ -135,7 +136,7 @@ function limits(o: Obj, path: readonly string[]): Limits {
   }
 }
 
-const ACTIONS: readonly AutomationAction[] = ['throttle', 'suspend', 'suspend_site', 'suspend_source']
+export const ACTIONS: readonly AutomationAction[] = ['throttle', 'suspend', 'suspend_site', 'suspend_source']
 
 function rule(v: unknown, scope: string, i: number, path: readonly string[]): AutomationRule {
   const o = obj(v, path)
@@ -153,7 +154,7 @@ function rule(v: unknown, scope: string, i: number, path: readonly string[]): Au
   if (match.length === 0 && categories.length === 0) throw new ShapingError(path, 'expected match or category')
   const action = o.action as AutomationAction
   if (!ACTIONS.includes(action)) throw new ShapingError(at('action'), `expected one of ${ACTIONS.join(', ')}`)
-  const set = limits(o, path)
+  const set = parseLimits(o, path)
   if (action === 'throttle' && Object.keys(set).length === 0)
     throw new ShapingError(path, 'a throttle sets at least one limit')
   if (action !== 'throttle' && Object.keys(set).length > 0)
@@ -195,10 +196,10 @@ function policy(v: unknown, scope: string, path: readonly string[], keys: readon
     const sp = [...path, 'sources', name]
     const so = obj(s, sp)
     known(so, LIMIT_KEYS, sp)
-    sources.set(name, limits(so, sp))
+    sources.set(name, parseLimits(so, sp))
   }
   return {
-    limits: limits(o, path),
+    limits: parseLimits(o, path),
     sources,
     automation: list(o.automation).map((r, i) => rule(r, scope, i, [...path, 'automation', String(i)])),
   }

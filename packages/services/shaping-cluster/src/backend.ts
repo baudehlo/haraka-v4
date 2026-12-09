@@ -5,6 +5,10 @@ import type { ShapingBackend, ShapingEvent, ShapingOverride } from '@haraka/outb
 export interface ShapingStore {
   /** Counts one match at `now`; when its rule fires, writes the override (`fireOverride`) and resolves true. */
   report(event: ShapingEvent, now: number): Promise<boolean>
+  /** Writes an operator's override, replacing the one with its id. */
+  set(override: ShapingOverride): Promise<void>
+  /** Deletes an override and the matches counted towards it; the override deleted, if there was one. */
+  clear(id: string): Promise<ShapingOverride | null>
   /** Every stored override, ended ones included; deletes those `forgotten` at `now`. */
   poll(now: number): Promise<ShapingOverride[]>
   /** Closes the connections; called once the reports in flight are written. */
@@ -64,6 +68,27 @@ export class ClusterShapingBackend implements ShapingBackend {
   report(e: ShapingEvent): void {
     if (this.#closed) return
     this.#track(this.#store.report(e, this.#now()).then((fired) => (fired ? this.#refresh() : undefined)))
+  }
+
+  async set(override: ShapingOverride): Promise<void> {
+    await this.#operator(this.#store.set(override))
+  }
+
+  async clear(id: string): Promise<boolean> {
+    const gone = await this.#operator(this.#store.clear(id))
+    return (gone?.expiresAt ?? 0) > this.#now()
+  }
+
+  /** An operator's change shows here at once; a failure is logged, and the operator hears of it too. */
+  async #operator<T>(change: Promise<T>): Promise<T> {
+    try {
+      const value = await change
+      await this.#refresh()
+      return value
+    } catch (err) {
+      this.#log.warn(`shaping database: ${(err as Error).message}`)
+      throw err
+    }
   }
 
   /** Reads the live overrides and tells subscribers when the list changed. */

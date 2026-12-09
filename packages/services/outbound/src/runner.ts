@@ -1034,7 +1034,7 @@ export class OutboundRunner {
 }
 
 /** The destination with the smarthost (`[relay]`) for remote mail that has no relay of its own. */
-const viaRelay = (d: Destination, s: RunnerSettings): Destination =>
+export const viaRelay = (d: Destination, s: Pick<RunnerSettings, 'relay'>): Destination =>
   d.relay === null && d.class !== 'local' && routedByDns(d.lane) && s.relay
     ? { ...d, relay: { host: s.relay.host, port: s.relay.port } }
     : d

@@ -63,7 +63,21 @@ host_list`; authenticated sessions relay. Without the suite, local mail goes to 
 - The shared HTTP(S) listener: WHATWG Request/Response, longest-prefix mounts, WebSocket upgrades, the operator token
   for `operator` mounts.
 - Admin API core under `/api/v1`: `livez`, `readyz`, `metrics` (Prometheus; with `nodes` > 0 the supervisor aggregates snapshots across all ready workers over IPC so scrapes see server-wide totals even under SO_REUSEPORT; every metric is listed in docs/METRICS.md), `explain/:id`, `queue`, `queue/stats`,
-  `queue/:id` (get, delete), `queue/retry`, `queue/suspend`; more routes through `adminRoutesExtensionPoint`.
+  `queue/:id` (get, delete), `queue/retry`, `queue/suspend`, `queue/resume`, `queue/rebind`, `queue/bounce`,
+  `queue/summary`, `outbound/shaping` (and its `overrides`),
+  `outbound/sources/:name/quarantine` (`@haraka/outbound` README); more routes through `adminRoutesExtensionPoint`.
+  Each change is audited: an `[admin]` log line `admin <who> <action> <what> -> <items>` (`who`: `token` or the
+  operator's sign-in) and `admin_actions_total{action}`.
+- Bulk queue routes: `GET queue/summary?by=site|domain|tenant|campaign|pool` (counts by state, oldest item, next
+  attempt; a page of up to 500 groups from the store's own aggregate; `site` folds the busiest 10 000 domains into MX
+  sites as the answering worker resolved them, unresolved ones under `null`, and says `truncated`; `categories=1` adds
+  each group's deferred recipients by failure category). Writes take the selectors `site`, `domain`, `tenant`,
+  `campaign`, `pool` (`class`), and retry, rebind and bounce also `category` (items with a deferred recipient of that
+  failure category): `queue/retry` (query string), `queue/suspend`
+  and `queue/resume` (one of site, domain, campaign (one tenant's, or without `tenant` every tenant's) or pool; `until` ms or null; a site is a
+  `suspend_site` shaping override of at most 30 days), `queue/rebind` (`to`: a pool, or null) and `queue/bounce`
+  (`reason`, one line of 1 to 512 characters). Rebind and bounce refuse a request without a selector. Each answers
+  the number of items it matched.
 - Supervisor for `nodes` > 0: SO_REUSEPORT workers on Linux, cluster round-robin elsewhere, restart with backoff,
   SIGTERM drain, SIGHUP reload (held for a starting worker until it reports ready), SIGUSR2 rolling restart. Every TCP
   listener (the protocol listeners and the shared HTTP listener) binds through `@haraka/wire` `listenTcp`, so each

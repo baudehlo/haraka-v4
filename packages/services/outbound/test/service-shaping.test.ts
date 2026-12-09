@@ -16,11 +16,19 @@ import {
 import { createConfigLoader } from '@haraka/config/schema'
 import { type OutboundHooks, queueStoreRef } from '@haraka/queue'
 import { waitFor } from '@haraka/testing'
-import type { HttpMount, ServiceContext } from 'haraka'
+import type { HarakaService, ServiceContext } from 'haraka'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
 import { memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
 import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
-import { MemoryShapingCoordinator, outboundHookTable, outboundService, type RecipientsEnded } from '../src/index.ts'
+import {
+  type EgressAdmin,
+  egressAdminRef,
+  MemoryShapingCoordinator,
+  outboundHookTable,
+  outboundService,
+  type RecipientsEnded,
+  ShapingError,
+} from '../src/index.ts'
 import { enqueue } from './support/harness.ts'
 
 const dirs: string[] = []
@@ -56,11 +64,7 @@ function setup(files: Record<string, string>) {
 const ini = (port: number, shaping: boolean) =>
   `[main]\nme=out.test\nlocal_mx_ok=true\npoll=20ms\n[tls]\nmode=none\n[relay]\nhost=relay.test\nport=${port}\n[shaping]\nenabled=${shaping}\n`
 
-const get = async (mount: HttpMount | undefined, method = 'GET') =>
-  (await mount?.handle(
-    new Request('http://x/api/v1/outbound/shaping', { method }),
-    new AbortController().signal,
-  )) as Response
+const egressOf = (svc: HarakaService) => svc.provides?.find((p) => p.ref === egressAdminRef)?.impl as EgressAdmin
 
 describe('outbound service with traffic shaping', () => {
   it('sends from the configured source and shows its state to operators', async () => {
@@ -69,18 +73,13 @@ describe('outbound service with traffic shaping', () => {
     const rules = 'version: 1\nsources:\n  a:\n    address: 127.0.0.1\n    ehlo: a.out.test\n'
     const { ctx, store, config, write, lines } = setup({ 'outbound.ini': ini(s.port, true), 'shaping.yaml': rules })
     const svc = await outboundService()(ctx)
-    const mount = svc.http?.[0]
-    assert.equal(mount?.auth, 'operator')
+    const egress = egressOf(svc)
     await svc.start?.()
     await enqueue(store, { to: ['x@example.test'] })
     await waitFor(() => store.size === 0, 'delivery')
     assert.ok(s.commands.some((c) => c.endsWith('EHLO a.out.test')))
-    const view = (await (await get(mount)).json()) as {
-      enabled: boolean
-      sources: { name: string }[]
-      sites: { site: string }[]
-    }
-    assert.equal(view.enabled, true)
+    const view = egress.view()
+    assert.ok(view)
     assert.deepEqual(
       view.sources.map((x) => x.name),
       ['a'],
@@ -89,7 +88,32 @@ describe('outbound service with traffic shaping', () => {
       view.sites.map((x) => x.site),
       [`relay:relay.test:${s.port}`],
     )
-    assert.equal((await get(mount, 'DELETE')).status, 405)
+    const d = { class: 'remote', domain: 'x.example.test', transport: 'smtp', relay: null }
+    assert.equal(egress.siteOf(d), `relay:relay.test:${s.port}`, 'remote mail goes through the smarthost')
+
+    const q = await egress.quarantine('a', { reason: 'listed on SBL', duration: '1h' })
+    assert.equal(egress.view()?.sources[0]?.quarantined?.reason, 'listed on SBL')
+    await assert.rejects(egress.quarantine('nope', {}), /no source 'nope'/)
+    assert.equal(await egress.restore('a'), 1)
+    assert.equal(await egress.restore('a'), 0)
+    assert.equal(egress.view()?.sources[0]?.quarantined, null)
+    assert.equal(q.expiresAt - q.createdAt, 3_600_000)
+    const t = await egress.setOverride({
+      action: 'throttle',
+      source: 'a',
+      site: 'google',
+      duration: '5m',
+      max_connections: 1,
+    })
+    assert.deepEqual(
+      egress.view()?.overrides.map((o) => o.id),
+      [t.id],
+    )
+    assert.equal(await egress.clearOverride(t.id), true)
+    await assert.rejects(
+      egress.setOverride({ action: 'suspend', source: 'nope', site: 'g', duration: '1m' }),
+      ShapingError,
+    )
 
     write('shaping.json', JSON.stringify({ version: 1, sources: { b: {} } }))
     await config.reload('shaping.json')
@@ -97,8 +121,13 @@ describe('outbound service with traffic shaping', () => {
     write('shaping.json', JSON.stringify({ version: 1, pools: { p: ['nope'] } }))
     await config.reload('shaping.json')
     assert.ok(lines.some((l) => l.includes("shaping.json reload ignored: pools.p.0: no source 'nope'")))
-    const after = (await (await get(mount)).json()) as { sources: { name: string }[] }
-    assert.deepEqual(after.sources.map((x) => x.name).toSorted(), ['a', 'b'])
+    assert.deepEqual(
+      egress
+        .view()
+        ?.sources.map((x) => x.name)
+        .toSorted(),
+      ['a', 'b'],
+    )
     await svc.drain?.(100)
     await config.close()
   })
@@ -106,7 +135,10 @@ describe('outbound service with traffic shaping', () => {
   it('is off unless enabled, and refuses to boot on bad rules', async () => {
     const off = setup({ 'outbound.ini': ini(25, false) })
     const svc = await outboundService({ shaping: { backend: new MemoryShapingCoordinator(), workers: 2 } })(off.ctx)
-    assert.deepEqual(await (await get(svc.http?.[0])).json(), { enabled: false })
+    const egress = egressOf(svc)
+    assert.equal(egress.view(), null)
+    assert.equal(egress.siteOf({ class: 'remote', domain: 'x.test', transport: 'smtp', relay: null }), null)
+    await assert.rejects(egress.quarantine('default', {}), /traffic shaping is off/)
     await svc.drain?.(10)
     await off.config.close()
 
@@ -126,12 +158,12 @@ describe('outbound service with traffic shaping', () => {
     const svc = await outboundService()(ctx)
     write('outbound.ini', ini(25, true))
     await config.reload('outbound.ini')
-    assert.deepEqual(await (await get(svc.http?.[0])).json(), { enabled: false })
-    assert.deepEqual(await (await get(svc.http?.[0])).json(), { enabled: false })
+    assert.equal(egressOf(svc).view(), null)
+    assert.equal(egressOf(svc).view(), null)
     assert.equal(lines.filter((l) => l.includes('traffic shaping stays off until the rules are fixed')).length, 1)
     write('shaping.yaml', 'version: 1\n')
     await config.reload('shaping.yaml')
-    assert.equal(((await (await get(svc.http?.[0])).json()) as { enabled: boolean }).enabled, true)
+    assert.ok(egressOf(svc).view())
     write('shaping.yaml', 'version: 1\nsources: {x: {}}\n')
     await config.reload('shaping.yaml')
     await svc.drain?.(10)

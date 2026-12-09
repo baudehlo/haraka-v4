@@ -104,7 +104,24 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
         store: { main: { driver: 'memory', blob: 'memory' }, search: { dir: path.join(tmp, 'search') } },
         queue: { main: { dir: path.join(tmp, 'queue'), fsync: false } },
         retention: { main: { enabled: true }, archive: { dir: path.join(tmp, 'archive') } },
-        outbound: { main: { me: ME } },
+        outbound: { main: { me: ME }, shaping: { enabled: true } },
+        // two sources from the system's address; ip2 is warming up for ten years, so its caps always show
+        shaping: {
+          version: 1,
+          sources: {
+            ip1: {},
+            ip2: {
+              warmup: {
+                start: '2026-01-01',
+                schedule: [
+                  { day: 1, per_hour: 10000, per_day: 100000 },
+                  { day: 3650, per_day: 200000 },
+                ],
+              },
+            },
+          },
+          pools: { bulk: ['ip1', { source: 'ip2', weight: 3 }] },
+        },
         lists: { store: { path: path.join(tmp, 'lists.sqlite') } },
         suppression: { sqlite: { path: path.join(tmp, 'suppression.sqlite') } },
         auth: {

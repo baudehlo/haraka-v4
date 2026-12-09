@@ -146,6 +146,34 @@ export function shapingStoreConformance(name: string, target: ShapingStoreTarget
         assert.equal(a?.overrides()[0]?.action, 'suspend_source')
       }))
 
+    it("an operator's override reaches every host at once, and clearing it ends it everywhere", async () =>
+      withBackends(2, async ([a, b], _cluster, clock) => {
+        const o: ShapingOverride = {
+          id: 'admin:suspend_source|ip1|*',
+          rule: 'admin',
+          action: 'suspend_source',
+          source: 'ip1',
+          site: null,
+          set: {},
+          reason: 'SBL',
+          createdAt: clock.t,
+          expiresAt: clock.t + 3_600_000,
+          triggers: 1,
+        }
+        await a?.set(o)
+        assert.deepEqual(a?.overrides(), [o], 'the host that made it shows it at once')
+        await waitFor(() => held(b as ClusterShapingBackend), 'host b holds it')
+        await a?.set({ ...o, reason: 'still listed' })
+        await waitFor(
+          () => (b?.overrides()[0]?.reason === 'still listed' ? true : undefined),
+          'the new one replaces it',
+        )
+        assert.equal(await b?.clear(o.id), true)
+        assert.deepEqual(b?.overrides(), [])
+        assert.equal(await b?.clear(o.id), false)
+        await waitFor(() => (a?.overrides().length === 0 ? true : undefined), 'host a lets it go')
+      }))
+
     it('the override list is ordered by id', async () =>
       withBackends(1, async ([a]) => {
         a?.report(shapingEvent({ rule: 'site:google/1', threshold: 1 }))
@@ -190,6 +218,14 @@ export function shapingStoreConformance(name: string, target: ShapingStoreTarget
       b.report(shapingEvent())
       await waitFor(() => (lines.some((l) => l.startsWith('warn shaping database')) ? true : undefined), 'the warning')
       assert.deepEqual(b.overrides(), [])
+      lines.length = 0
+      await assert.rejects(b.set({ ...({} as ShapingOverride), id: 'x' }))
+      await assert.rejects(b.clear('x'))
+      assert.equal(
+        lines.filter((l) => l.startsWith('warn shaping database')).length,
+        2,
+        "an operator's change that failed is logged",
+      )
       b.close()
       b.close()
       b.report(shapingEvent())
