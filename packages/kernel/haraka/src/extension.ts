@@ -36,7 +36,8 @@ export interface HarakaExtension {
   }): Promise<(() => Promise<void>) | null>
 }
 
-export { adminTokenOf, type CliIo, configDir, main, runCli } from './cli.ts'
+export { adminClient } from './admin-client.ts'
+export { type CliIo, configDir, main, runCli } from './cli.ts'
 export { connectionSchema, httpSchema } from './config.ts'
 export { REFUSE, targetHook, VERDICT } from './hook-table.ts'
 export { firstProcess, supervisedWorker } from './supervisor.ts'

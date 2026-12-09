@@ -118,7 +118,7 @@ SIGINT drain gracefully; v3 drained on SIGTERM only as pid 1. SIGUSR2 restarts t
 **Removed:** INTERNALCMD (it ran any master method named over SMTP). `-l`, `-o`, `-p` (scaffolds a v4 TypeScript
 plugin by default, or a v3 JS plugin with `--legacy`), `-t` (in-process plugin test runner for native and legacy
 plugins), `--qlist`, `--qstat` and `--qunstick` remain; the queue flags call the admin API of the running server, so
-`http.ini` must enable it. As in v3, every command sets `HARAKA` to the `-c` directory (default: the working directory),
+`http.ini` must enable it; with `tls=true` they use https and check the certificate for `config/me`. As in v3, every command sets `HARAKA` to the `-c` directory (default: the working directory),
 from any working directory; plugins resolve from it.
 
 **Plugin timeouts.** As in v3, a plugin's own timeout governs its hooks, also when it is longer than the phase

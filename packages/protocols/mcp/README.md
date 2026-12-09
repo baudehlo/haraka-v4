@@ -38,7 +38,8 @@ and Sieve filters, and operators run the server, through MCP tools. The `mcp` se
   through `httpDispatchRef` with a bearer session of the caller, created and revoked per call.
 - `haraka mcp`: the operator tools over stdio (newline-delimited JSON-RPC) against the running server; credentials
   from the environment (`HARAKA_TOKEN`, or `HARAKA_USER` and `HARAKA_PASSWORD` of an operator; `HARAKA_URL`
-  overrides the http.ini address). Audit lines go to stderr.
+  overrides the http.ini address, which is https with http.ini `tls=true`, as the other CLI commands reach it). Audit
+  lines go to stderr.
 - Safety: truthful tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`); mail,
   event and contact content is returned with `contentTrust: "untrusted"` in `structuredContent` and wrapped in
   `<untrusted-data>` in the text; no tool reads mail content and sends; per-token rate limit; one audit line per call

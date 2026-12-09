@@ -3,10 +3,9 @@ import path from 'node:path'
 import { createConfigLoader } from '@haraka/config/schema'
 import { createLogger, parsePluginsFile, resolvePlugin } from '@haraka/core'
 import { bundledPluginsDir, renameV3Plugins } from '@haraka/legacy'
-import { readAdminToken } from './admin-token.ts'
+import { adminClient } from './admin-client.ts'
 import { runPluginCli } from './cli-plugin.ts'
 import { runTestCli } from './cli-runner.ts'
-import { httpEnabled, httpSchema } from './config.ts'
 import { builtinPlugins } from './create-server.ts'
 import { loadLegacyPlugin } from './legacy/plugins.ts'
 import { suitePluginMissing } from './suite-names.ts'
@@ -25,22 +24,23 @@ const rootOf = (dir: string) => (path.basename(dir) === 'config' ? path.dirname(
 
 /** One admin API call to the running server named by `<dir>/http.ini` (address and admin token); `body` is sent as JSON. */
 export async function admin(dir: string, io: V3Io, route: string, method = 'GET', body?: unknown): Promise<unknown> {
-  const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, quiet())
-  const http = (await loader.load('http.ini', httpSchema)).current().value
-  const on = await httpEnabled(loader, http.main.enabled)
-  await loader.close()
-  if (!on) throw new Error('the admin API is off: set http.ini [main] enabled=true')
-  const host = http.main.host === '0.0.0.0' ? '127.0.0.1' : http.main.host
-  const token = http.admin.token || readAdminToken(rootOf(dir))
-  const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {}
-  if (body !== undefined) headers['content-type'] = 'application/json'
-  const url = `http://${host}:${http.main.port}/api/v1${route}`
-  const init = body === undefined ? { method, headers } : { method, headers, body: JSON.stringify(body) }
-  const res = await io.fetch(url, init).catch((err: Error) => {
-    throw new Error(`cannot reach the admin API at ${url}: ${err.message}`)
-  })
-  if (!res.ok) throw new Error(`admin API answered ${res.status}`)
-  return res.json()
+  const client = await adminClient(dir, io.fetch)
+  try {
+    if (!client.enabled) throw new Error('the admin API is off: set http.ini [main] enabled=true')
+    const headers: Record<string, string> = client.token ? { authorization: `Bearer ${client.token}` } : {}
+    if (body !== undefined) headers['content-type'] = 'application/json'
+    const url = `${client.url}/api/v1${route}`
+    const init = body === undefined ? { method, headers } : { method, headers, body: JSON.stringify(body) }
+    const res = await client.fetch(url, init).catch((err: Error) => {
+      // fetch says only "fetch failed"; the cause names the refused connection or the certificate problem
+      const cause = err.cause instanceof Error ? ` (${err.cause.message})` : ''
+      throw new Error(`cannot reach the admin API at ${url}: ${err.message}${cause}`)
+    })
+    if (!res.ok) throw new Error(`admin API answered ${res.status}`)
+    return await res.json()
+  } finally {
+    await client.close()
+  }
 }
 
 /** An address as the admin API serialises it (`user`, `host`; empty for the null sender). */
