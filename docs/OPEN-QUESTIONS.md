@@ -21,15 +21,6 @@ The plan: prereleases go to the `next` dist-tag, and `latest` moves to v4 at 4.0
 
 ## Features
 
-### Password hash import
-
-The directory verifies only its own scrypt hashes, and every account path (CLI, admin API, `[bootstrap] accounts`) takes
-a plaintext password. Accounts moved from Dovecot (`{SHA512-CRYPT}`, `{BLF-CRYPT}`, `{ARGON2ID}`, `{SSHA512}`) or other
-crypt(3)/bcrypt/argon2 stores need new passwords; LDAP-backed accounts keep working because LDAP binds.
-
-- Options: accept these hashes on import and rehash to scrypt at the first login; keep plaintext-only import.
-- Decides: Matt.
-
 ### Per-user PGP encryption
 
 Storage encryption covers mail at rest. Does v4 also need per-user PGP encryption of stored mail (WildDuck-style)?
@@ -96,3 +87,16 @@ them "Not read yet".
 - Options: wire them through, with bounds so a setting cannot lift a parser limit without one; drop them from the
   schema.
 - Decides: Matt.
+
+## Deferred
+
+Parked by Matt; not needed for 4.0.
+
+### Password hash import
+
+The directory verifies only its own scrypt hashes, and every account path (CLI, admin API, `[bootstrap] accounts`) takes
+a plaintext password. Accounts moved from Dovecot (`{SHA512-CRYPT}`, `{BLF-CRYPT}`, `{ARGON2ID}`, `{SSHA512}`) or other
+crypt(3)/bcrypt/argon2 stores need new passwords; LDAP-backed accounts keep working because LDAP binds.
+
+- Options: accept these hashes on import and rehash to scrypt at the first login; keep plaintext-only import.
+- Decides: Matt, later.
