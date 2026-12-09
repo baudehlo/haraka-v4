@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(outbound): share warm-up caps across workers
 - feat(outbound): fair shares per MX site
 - feat(outbound): suspended pools hold routed mail
 - feat(queue): add QueueStore.suspension
