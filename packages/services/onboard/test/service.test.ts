@@ -7,13 +7,15 @@ import { dnsServiceRef } from '@haraka/core'
 import type { Server } from 'haraka'
 import { createServer } from 'haraka-suite'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
-import { configDirOf, type DnsRecord, type DoctorReport, reverseName } from '../src/index.ts'
+import { configDirOf, dnsAuthorityRef, type DnsRecord, type DoctorReport, reverseName } from '../src/index.ts'
 import { zoneOf } from './support.ts'
 
 // The onboard API composed by the real server (library mode) behind s-auth's web sessions.
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-onboard-service-'))
 const keysDir = path.join(tmp, 'dkim')
 const dns = zoneResolver({})
+/** The zone's own name servers, which the checks before a publish ask instead of the server's resolver. */
+const nameServers = zoneResolver({})
 let server: Server
 let base: string
 
@@ -68,7 +70,10 @@ before(async () => {
         publish: { dir: path.join(tmp, 'dns') },
       },
     },
-    services: [{ ref: dnsServiceRef, impl: dns }],
+    services: [
+      { ref: dnsServiceRef, impl: dns },
+      { ref: dnsAuthorityRef, impl: async () => ({ zone: 'example.test', negativeTtl: 900, dns: nameServers }) },
+    ],
     log: { sinks: [{ format: 'json', write: () => {} }] },
   })
   await server.listen()
@@ -169,9 +174,15 @@ describe('onboard API', () => {
     const refused = await op.post(`/api/v1/onboard/domains/example.test/dkim/${next.body.selector}/activate`)
     assert.equal(refused.status, 409)
     assert.equal(refused.body.type, 'dkim-not-published')
-    dns.set(zoneOf([next.body.record as DnsRecord]))
+    nameServers.set(zoneOf([next.body.record as DnsRecord]))
     const done = await op.post(`/api/v1/onboard/domains/example.test/dkim/${next.body.selector}/activate`)
     assert.equal(done.status, 200)
+    // asked of the zone's name servers only: the resolver caches no "no record" answer for the new key
+    const selectorName = (next.body.record as DnsRecord).name
+    assert.equal(
+      dns.queries.some((q) => q.endsWith(` ${selectorName}`)),
+      false,
+    )
     assert.deepEqual(
       (done.body.keys as { selector: string; state: string }[]).map((k) => `${k.selector}:${k.state}`),
       [`${next.body.selector}:active`, `${first.selector}:retired`],

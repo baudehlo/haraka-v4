@@ -14,7 +14,7 @@ import { dnsServiceRef } from '@haraka/core'
 import { waitFor } from '@haraka/testing'
 import { dkimVerify } from 'mailauth/lib/dkim/verify.js'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
-import { type DnsRecord, selfSignedCertificate } from '@haraka/onboard'
+import { type DnsRecord, dnsAuthorityRef, selfSignedCertificate } from '@haraka/onboard'
 import { buildUi as buildAdminUi } from '../../../services/admin-ui/src/build.ts'
 import { buildUi as buildWebmailUi } from '../../../services/webmail/src/build.ts'
 import { autoconfigSections, buildUiPackages, quickstart, type QuickstartResult, UI_PACKAGES } from '../src/index.ts'
@@ -41,6 +41,8 @@ before(async () => {
     {
       certificate: (names) => selfSignedCertificate(names),
       dns: zoneResolver({}),
+      // the zone's name servers, which have none of the records yet
+      authority: async () => ({ zone: 'example.test', negativeTtl: 900, dns: zoneResolver({}) }),
       out: (t) => {
         out += t
       },
@@ -65,7 +67,10 @@ before(async () => {
   server = await createServer({
     config: { dir: path.join(root, 'config') },
     log: { sinks: [{ format: 'json', write: (r) => void (r.level === 'warn' && warnings.push(r.msg)) }] },
-    services: [{ ref: dnsServiceRef, impl: dns }],
+    services: [
+      { ref: dnsServiceRef, impl: dns },
+      { ref: dnsAuthorityRef, impl: async () => ({ zone: 'example.test', negativeTtl: 900, dns }) },
+    ],
   })
   await server.listen()
 })

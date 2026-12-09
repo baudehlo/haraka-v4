@@ -5,7 +5,14 @@ import { addressList } from '@haraka/core/public-net'
 import type { RData } from '@haraka/outbound'
 import { type DnsServer, type ServedName, startDnsServer } from '../../../../conformance/outbound/dns-server.ts'
 import { type Zone, zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
-import { type DnsRecord, type DoctorReport, domainRecords, findAuthority, runDoctor } from '../src/index.ts'
+import {
+  authoritativeOnly,
+  type DnsRecord,
+  type DoctorReport,
+  domainRecords,
+  findAuthority,
+  runDoctor,
+} from '../src/index.ts'
 import { systemResolver } from 'haraka'
 import { client, onboardConfig } from './support.ts'
 
@@ -169,5 +176,13 @@ describe('doctor: the authoritative check', () => {
     assert.equal(await findAuthority(noAddress, { allow: loopback })(DOMAIN), null)
     const failing = zoneResolver({ ...stale, 'ns1.example.test': { fail: { code: 'DNS_SERVFAIL' } } })
     assert.equal(await findAuthority(failing, { allow: loopback })(DOMAIN), null)
+  })
+
+  test('authoritativeOnly answers names in the zone and refuses the rest', async () => {
+    const only = authoritativeOnly({ zone: DOMAIN, negativeTtl: 900, dns: zoneResolver(expired) })
+    assert.deepEqual((await only.resolve(`${DOMAIN}.`, 'TXT')).records, [spf.value])
+    assert.deepEqual((await only.resolve(dkim.name, 'TXT')).records, [dkim.value])
+    await assert.rejects(only.resolve('mail.other.test', 'A'), { code: 'DNS_REFUSED', temporary: false })
+    await assert.rejects(only.resolve('badexample.test', 'A'), { code: 'DNS_REFUSED' })
   })
 })

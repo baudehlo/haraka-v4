@@ -47,7 +47,8 @@ own.
   keeps the old reports.
 - DKIM keys in `@haraka/outbound`'s signer layout (`<keys_dir>/<domain>/<selector>.pem`), RSA or Ed25519, with
   pending → active → retired rotation per algorithm (an RSA and an Ed25519 key sign side by side); activation checks
-  that the TXT record resolves (or is forced) and retires the active key of the same algorithm. A retired key's
+  that the zone's name servers have the TXT record (or is forced; never through the resolver, which would cache the
+  key's absence) and retires the active key of the same algorithm. A retired key's
   record stays in the records (required) and the key cannot be deleted for `[dkim] retire_after`, while mail signed
   with it may still be verified.
 - ACME (RFC 8555) HTTP-01 client and manager: account key, CSR, order, challenge responder on the shared listener (or
@@ -82,7 +83,7 @@ own.
 - `@haraka/onboard/dkim`: `service` (`dkimKeysService({ now? })`). Provides `dkimKeyStoreRef` and `dkimKeysRef`, one
   `DkimKeyDirectory` (`openDkimKeys(ctx)`: `[dkim] dir`, else `dkim_sign.ini keys_dir`); the onboard service manages
   that directory when the service is composed. A key activated through it signs the next message.
-- `domainRecords`, `mxHosts`, `runDoctor`, `port25Probe`, `findAuthority`, `dnsAuthorityRef` (an `AuthorityFinder`;
+- `domainRecords`, `mxHosts`, `runDoctor`, `port25Probe`, `findAuthority`, `authoritativeOnly` (the resolver for checks before a publish), `dnsAuthorityRef` (an `AuthorityFinder`;
   default `findAuthority` over the server's DNS service), `DnsMonitor`, `detectDnsHost`, `dnsHostOf`, `planChanges`,
   `applyPlan`, `mergeSpf`, `createPublisher`, `PublishStore`, `route53Provider`, `cloudflareProvider`,
   `route53Policy`, `parseCredentials`, `orderPublishedHosts`, `hostCertificates`, `RETRY_FAILED_MS`, `dnsProvidersRef` (a `ProviderFactory`; default `defaultProviders`, the real

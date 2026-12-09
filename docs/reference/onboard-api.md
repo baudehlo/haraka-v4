@@ -91,7 +91,7 @@ interface AcmeOrder { id: string; names: string[]; status: 'pending' | 'ready' |
 | POST | `/api/v1/onboard/domains/:domain/publish` | `{ accept?: string[] }` (conflicts to replace, by record id) | `{ zone, provider, changes, applied: { upserts, deletes }, report: DoctorReport }` |
 | GET | `/api/v1/onboard/domains/:domain/dkim` | | `{ keys: DkimKeyInfo[] }` |
 | POST | `/api/v1/onboard/domains/:domain/dkim` | `{ algorithm?: 'rsa-sha256' \| 'ed25519-sha256', bits?: 2048 }` | 201 `DkimKeyInfo`: active when the domain has no active key, else pending |
-| POST | `/api/v1/onboard/domains/:domain/dkim/:selector/activate` | `{ force?: boolean }` | `{ keys }`; 409 `dkim-not-published` unless the TXT record resolves (or `force`) |
+| POST | `/api/v1/onboard/domains/:domain/dkim/:selector/activate` | `{ force?: boolean }` | `{ keys }`; 409 `dkim-not-published` unless the zone's name servers have the TXT record (or `force`) |
 | DELETE | `/api/v1/onboard/domains/:domain/dkim/:selector` | | 204; 409 when the key is active |
 | GET | `/api/v1/onboard/certificates` | | `{ certificates: Certificate[], orders: AcmeOrder[] }` |
 | POST | `/api/v1/onboard/certificates` | `{ names: string[] }` | 202 `AcmeOrder` (ACME HTTP-01) |

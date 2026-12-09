@@ -6,14 +6,17 @@ import { userInfo } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type AuthConfig, authConfigSchema, openDirectory } from '@haraka/auth'
-import { autoconfigConfigShape, clientSettings, mtaStsPolicy } from '@haraka/autoconfig'
+import { autoconfigConfigShape, clientSettings } from '@haraka/autoconfig'
 import { schema } from '@haraka/config/schema'
 import { createLogger, type DnsResolver, type DomainName, type PrincipalId } from '@haraka/core'
 import {
+  type AuthorityFinder,
+  authoritativeOnly,
   DkimKeyDirectory,
   type DnsRecord,
   type DoctorReport,
   domainRecords,
+  findAuthority,
   mxHosts,
   type OnboardConfig,
   onboardConfigShape,
@@ -51,8 +54,10 @@ export interface QuickstartOptions {
 export interface QuickstartSeams {
   /** A first TLS certificate for these names (PEM). */
   readonly certificate: (names: readonly string[]) => { readonly key: string; readonly cert: string }
-  /** The doctor's resolver; null skips the doctor. */
+  /** The resolver that finds the zone's name servers for the check; null skips the check. */
   readonly dns: DnsResolver | null
+  /** Default `findAuthority(dns)`. */
+  readonly authority?: AuthorityFinder
   readonly out: (text: string) => void
   readonly now?: () => number
   /** Builds the browser apps of this checkout; default `buildUiPackages()`. */
@@ -396,21 +401,26 @@ export async function quickstart(options: QuickstartOptions, seams: QuickstartSe
 
   let doctor: DoctorReport | null = null
   if (seams.dns) {
-    doctor = await runDoctor(
-      {
-        domain,
-        records,
-        mxHosts: mxHosts({ config: onboardCfg, me: host }),
-        addresses: [...onboardCfg.main.ipv4, ...onboardCfg.main.ipv6],
-        mtaStsPolicy: mtaStsPolicy(client.mtaSts),
-      },
-      { dns: seams.dns, ...(seams.now ? { now: seams.now } : {}) },
-    )
-    out(`DNS check (re-run it from the admin UI once the records are published):\n\n`)
-    for (const c of doctor.checks) out(`  ${c.status.padEnd(7)} ${c.id}${c.status === 'ok' ? '' : `: ${c.message}`}\n`)
-    out(
-      `\n${doctor.ok ? 'All required records are in place.' : 'Some required records are missing or wrong (see above).'}\n`,
-    )
+    // nothing is published yet: asked through the resolver, every record would sit in its cache as "no record" for
+    // up to the zone's negative TTL after the operator publishes it. The zone's name servers keep no such cache.
+    const authority = await (seams.authority ?? findAuthority(seams.dns))(domain)
+    if (authority === null)
+      out(`DNS check skipped: no name server of ${domain}'s zone answered. Check the records from the admin UI.\n`)
+    else {
+      doctor = await runDoctor(
+        { domain, records, mxHosts: mxHosts({ config: onboardCfg, me: host }), addresses: [], mtaStsPolicy: null },
+        { dns: authoritativeOnly(authority), ...(seams.now ? { now: seams.now } : {}) },
+      )
+      out(
+        `DNS check on the ${authority.zone} name servers (re-run it from the admin UI once the records are published):\n\n`,
+      )
+      for (const c of doctor.checks)
+        out(`  ${c.status.padEnd(7)} ${c.id}${c.status === 'ok' ? '' : `: ${c.message}`}\n`)
+      out(
+        `\n${doctor.ok ? 'All required records are in place.' : 'Some required records are missing or wrong (see above).'}\n`,
+      )
+    }
   }
+
   return { dir: root, admin, password, records, doctor }
 }
