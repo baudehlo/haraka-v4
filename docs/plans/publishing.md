@@ -49,6 +49,13 @@ plugin's suite installs it under that name as an npm alias. All share one versio
 existing `@haraka/*` 2.x libraries (`@haraka/results`, `@haraka/notes`, `@haraka/net-utils`, …) and publishes none of
 their names. None of the new names is taken on npm.
 
+Overlaps with org repos:
+
+- `@haraka/mailauth` (native SPF, DKIM, DMARC, ARC, DKIM signing and ARC sealing) becomes the next major of
+  `haraka-plugin-mailauth`. `haraka-plugin-spf` and `haraka-plugin-dkim` stay for v3.
+- `@haraka/rspamd` and `@haraka/clamav` stay v4 built-ins; `haraka-plugin-rspamd` and `haraka-plugin-clamd` serve v3.
+- TLS and OCSP stapling stay in `haraka`'s core; `ocsp` stays a v3 library. `haraka-tls` is abandoned.
+
 ## Packaging
 
 - Published as compiled JavaScript with `.d.ts` types; Node does not strip types inside `node_modules`.
