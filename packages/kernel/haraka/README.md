@@ -127,7 +127,7 @@ host_list`; authenticated sessions relay. Without the suite, local mail goes to 
 
 ```
 haraka -c <dir>                 run the server (config in <dir>/config, else <dir>; a missing <dir> is an error)
-haraka config check [-c <dir>]  validate the config files of the configured services and plugins (a missing directory, or one without config files, fails)
+haraka config check [-c <dir>]  resolve config/services and config/plugins as boot does, and validate their config files (a missing directory, or one without config files, fails)
 haraka explain <id> [-c <dir>]  every decision and change for a transaction or queue id
 haraka -l | -o | -p <name> | -t <plugin|all> | --qlist | --qstat | --qunstick [domain]   v3 compatibility
 ```

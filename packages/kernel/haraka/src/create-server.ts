@@ -505,7 +505,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     signal: drain.signal,
   }
   let smtpDrivers = 0
-  const builtin: Record<string, ServiceFactory> = {
+  const own = {
     smtp: smtpService,
     // dkim_sign.ini keys_dir is relative to the config directory, as for dkim_sign
     // the IPC backend listens on the process channel, so it is made only when outbound is one of the services
@@ -533,11 +533,11 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
       })(c)
     },
     suppression: async (c) => (await import('@haraka/suppression')).suppressionService(c),
-    ...extensionServices,
-  }
+  } satisfies Record<BuiltinService, ServiceFactory>
+  const builtin: Record<string, ServiceFactory> = { ...own, ...extensionServices }
   try {
     for (const name of serviceNames) {
-      const service = await (builtin[name] ?? (await resolveFactory(name, root)))(ctx)
+      const service = await (builtin[name] ?? (await resolveFactory(name, root, Object.keys(builtin))))(ctx)
       for (const p of service.provides ?? []) registry.provide(p.ref, p.impl)
       certStores.push(...(service.certStores ?? []))
       services.push(service)
@@ -1004,11 +1004,19 @@ export const builtinPlugins = async (
   ...bundledPlugins(),
 ]
 
+/** The `config/services` names `haraka` builds itself; an extension adds its own (`HarakaExtension.boot`). */
+export const BUILTIN_SERVICES = ['smtp', 'outbound', 'suppression'] as const
+type BuiltinService = (typeof BUILTIN_SERVICES)[number]
+
 /**
- * `config/services` lines name packages: their `service` export (or default export) is the factory. A name the
- * install cannot load is a suite service without haraka-suite, or a package to install.
+ * `config/services` lines other than the `known` names name packages: their `service` export (or default export) is
+ * the factory. A name the install cannot load is a suite service without haraka-suite, or a package to install.
  */
-async function resolveFactory(name: string, root: string | null): Promise<ServiceFactory> {
+export async function resolveFactory(
+  name: string,
+  root: string | null,
+  known: readonly string[],
+): Promise<ServiceFactory> {
   if (SUITE_SERVICES.has(name))
     throw new HarakaError('CONFIG_INVALID', `config/services names ${name}, a haraka-suite service: ${SUITE_HINT}`)
   let mod: { service?: unknown; default?: unknown }
@@ -1022,7 +1030,12 @@ async function resolveFactory(name: string, root: string | null): Promise<Servic
     )
   }
   const factory = mod.service ?? mod.default
-  if (typeof factory !== 'function') throw new HarakaError('SERVICE_INVALID', `${name} exports no service factory`)
+  if (typeof factory !== 'function') {
+    // a package that holds a service's code is often named for it (`@haraka/lists` for `lists`)
+    const bare = name.split('/').at(-1) as string
+    const hint = known.includes(bare) || SUITE_SERVICES.has(bare) ? `; did you mean ${bare}?` : ''
+    throw new HarakaError('SERVICE_INVALID', `config/services names ${name}, which exports no service factory${hint}`)
+  }
   return factory as ServiceFactory
 }
 

@@ -12,12 +12,13 @@ import {
   metricsServiceRef,
   parsePluginsFile,
   resolvePlugin,
+  ServiceRegistry,
   textSink,
 } from '@haraka/core'
 import { adminClient } from './admin-client.ts'
 import { readListeners, readServices, readSmtpConfig, workerCount } from './config.ts'
 import { describeUnknown, invalidValues, readFiles, unchecked, unknownKeys, v3Notes } from './config-check.ts'
-import { builtinPlugins, createServer } from './create-server.ts'
+import { BUILTIN_SERVICES, builtinPlugins, createServer, resolveFactory } from './create-server.ts'
 import type { HarakaExtension } from './extension.ts'
 import { SUITE_COMMANDS, SUITE_HINT, suitePluginMissing } from './suite-names.ts'
 import { usageFor } from './usage.ts'
@@ -102,6 +103,12 @@ export async function checkConfig(dir: string, extensions: readonly HarakaExtens
   let services: readonly string[] = []
   await step('services', async () => {
     services = await readServices(loader)
+    const known = [
+      ...BUILTIN_SERVICES,
+      ...extensions.flatMap((e) => Object.keys(e.boot?.(new ServiceRegistry()) ?? {})),
+    ]
+    for (const name of services)
+      if (!known.includes(name)) await step('services', () => resolveFactory(name, root, known))
   })
   const plugins: AnyPluginDefinition[] = []
   await step('plugins', async () => {
