@@ -184,6 +184,9 @@ export const tlsSchema = preprocess(schema(tlsShape), (input) => {
   return { ...(input as Sections), main: { ...main, ocsp_stapling: v3True(v3) } }
 })
 
+const DEFAULT_SITE_CSP =
+  "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+
 export const httpShape = {
   main: {
     /** Unset: on, except in a v3 install (a daemon without config/services), which had no HTTP listener (`httpEnabled`). */
@@ -205,6 +208,37 @@ export const httpShape = {
     /** The header the trusted proxies write: X-Forwarded-For (+ X-Forwarded-Proto), or RFC 7239 Forwarded. */
     proxy_header: 'enum:x-forwarded-for|forwarded=x-forwarded-for',
   },
+  /** A static website from a directory (`static-site.ts`); every setting reloads. */
+  static: {
+    /**
+     * The site's directory, relative to the install root (the working directory in library mode); empty: no site. A
+     * symlink is resolved per request, so replacing it (rename over it) deploys a new release atomically.
+     */
+    root: 'string=',
+    /** At `/` the site takes the bare address from the webmail's redirect; longer prefixes keep their mounts. */
+    prefix: 'string=/',
+    /** Host names the site answers (port ignored); empty: every host. Other hosts keep the other mounts. */
+    hosts: 'list<host>=',
+    /** One of `hosts`: the others redirect to it (301), e.g. `www.example.com` to `example.com`. */
+    canonical_host: 'host?',
+    /**
+     * URL path prefixes of content-hashed files, cached a year as immutable; `!` excludes a prefix below one (Nuxt's
+     * `/_nuxt/builds/` changes every build).
+     */
+    immutable: 'list=/_nuxt/,!/_nuxt/builds/',
+    /** Cache-Control max-age of everything else. */
+    max_age: 'duration=1m',
+    /**
+     * Content-Security-Policy; empty: none. Nuxt's inline payload script needs `'unsafe-inline'` (or its hash), and
+     * WebAssembly in the page (in-browser SQLite search) `'wasm-unsafe-eval'`.
+     */
+    csp: `string=${DEFAULT_SITE_CSP}`,
+    /** Strict-Transport-Security max-age on TLS requests; 0: none. */
+    hsts: 'duration=365d',
+    /** Compress text on the fly when no precompressed `.br`/`.gz` sits beside the file. */
+    compress: 'bool=true',
+    compress_min: 'bytes=1KB',
+  },
   admin: {
     /**
      * Bearer token for `operator` routes (/api/v1). Empty: the daemon keeps one in `<root>/admin.token` (made at first
@@ -213,7 +247,13 @@ export const httpShape = {
     token: 'secret?',
   },
 } as const
-export const httpSchema = schema(httpShape)
+/** v3's `[main] docroot` (express.static at `/`) when `[static] root` is unset. */
+export const httpSchema = preprocess(schema(httpShape), (input) => {
+  const sections = input as Sections | undefined
+  const docroot = sections?.main?.docroot
+  if (docroot === undefined || sections?.static?.root !== undefined) return input
+  return { ...sections, static: { ...sections?.static, root: docroot } }
+})
 
 /** `queue.ini`: the queue store (00 §3.2.7). The file queue reads a v3 queue directory in place. */
 export const queueShape = {

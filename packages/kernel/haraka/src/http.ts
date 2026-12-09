@@ -45,13 +45,14 @@ export interface RunningHttp {
 }
 
 /**
- * Longest prefix wins; a prefix matches at a path-segment boundary (`/jmap` serves `/jmap/x`, not `/jmapx`), an
- * `exact` mount only its own path.
+ * Longest prefix wins, the earlier mount of equally long ones; a prefix matches at a path-segment boundary (`/jmap`
+ * serves `/jmap/x`, not `/jmapx`), an `exact` mount only its own path, a mount with `hosts` only those hosts.
  */
-export function matchMount(mounts: readonly HttpMount[], path: string): HttpMount | undefined {
+export function matchMount(mounts: readonly HttpMount[], path: string, host?: string): HttpMount | undefined {
   let best: HttpMount | undefined
   let bestLength = -1
   for (const m of mounts) {
+    if (m.hosts && (host === undefined || !m.hosts.includes(host))) continue
     const p = m.exact ? m.prefix : m.prefix.replace(/\/+$/, '')
     const hit = path === p || (!m.exact && path.startsWith(`${p}/`))
     if (hit && p.length > bestLength) {
@@ -252,7 +253,7 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
     const run = async () => {
       const url = parseRequestUrl(req.url, req.headers.host, client.secure)
       if (url === null) return sendResponse(res, text(400, 'bad request\n'))
-      mount = matchMount(opts.mounts(), url.pathname)
+      mount = matchMount(opts.mounts(), url.pathname, url.hostname)
       if (mount === undefined) return sendResponse(res, text(404, 'not found\n'))
       const maxBody = mount.maxBodyBytes ?? DEFAULT_MAX_BODY
       if (Number(req.headers['content-length'] ?? 0) > maxBody) {
@@ -328,7 +329,7 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
         socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n')
         return
       }
-      const mount = matchMount(opts.mounts(), url.pathname)
+      const mount = matchMount(opts.mounts(), url.pathname, url.hostname)
       if (!mount?.upgrade) {
         socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
         return

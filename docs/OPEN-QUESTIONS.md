@@ -60,6 +60,16 @@ The `deliver_encrypt` transform hook is the place it would run.
 - Options: no; a plugin on `deliver_encrypt`; built in with key management in the webmail.
 - Decides: Matt.
 
+### Plain HTTP for a static website
+
+`http.ini [static]` serves the site on the one HTTP(S) listener, usually 443. Nothing answers `http://example.com/` on
+port 80 except the ACME responder (`onboard.ini [acme] listen`), so a visitor who types the bare name gets no page until
+HSTS (sent on TLS requests) or a preload list takes over.
+
+- Options: a port 80 listener that redirects every non-ACME request to https; extend the ACME responder to redirect;
+  leave port 80 to a firewall rule or a proxy.
+- Decides: Matt.
+
 ## Behaviour to confirm
 
 ### Password change keeps app passwords

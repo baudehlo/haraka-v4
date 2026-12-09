@@ -4,7 +4,7 @@ import net from 'node:net'
 import { after, describe, it } from 'node:test'
 import { createLogger, textSink } from '@haraka/core'
 import { waitFor } from '@haraka/testing'
-import { DEFAULT_MAX_BODY, type RunningHttp, startHttp } from '../src/http.ts'
+import { DEFAULT_MAX_BODY, matchMount, type RunningHttp, startHttp } from '../src/http.ts'
 import type { HttpMount } from '../src/service.ts'
 
 const lines: string[] = []
@@ -210,5 +210,28 @@ describe('HTTP response bodies', () => {
     } finally {
       await server.close()
     }
+  })
+})
+
+describe('HTTP routing', () => {
+  const mount = (prefix: string, extra: Partial<HttpMount> = {}): HttpMount => ({
+    prefix,
+    auth: 'none',
+    handle: async () => new Response(prefix),
+    ...extra,
+  })
+
+  it('skips a mount scoped to other hosts, and prefers the earlier of equally long prefixes', () => {
+    const site = mount('/', { hosts: ['site.test'] })
+    const siteRoot = mount('/', { exact: true, hosts: ['site.test'] })
+    const redirect = mount('/', { exact: true })
+    const webmail = mount('/webmail')
+    const mounts = [siteRoot, site, webmail, redirect]
+    assert.equal(matchMount(mounts, '/', 'site.test'), siteRoot)
+    assert.equal(matchMount(mounts, '/about', 'site.test'), site)
+    assert.equal(matchMount(mounts, '/webmail/x', 'site.test'), webmail)
+    assert.equal(matchMount(mounts, '/', 'mail.test'), redirect)
+    assert.equal(matchMount(mounts, '/about', 'mail.test'), undefined)
+    assert.equal(matchMount(mounts, '/'), redirect)
   })
 })

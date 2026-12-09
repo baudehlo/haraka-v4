@@ -84,6 +84,7 @@ import { createHookTable } from './hook-table.ts'
 import type { HarakaHooks } from './hooks.ts'
 import { proxyTrust } from './client-address.ts'
 import { matchMount, type RunningHttp, startHttp } from './http.ts'
+import { staticSiteMounts } from './static-site.ts'
 import { injectConnection } from './inject.ts'
 import { bundledPlugins } from '@haraka/plugin-bundled'
 import { queueSender, sendTransEmail } from './legacy/outbound.ts'
@@ -238,7 +239,8 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
 
   const smtpCfg = await readSmtpConfig(loader)
   const connectionCfg = (await loader.load('connection.ini', connectionSchema)).current().value
-  const httpCfg = (await loader.load('http.ini', httpSchema)).current().value
+  const httpConfig = await loader.load('http.ini', httpSchema)
+  const httpCfg = httpConfig.current().value
   const me = await readMe(loader)
   const listenerConfigs = await readListeners(loader)
   const serviceNames = await readServices(loader, root !== null)
@@ -666,7 +668,30 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     },
   }
   const routes = () => [...adminCoreRoutes(core), ...adminRoutes]
-  const mounts = (): HttpMount[] => [adminMount(routes), ...services.flatMap((s) => s.http ?? [])]
+  const siteFor = (c: typeof httpCfg.static): HttpMount[] => {
+    if (c.root === '') return []
+    const dir = path.resolve(root ?? process.cwd(), c.root)
+    boot.info(`static site: ${dir} at ${c.prefix}${c.hosts.length ? ` for ${c.hosts.join(', ')}` : ''}`)
+    if (!fs.existsSync(dir)) boot.warn(`static site: ${dir} does not exist yet`)
+    return staticSiteMounts({
+      root: dir,
+      prefix: c.prefix,
+      hosts: c.hosts,
+      canonicalHost: c.canonical_host ?? '',
+      immutable: c.immutable,
+      maxAgeMs: c.max_age,
+      csp: c.csp,
+      hstsMs: c.hsts,
+      compress: c.compress,
+      compressMin: c.compress_min,
+    })
+  }
+  let site = siteFor(httpCfg.static)
+  httpConfig.subscribe((next) => {
+    site = siteFor(next.value.static)
+  })
+  // the site before the services: of equally long prefixes the earlier mount wins (`matchMount`)
+  const mounts = (): HttpMount[] => [adminMount(routes), ...site, ...services.flatMap((s) => s.http ?? [])]
   // Operator access always needs a credential: a peer's address says nothing (a same-host proxy, DNS rebinding).
   // Local tools read the install's token file; library mode makes one per process (`Server.adminToken`).
   const adminToken =
@@ -697,7 +722,8 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   }
   const IN_PROCESS: HttpClient = { ip: 'in-process', secure: true }
   registry.provide(httpDispatchRef, async (request, signal) => {
-    const mount = matchMount(mounts(), new URL(request.url).pathname)
+    const url = new URL(request.url)
+    const mount = matchMount(mounts(), url.pathname, url.hostname)
     if (mount === undefined) return new Response('not found\n', { status: 404 })
     return (await authorize(mount, request, IN_PROCESS)) ?? mount.handle(request, signal ?? drain.signal, IN_PROCESS)
   })
