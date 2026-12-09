@@ -1,7 +1,7 @@
 import type { JSX } from 'preact'
 import type { RefObject } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { adminLink } from '../src/admin-link.ts'
+import { type AdminLinks, adminLinks } from '../src/admin-link.ts'
 import { emptyDraft } from '../src/compose.ts'
 import { formatRoute, type Route } from '../src/routes.ts'
 import { calendarQuery } from './calendar.tsx'
@@ -135,10 +135,11 @@ export function TopBar({
   const apps = useApps()
   const name = apps.find((a) => a.section === section)?.label ?? 'Mail'
   const user = auth.current?.username ?? ''
-  const [admin, setAdmin] = useState<string | null>(null)
+  const [links, setLinks] = useState<AdminLinks | null>(null)
   useEffect(() => {
-    void adminLink(config.adminUrl).then(setAdmin)
+    void adminLinks(config.adminUrl).then(setLinks)
   }, [config.adminUrl])
+  const admin = links?.admin ?? null
   const theme = (t: Theme, label: string): MenuEntry => ({ label, checked: getTheme() === t, run: () => setTheme(t) })
   return (
     <header class="topbar">
@@ -189,6 +190,11 @@ export function TopBar({
               {
                 label: 'Appearance',
                 items: [theme('system', 'Match the system'), theme('light', 'Light'), theme('dark', 'Dark')],
+              },
+              links !== null && {
+                label: 'Account & security',
+                icon: 'lock',
+                run: () => location.assign(links.account),
               },
               admin !== null && { label: 'Admin panel', icon: 'external', run: () => location.assign(admin) },
               '-',
