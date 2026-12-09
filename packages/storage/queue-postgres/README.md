@@ -121,6 +121,17 @@ sync (NTP), and keep the lease time (outbound `lease`) well above the skew.
 
 The role needs `CREATE` on the database for the first open (it creates the schema), then only DML on the schema.
 
+### Connections
+
+Each process opens up to `[postgres] pool` connections: every worker (`smtp.ini nodes`, `cpus` by default) of every
+host that shares the database. Size them so that, with the other pools on the same server (the store's `pool_max`,
+suppression, search) and a few for admin sessions, they stay below the server's `max_connections` (100 by default):
+`hosts × workers × pool + other pools < max_connections`. Sixteen workers at the default 10 need 160; lower `pool` or
+raise `max_connections`.
+
+When the server refuses a connection because every slot is taken (`53300`) or it is starting (`57P03`), the store
+waits and asks again for up to 30 s instead of failing the call, and logs a warning at most once a minute.
+
 ## Standards
 
 None of its own; the delivery semantics are `@haraka/queue`'s.

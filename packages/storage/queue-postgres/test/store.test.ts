@@ -64,6 +64,33 @@ const logTo = (lines: string[]) =>
     { scope: 'boot' },
   )
 
+test('a server out of connection slots makes the store wait for one, not fail', async () =>
+  withQueue(async (ref) => {
+    // a role allowed two connections: the third a pool of eight opens is refused with 53300, as a server past
+    // max_connections refuses every process of an install whose pools add up to more
+    const role = ref.schema.replace(/^/, 'r_')
+    await sql(ref, `CREATE ROLE ${role} LOGIN PASSWORD 'pw' CONNECTION LIMIT 2`)
+    await sql(ref, `GRANT CREATE ON DATABASE ${new URL(ref.url).pathname.slice(1) || 'postgres'} TO ${role}`)
+    const url = new URL(ref.url)
+    url.username = role
+    url.password = 'pw'
+    const lines: string[] = []
+    const store = await open({ ...ref, url: url.href }, { pool: { max: 8 }, log: logTo(lines) })
+    try {
+      const items = await Promise.all(
+        Array.from({ length: 24 }, (_, i) => store.enqueue(request({ rcpts: [`u${i}@x.example`] }))),
+      )
+      assert.equal(items.flat().length, 24)
+      assert.equal((await store.stats()).items, 24)
+      assert.equal(lines.filter((l) => /refused a connection/.test(l)).length, 1)
+    } finally {
+      await store.close()
+      await sql(ref, `DROP SCHEMA ${ref.schema} CASCADE`)
+      await sql(ref, `DROP OWNED BY ${role}`)
+      await sql(ref, `DROP ROLE ${role}`)
+    }
+  }))
+
 test('destKey: a field beyond the four of today is part of the identity', () => {
   const base = remote('x.example')
   assert.equal(destKey(base), 'remote|x.example|smtp|')
