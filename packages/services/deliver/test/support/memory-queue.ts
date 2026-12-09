@@ -216,6 +216,10 @@ export function memoryQueue(opts: { now?: () => number } = {}): MemoryQueue {
     async suspend(target, until) {
       suspended.set(suspendKey(target), until)
     },
+    async suspension(target) {
+      const until = suspended.get(suspendKey(target))
+      return until === undefined || (until !== null && until <= now()) ? null : { until }
+    },
     async rebind() {
       throw new Error('rebind: not used by the delivery step')
     },

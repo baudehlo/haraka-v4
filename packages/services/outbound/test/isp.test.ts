@@ -80,13 +80,39 @@ describe('simulated ISP: traffic shaping', () => {
     await waitFor(() => h.store.size === 0, 'all delivered', { timeoutMs: 30_000 })
     await h.close()
     assert.equal(g.stats.peak, 1)
-    // queued last behind 80 campaign messages, the small tenant gets a fifth of its domain's turns from the start
+    // queued last behind 80 campaign messages, the small tenant gets its weight's share of the site from the start
     assert.ok(order.lastIndexOf('shop/-') < 30, `the small tenant is not starved: ${order}`)
-    assert.ok(order.lastIndexOf('-/-') < 20, `nor the site's other domain: ${order}`)
+    assert.ok(order.lastIndexOf('-/-') < 30, `nor the mail to the site's other domain: ${order}`)
     const first = order.slice(0, 20)
     const count = (k: string) => first.filter((o) => o === k).length
     assert.ok(count('acme/big') >= 2 * count('acme/other'), `weight 3 against 1: ${first}`)
     assert.ok(count('acme/other') >= 1, `weight 1 still sends: ${first}`)
+  })
+
+  it('weighs the share of the whole site: a campaign to many of its domains does not crowd out one to a single domain', async () => {
+    const g = site('gsim')
+    const order: string[] = []
+    const watch = definePluginFor<OutboundHooks>()({
+      name: 'order',
+      hooks: { delivered: (ctx) => void order.push(ctx.delivery.item.destination.campaign ?? '-') },
+    })
+    g.stats.peak = g.stats.open
+    const h = harness({
+      zone: isp.zone,
+      ports: isp.ports,
+      plugins: [watch],
+      settings: { maxPerDestination: 5 },
+      shaping: { sites: { ...sites, gsim: { ...sites.gsim, max_connections: 1 } } },
+    })
+    for (const d of g.domains.slice(1))
+      for (let i = 0; i < 2; i++) await enqueue(h.store, { to: [`b${i}@${d}`], campaign: 'wide' })
+    for (let i = 0; i < 6; i++) await enqueue(h.store, { to: [`n${i}@${g.domains[0]}`], campaign: 'narrow' })
+    h.runner.start()
+    await waitFor(() => h.store.size === 0, 'all delivered', { timeoutMs: 30_000 })
+    await h.close()
+    assert.equal(g.stats.peak, 1)
+    // equal weights: the one-domain campaign gets half the site's turns, not one in thirty
+    assert.ok(order.lastIndexOf('narrow') < 16, `${order}`)
   })
 
   it('backs off on repeated 421 4.7.28 within one second, and delivers again once the override expires', async () => {

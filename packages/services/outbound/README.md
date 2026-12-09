@@ -107,10 +107,11 @@ Per MX address, strictest wins (`hostPolicy`): a `verify_hosts` match raises the
 policy a domain list, MTA-STS, REQUIRETLS, DANE or a `tls_policy` plugin set.
 
 **Fair scheduling.** The queue keeps each tenant, campaign and egress pool of a destination as a ready queue of its
-own. When several have mail for one destination, each lease is shared between them in smooth weighted rotation by
-`[fairness] weights` (a campaign's share split over its pools), so a large campaign cannot starve a small one or
-another tenant's mail. It applies wherever the destination's room is short: `max_per_destination`, or with shaping the
-room of its MX site, whose domains take turns. Mail with no tenant, campaign or pool is one queue, scheduled as before.
+own. Where they share one room, each lease is shared between them in smooth weighted rotation by `[fairness] weights`,
+the queues of one campaign (its domains and pools) taking turns, so a large campaign cannot starve a small one or
+another tenant's mail. With shaping the room is the MX site's: a campaign to fifty Workspace domains and one to a single
+domain of the same site get their weights' shares of the site. Without shaping it is `max_per_destination`. Each
+destination keeps its own limit either way. Mail with no tenant, campaign or pool is one queue, scheduled as before.
 
 **Backscatter rule.** `queueDsn` makes
 every DSN, from this runner and from the delivery step's `DsnReporter`. When the queue item's envelope sender is not
@@ -136,7 +137,9 @@ extra DNS lookup. On, it adds limits per **egress path**, an (egress source, MX 
   is the one it is bound to (`Destination.pool`: bulk-inject's `pool`, or `rebind`), else the pool header
   (authenticated senders only; the header is removed before delivery), else `pool_selection` by its campaign, tenant,
   sender's domain and recipient domain, else `default`. A `select_egress` plugin sees that choice and may name another
-  pool; a name the rules do not define keeps the choice. Without sources there is one, `default`, with the system's
+  pool; a name the rules do not define keeps the choice. A suspended pool (`QueueStore.suspend({ pool })`) holds the
+  items so routed too: each is put off (`delayed`, no attempt used) until the suspension ends, or for a minute at a time
+  while it lasts until resumed. A suspension reaches the workers within a second. Without sources there is one, `default`, with the system's
   address and `main.me`.
 - **Limits per path**: `max_connections` (one source to the site), `max_site_connections` (all sources),
   `max_connection_rate`, `max_message_rate` (token buckets; `100/s`, `10/min`, `5000/h`, `500/day`, bursting at most one
