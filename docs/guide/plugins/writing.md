@@ -17,7 +17,7 @@ npm i haraka
 npx haraka -p subject_filter
 ```
 
-`haraka -p` writes `plugins/subject_filter.ts`, `test/subject_filter.test.ts` and `docs/plugins/subject_filter.md`.
+`haraka -p` writes `plugins/subject_filter.ts`, `test/subject_filter.test.ts` and a README for the plugin.
 `--check` writes a `defineCheck` plugin instead, `--legacy` a v3-style one. Node runs the `.ts` files directly, with no
 build step.
 
@@ -67,7 +67,7 @@ export default definePlugin({
   RCPT to `data_post`. A recipient can also move to `outbound` or to a lane a plugin owns:
   [Routing lanes](../../reference/routing-lanes.md).
 
-Every hook, its arguments and the decisions it takes: [hooks reference](../../reference/generated/hooks.md).
+Every SMTP hook, its arguments and the decisions it takes: [the hook map](../../../packages/protocols/smtp/src/hooks.ts).
 
 `config/subject_filter.ini`:
 
