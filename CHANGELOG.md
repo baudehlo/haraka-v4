@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(lists): archive is a checkbox in the list's mailbox
+- feat(lists): share the archive with list members
+- feat(lists): link archive once it has a post
 - fix: config check resolves config/services
 - fix(admin-ui): say when lists service is missing
 - feat(lists): public list homepage
