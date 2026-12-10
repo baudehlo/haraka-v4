@@ -4,6 +4,15 @@
   "description": "Bulk HTTP injection: POST /api/v1/inject with Handlebars-compatible templates, per-recipient fan-out, idempotency and RFC 8058 unsubscribe headers",
   "type": "module",
   "license": "MIT",
+  "homepage": "https://harakamail.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/haraka/Haraka.git",
+    "directory": "plugins/bulk-inject"
+  },
+  "bugs": {
+    "url": "https://github.com/haraka/Haraka/issues"
+  },
   "engines": {
     "node": ">=24.22"
   },

@@ -4,6 +4,15 @@
   "description": "Model Context Protocol server: mail, calendar, contacts and filter tools over JMAP; operator tools over the admin API",
   "type": "module",
   "license": "MIT",
+  "homepage": "https://harakamail.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/haraka/Haraka.git",
+    "directory": "packages/protocols/mcp"
+  },
+  "bugs": {
+    "url": "https://github.com/haraka/Haraka/issues"
+  },
   "engines": {
     "node": ">=24.22"
   },

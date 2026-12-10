@@ -4,6 +4,15 @@
   "description": "Out-of-process plugins: milter client, MTA Hooks client, Postfix policy delegation client",
   "type": "module",
   "license": "MIT",
+  "homepage": "https://harakamail.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/haraka/Haraka.git",
+    "directory": "plugins/external"
+  },
+  "bugs": {
+    "url": "https://github.com/haraka/Haraka/issues"
+  },
   "engines": {
     "node": ">=24.22"
   },

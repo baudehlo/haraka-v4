@@ -4,6 +4,15 @@
   "description": "JMAP server: core, mail, submission, push, blobs, quotas (RFC 8620, 8621, 8887, 9404, 9425)",
   "type": "module",
   "license": "MIT",
+  "homepage": "https://harakamail.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/haraka/Haraka.git",
+    "directory": "packages/protocols/jmap"
+  },
+  "bugs": {
+    "url": "https://github.com/haraka/Haraka/issues"
+  },
   "engines": {
     "node": ">=24.22"
   },
