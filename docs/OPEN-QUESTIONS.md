@@ -5,6 +5,17 @@ one is settled, delete its entry and put the reason in a code comment or README 
 
 "Matt" is the v4 owner; "Matt Simerson" maintains the haraka org on GitHub and npm.
 
+## Open
+
+### v3 DMARC plugin keys in `config check`
+
+Which v3 DMARC plugin's keys should `haraka config check` note, as it does those of haraka-plugin-spf, -dkim, -arc and
+-rspamd? No `haraka-plugin-dmarc` exists on npm or GitHub. The only public v3 DMARC plugin is haraka-plugin-dmarc-perl
+(MIT): it reads `dmarc-perl.ini` (`[main] host`, `port`, `timeout`), a file v4 never reads or checks, so it needs no note.
+
+- Options: name the plugin meant (a private or unpublished one), and add its keys to dmarc.ini's v3 notes; drop it.
+- Decides: Matt.
+
 ## Deferred
 
 Parked by Matt; not needed for 4.0.

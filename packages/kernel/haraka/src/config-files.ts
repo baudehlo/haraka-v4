@@ -423,6 +423,23 @@ export const CONFIG_FILES: readonly ConfigFile[] = [
     file: 'arc.ini',
     services: ['deliver'],
     shapes: [...MAILAUTH_SHAPES, { module: '@haraka/mailauth', name: 'arcSealShape', at: 'seal' }],
+    v3: [
+      v3Plugin(
+        'arc',
+        main(
+          'enabled',
+          'domain',
+          'selector',
+          'selector_env',
+          'private_key',
+          'private_key_env',
+          'authserv_id',
+          'seal_relayed',
+          'add_authentication_results',
+        ),
+        'check verifies, and delivery seals the mail it forwards with `[seal] domain` and its DKIM key',
+      ),
+    ],
   },
   {
     file: 'auth_results.ini',

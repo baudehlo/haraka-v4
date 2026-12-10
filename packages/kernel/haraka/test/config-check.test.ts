@@ -128,6 +128,10 @@ describe('a v3 config', () => {
       out,
       /^spf\.ini: .*v3 setting, not used by v4: read by haraka-plugin-spf, which runs as in v3 when installed/m,
     )
+    assert.match(
+      out,
+      /^arc\.ini: \[main\] enabled \(line 5\), .*\[main\] add_authentication_results \(line 32\): v3 setting, not used by v4: read by haraka-plugin-arc, which runs as in v3 when installed/m,
+    )
 
     const log = recordSink()
     process.env.HARAKA = root
@@ -144,9 +148,17 @@ describe('a v3 config', () => {
     const v3 = log.records.filter((r) => /v3 settings v4 does not use/.test(r.msg))
     assert.deepEqual(
       v3.map((r) => [r.level, r.msg.split(':')[0]]),
-      ['smtp.ini', 'connection.ini', 'tls.ini', 'http.ini', 'outbound.ini', 'spf.ini', 'dkim.ini', 'rspamd.ini'].map(
-        (f) => ['info', f],
-      ),
+      [
+        'smtp.ini',
+        'connection.ini',
+        'tls.ini',
+        'http.ini',
+        'outbound.ini',
+        'spf.ini',
+        'dkim.ini',
+        'arc.ini',
+        'rspamd.ini',
+      ].map((f) => ['info', f]),
     )
     assert.ok(v3.some((r) => r.msg === 'smtp.ini: 7 v3 settings v4 does not use; haraka config check lists them'))
 

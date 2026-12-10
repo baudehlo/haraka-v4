@@ -1077,6 +1077,8 @@ Keys from [`authConfigShape`](../../../plugins/mailauth/src/checks.ts), [`skipSh
 | `[seal] authserv_id` | `host` | unset | The authserv-id of the ARC-Authentication-Results; `config/me` when unset. |
 | `[seal] timeout` | `duration` | `20s` | Gives up after this long (the DNS of a slow sender domain); the message goes on unsealed. |
 
+v3, not used by v4: `[main] enabled`, `[main] domain`, `[main] selector`, `[main] selector_env`, `[main] private_key`, `[main] private_key_env`, `[main] authserv_id`, `[main] seal_relayed`, `[main] add_authentication_results`: read by haraka-plugin-arc, which runs as in v3 when installed; without it, v4's native arc check verifies, and delivery seals the mail it forwards with `[seal] domain` and its DKIM key.
+
 ### `auth_results.ini`
 
 Read by `@haraka/mailauth`.
