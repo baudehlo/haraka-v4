@@ -1,5 +1,7 @@
 # Haraka v4
 
+> **Moved.** Haraka v4 now lives on the [`v4` branch of haraka/Haraka](https://github.com/haraka/Haraka/tree/v4). This repository is archived and keeps the full development history.
+
 [![Test][ci-img]][ci-url] [![Cover][cov-img]][cov-url] [![Qlty][qlty-img]][qlty-url]
 
 Haraka v4 is the next major version of [Haraka](https://harakamail.com), the Node.js mail server, written in
