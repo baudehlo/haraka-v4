@@ -169,7 +169,7 @@ export function memoryStore(): StoreService {
 /** A POP3 listener on `port` over the real wire driver, the in-memory store and the SASL fixture. */
 let sessions = 0
 
-/** Binds port 0 and reports the port the OS chose (AGENTS.md). */
+/** Binds port 0 and reports the port the OS chose (packages/AGENTS.md). */
 export async function startServer(opts: ServerOptions = {}): Promise<TestServer> {
   const source = writerSource()
   const capture = new LogCapture([source])

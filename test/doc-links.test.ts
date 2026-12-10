@@ -26,6 +26,14 @@ function targets(file: string, text: string): string[] {
   return found
 }
 
+test('no Markdown file names a path in a home directory', () => {
+  const local = execFileSync('git', ['ls-files', '*.md'], { cwd: root, encoding: 'utf8' })
+    .split('\n')
+    .filter((f) => f && fs.existsSync(path.join(root, f)))
+    .filter((f) => /\/(Users|home)\/[\w.-]+\//.test(fs.readFileSync(path.join(root, f), 'utf8')))
+  assert.deepEqual(local, [])
+})
+
 test('every docs/ path and relative Markdown link points at a file in the repo', () => {
   const missing = files.flatMap((file) =>
     targets(file, fs.readFileSync(path.join(root, file), 'utf8'))

@@ -4,6 +4,15 @@
   "description": "QueueStore on PostgreSQL or YugabyteDB: queue entries in tables, bodies in a blob store",
   "type": "module",
   "license": "MIT",
+  "homepage": "https://harakamail.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/haraka/Haraka.git",
+    "directory": "packages/storage/queue-postgres"
+  },
+  "bugs": {
+    "url": "https://github.com/haraka/Haraka/issues"
+  },
   "engines": {
     "node": ">=24.22"
   },

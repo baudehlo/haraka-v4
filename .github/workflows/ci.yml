@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
+    branches: [v4]
   pull_request:
+    branches: [v4]
 
 permissions:
   contents: read
@@ -13,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     # a test file that leaves a handle open never exits (no --test-force-exit)
     timeout-minutes: 30
-    # Q7 (00 §9.7): the engine floor, the current 24.x, the development line and the next one
+    # the engine floor, the current 24.x, the development line and the next one
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
@@ -36,3 +38,8 @@ jobs:
         with:
           name: lcov
           path: coverage/lcov.info
+      - if: matrix.node == '26'
+        uses: codecov/codecov-action@v5
+        with:
+          files: coverage/lcov.info
+          token: ${{ secrets.CODECOV_TOKEN }}

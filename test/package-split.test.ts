@@ -56,15 +56,9 @@ interface Pkg {
 
 function workspace(): Map<string, Pkg> {
   const out = new Map<string, Pkg>()
-  const dirs = [
-    ...fs
-      .readdirSync(path.join(ROOT, 'packages'))
-      .flatMap((g) => fs.readdirSync(path.join(ROOT, 'packages', g)).map((n) => path.join(ROOT, 'packages', g, n))),
-    ...fs.readdirSync(path.join(ROOT, 'plugins')).map((n) => path.join(ROOT, 'plugins', n)),
-  ]
+  const dirs = workspaceDirs(ROOT).map((dir) => path.join(ROOT, dir))
   for (const dir of dirs) {
     const file = path.join(dir, 'package.json')
-    if (!fs.existsSync(file)) continue
     const pj = JSON.parse(fs.readFileSync(file, 'utf8')) as { name: string; dependencies?: Record<string, string> }
     out.set(pj.name, { name: pj.name, dir, dependencies: pj.dependencies ?? {} })
   }

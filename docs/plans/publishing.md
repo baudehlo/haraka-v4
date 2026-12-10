@@ -72,7 +72,7 @@ Overlaps with org repos:
 ## Releasing
 
 The root `package.json` and every workspace share one version (`test/package-split.test.ts` checks it). Releases use the
-haraka org's flow, from `main` or `v4`:
+haraka org's flow, from the `v4` branch:
 
 1. `sh .release/start.sh prerelease` (the `.release` submodule is msimerson/.release) makes a `release-<version>`
    branch, sets the root and every workspace to the new version, moves haraka-suite's exact `haraka` pin with it, and
@@ -85,7 +85,7 @@ haraka org's flow, from `main` or `v4`:
    under `@haraka/` (`haraka` becomes `@haraka/haraka`).
 4. `sh .release/finish.sh` publishes the GitHub release and deletes the branch.
 
-The workflow runs only in haraka/Haraka.
+The workflow runs only on haraka/Haraka's `v4` branch.
 
 A version with a prerelease part (`4.0.0-alpha.1`) goes to the `next` dist-tag; `latest` moves to v4 at 4.0.0. After
 that, a v3 release must set the publish workflow's `tag` input (for example `v3`), or it moves `latest` back to v3.
