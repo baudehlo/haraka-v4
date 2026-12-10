@@ -53,6 +53,7 @@ verdict rules over the plugin's findings.
 | [`dkim.ini`](#dkimini) | schema |
 | [`dmarc.ini`](#dmarcini) | schema |
 | [`arc.ini`](#arcini) | schema |
+| [`mailauth.yaml`](#mailauthyaml) | no schema |
 | [`auth_results.ini`](#auth_resultsini) | schema |
 | [`junk.ini`](#junkini) | schema |
 | [`rspamd.ini`](#rspamdini) | schema |
@@ -1078,6 +1079,14 @@ Keys from [`authConfigShape`](../../../plugins/mailauth/src/checks.ts), [`skipSh
 | `[seal] timeout` | `duration` | `20s` | Gives up after this long (the DNS of a slow sender domain); the message goes on unsealed. |
 
 v3, not used by v4: `[main] enabled`, `[main] domain`, `[main] selector`, `[main] selector_env`, `[main] private_key`, `[main] private_key_env`, `[main] authserv_id`, `[main] seal_relayed`, `[main] add_authentication_results`: read by haraka-plugin-arc, which runs as in v3 when installed; without it, v4's native arc check verifies, and delivery seals the mail it forwards with `[seal] domain` and its DKIM key.
+
+### `mailauth.yaml`
+
+Read by .
+
+v3, not used by v4: `[dns] maxLookups`: read by haraka-plugin-mailauth, which runs as in v3 when installed; without it, v4's native mailauth checks stop SPF at RFC 7208's 10 DNS lookups.
+
+v3, not used by v4: `[main] minBitLength`: read by haraka-plugin-mailauth, which runs as in v3 when installed; without it, v4's native mailauth checks take `[main] min_bits` of spf.ini, dkim.ini, dmarc.ini and arc.ini.
 
 ### `auth_results.ini`
 
