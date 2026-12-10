@@ -37,7 +37,9 @@ resync covers it; a publisher-only break (the hub or Redis stays up) can lose th
 - `createIpcNotifierHub({ socketPath })` → `IpcNotifierHub`; a live socket path is refused, a stale one replaced.
 - `createIpcNotifier({ socketPath, queueLimit?, minDelayMs?, maxDelayMs? })`.
 - `createRedisNotifier({ url | host, port, username?, password?, channelPrefix?, queueLimit?, onError?, minDelayMs?,
-  maxDelayMs? })`; channel = `channelPrefix` (default `haraka:beacon:`) + account id.
+  maxDelayMs?, pingMs? })`; channel = `channelPrefix` (default `haraka:beacon:`) + account id. Each connection sends
+  PING every `pingMs` (default 10 000); one that left the last PING unanswered is dropped and reconnected, so a
+  connection a proxy or NAT dropped without closing it resubscribes.
 - `resyncBeacon`, `isResyncBeacon` (re-exported from `@haraka/store`).
 - Reconnect backoff (`RetryOptions`): `minDelayMs` 50, doubling to `maxDelayMs` 5000, with jitter.
 

@@ -19,6 +19,8 @@ export interface RedisNotifierOptions extends RedisEndpointOptions, RetryOptions
   readonly queueLimit?: number
   /** error replies (a failed AUTH) and protocol violations, after which the connection is dropped and retried */
   readonly onError?: (err: Error) => void
+  /** each connection sends PING this often, and is dropped and retried when the last one has no reply (default 10 000) */
+  readonly pingMs?: number
 }
 
 /**
@@ -32,6 +34,26 @@ export function createRedisNotifier(opts: RedisNotifierOptions = {}): Notifier {
   const onError = opts.onError ?? ignore
   const auth = password === undefined ? '' : encodeCommand(username ? ['AUTH', username, password] : ['AUTH', password])
   const connect = () => net.connect(port, host)
+  const ping = encodeCommand(['PING'])
+  const pingMs = opts.pingMs ?? 10_000
+
+  /**
+   * A proxy or NAT can drop a connection without closing it (Docker's port forward can, across a Redis restart): a
+   * subscriber would miss every beacon from then on, and a publisher lose them. RESP2 allows PING while subscribed.
+   */
+  const alive = (socket: net.Socket, onChunk: (chunk: Buffer) => void) => {
+    let answered = true
+    const timer = setInterval(() => {
+      if (!answered) return void socket.destroy()
+      answered = false
+      socket.write(ping)
+    }, pingMs).unref()
+    socket.once('close', () => clearInterval(timer))
+    return (chunk: Buffer) => {
+      answered = true
+      onChunk(chunk)
+    }
+  }
 
   /** RESP replies of one connection; a protocol violation drops the connection */
   const replies = (socket: net.Socket, onReply: (value: RespValue) => void) => {
@@ -54,7 +76,10 @@ export function createRedisNotifier(opts: RedisNotifierOptions = {}): Notifier {
     (socket) => {
       socket.write(auth)
       outbox.flush(socket)
-      return replies(socket, () => undefined)
+      return alive(
+        socket,
+        replies(socket, () => undefined),
+      )
     },
     opts,
   )
@@ -78,7 +103,7 @@ export function createRedisNotifier(opts: RedisNotifierOptions = {}): Notifier {
     (socket) => {
       const channels = [...subs.accounts()].map(channel)
       socket.write(auth + (channels.length ? encodeCommand(['SUBSCRIBE', ...channels]) : ''))
-      return replies(socket, onPush)
+      return alive(socket, replies(socket, onPush))
     },
     opts,
   )
