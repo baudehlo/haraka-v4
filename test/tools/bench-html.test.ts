@@ -15,6 +15,13 @@ for (const page of PAGES) {
   })
 }
 
+test('a ratio to a limit names 1 as its target', () => {
+  const html = renderPage(docs, PAGES[1] as (typeof PAGES)[number])
+  assert.match(html, /Peak 1-s rate ÷ site limit \(target 1\)/)
+  assert.match(html, /Peak connections ÷ site limit \(target 1\)/)
+  assert.doesNotMatch(html, /at most 1\)/)
+})
+
 test('parses "median (min–max)" cells and plain numbers, and rejects text', () => {
   assert.deepEqual(parseValue('26,047 (23,393–27,003)'), { v: 26047, lo: 23393, hi: 27003, text: '26,047' })
   assert.deepEqual(parseValue('0.835'), { v: 0.835, text: '0.835' })
