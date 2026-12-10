@@ -60,6 +60,14 @@ Overlaps with org repos:
 
 - Published as compiled JavaScript with `.d.ts` types; Node does not strip types inside `node_modules`.
 - ESM, Node ≥ 24.22, MIT, with dependencies limited to MIT-compatible licences (checked in CI).
+- Each workspace's `prepack`, `postpack` and `postpublish` run `tools/prepack.ts`. prepack builds `dist/` and writes the
+  published package.json: `exports`, `main`, `types` and `bin` in `dist/`, each `*` workspace dependency pinned to the
+  release version. The workspace package.json comes back after the pack (`npm publish`: after the publish), so the
+  workspace runs from `src/`. A package ships `dist/` and its runtime files (`files`); webmail and the admin UI also ship
+  their built apps in `ui-dist/`.
+- Every workspace is published. Private, never published: the root workspace (the tools, benchmarks and conformance
+  tests), `bench/v3` (the pinned v3 for benchmarks), `examples/*`, and the test fixtures
+  `packages/kernel/legacy/test/v3` and `@haraka/v3-test-fixtures`.
 
 ## Releasing
 
@@ -77,8 +85,7 @@ haraka org's flow, from `main` or `v4`:
    under `@haraka/` (`haraka` becomes `@haraka/haraka`).
 4. `sh .release/finish.sh` publishes the GitHub release and deletes the branch.
 
-The workflow runs only in haraka/Haraka. Every workspace is `private` until the items below are done, so a release
-publishes nothing to npm yet.
+The workflow runs only in haraka/Haraka.
 
 A version with a prerelease part (`4.0.0-alpha.1`) goes to the `next` dist-tag; `latest` moves to v4 at 4.0.0. After
 that, a v3 release must set the publish workflow's `tag` input (for example `v3`), or it moves `latest` back to v3.
@@ -108,9 +115,8 @@ Open questions for npm: [OPEN-QUESTIONS.md](../OPEN-QUESTIONS.md).
 - [ ] Smoke-test the packed `haraka` with a v3 config dir and an npm plugin.
 - [ ] Merge the workspace support in haraka/.github (`workspaces`, `tag` and `test-command` inputs) and in
       msimerson/.release (`start.sh`).
-- [ ] A `prepack` in each published package that builds `dist/`, points `exports` and `bin` at it (as
-      `tools/dist-stage.ts` does for the Docker image), and replaces each `*` workspace dependency with the release
-      version; then drop `private`.
+- [x] A `prepack` in each published package that builds `dist/`, points `exports` and `bin` at it, and replaces each
+      `*` workspace dependency with the release version; then drop `private`.
 - [ ] Package metadata (`files`, `repository`, `engines`, READMEs) and a release-ready CHANGELOG.
 
 Related: [bulk outbound plan](bulk-outbound.md), [routing lanes](../reference/routing-lanes.md).

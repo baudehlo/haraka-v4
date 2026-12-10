@@ -1,7 +1,6 @@
 {
   "name": "@haraka/store-postgres",
   "version": "4.0.0-dev.0",
-  "private": true,
   "description": "PostgreSQL mail store driver and LISTEN/NOTIFY notifier for @haraka/store",
   "type": "module",
   "license": "MIT",
@@ -10,6 +9,11 @@
   },
   "exports": {
     ".": "./src/index.ts"
+  },
+  "scripts": {
+    "prepack": "node ../../../tools/prepack.ts",
+    "postpack": "node ../../../tools/prepack.ts",
+    "postpublish": "node ../../../tools/prepack.ts"
   },
   "dependencies": {
     "@haraka/core": "*",
@@ -21,5 +25,8 @@
   "devDependencies": {
     "@haraka/testing": "*",
     "@types/pg": "^8.23.1"
-  }
+  },
+  "files": [
+    "dist"
+  ]
 }

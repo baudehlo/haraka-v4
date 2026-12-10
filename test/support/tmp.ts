@@ -7,9 +7,10 @@ process.once('exit', () => {
   for (const dir of made) fs.rmSync(dir, { recursive: true, force: true })
 })
 
-/** a fresh directory under the OS temp dir, removed when the process exits */
-export function tmpDir(prefix: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `haraka-v4-${prefix}-`))
+/** a fresh directory under `base` (default the OS temp dir), removed when the process exits */
+export function tmpDir(prefix: string, base = os.tmpdir()): string {
+  fs.mkdirSync(base, { recursive: true })
+  const dir = fs.mkdtempSync(path.join(base, `haraka-v4-${prefix}-`))
   made.add(dir)
   return dir
 }

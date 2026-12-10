@@ -1,7 +1,6 @@
 {
   "name": "@haraka/bulk-inject",
   "version": "4.0.0-dev.0",
-  "private": true,
   "description": "Bulk HTTP injection: POST /api/v1/inject with Handlebars-compatible templates, per-recipient fan-out, idempotency and RFC 8058 unsubscribe headers",
   "type": "module",
   "license": "MIT",
@@ -10,6 +9,11 @@
   },
   "exports": {
     ".": "./src/index.ts"
+  },
+  "scripts": {
+    "prepack": "node ../../tools/prepack.ts",
+    "postpack": "node ../../tools/prepack.ts",
+    "postpublish": "node ../../tools/prepack.ts"
   },
   "dependencies": {
     "@haraka/config": "^2.2.0",
@@ -20,5 +24,8 @@
   "devDependencies": {
     "@haraka/ban": "*",
     "@haraka/testing": "*"
-  }
+  },
+  "files": [
+    "dist"
+  ]
 }

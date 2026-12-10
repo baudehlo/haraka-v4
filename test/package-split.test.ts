@@ -123,6 +123,15 @@ describe('the haraka / haraka-suite split', () => {
     assert.deepEqual(differ, [])
   })
 
+  it('every * dependency is a workspace package, which the prepack pins to the release version', () => {
+    const outside = [...pkgs.values()].flatMap((pkg) =>
+      Object.entries(pkg.dependencies)
+        .filter(([dep, spec]) => spec === '*' && !pkgs.has(dep))
+        .map(([dep]) => `${pkg.name}: ${dep}`),
+    )
+    assert.deepEqual(outside, [])
+  })
+
   it('haraka-suite depends on haraka at its own exact version (lockstep releases)', () => {
     const [haraka, suite] = ['haraka', 'haraka-suite'].map((name) =>
       JSON.parse(fs.readFileSync(path.join(pkgs.get(name)?.dir as string, 'package.json'), 'utf8')),

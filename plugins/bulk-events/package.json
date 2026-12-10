@@ -1,7 +1,6 @@
 {
   "name": "@haraka/bulk-events",
   "version": "4.0.0-dev.0",
-  "private": true,
   "description": "Delivery event export: a local durable WAL shipped to webhook, S3 and NDJSON file sinks",
   "type": "module",
   "license": "MIT",
@@ -10,6 +9,11 @@
   },
   "exports": {
     ".": "./src/index.ts"
+  },
+  "scripts": {
+    "prepack": "node ../../tools/prepack.ts",
+    "postpack": "node ../../tools/prepack.ts",
+    "postpublish": "node ../../tools/prepack.ts"
   },
   "dependencies": {
     "@haraka/blob-s3": "*",
@@ -21,5 +25,8 @@
   },
   "devDependencies": {
     "@haraka/testing": "*"
-  }
+  },
+  "files": [
+    "dist"
+  ]
 }

@@ -5,6 +5,19 @@ one is settled, delete its entry and put the reason in a code comment or README 
 
 "Matt" is the v4 owner; "Matt Simerson" maintains the haraka org on GitHub and npm.
 
+## Open
+
+### @haraka/v3-test-fixtures on npm
+
+docs/plans/publishing.md lists `@haraka/v3-test-fixtures` (`packages/kernel/testing/haraka-test-fixtures`) as a
+published library, installed by v3 plugin suites as `haraka-test-fixtures@npm:@haraka/v3-test-fixtures`. It is not a
+workspace, so the release does not publish it, and its `index.cjs` requires `../src/fixtures/index.ts`, which Node
+cannot load from `node_modules`. It stays `private`.
+
+- Options: export the fixtures from `@haraka/testing` (for example `@haraka/testing/v3-fixtures`) and drop the separate
+  package; make it a workspace whose entry loads `@haraka/testing`'s `dist/`; keep it a local `file:` install only.
+- Decides: Matt.
+
 ## Deferred
 
 Parked by Matt; not needed for 4.0.

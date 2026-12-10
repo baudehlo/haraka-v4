@@ -1,7 +1,6 @@
 {
   "name": "@haraka/dav",
   "version": "4.0.0-dev.0",
-  "private": true,
   "description": "CalDAV and CardDAV: WebDAV over the groupware store, mounted at /dav/ on the shared HTTP listener",
   "type": "module",
   "license": "MIT",
@@ -11,6 +10,11 @@
   "exports": {
     ".": "./src/index.ts",
     "./config": "./src/config.ts"
+  },
+  "scripts": {
+    "prepack": "node ../../../tools/prepack.ts",
+    "postpack": "node ../../../tools/prepack.ts",
+    "postpublish": "node ../../../tools/prepack.ts"
   },
   "dependencies": {
     "@haraka/auth": "*",
@@ -25,11 +29,10 @@
     "@haraka/utils": "3.0.1",
     "haraka": "*"
   },
-  "files": [
-    "src",
-    "dist"
-  ],
   "devDependencies": {
     "tsdav": "^2.5.2"
-  }
+  },
+  "files": [
+    "dist"
+  ]
 }

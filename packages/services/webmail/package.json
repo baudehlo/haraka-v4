@@ -1,7 +1,6 @@
 {
   "name": "@haraka/webmail",
   "version": "4.0.0-dev.0",
-  "private": true,
   "description": "JMAP webmail single-page app and the service that serves it",
   "type": "module",
   "license": "MIT",
@@ -13,6 +12,9 @@
     "./sanitise": "./src/sanitise.ts"
   },
   "scripts": {
+    "prepack": "node ../../../tools/prepack.ts",
+    "postpack": "node ../../../tools/prepack.ts",
+    "postpublish": "node ../../../tools/prepack.ts",
     "build:ui": "node src/build.ts",
     "typecheck:ui": "tsc -p tsconfig.json",
     "e2e": "node src/build.ts && playwright test -c e2e/playwright.config.ts",
@@ -37,9 +39,7 @@
     "jsdom": "^31.0.1"
   },
   "files": [
-    "src",
     "dist",
-    "ui",
     "ui-dist"
   ]
 }
