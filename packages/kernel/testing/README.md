@@ -8,12 +8,11 @@ The test kit, built on the real core and compat layer: `createTestKernel` for na
 - `createTestKernel`: a kernel over a hook table and plugin definitions with real chains, policy, deadlines and
   `on_error`; in-memory sessions and transactions in the core shapes; injected services (DNS, clocks, stores); every
   log line captured as JSON for `tools/log-ids`. Their results stores are haraka-results, as in production.
-- `haraka-test-fixtures/`: the package `@haraka/v3-test-fixtures`, a drop-in for `haraka-test-fixtures` 1.7.2 (every
-  export: `connection`, `transaction`, `plugin`, `logger`, `dns`, `helpers`, `hooks`, `assertions`, `line_socket`,
-  `stub`, `util_hmailitem`, `results`) on `@haraka/legacy`'s `Connection`, `Transaction`, `Plugin` and logger. To run a
-  plugin's own suite on v4, install it under the v3 name:
-  `npm i -D haraka-test-fixtures@file:<v4>/packages/kernel/testing/haraka-test-fixtures` (once published,
-  `haraka-test-fixtures@npm:@haraka/v3-test-fixtures`).
+- `@haraka/testing/fixtures`: a drop-in for `haraka-test-fixtures` 1.7.2 (every export: `connection`, `transaction`,
+  `plugin`, `logger`, `dns`, `helpers`, `hooks`, `assertions`, `line_socket`, `stub`, `util_hmailitem`, `results`) on
+  `@haraka/legacy`'s `Connection`, `Transaction`, `Plugin` and logger. A plugin's own suite runs on v4 with the
+  package [`@haraka/v3-test-fixtures`](../v3-test-fixtures/README.md) installed under the v3 name:
+  `npm i -D haraka-test-fixtures@npm:@haraka/v3-test-fixtures@next`.
 - `HARAKA_TEST_KIT=runner` routes each 3.x hook through the production `HookRunner`, so a throw or rejection follows
   `on_error` (`HARAKA_TEST_ON_ERROR=tempfail|continue`, default `tempfail`) as in a server.
 
@@ -27,7 +26,7 @@ The test kit, built on the real core and compat layer: `createTestKernel` for na
 - `createResultStore(log)`: a haraka-results store logging through a core `Logger`.
 - `closedPort()`: a released loopback port, for connection-refused cases.
 - Types: `TestKernelOptions`, `KitPlugin`, `SessionOptions`, `WaitOptions`.
-- `haraka-test-fixtures/index.cjs`: the CommonJS fixtures entry.
+- `@haraka/testing/fixtures`: the fixtures, as the CommonJS export `module.exports`.
 
 ## Configuration
 
@@ -41,7 +40,8 @@ The `haraka-test-fixtures` 1.7.2 API.
 
 - Depends on: `@haraka/core`, `@haraka/legacy`, `@haraka/wire`, `@haraka/email-address`, `@haraka/constants`, `@haraka/results`,
   `ipaddr.js`.
-- Used by (tests only): `deliver`, `legacy`, `mailauth`, `outbound`, `rspamd`.
+- Used by (tests only): `deliver`, `legacy`, `mailauth`, `outbound`, `rspamd`; `v3-test-fixtures` re-exports the
+  fixtures.
 
 ## Tests
 
@@ -53,4 +53,4 @@ The org plugin suites were run against the drop-in with both `on_error` modes.
 
 ## Limits and gaps
 
-- `haraka-test-fixtures/index.cjs` requires `src/` (workspace use); a published kit must point it at `dist/`.
+None.

@@ -1,8 +1,0 @@
-{
-  "name": "@haraka/v3-test-fixtures",
-  "version": "4.0.0-dev.0",
-  "description": "haraka-test-fixtures API backed by the v4 compat layer (@haraka/testing)",
-  "main": "index.cjs",
-  "private": true,
-  "license": "MIT"
-}

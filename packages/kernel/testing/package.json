@@ -8,7 +8,8 @@
     "node": ">=24.22"
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./fixtures": "./src/fixtures/index.ts"
   },
   "scripts": {
     "prepack": "node ../../../tools/prepack.ts",
@@ -23,6 +24,9 @@
     "@haraka/results": "3.0.1",
     "@haraka/wire": "*",
     "ipaddr.js": "^2.5.0"
+  },
+  "devDependencies": {
+    "@haraka/v3-test-fixtures": "*"
   },
   "files": [
     "dist"

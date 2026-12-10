@@ -492,6 +492,12 @@
       "scope": "library"
     },
     {
+      "name": "@haraka/v3-test-fixtures",
+      "path": "packages/kernel/v3-test-fixtures",
+      "description": "The haraka-test-fixtures API on the v4 compat layer, for v3 plugin suites",
+      "scope": "library"
+    },
+    {
       "name": "@haraka/otel",
       "path": "packages/observability/otel",
       "description": "OpenTelemetry traces of sessions, transactions, hooks, commands and deliveries, exported over OTLP",

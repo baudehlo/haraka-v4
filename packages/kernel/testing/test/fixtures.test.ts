@@ -12,7 +12,7 @@ import * as constants from '@haraka/constants'
 
 // Loaded the way plugin test suites load it: CommonJS require of the package entry.
 const require = createRequire(import.meta.url)
-const fixtures = require('../haraka-test-fixtures')
+const fixtures = require('@haraka/v3-test-fixtures')
 const { OK, DENY, DENYSOFT, CONT } = constants as unknown as Record<string, number>
 
 const plugin = (methods: Record<string, unknown>) => ({ name: 'p', hooks: {}, ...methods })
@@ -50,7 +50,7 @@ describe('haraka-test-fixtures surface', () => {
 
   it("loads under its v3 name from a plugin's node_modules alias", () => {
     // An install of `"haraka-test-fixtures": "file:<kit>"` (or `npm:@haraka/v3-test-fixtures`) links it there.
-    const kit = path.join(import.meta.dirname, '..', 'haraka-test-fixtures')
+    const kit = path.join(path.dirname(require.resolve('@haraka/v3-test-fixtures')), '..')
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-fixtures-alias-'))
     try {
       fs.mkdirSync(path.join(dir, 'node_modules'))

@@ -12,7 +12,7 @@ import { after, before, describe, it } from 'node:test'
 import { promisify } from 'node:util'
 import { withoutCoverage } from '../conformance/lib/spawn.ts'
 import { workspaceDirs } from '../tools/lib/workspaces.ts'
-import { tmpDir } from './support/tmp.ts'
+import { tmpDir, writeTree } from './support/tmp.ts'
 
 /**
  * Real npm installs of the `haraka` and `haraka-suite` tarballs into empty prefixes. `npm pack` packs every published
@@ -339,5 +339,24 @@ describe('npm installs of haraka and haraka-suite', { timeout: 280_000 }, () => 
     assert.equal((await install(project, suite)).code, 0)
     await suiteWorks('haraka', (...args) => sh(project, 'npx', '--no-install', 'haraka', ...args))
     assert.match((await sh(project, 'npx', '--no-install', 'haraka-suite', '--help')).out, /^ {2}haraka-suite -c /m)
+  })
+
+  it("v3-test-fixtures under its v3 name: a v3 plugin's suite runs on it", async () => {
+    const plugin = path.join(work, 'v3-plugin')
+    writeTree(plugin, {
+      'package.json': '{"name":"haraka-plugin-x","private":true}\n',
+      'index.js': "exports.hook_rcpt = function (next) { next(DENY, 'no') }\n",
+    })
+    const fixtures = packed.get('@haraka/v3-test-fixtures')?.manifest
+    assert.ok(fixtures, '@haraka/v3-test-fixtures is published')
+    const alias = `haraka-test-fixtures@npm:@haraka/v3-test-fixtures@${fixtures.version}`
+    assert.equal((await install(plugin, '-D', alias)).code, 0)
+    const suite = [
+      "const fixtures = require('haraka-test-fixtures')",
+      "const plugin = new fixtures.plugin('x')",
+      'plugin.hook_rcpt((code, msg) => console.log(code === DENY, msg))',
+    ].join('\n')
+    const r = await sh(plugin, process.execPath, '-e', suite)
+    assert.match(r.out, /^true no$/m)
   })
 })

@@ -66,8 +66,8 @@ Overlaps with org repos:
   workspace runs from `src/`. A package ships `dist/` and its runtime files (`files`); webmail and the admin UI also ship
   their built apps in `ui-dist/`.
 - Every workspace is published. Private, never published: the root workspace (the tools, benchmarks and conformance
-  tests), `bench/v3` (the pinned v3 for benchmarks), `examples/*`, and the test fixtures
-  `packages/kernel/legacy/test/v3` and `@haraka/v3-test-fixtures`.
+  tests), `bench/v3` (the pinned v3 for benchmarks), `examples/*`, and the test fixture
+  `packages/kernel/legacy/test/v3`.
 
 ## Releasing
 
