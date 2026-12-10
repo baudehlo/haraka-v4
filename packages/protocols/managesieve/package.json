@@ -1,7 +1,6 @@
 {
   "name": "@haraka/managesieve",
   "version": "4.0.0-dev.0",
-  "private": true,
   "description": "ManageSieve server (RFC 5804): sans-IO engine, session and service",
   "type": "module",
   "license": "MIT",
@@ -10,6 +9,11 @@
   },
   "exports": {
     ".": "./src/index.ts"
+  },
+  "scripts": {
+    "prepack": "node ../../../tools/prepack.ts",
+    "postpack": "node ../../../tools/prepack.ts",
+    "postpublish": "node ../../../tools/prepack.ts"
   },
   "dependencies": {
     "@haraka/auth": "*",
@@ -24,5 +28,8 @@
     "@haraka/message-index": "*",
     "@haraka/queue": "*",
     "@haraka/testing": "*"
-  }
+  },
+  "files": [
+    "dist"
+  ]
 }

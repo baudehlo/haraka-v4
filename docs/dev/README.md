@@ -47,6 +47,10 @@ Globs cannot, so a new group directory must also be added to: the `test` script 
 - `tsconfig.json` is the check config: strict, `erasableSyntaxOnly`, `verbatimModuleSyntax`, `noUncheckedIndexedAccess`,
   `noEmit`, `allowImportingTsExtensions` with `rewriteRelativeImportExtensions` (so `./x.ts` imports emit as `./x.js`).
   `tsconfig.build.json` plus one `tsconfig.build.json` per package each emit `dist/`.
+- `npm pack` and `npm publish` of a package run its `prepack`, `postpack` and `postpublish` scripts,
+  `tools/prepack.ts`: the package's build, then the published package.json (entry points in `dist/`, `*` workspace
+  dependencies pinned) for the pack only (docs/plans/publishing.md, Packaging). A new package copies these scripts and
+  a `files` list; `test/npm-install.test.ts` fails a published package whose tarball has no `dist/` or names `src/`.
 - **TypeScript 7.0.** Only the `tsc` CLI is used (type-check and emit); no tooling is built on the TypeScript compiler
   API, which 7.0 does not ship.
 - `@types/node` is pinned to 24.x, the engine floor, so code cannot use APIs newer than Node 24.22.

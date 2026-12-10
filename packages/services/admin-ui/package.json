@@ -1,7 +1,6 @@
 {
   "name": "@haraka/admin-ui",
   "version": "4.0.0-dev.0",
-  "private": true,
   "description": "Operator, tenant admin and self-service web UI over the admin API",
   "type": "module",
   "license": "MIT",
@@ -12,6 +11,9 @@
     ".": "./src/index.ts"
   },
   "scripts": {
+    "prepack": "node ../../../tools/prepack.ts",
+    "postpack": "node ../../../tools/prepack.ts",
+    "postpublish": "node ../../../tools/prepack.ts",
     "build:ui": "node src/build.ts",
     "typecheck:ui": "tsc -p tsconfig.json",
     "e2e": "node src/build.ts && playwright test -c e2e/playwright.config.ts",
@@ -34,9 +36,7 @@
     "esbuild": "^0.28.2"
   },
   "files": [
-    "src",
     "dist",
-    "ui",
     "ui-dist"
   ]
 }

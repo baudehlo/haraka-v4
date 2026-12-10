@@ -1,7 +1,6 @@
 {
   "name": "@haraka/jmap",
   "version": "4.0.0-dev.0",
-  "private": true,
   "description": "JMAP server: core, mail, submission, push, blobs, quotas (RFC 8620, 8621, 8887, 9404, 9425)",
   "type": "module",
   "license": "MIT",
@@ -10,6 +9,11 @@
   },
   "exports": {
     ".": "./src/index.ts"
+  },
+  "scripts": {
+    "prepack": "node ../../../tools/prepack.ts",
+    "postpack": "node ../../../tools/prepack.ts",
+    "postpublish": "node ../../../tools/prepack.ts"
   },
   "dependencies": {
     "@haraka/auth": "*",
@@ -27,5 +31,8 @@
     "@haraka/testing": "*",
     "haraka": "*",
     "jmap-client-ts": "^1.0.0"
-  }
+  },
+  "files": [
+    "dist"
+  ]
 }

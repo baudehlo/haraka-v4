@@ -1,7 +1,6 @@
 {
   "name": "haraka-suite",
   "version": "4.0.0-dev.0",
-  "private": true,
   "description": "Haraka with the mailbox suite: store, local delivery, Sieve, IMAP, POP3, JMAP, CalDAV/CardDAV, webmail, admin UI",
   "type": "module",
   "license": "MIT",
@@ -12,6 +11,11 @@
     ".": "./src/index.ts",
     "./cli": "./src/cli.ts",
     "./config": "./src/config.ts"
+  },
+  "scripts": {
+    "prepack": "node ../../../tools/prepack.ts",
+    "postpack": "node ../../../tools/prepack.ts",
+    "postpublish": "node ../../../tools/prepack.ts"
   },
   "bin": {
     "haraka-suite": "./src/cli.ts"
@@ -60,5 +64,8 @@
     "@haraka/ban": "*",
     "@haraka/testing": "*",
     "mailauth": "^8.1.0"
-  }
+  },
+  "files": [
+    "dist"
+  ]
 }

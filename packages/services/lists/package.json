@@ -1,7 +1,6 @@
 {
   "name": "@haraka/lists",
   "version": "4.0.0-dev.0",
-  "private": true,
   "description": "Mailing lists: posts, moderation, subscriptions, bounces, RFC 2369/2919/8058 headers, DMARC-safe From",
   "type": "module",
   "license": "MIT",
@@ -12,6 +11,9 @@
     ".": "./src/index.ts"
   },
   "scripts": {
+    "prepack": "node ../../../tools/prepack.ts",
+    "postpack": "node ../../../tools/prepack.ts",
+    "postpublish": "node ../../../tools/prepack.ts",
     "build:ui": "node src/archive-script.ts",
     "e2e": "playwright test -c e2e/playwright.config.ts"
   },
@@ -31,7 +33,6 @@
     "esbuild": "^0.28.2"
   },
   "files": [
-    "src",
     "dist",
     "ui-dist"
   ]

@@ -1,7 +1,6 @@
 {
   "name": "@haraka/testing",
   "version": "4.0.0-dev.0",
-  "private": true,
   "description": "Test kit built on the real core",
   "type": "module",
   "license": "MIT",
@@ -9,7 +8,13 @@
     "node": ">=24.22"
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./fixtures": "./src/fixtures/index.ts"
+  },
+  "scripts": {
+    "prepack": "node ../../../tools/prepack.ts",
+    "postpack": "node ../../../tools/prepack.ts",
+    "postpublish": "node ../../../tools/prepack.ts"
   },
   "dependencies": {
     "@haraka/constants": "2.0.0",
@@ -19,5 +24,11 @@
     "@haraka/results": "3.0.1",
     "@haraka/wire": "*",
     "ipaddr.js": "^2.5.0"
-  }
+  },
+  "devDependencies": {
+    "@haraka/v3-test-fixtures": "*"
+  },
+  "files": [
+    "dist"
+  ]
 }

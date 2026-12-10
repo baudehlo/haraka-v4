@@ -1,7 +1,6 @@
 {
   "name": "@haraka/blob-s3",
   "version": "4.0.0-dev.0",
-  "private": true,
   "description": "BlobStore driver: S3-compatible object storage over fetch with a built-in SigV4 signer",
   "type": "module",
   "license": "MIT",
@@ -11,10 +10,18 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "scripts": {
+    "prepack": "node ../../../tools/prepack.ts",
+    "postpack": "node ../../../tools/prepack.ts",
+    "postpublish": "node ../../../tools/prepack.ts"
+  },
   "dependencies": {
     "@haraka/core": "*"
   },
   "devDependencies": {
     "@haraka/testing": "*"
-  }
+  },
+  "files": [
+    "dist"
+  ]
 }

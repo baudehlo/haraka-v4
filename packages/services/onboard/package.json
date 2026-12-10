@@ -1,7 +1,6 @@
 {
   "name": "@haraka/onboard",
   "version": "4.0.0-dev.0",
-  "private": true,
   "description": "DNS records, the DNS doctor, DKIM keys and ACME certificates for a mail domain",
   "type": "module",
   "license": "MIT",
@@ -11,6 +10,11 @@
   "exports": {
     ".": "./src/index.ts",
     "./dkim": "./src/dkim-service.ts"
+  },
+  "scripts": {
+    "prepack": "node ../../../tools/prepack.ts",
+    "postpack": "node ../../../tools/prepack.ts",
+    "postpublish": "node ../../../tools/prepack.ts"
   },
   "dependencies": {
     "@aws-sdk/client-route-53": "^3.1185.0",
@@ -23,12 +27,11 @@
     "@haraka/wire": "*",
     "haraka": "*"
   },
-  "files": [
-    "src",
-    "dist"
-  ],
   "devDependencies": {
     "@haraka/testing": "*",
     "mailauth": "^8.1.0"
-  }
+  },
+  "files": [
+    "dist"
+  ]
 }

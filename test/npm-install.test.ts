@@ -1,37 +1,43 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import http from 'node:http'
 import https from 'node:https'
+import type { AddressInfo } from 'node:net'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { before, describe, it } from 'node:test'
+import { after, before, describe, it } from 'node:test'
 import { promisify } from 'node:util'
 import { withoutCoverage } from '../conformance/lib/spawn.ts'
-import { stageDist } from '../tools/dist-stage.ts'
 import { workspaceDirs } from '../tools/lib/workspaces.ts'
-import { tmpDir } from './support/tmp.ts'
+import { tmpDir, writeTree } from './support/tmp.ts'
 
 /**
- * Real npm installs of the packed `haraka` and `haraka-suite` tarballs (built `dist/`, as published) into temporary
- * prefixes. The workspace packages are not on the registry, so each tarball names its workspace dependencies as
- * `file:` tarballs; third-party dependencies come from the npm cache or the registry.
+ * Real npm installs of the `haraka` and `haraka-suite` tarballs into empty prefixes. `npm pack` packs every published
+ * workspace package in a copy of the workspace, so through its own prepack (tools/prepack.ts). The workspace packages
+ * are not on the registry: a local registry serves the packed ones, from their packed manifests, and redirects every
+ * other name to the npm registry. The installed commands run with type stripping off, so a TypeScript file left on the
+ * runtime path fails them.
  */
 
 const ROOT = path.join(import.meta.dirname, '..')
-const TSC = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc')
 const run = promisify(execFile)
 
 // npm run ci passes npm_config_* (local prefix, global …) to its children; the installs here must not inherit them
 const env = withoutCoverage(
   Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toLowerCase().startsWith('npm_'))),
 )
+// replaces NODE_OPTIONS too: the coverage run's kill guard there is TypeScript
+const runtime = { ...env, NODE_OPTIONS: '--no-experimental-strip-types' }
 
 interface Result {
   readonly code: number
   readonly out: string
 }
 
-async function sh(cwd: string, command: string, ...args: string[]): Promise<Result> {
+async function exec(env: NodeJS.ProcessEnv, cwd: string, command: string, args: string[]): Promise<Result> {
   try {
     const { stdout, stderr } = await run(command, args, { cwd, env, maxBuffer: 16 << 20 })
     return { code: 0, out: stdout + stderr }
@@ -41,78 +47,113 @@ async function sh(cwd: string, command: string, ...args: string[]): Promise<Resu
   }
 }
 
-const npm = (cwd: string, ...args: string[]) =>
-  sh(cwd, 'npm', ...args, '--no-audit', '--no-fund', '--prefer-offline', '--update-notifier=false')
+const sh = (cwd: string, command: string, ...args: string[]) => exec(runtime, cwd, command, args)
 
-/** Runs `fn` over `items`, as many at a time as there are CPUs: one tsc per package at once would exhaust memory. */
+const npm = (cwd: string, ...args: string[]) =>
+  exec(env, cwd, 'npm', [...args, '--no-audit', '--no-fund', '--prefer-offline', '--update-notifier=false'])
+
+/**
+ * Runs `fn` over `items`, as many at a time as there are CPUs: one tsc per package at once would exhaust memory. A
+ * failure stops new items and rejects once the running ones end, so no pack writes into the removed stage.
+ */
 async function eachParallel<T>(items: readonly T[], fn: (item: T) => Promise<void>): Promise<void> {
   const queue = [...items]
   const worker = async () => {
-    for (let item = queue.shift(); item !== undefined; item = queue.shift()) await fn(item)
+    for (let item = queue.shift(); item !== undefined; item = queue.shift()) {
+      try {
+        await fn(item)
+      } catch (err) {
+        queue.length = 0
+        throw err
+      }
+    }
   }
-  await Promise.all(Array.from({ length: os.availableParallelism() }, worker))
+  const settled = await Promise.allSettled(Array.from({ length: os.availableParallelism() }, worker))
+  const failed = settled.find((r) => r.status === 'rejected')
+  if (failed) throw failed.reason
 }
 
+/** The strings in an `exports` or `bin` tree. */
+const targets = (v: unknown): string[] =>
+  typeof v === 'string' ? [v] : v !== null && typeof v === 'object' ? Object.values(v).flatMap(targets) : []
+
+type Manifest = Record<string, unknown> & { readonly name: string; readonly version: string }
+
+interface Packed {
+  readonly tarball: string
+  readonly manifest: Manifest
+  /** The paths in the tarball, without its `package/` prefix. */
+  readonly files: readonly string[]
+}
+
+const readManifest = (file: string): Manifest => JSON.parse(fs.readFileSync(file, 'utf8'))
+
 /**
- * Builds and packs every workspace package into `<work>/tarballs`; resolves to the tarball path by package name. As
- * `npm run build`, but into a copy: tsc emits each package's dist/ there, and a package's `build:ui` script its
- * ui-dist/.
+ * Packs every workspace package not marked private with `npm pack` into `tarballs`, from a copy of the workspace in
+ * `stage`. The stage is inside the repository so the copy resolves the repository's node_modules: through a symlink to
+ * it, tsc cannot name its types in the emitted declarations (TS2883).
  */
-async function packWorkspace(work: string): Promise<Map<string, string>> {
-  const dirs = workspaceDirs(ROOT)
-  const stage = path.join(work, 'stage')
-  const tarballs = path.join(work, 'tarballs')
+async function packWorkspace(stage: string, tarballs: string): Promise<Map<string, Packed>> {
   fs.mkdirSync(tarballs)
-  await eachParallel(dirs, async (dir) => {
-    fs.cpSync(path.join(ROOT, dir), path.join(stage, dir), {
-      recursive: true,
-      filter: (src) => !/[/\\](node_modules|dist|ui-dist)$/.test(src),
-    })
-    const out = path.join(stage, dir, 'dist')
-    const tsc = await sh(
-      ROOT,
-      process.execPath,
-      TSC,
-      '-p',
-      path.join(ROOT, dir, 'tsconfig.build.json'),
-      '--outDir',
-      out,
-    )
-    assert.equal(tsc.code, 0, `${dir}: ${tsc.out}`)
-    const { scripts } = JSON.parse(fs.readFileSync(path.join(ROOT, dir, 'package.json'), 'utf8'))
-    if (!scripts?.['build:ui']) return
-    const ui = await sh(
-      ROOT,
-      'npm',
-      'run',
-      'build:ui',
-      '--prefix',
-      path.join(ROOT, dir),
-      '--',
-      path.join(stage, dir, 'ui-dist'),
-    )
-    assert.equal(ui.code, 0, `${dir}: ${ui.out}`)
-  })
-  stageDist({ root: stage, dirs })
-  const manifests = dirs.map((dir) => {
-    const file = path.join(stage, dir, 'package.json')
-    return { dir, file, pkg: JSON.parse(fs.readFileSync(file, 'utf8')) }
-  })
-  const tarball = new Map(
-    manifests.map(({ pkg }) => [
-      pkg.name as string,
-      path.join(tarballs, `${pkg.name.replace('@', '').replace('/', '-')}-${pkg.version}.tgz`),
-    ]),
-  )
-  await eachParallel(manifests, async ({ dir, file, pkg }) => {
-    for (const [dep, spec] of Object.entries<string>(pkg.dependencies ?? {}))
-      pkg.dependencies[dep] = tarball.has(dep) ? `file:${tarball.get(dep)}` : spec
-    delete pkg.devDependencies
-    fs.writeFileSync(file, JSON.stringify(pkg))
+  for (const file of ['package.json', '.gitignore', 'tsconfig.json', 'tsconfig.build.json', 'tools'])
+    fs.cpSync(path.join(ROOT, file), path.join(stage, file), { recursive: true })
+  const dirs = workspaceDirs(ROOT)
+  for (const dir of dirs) {
+    const built = ['dist', 'ui-dist'].map((d) => path.join(ROOT, dir, d))
+    fs.cpSync(path.join(ROOT, dir), path.join(stage, dir), { recursive: true, filter: (src) => !built.includes(src) })
+  }
+  const packed = new Map<string, Packed>()
+  const published = dirs.filter((dir) => !readManifest(path.join(ROOT, dir, 'package.json')).private)
+  await eachParallel(published, async (dir) => {
+    const { name, version } = readManifest(path.join(ROOT, dir, 'package.json'))
     const r = await npm(path.join(stage, dir), 'pack', '--pack-destination', tarballs)
     assert.equal(r.code, 0, `${dir}: ${r.out}`)
+    const tarball = path.join(tarballs, `${name.replace('@', '').replace('/', '-')}-${version}.tgz`)
+    const list = await sh(tarballs, 'tar', '-tzf', tarball)
+    const manifest = await sh(tarballs, 'tar', '-xzOf', tarball, 'package/package.json')
+    packed.set(name, {
+      tarball,
+      manifest: JSON.parse(manifest.out),
+      files: list.out
+        .split('\n')
+        .filter(Boolean)
+        .map((f) => f.replace(/^package\//, '')),
+    })
   })
-  return tarball
+  return packed
+}
+
+/** An npm registry with the `packed` packages, redirecting every other request to the npm registry. */
+async function registry(
+  packed: ReadonlyMap<string, Packed>,
+): Promise<{ readonly url: string; readonly close: () => void }> {
+  const server = http.createServer((req, res) => {
+    const pathname = decodeURIComponent(req.url ?? '/')
+    const pkg = packed.get(pathname.slice(1))
+    const tarball = [...packed.values()].find((p) => pathname === `/-/${path.basename(p.tarball)}`)
+    // no-store: a packument npm cached under a reused port would name an older tarball
+    const headers = { 'cache-control': 'no-store' }
+    if (pkg) {
+      const { version } = pkg.manifest
+      const integrity = `sha512-${createHash('sha512').update(fs.readFileSync(pkg.tarball)).digest('base64')}`
+      const dist = { tarball: `${url}/-/${path.basename(pkg.tarball)}`, integrity }
+      const packument = {
+        name: pkg.manifest.name,
+        'dist-tags': { latest: version },
+        versions: { [version]: { ...pkg.manifest, dist } },
+      }
+      res.writeHead(200, { ...headers, 'content-type': 'application/json' }).end(JSON.stringify(packument))
+    } else if (tarball) {
+      res
+        .writeHead(200, { ...headers, 'content-type': 'application/octet-stream' })
+        .end(fs.readFileSync(tarball.tarball))
+    } else {
+      res.writeHead(302, { location: `https://registry.npmjs.org${req.url}` }).end()
+    }
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  return { url, close: () => server.close() }
 }
 
 /** GET over TLS from the install's own (self-signed) certificate. */
@@ -133,11 +174,29 @@ function get(port: number, pathname: string, ca: string): Promise<{ readonly sta
   })
 }
 
+/** The SMTP greeting of the server on `port`. */
+function greeting(port: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(port, '127.0.0.1')
+    socket.setEncoding('utf8')
+    socket.once('data', (line: string) => {
+      socket.destroy()
+      resolve(line)
+    })
+    socket.once('error', reject)
+  })
+}
+
 describe('npm installs of haraka and haraka-suite', { timeout: 280_000 }, () => {
   const work = tmpDir('npm-install')
+  const stage = tmpDir('npm-install', path.join(ROOT, '.work'))
+  let packed = new Map<string, Packed>()
+  let local: { readonly url: string; readonly close: () => void } | undefined
   let haraka = ''
   let suite = ''
-  const global = (prefix: string, ...args: string[]) => npm(work, ...args, '-g', '--prefix', path.join(work, prefix))
+  const install = (cwd: string, ...args: string[]) => npm(cwd, 'install', ...args, `--registry=${local?.url}`)
+  const global = (prefix: string, ...args: string[]) =>
+    install(work, ...args, '-g', '--prefix', path.join(work, prefix))
   const bin = (prefix: string, name: string, cwd: string, ...args: string[]) =>
     sh(cwd, path.join(work, prefix, 'bin', name), ...args)
 
@@ -151,24 +210,25 @@ describe('npm installs of haraka and haraka-suite', { timeout: 280_000 }, () => 
     assert.match((await haraka('auth', '-c', 'q', 'user', 'list')).out, /^admin@example\.test\t/)
   }
 
-  /** Starts the installed server on the quickstart install `root`, every listener on port 0. */
+  /** Starts the installed server on the install `root`, every listener on port 0; resolves with the port `ready` names. */
   async function serve(
     bin: string,
     root: string,
-  ): Promise<{ readonly http: number; readonly stop: () => Promise<void> }> {
+    ready: RegExp,
+  ): Promise<{ readonly port: number; readonly stop: () => Promise<void> }> {
     for (const file of fs.globSync(path.join(root, 'config', '*.ini'))) {
       fs.writeFileSync(
         file,
         fs.readFileSync(file, 'utf8').replace(/^(port=|\w+=127\.0\.0\.1:)\d+$/gm, (_, key) => `${key}0`),
       )
     }
-    const child = spawn(bin, ['-c', root], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(bin, ['-c', root], { env: runtime, stdio: ['ignore', 'pipe', 'pipe'] })
     let output = ''
     const exited = new Promise((resolve) => child.once('exit', resolve))
-    const http = new Promise<number>((resolve, reject) => {
+    const port = new Promise<number>((resolve, reject) => {
       const read = (chunk: Buffer) => {
         output += chunk
-        const m = /http listening on [^\s:]+:(\d+)/.exec(output)
+        const m = ready.exec(output)
         if (m) resolve(Number(m[1]))
       }
       child.stdout.on('data', read)
@@ -179,7 +239,7 @@ describe('npm installs of haraka and haraka-suite', { timeout: 280_000 }, () => 
       child.kill('SIGTERM')
       await exited
     }
-    return { http: await http, stop }
+    return { port: await port, stop }
   }
 
   before(async () => {
@@ -190,31 +250,61 @@ describe('npm installs of haraka and haraka-suite', { timeout: 280_000 }, () => 
     )
     if (unreachable)
       throw new Error(`the npm registry is unreachable; the installs fetch third-party packages:\n${unreachable}`)
-    const tarballs = await packWorkspace(work)
-    haraka = tarballs.get('haraka') as string
-    suite = tarballs.get('haraka-suite') as string
+    packed = await packWorkspace(stage, path.join(work, 'tarballs'))
+    local = await registry(packed)
+    haraka = packed.get('haraka')?.tarball as string
+    suite = packed.get('haraka-suite')?.tarball as string
   })
 
-  it('haraka alone: the MTA; a suite command names haraka-suite', async () => {
-    assert.equal((await global('mta', 'install', haraka)).code, 0)
+  after(() => local?.close())
+
+  it('every published package packs dist/ and no TypeScript source, its entry points and dependencies as published', () => {
+    const problems: string[] = []
+    for (const [name, { manifest, files }] of packed) {
+      const has = new Set(files)
+      const { exports, bin, main, types, dependencies } = manifest as Record<string, unknown>
+      for (const target of [exports, bin, main, types].flatMap(targets)) {
+        if (!target.startsWith('./dist/') || !has.has(target.slice(2))) problems.push(`${name}: ${target}`)
+      }
+      if (!has.has('dist/index.d.ts')) problems.push(`${name}: no dist/index.d.ts`)
+      for (const file of files) if (/^src\/|(?<!\.d)\.ts$/.test(file)) problems.push(`${name}: ${file}`)
+      for (const [dep, spec] of Object.entries((dependencies ?? {}) as Record<string, string>))
+        if (packed.has(dep) && spec !== manifest.version) problems.push(`${name}: ${dep}@${spec}`)
+    }
+    assert.deepEqual(problems, [])
+    for (const ui of ['@haraka/webmail', '@haraka/admin-ui'])
+      assert.ok(packed.get(ui)?.files.includes('ui-dist/index.html'), `${ui} ships its built app`)
+  })
+
+  it('haraka alone: the MTA serves SMTP from dist/; a suite command names haraka-suite', async () => {
+    assert.equal((await global('mta', haraka)).code, 0)
     assert.deepEqual(fs.readdirSync(path.join(work, 'mta', 'bin')), ['haraka'])
     assert.doesNotMatch((await bin('mta', 'haraka', work, '--help')).out, /quickstart/)
     const auth = await bin('mta', 'haraka', work, 'auth')
     assert.equal(auth.code, 2)
     assert.match(auth.out, /^haraka auth is a haraka-suite command: install haraka-suite/)
+    const root = fs.mkdtempSync(path.join(work, 'mta-'))
+    fs.mkdirSync(path.join(root, 'config'))
+    fs.writeFileSync(path.join(root, 'config', 'smtp.ini'), '[main]\nlisten=127.0.0.1:0\n')
+    const server = await serve(path.join(work, 'mta', 'bin', 'haraka'), root, /listening: smtp=127\.0\.0\.1:(\d+)/)
+    try {
+      assert.match(await greeting(server.port), /^220 /)
+    } finally {
+      await server.stop()
+    }
   })
 
   it('haraka-suite alone: the haraka-suite command runs the suite, and the nested haraka finds it too', async () => {
-    assert.equal((await global('suite', 'install', suite)).code, 0)
+    assert.equal((await global('suite', suite)).code, 0)
     assert.deepEqual(fs.readdirSync(path.join(work, 'suite', 'bin')), ['haraka-suite'])
     const cwd = fs.mkdtempSync(path.join(work, 'run-'))
     await suiteWorks('haraka-suite', (...args) => bin('suite', 'haraka-suite', cwd, ...args))
     const root = path.join(cwd, 'q')
-    const server = await serve(path.join(work, 'suite', 'bin', 'haraka-suite'), root)
+    const server = await serve(path.join(work, 'suite', 'bin', 'haraka-suite'), root, /http listening on [^\s:]+:(\d+)/)
     try {
       const ca = fs.readFileSync(path.join(root, 'config', 'tls_cert.pem'), 'utf8')
       for (const app of ['/webmail/', '/admin/']) {
-        const page = await get(server.http, app, ca)
+        const page = await get(server.port, app, ca)
         assert.equal(page.status, 200, `${app}: ${page.body}`)
         assert.match(page.body, /^<!doctype html>/i, app)
       }
@@ -233,12 +323,12 @@ describe('npm installs of haraka and haraka-suite', { timeout: 280_000 }, () => 
       ['both', [haraka, suite]],
       ['both-reversed', [suite, haraka]],
     ] as const) {
-      for (const tarball of order) assert.equal((await global(prefix, 'install', tarball)).code, 0)
+      for (const tarball of order) assert.equal((await global(prefix, tarball)).code, 0)
       assert.deepEqual(fs.readdirSync(path.join(work, prefix, 'bin')).sort(), ['haraka', 'haraka-suite'])
     }
     const cwd = fs.mkdtempSync(path.join(work, 'run-'))
     await suiteWorks('haraka', (...args) => bin('both', 'haraka', cwd, ...args))
-    assert.equal((await global('both', 'rm', 'haraka-suite')).code, 0)
+    assert.equal((await npm(work, 'rm', '-g', '--prefix', path.join(work, 'both'), 'haraka-suite')).code, 0)
     assert.equal((await bin('both', 'haraka', cwd, 'auth')).code, 2)
   })
 
@@ -246,8 +336,27 @@ describe('npm installs of haraka and haraka-suite', { timeout: 280_000 }, () => 
     const project = path.join(work, 'project')
     fs.mkdirSync(project)
     fs.writeFileSync(path.join(project, 'package.json'), '{"name":"project","private":true}\n')
-    assert.equal((await npm(project, 'install', suite)).code, 0)
+    assert.equal((await install(project, suite)).code, 0)
     await suiteWorks('haraka', (...args) => sh(project, 'npx', '--no-install', 'haraka', ...args))
     assert.match((await sh(project, 'npx', '--no-install', 'haraka-suite', '--help')).out, /^ {2}haraka-suite -c /m)
+  })
+
+  it("v3-test-fixtures under its v3 name: a v3 plugin's suite runs on it", async () => {
+    const plugin = path.join(work, 'v3-plugin')
+    writeTree(plugin, {
+      'package.json': '{"name":"haraka-plugin-x","private":true}\n',
+      'index.js': "exports.hook_rcpt = function (next) { next(DENY, 'no') }\n",
+    })
+    const fixtures = packed.get('@haraka/v3-test-fixtures')?.manifest
+    assert.ok(fixtures, '@haraka/v3-test-fixtures is published')
+    const alias = `haraka-test-fixtures@npm:@haraka/v3-test-fixtures@${fixtures.version}`
+    assert.equal((await install(plugin, '-D', alias)).code, 0)
+    const suite = [
+      "const fixtures = require('haraka-test-fixtures')",
+      "const plugin = new fixtures.plugin('x')",
+      'plugin.hook_rcpt((code, msg) => console.log(code === DENY, msg))',
+    ].join('\n')
+    const r = await sh(plugin, process.execPath, '-e', suite)
+    assert.match(r.out, /^true no$/m)
   })
 })

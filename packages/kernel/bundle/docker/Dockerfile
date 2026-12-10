@@ -11,7 +11,7 @@ COPY packages ./packages
 COPY plugins ./plugins
 # npm run build compiles all workspace packages to dist/ and builds the browser apps into ui-dist/; dist-stage rewrites
 # exports/bin to dist/*.js and strips src/ so the runtime image runs plain JS without runtime TypeScript stripping.
-RUN npm ci --no-audit --no-fund  && npm run build  && node tools/dist-stage.ts  && npm prune --omit=dev --no-audit --no-fund  && rm -rf tools tsconfig.json tsconfig.build.json packages/kernel/testing/haraka-test-fixtures
+RUN npm ci --no-audit --no-fund  && npm run build  && node tools/dist-stage.ts  && npm prune --omit=dev --no-audit --no-fund  && rm -rf tools tsconfig.json tsconfig.build.json
 
 FROM node:26-slim
 ENV NODE_ENV=production

@@ -1,7 +1,6 @@
 {
   "name": "@haraka/imap",
   "version": "4.0.0-dev.0",
-  "private": true,
   "description": "Sans-IO IMAP engine: framer, parser, encoder, session",
   "type": "module",
   "license": "MIT",
@@ -12,6 +11,11 @@
     ".": "./src/index.ts",
     "./namespace": "./src/namespace.ts",
     "./imapsieve": "./src/imapsieve.ts"
+  },
+  "scripts": {
+    "prepack": "node ../../../tools/prepack.ts",
+    "postpack": "node ../../../tools/prepack.ts",
+    "postpublish": "node ../../../tools/prepack.ts"
   },
   "dependencies": {
     "@haraka/auth": "*",
@@ -27,5 +31,8 @@
     "@haraka/testing": "*",
     "haraka": "*",
     "imapkit": "^5.3.2"
-  }
+  },
+  "files": [
+    "dist"
+  ]
 }

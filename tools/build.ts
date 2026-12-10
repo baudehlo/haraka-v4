@@ -1,10 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runInherit, type Runner } from './lib/process.ts'
 import { workspaceDirs } from './lib/workspaces.ts'
 
-const tsc = path.resolve('node_modules/typescript/bin/tsc')
+// resolved from here: a package's prepack runs this build in the package directory
+const tsc = path.join(path.dirname(fileURLToPath(import.meta.resolve('typescript/package.json'))), 'bin', 'tsc')
 
 /**
  * Emits .js + .d.ts into each workspace package's dist/ (published packages cannot ship .ts: Node will not strip types

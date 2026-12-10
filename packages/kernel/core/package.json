@@ -1,7 +1,6 @@
 {
   "name": "@haraka/core",
   "version": "4.0.0-dev.0",
-  "private": true,
   "description": "Hook kernel, plugin and check definitions, decisions, policy, scopes, session and transaction context",
   "type": "module",
   "license": "MIT",
@@ -17,10 +16,18 @@
     "./submission": "./src/submission.ts",
     "./blob": "./src/blob.ts"
   },
+  "scripts": {
+    "prepack": "node ../../../tools/prepack.ts",
+    "postpack": "node ../../../tools/prepack.ts",
+    "postpublish": "node ../../../tools/prepack.ts"
+  },
   "dependencies": {
     "@standard-schema/spec": "1.1.0"
   },
   "devDependencies": {
     "@haraka/testing": "*"
-  }
+  },
+  "files": [
+    "dist"
+  ]
 }

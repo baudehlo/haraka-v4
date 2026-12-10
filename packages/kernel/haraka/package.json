@@ -1,7 +1,6 @@
 {
   "name": "haraka",
   "version": "4.0.0-dev.0",
-  "private": true,
   "description": "CLI daemon and createServer() library entry",
   "type": "module",
   "license": "MIT",
@@ -13,6 +12,11 @@
     "./cli-console": "./src/cli-console.ts",
     "./config": "./src/config.ts",
     "./extension": "./src/extension.ts"
+  },
+  "scripts": {
+    "prepack": "node ../../../tools/prepack.ts",
+    "postpack": "node ../../../tools/prepack.ts",
+    "postpublish": "node ../../../tools/prepack.ts"
   },
   "dependencies": {
     "@haraka/ban": "*",
@@ -53,5 +57,8 @@
   "devDependencies": {
     "@haraka/testing": "*",
     "haraka-suite": "*"
-  }
+  },
+  "files": [
+    "dist"
+  ]
 }

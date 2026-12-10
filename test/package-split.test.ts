@@ -45,6 +45,9 @@ const SUITE = new Set([
   '@haraka/webmail',
 ])
 
+/** Packages for tests of plugins: neither `haraka` nor the suite depends on them. */
+const TEST_KITS = new Set(['@haraka/testing', '@haraka/v3-test-fixtures'])
+
 interface Pkg {
   readonly name: string
   readonly dir: string
@@ -110,7 +113,7 @@ describe('the haraka / haraka-suite split', () => {
   })
 
   it('every workspace package is in haraka or in the suite', () => {
-    const unplaced = [...pkgs.keys()].filter((n) => !mta.has(n) && !SUITE.has(n) && n !== '@haraka/testing')
+    const unplaced = [...pkgs.keys()].filter((n) => !mta.has(n) && !SUITE.has(n) && !TEST_KITS.has(n))
     assert.deepEqual(unplaced, [])
   })
 
@@ -121,6 +124,15 @@ describe('the haraka / haraka-suite split', () => {
       .filter((pkg) => pkg.version !== version)
       .map((pkg) => `${pkg.name}@${pkg.version}`)
     assert.deepEqual(differ, [])
+  })
+
+  it('every * dependency is a workspace package, which the prepack pins to the release version', () => {
+    const outside = [...pkgs.values()].flatMap((pkg) =>
+      Object.entries(pkg.dependencies)
+        .filter(([dep, spec]) => spec === '*' && !pkgs.has(dep))
+        .map(([dep]) => `${pkg.name}: ${dep}`),
+    )
+    assert.deepEqual(outside, [])
   })
 
   it('haraka-suite depends on haraka at its own exact version (lockstep releases)', () => {

@@ -2,14 +2,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { workspaceDirs } from './lib/workspaces.ts'
 
-type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]: JsonValue }
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]: JsonValue }
 
 /** Rewrites `./src/...ts` (or `src/...ts`) paths in package `exports`/`bin` to `./dist/...js`. */
 export function rewriteTarget(target: string): string {
   return target.replace(/^(\.\/)?src\/(.*)\.ts$/, '$1dist/$2.js')
 }
 
-function rewriteTree(value: JsonValue): JsonValue {
+export function rewriteTree(value: JsonValue): JsonValue {
   if (typeof value === 'string') return rewriteTarget(value)
   if (Array.isArray(value)) return value.map(rewriteTree)
   if (value !== null && typeof value === 'object') {

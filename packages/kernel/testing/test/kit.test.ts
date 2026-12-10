@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import * as constants from '@haraka/constants'
 
 const require = createRequire(import.meta.url)
-const fixtures = require('../haraka-test-fixtures')
+const fixtures = require('@haraka/v3-test-fixtures')
 const { DENYSOFT, CONT, OK } = constants as unknown as Record<string, number>
 
 const plugin = (methods: Record<string, unknown>) => ({ name: 'kit-plugin', ...methods })
