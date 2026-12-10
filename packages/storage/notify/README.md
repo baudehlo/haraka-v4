@@ -19,7 +19,8 @@ the IPC hub and each worker's `in-process` notifier is an IPC client.
 - Redis: `@haraka/redis`'s RESP2 over `node:net`, one connection for PUBLISH and one for SUBSCRIBE. A URL other than
   `redis://` (such as `rediss://`, TLS) is refused.
 - Both reconnect with exponential backoff and resubscribe. `publish` never throws; while disconnected, frames wait in a
-  bounded queue (`queueLimit`, default 10 000, oldest dropped).
+  bounded queue (`queueLimit`, default 10 000, oldest dropped). The Redis notifier's frames also wait on a new
+  connection until Redis answers its AUTH (or PING without a password).
 
 ### Resync beacons
 

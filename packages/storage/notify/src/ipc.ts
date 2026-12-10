@@ -113,7 +113,7 @@ export interface IpcNotifierOptions extends RetryOptions {
  */
 export function createIpcNotifier(opts: IpcNotifierOptions): Notifier {
   let link: Link | undefined
-  const outbox = createOutbox(() => link, opts.queueLimit ?? 10_000)
+  const outbox = createOutbox(() => link?.socket(), opts.queueLimit ?? 10_000)
   const subs = createSubscriptions({
     first: (account) => link?.socket()?.write(frame({ t: 'sub', account })),
     last: (account) => link?.socket()?.write(frame({ t: 'unsub', account })),

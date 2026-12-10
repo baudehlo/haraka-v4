@@ -4,9 +4,11 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import type { AccountId } from '@haraka/core'
 import type { ChangeBeacon } from '@haraka/store'
+import { encodeCommand } from '@haraka/redis'
 import { waitFor } from '@haraka/testing'
 import { notifierConformance } from '../../../../conformance/store/notifier-kit.ts'
 import { createRedisNotifier, isResyncBeacon } from '../src/index.ts'
+import { toWire } from '../src/subscriptions.ts'
 import { startValkey, type Valkey } from '../../../../conformance/lib/valkey.ts'
 import { startPeer } from './support.ts'
 
@@ -62,6 +64,35 @@ describe('redis notifier', () => {
     await n.close()
     for (const s of connections) s.destroy()
     await new Promise((resolve) => server.close(resolve))
+  })
+
+  it('holds a PUBLISH until Redis answers AUTH: a port forward accepts connections while Redis is down', async () => {
+    let up = false
+    const early = new Set<net.Socket>()
+    let wire = ''
+    const server = net.createServer((socket) => {
+      socket.on('data', (chunk) => {
+        // the forward takes the bytes, then closes without a reply
+        if (!up) return void early.add(socket)
+        wire += chunk.toString()
+        socket.write('+OK\r\n')
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = (server.address() as net.AddressInfo).port
+    const n = createRedisNotifier({ port, password: 'p', channelPrefix: 'fw:', ...fast })
+    const beacon: ChangeBeacon = { account: alice, mailbox: null, modseq: 1n, types: ['append'] }
+    const publish = encodeCommand(['PUBLISH', 'fw:alice', JSON.stringify(toWire(beacon))])
+    try {
+      await waitFor(() => early.size === 2, 'AUTH on both connections')
+      await n.publish(beacon)
+      up = true
+      for (const s of early) s.destroy()
+      await waitFor(() => wire.includes(publish), 'the PUBLISH', { timeoutMs: 2000 })
+    } finally {
+      await n.close()
+      await new Promise((resolve) => server.close(resolve))
+    }
   })
 
   it('drops a connection that stops answering, and resubscribes on a new one', async () => {

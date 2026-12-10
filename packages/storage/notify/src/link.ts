@@ -76,12 +76,12 @@ export function lineSplitter(onLine: (line: string) => void, maxChars = DEFAULT_
   }
 }
 
-/** Writes through the link, or queues while it is down (oldest dropped beyond `limit`) until `flush` on reconnect. */
-export function createOutbox(link: () => Link | undefined, limit: number) {
+/** Writes to `live()`, or queues while it is null (oldest dropped beyond `limit`) until `flush` on reconnect. */
+export function createOutbox(live: () => net.Socket | null | undefined, limit: number) {
   const queue: string[] = []
   return {
     send(data: string) {
-      const socket = link()?.socket()
+      const socket = live()
       if (socket) {
         socket.write(data)
         return

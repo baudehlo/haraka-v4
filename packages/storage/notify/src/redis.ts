@@ -71,19 +71,28 @@ export function createRedisNotifier(opts: RedisNotifierOptions = {}): Notifier {
     }
   }
 
+  // A port forward (Docker's) accepts connections while Redis is down, then closes them with whatever was written:
+  // PUBLISH commands wait until Redis answered AUTH, or PING without a password, on this connection.
+  let answered: net.Socket | null = null
   const publisher = keepConnected(
     connect,
     (socket) => {
-      socket.write(auth)
-      outbox.flush(socket)
+      socket.write(auth || ping)
       return alive(
         socket,
-        replies(socket, () => undefined),
+        replies(socket, () => {
+          if (answered === socket) return
+          answered = socket
+          outbox.flush(socket)
+        }),
       )
     },
     opts,
   )
-  const outbox = createOutbox(() => publisher, opts.queueLimit ?? 10_000)
+  const outbox = createOutbox(() => {
+    const socket = publisher.socket()
+    return socket === answered ? socket : null
+  }, opts.queueLimit ?? 10_000)
 
   const channel = (account: string) => prefix + account
   let subscriber: ReturnType<typeof keepConnected> | undefined
