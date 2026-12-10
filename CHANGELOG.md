@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat: prepack builds dist for npm publish
+- feat: publish all workspace packages
+- feat: publish @haraka/v3-test-fixtures
+- test: install packed tarballs from a registry
 - feat(lists): share the archive with local subscribers
 - feat(lists): archive is a checkbox in the list's mailbox
 - feat(lists): share the archive with list members
