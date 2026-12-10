@@ -12,6 +12,8 @@ import { recordSink } from '../../haraka/test/support.ts'
 
 let root: string
 let server: Awaited<ReturnType<typeof createServer>>
+let session: string
+let holdId: string
 const cfg = () => path.join(root, 'config')
 const token = { authorization: 'Bearer t0k3n' }
 
@@ -80,14 +82,14 @@ before(async () => {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ username: 'root@example.test', password: 'root-password-1' }),
   })
-  const session = ((await signIn.json()) as { access_token: string }).access_token
+  session = ((await signIn.json()) as { access_token: string }).access_token
   const hold = await fetch(`http://127.0.0.1:${server.http?.port}/api/v1/retention/holds`, {
     method: 'POST',
     headers: { authorization: `Bearer ${session}`, 'content-type': 'application/json' },
     body: JSON.stringify({ scope: { type: 'principal', principal: 'held@example.test' }, reason: 'case 9' }),
   })
   assert.equal(hold.status, 201)
-  await hold.body?.cancel()
+  holdId = ((await hold.json()) as { id: string }).id
   // deleted from the directory alone, as every deletion did before the store followed it
   for (const name of ['gone', 'held']) await admin?.deletePrincipal(ids[name] as PrincipalId)
 })
@@ -139,5 +141,21 @@ describe('store accounts without a principal', () => {
     const get = await fetch(url('held'), { headers: token })
     assert.equal(get.status, 405)
     await get.body?.cancel()
+  })
+
+  it('store orphans says so when there are none', async () => {
+    const release = await fetch(`http://127.0.0.1:${server.http?.port}/api/v1/retention/holds/${holdId}/release`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${session}` },
+    })
+    assert.equal(release.status, 200)
+    await release.body?.cancel()
+    assert.deepEqual(await cli(['store', 'orphans', '--delete', '--yes']), {
+      code: 0,
+      out: 'held\ndeleted held\n',
+      err: '',
+    })
+    assert.deepEqual(await cli(['store', 'orphans']), { code: 0, out: 'no orphaned accounts\n', err: '' })
+    assert.deepEqual(await cli(['store', 'orphans', '--delete']), { code: 0, out: 'no orphaned accounts\n', err: '' })
   })
 })
