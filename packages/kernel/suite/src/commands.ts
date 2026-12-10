@@ -127,8 +127,12 @@ async function firstLine(): Promise<string> {
  */
 export async function storeOrphans(dir: string, del: boolean, yes: boolean, io: CliIo): Promise<number> {
   const { items } = (await admin(dir, io, '/store/orphans')) as { items: string[] }
+  if (!items.length) {
+    io.out('no orphaned accounts\n')
+    return 0
+  }
   for (const account of items) io.out(`${account}\n`)
-  if (!del || !items.length) return 0
+  if (!del) return 0
   if (!yes) {
     io.err(`Delete these ${items.length} accounts with all their mail, calendars and contacts? [y/N] `)
     // tests answer through io.stdin; only an operator at a terminal reaches firstLine

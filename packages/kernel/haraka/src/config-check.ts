@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { type ConfigError, type ConfigLoader, parseIni, schema, type Shape } from '@haraka/config/schema'
 import type { AnyPluginDefinition } from '@haraka/core'
+import { parse as parseYaml } from 'yaml'
 import { CONFIG_FILES, type KeyPattern, type V3Setting } from './config-files.ts'
 import { importInstalled } from './installed.ts'
 
@@ -61,6 +62,10 @@ export async function readFiles(readers: Readers, root: string | null): Promise<
   const out = new Map<string, ReadFile>()
   for (const entry of CONFIG_FILES) {
     if (entry.file === SERVICE_INI) continue
+    if (!entry.shapes && !entry.other && entry.v3) {
+      out.set(entry.file, { keys: [], schemas: [], v3: entry.v3 })
+      continue
+    }
     const read = entry.always || entry.services?.some((s) => services.has(s)) || plugins.has(entry.file)
     if (!read || !entry.shapes) continue
     const keys: KeyPattern[] = entry.other?.flatMap((o) => o.keys ?? []) ?? []
@@ -153,17 +158,38 @@ function nearest(word: string, names: Iterable<string>): string | undefined {
   return best
 }
 
-/** The sections and keys in the ini files of `dir` that no schema of their file defines. */
+/** An ini file's sections, or a YAML file's read the same way: its top-level values are `main`'s. */
+function sectionsOf(file: string, text: string): Record<string, Record<string, unknown>> | undefined {
+  if (!/\.ya?ml$/.test(file)) {
+    const parsed = parseIni(file, text)
+    return parsed.issues.length ? undefined : (parsed.value as Record<string, Record<string, unknown>>)
+  }
+  let doc: unknown
+  try {
+    doc = parseYaml(text)
+  } catch {
+    return undefined
+  }
+  const out: Record<string, Record<string, unknown>> = { main: {} }
+  for (const [key, value] of Object.entries(doc ?? {})) {
+    if (value !== null && typeof value === 'object' && !Array.isArray(value))
+      out[key] = value as Record<string, unknown>
+    else (out.main as Record<string, unknown>)[key] = value
+  }
+  return out
+}
+
+/** The sections and keys in the ini and YAML files of `dir` that no schema of their file defines. */
 export function unknownKeys(dir: string, files: ReadonlyMap<string, ReadFile>): UnknownKey[] {
   const out: UnknownKey[] = []
   for (const [file, { keys, v3 }] of files) {
     const full = path.join(dir, file)
     if (keys === null || !fs.existsSync(full)) continue
     const text = fs.readFileSync(full, 'utf8')
-    const parsed = parseIni(file, text)
+    const parsed = sectionsOf(file, text)
     // an unparsable line is the value check's to report, and it fails the file's load at start
-    if (parsed.issues.length) continue
-    for (const [section, values] of Object.entries(parsed.value as Record<string, Record<string, unknown>>)) {
+    if (!parsed) continue
+    for (const [section, values] of Object.entries(parsed)) {
       // a section a shape names exactly is only its keys: `[<driver>]`-style patterns cover the other sections
       const exact = keys.filter(([s]) => s === section)
       const known = exact.length ? exact : keys.filter(([s]) => matches(s, section))

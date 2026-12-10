@@ -1,11 +1,14 @@
 import net from 'node:net'
 import { after, describe, it } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import type { AccountId } from '@haraka/core'
 import type { ChangeBeacon } from '@haraka/store'
+import { encodeCommand } from '@haraka/redis'
 import { waitFor } from '@haraka/testing'
 import { notifierConformance } from '../../../../conformance/store/notifier-kit.ts'
 import { createRedisNotifier, isResyncBeacon } from '../src/index.ts'
+import { toWire } from '../src/subscriptions.ts'
 import { startValkey, type Valkey } from '../../../../conformance/lib/valkey.ts'
 import { startPeer } from './support.ts'
 
@@ -63,9 +66,71 @@ describe('redis notifier', () => {
     await new Promise((resolve) => server.close(resolve))
   })
 
+  it('holds a PUBLISH until Redis answers AUTH: a port forward accepts connections while Redis is down', async () => {
+    let up = false
+    const early = new Set<net.Socket>()
+    let wire = ''
+    const server = net.createServer((socket) => {
+      socket.on('data', (chunk) => {
+        // the forward takes the bytes, then closes without a reply
+        if (!up) return void early.add(socket)
+        wire += chunk.toString()
+        socket.write('+OK\r\n')
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = (server.address() as net.AddressInfo).port
+    const n = createRedisNotifier({ port, password: 'p', channelPrefix: 'fw:', ...fast })
+    const beacon: ChangeBeacon = { account: alice, mailbox: null, modseq: 1n, types: ['append'] }
+    const publish = encodeCommand(['PUBLISH', 'fw:alice', JSON.stringify(toWire(beacon))])
+    try {
+      await waitFor(() => early.size === 2, 'AUTH on both connections')
+      await n.publish(beacon)
+      up = true
+      for (const s of early) s.destroy()
+      await waitFor(() => wire.includes(publish), 'the PUBLISH', { timeoutMs: 2000 })
+    } finally {
+      await n.close()
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
+  it('drops a connection that stops answering, and resubscribes on a new one', async () => {
+    const sockets: net.Socket[] = []
+    let silent: net.Socket | undefined
+    const server = net.createServer((socket) => {
+      sockets.push(socket)
+      socket.on('data', (chunk) => {
+        if (socket === silent) return
+        if (chunk.includes('PING')) socket.write('*2\r\n$4\r\npong\r\n$0\r\n\r\n')
+        if (!chunk.includes('SUBSCRIBE')) return
+        // the first subscriber connection confirms, then goes silent without closing, as a dropped proxy connection does
+        silent ??= socket
+        socket.write('*3\r\n$9\r\nsubscribe\r\n$8\r\nhb:alice\r\n:1\r\n')
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = (server.address() as net.AddressInfo).port
+    const n = createRedisNotifier({ port, channelPrefix: 'hb:', pingMs: 100, ...fast })
+    const got: ChangeBeacon[] = []
+    n.subscribe(alice, { type: 'account' }, (b) => got.push(b))
+    try {
+      await waitFor(() => got.length === 2, 'a resync on a new connection', { timeoutMs: 2000 })
+      assert.ok(got.every(isResyncBeacon))
+      assert.equal(silent?.destroyed, true)
+      // the publisher and the new subscriber connection answer, so they stay
+      await sleep(300)
+      assert.equal(sockets.length, 3)
+    } finally {
+      await n.close()
+      for (const s of sockets) s.destroy()
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
   it('survives a Redis restart: resubscribes, sends a resync beacon, delivers across processes', async () => {
     const v = await valkey()
-    const options = { host: '127.0.0.1', port: v.port, password: v.password, channelPrefix: 'mp:' }
+    const options = { host: '127.0.0.1', port: v.port, password: v.password, channelPrefix: 'mp:', pingMs: 1000 }
     const subscriber = await startPeer('peer.ts', { driver: 'redis', options })
     const publisher = await startPeer('peer.ts', { driver: 'redis', options })
     const local = createRedisNotifier({ ...options, ...fast })
@@ -82,9 +147,17 @@ describe('redis notifier', () => {
     await waitFor(() => seen('1') && localGot.some((b) => b.modseq === 1n), 'beacon 1')
 
     await v.restart()
-    await waitFor(() => resyncs() === 2 && localGot.filter(isResyncBeacon).length === 2, 'resync after the restart')
-    pub('2')
-    await waitFor(() => seen('2') && localGot.some((b) => b.modseq === 2n), 'beacon 2')
+    await waitFor(() => resyncs() >= 2 && localGot.filter(isResyncBeacon).length >= 2, 'resync after the restart')
+    // Docker's port forward can confirm a SUBSCRIBE on a connection and drop it later: that subscriber resyncs again
+    // and misses what was published in between, so beacon 2 goes out until both have it
+    await waitFor(
+      () => {
+        pub('2')
+        return seen('2') && localGot.some((b) => b.modseq === 2n)
+      },
+      'beacon 2',
+      { intervalMs: 50 },
+    )
 
     await local.close()
     for (const p of [subscriber, publisher]) p.send({ op: 'close' })

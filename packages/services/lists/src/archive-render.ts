@@ -91,7 +91,7 @@ article.reply{margin-left:calc(var(--depth) * 1.1rem);padding-left:.8rem;border-
 article h2{font-size:1.05rem;margin:0 0 .25rem}
 .text{white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.5 ui-monospace,"SF Mono",Menlo,Consolas,monospace;margin-top:.75rem}
 .text .q{color:var(--quote)}
-iframe.html{display:block;width:100%;height:32rem;margin-top:.75rem;border:1px solid var(--line);border-radius:6px;background:#fff}
+iframe.html{display:block;width:100%;margin-top:.75rem;border:1px solid var(--line);border-radius:6px;background:#fff}
 ul.files{margin:.75rem 0 0;padding-left:1.2rem;color:var(--muted)}
 footer{padding-top:1rem;padding-bottom:2rem;font-size:.85rem;color:var(--muted)}
 `.replace(/\n/g, '')

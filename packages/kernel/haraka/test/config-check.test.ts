@@ -75,6 +75,13 @@ describe('unknown config keys', () => {
     assert.match(a.out.join(''), /^config OK .*\nkeys not checked \(no schema\): legacy_one\.ini\n/)
   })
 
+  it("reads haraka-plugin-mailauth's YAML: v3 keys are notes, a typo an error, an unparsable file skipped", async () => {
+    const dir = install({ 'config/mailauth.yaml': 'dns:\n  maxLookups: 10\nminBitLength: 2048\nminBitLenght: 1\n' })
+    assert.deepEqual((await checkConfig(dir)).problems, ['mailauth.yaml: [main] minBitLenght: unknown key'])
+    fs.writeFileSync(path.join(dir, 'mailauth.yaml'), 'dns: [\n')
+    assert.deepEqual((await checkConfig(dir)).problems, [])
+  })
+
   it('config check resolves each config/services line as boot does, and names the right one', async () => {
     const dir = install({ 'config/services': 'smtp\n@haraka/lists\n' })
     const problem = 'config/services names @haraka/lists, which exports no service factory; did you mean lists?'
@@ -128,6 +135,16 @@ describe('a v3 config', () => {
       out,
       /^spf\.ini: .*v3 setting, not used by v4: read by haraka-plugin-spf, which runs as in v3 when installed/m,
     )
+    assert.match(
+      out,
+      /^arc\.ini: \[main\] enabled \(line 5\), .*\[main\] add_authentication_results \(line 32\): v3 setting, not used by v4: read by haraka-plugin-arc, which runs as in v3 when installed/m,
+    )
+    assert.match(
+      out,
+      /^mailauth\.yaml: \[dns\] maxLookups: v3 setting, not used by v4: read by haraka-plugin-mailauth, which runs as in v3 when installed; without it, .*10 DNS lookups$/m,
+    )
+    assert.match(out, /^mailauth\.yaml: \[main\] minBitLength: v3 setting, not used by v4: .*`\[main\] min_bits`/m)
+    assert.doesNotMatch(out, /not checked.*mailauth/)
 
     const log = recordSink()
     process.env.HARAKA = root
@@ -144,9 +161,18 @@ describe('a v3 config', () => {
     const v3 = log.records.filter((r) => /v3 settings v4 does not use/.test(r.msg))
     assert.deepEqual(
       v3.map((r) => [r.level, r.msg.split(':')[0]]),
-      ['smtp.ini', 'connection.ini', 'tls.ini', 'http.ini', 'outbound.ini', 'spf.ini', 'dkim.ini', 'rspamd.ini'].map(
-        (f) => ['info', f],
-      ),
+      [
+        'smtp.ini',
+        'connection.ini',
+        'tls.ini',
+        'http.ini',
+        'outbound.ini',
+        'spf.ini',
+        'dkim.ini',
+        'arc.ini',
+        'mailauth.yaml',
+        'rspamd.ini',
+      ].map((f) => ['info', f]),
     )
     assert.ok(v3.some((r) => r.msg === 'smtp.ini: 7 v3 settings v4 does not use; haraka config check lists them'))
 

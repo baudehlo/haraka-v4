@@ -23,7 +23,7 @@ export interface ListsArchiveOptions {
 }
 
 /** Part of every ETag, so pages cached before a change to the markup are not served again. */
-const MARKUP = '2'
+const MARKUP = '3'
 const MAX_QUERY = 200
 const MAX_RESULTS = 100
 /** A longer thread shows its first posts in full and lists the rest. */

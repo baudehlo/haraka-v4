@@ -45,8 +45,8 @@ before.
   Addresses are shortened (`al…@example.com`) on every page and, for a public archive, in the mbox too (Message-ID
   fields excepted). Posts show as text (an HTML-only post as its text). A page with an HTML post also loads
   `archive.js` (CSP `script-src 'self'`), which runs the HTML part through the webmail's sanitiser into a sandboxed
-  frame in place of the text: no scripts, no remote images, addresses shortened. Pages carry an ETag from the
-  mailbox's MODSEQ. Posts stored with `X-No-Archive: yes` are not shown.
+  frame, as tall as the post, in place of the text: no scripts, no remote images, addresses shortened. Pages carry an
+  ETag from the mailbox's MODSEQ. Posts stored with `X-No-Archive: yes` are not shown.
   With the web archive on, `List-Archive` points to it and each post gets an RFC 5064 `Archived-At` permalink (a post
   without a Message-ID gets one); with it off, `List-Archive` points to the webmail.
 - Homepage: a list whose `archiveAccess` is `public` has one at `/lists/<list address>/`, in the archive's look: its

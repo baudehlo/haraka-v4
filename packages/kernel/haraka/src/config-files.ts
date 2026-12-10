@@ -35,7 +35,7 @@ export interface V3Setting {
 
 /**
  * `always`: read at every start. `services`: the `config/services` names that read it. A plugin reads the file of its
- * definition's `config`.
+ * definition's `config`. Only `v3`: a v3 plugin's file v4 does not read; `config check` notes its keys.
  */
 export interface ConfigFile {
   readonly file: string
@@ -423,6 +423,34 @@ export const CONFIG_FILES: readonly ConfigFile[] = [
     file: 'arc.ini',
     services: ['deliver'],
     shapes: [...MAILAUTH_SHAPES, { module: '@haraka/mailauth', name: 'arcSealShape', at: 'seal' }],
+    v3: [
+      v3Plugin(
+        'arc',
+        main(
+          'enabled',
+          'domain',
+          'selector',
+          'selector_env',
+          'private_key',
+          'private_key_env',
+          'authserv_id',
+          'seal_relayed',
+          'add_authentication_results',
+        ),
+        'check verifies, and delivery seals the mail it forwards with `[seal] domain` and its DKIM key',
+      ),
+    ],
+  },
+  {
+    file: 'mailauth.yaml',
+    v3: [
+      v3Plugin('mailauth', [['dns', 'maxLookups']], "checks stop SPF at RFC 7208's 10 DNS lookups"),
+      v3Plugin(
+        'mailauth',
+        main('minBitLength'),
+        'checks take `[main] min_bits` of spf.ini, dkim.ini, dmarc.ini and arc.ini',
+      ),
+    ],
   },
   {
     file: 'auth_results.ini',

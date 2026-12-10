@@ -37,7 +37,10 @@ test('the config reference lists every config file the source reads, and only th
     [...read].filter((f) => !listed.has(f) && !f.includes('${')),
     [],
   )
-  for (const entry of CONFIG_FILES.filter((e) => !e.file.startsWith('<') && !read.has(e.file))) {
+  // an entry with only `v3` is a v3 plugin's file v4 does not read
+  for (const entry of CONFIG_FILES.filter(
+    (e) => !e.file.startsWith('<') && !read.has(e.file) && (e.shapes || e.other),
+  )) {
     const sources = [...(entry.shapes ?? []).map(sourceOf), ...(entry.other ?? []).map((s) => s.source)]
     assert.ok(
       sources.some((s) => fs.readFileSync(path.join(root, s), 'utf8').includes(`'${entry.file}'`)),
