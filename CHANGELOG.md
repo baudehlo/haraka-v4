@@ -4,6 +4,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(suite): say when store orphans finds none
+- docs(bench): name 1 as the target of limit ratios
+- fix(lists): fit the archive frame to the post
+- feat(haraka): note haraka-plugin-arc v3 keys
+- feat(haraka): note haraka-plugin-mailauth v3 keys
+- fix(notify): drop silent Redis connections
+- fix(notify): hold PUBLISH until Redis answers
 - feat: prepack builds dist for npm publish
 - feat: publish all workspace packages
 - feat: publish @haraka/v3-test-fixtures
