@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- docs: family AGENTS.md, v4 rules in packages/
+- docs: README for the v4 branch
+- build: repository, homepage, bugs per package
+- ci: run on v4 and upload coverage to Codecov
 - fix(suite): say when store orphans finds none
 - docs(bench): name 1 as the target of limit ratios
 - fix(lists): fit the archive frame to the post
